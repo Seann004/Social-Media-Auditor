@@ -9,7 +9,7 @@ import type { AppRepository } from './appRepository.js'
 import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.js'
 import { isRepeat, labelOf, pageState, repeatRefusal, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
-import { checkAction, DESTRUCTIVE_ACTION, detectBlock, type SafetyContext } from './appSafety.js'
+import { checkAction, DESTRUCTIVE_ACTION, detectBlock, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
 import { isSettingsEntryLink, isSettingsLink } from './appSafetyNav.js'
 import { plain } from './appSafetyText.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
@@ -20,6 +20,8 @@ import {
   ON_OFF_CHANGE_ROLES,
   pathOf,
   recordStep,
+  sweepDetail,
+  SYSTEM_STEP,
   touchesSetting,
   unknownChange,
   type DetectedChange,
@@ -90,6 +92,7 @@ const UNREADABLE = "The AI's reply could not be read."
 const ASKED = 'asked the AI for the next step'
 const PAGE_UNREADABLE = 'The app page could not be read, so the check stopped.'
 const READ_PAGE = 'read the page'
+const SWEPT_SETTINGS = 'checked the settings sections'
 /** Failed reads of the session's page in a row that end the check: the AI is not asked about pages it cannot see. */
 const UNREADABLE_PAGES_BEFORE_STOP = 2
 /** Done steps needed after the first sign-in before a finish is accepted at once. */
@@ -177,6 +180,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let settingsLinks: ReadonlyMap<string, { name: string; url: string }> = new Map()
   let seenPaths: ReadonlySet<string> = new Set()
   let autoOpenSteps = 0
+  /** The settings links left out of the sweep (path to name), and whether the full-sweep record was made. */
+  let skippedSettings: ReadonlyMap<string, string> = new Map()
+  let sweepRecorded = false
   /** The last step when it was a done action: an identical action next, on an unchanged page, is refused. */
   let lastDone: DoneAction | null = null
   /** Per account, the fields this check filled (a fill or a typed text), by path, form and label: for the repeat hint. */
@@ -278,12 +284,15 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     const found = at.elements.filter((el) => (isSettingsLink(el, at) || isSettingsEntryLink(el, at)) && !DESTRUCTIVE_ACTION.test(plain(el.name)) && el.href !== null)
     if (found.length === 0) return
     const next = new Map(settingsLinks)
+    const skipped = new Map(skippedSettings)
     for (const el of found) {
       const url = new URL(el.href as string, at.url).href
       const key = accountKey(pathOf(url))
-      if (!next.has(key)) next.set(key, { name: el.name, url })
+      if (SWEEP_SKIP.test(el.name) || SWEEP_SKIP.test(pathOf(url))) skipped.set(key, el.name)
+      else if (!next.has(key)) next.set(key, { name: el.name, url })
     }
     settingsLinks = next
+    skippedSettings = skipped
   }
 
   const unopenedKeys = (): string[] => [...settingsLinks.keys()].filter((key) => key.startsWith(accountKey('')) && !seenPaths.has(key))
@@ -305,6 +314,20 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       autoOpenSteps += 1
       if (view !== null) noteSettingsLinks(view)
     }
+  }
+
+  /**
+   * With automatic opening on, records once that every settings page linked for the account in use was opened (or skipped as it could stop the
+   * check), with the names of each. Recorded with the current page, so the judge reads it among the step lines.
+   */
+  async function recordFullSweep(): Promise<void> {
+    if (!deps.autoOpenSettings || sweepRecorded || account === null || signal.aborted || hasUnopenedSettings()) return
+    const mine = (links: ReadonlyMap<string, unknown>) => [...links.keys()].filter((key) => key.startsWith(accountKey('')))
+    const opened = mine(settingsLinks).map((key) => settingsLinks.get(key)?.name ?? '')
+    if (opened.length === 0) return
+    const skipped = mine(skippedSettings).map((key) => skippedSettings.get(key) ?? '')
+    sweepRecorded = true
+    await record({ action: SYSTEM_STEP, outcome: 'done', detail: sweepDetail([...new Set(opened)], [...new Set(skipped)]), refusalReason: null, view, screenshot: null, description: SWEPT_SETTINGS })
   }
 
   /** Why a finish is refused, or null when it may go through: once when it comes before the check has explored. Never on the last step allowed. */
@@ -522,7 +545,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (view !== null && detectBlock(view) !== null && deps.blockWait !== undefined) {
       const cleared = await waitForBlockToClear()
       if (signal.aborted) return outcome({ stop: 'timeout' })
-      if (cleared) await record({ action: NO_ACTION, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
+      if (cleared) await record({ action: SYSTEM_STEP, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
     }
     const block = view === null ? null : detectBlock(view)
     if (view !== null && block !== null) {
@@ -563,6 +586,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       continue
     }
     if (action.type === 'finish') {
+      await recordFullSweep()
       const known = steps.length
       const saved = await record({ action, outcome: 'done', detail: '', refusalReason: null, view: null, screenshot: null })
       const evidenceSteps = [...new Set(action.evidenceSteps)].filter((n) => n >= 1 && n <= known)
@@ -584,5 +608,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     stalledInARow = steps.at(-1)?.outcome === 'refused' || steps.at(-1)?.outcome === 'failed' ? stalledInARow + 1 : 0
     if (stalledInARow >= APP_STALLED_STEPS_BEFORE_STOP) return outcome()
   }
+  // Out of steps: the settings pages the AI never opened are opened all the same, as at a finish.
+  if (deps.autoOpenSettings && account !== null && hasUnopenedSettings()) await openSettingsByItself()
+  await recordFullSweep()
   return outcome()
 }

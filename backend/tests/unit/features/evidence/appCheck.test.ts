@@ -9,6 +9,7 @@ import { makeAccount, startAppWorld, TEEN_PASSWORD, type AppWorld } from '../../
 import { createCheckKit, createMeter, ITEM, on, openPath, pixelsAt, RUN, signIn, type CheckKit } from '../../../fixtures/checkWorld.js'
 import { refOf } from '../../../fixtures/fakeAgent.js'
 import { restoreChanges } from '../../../../src/features/evidence/appRestore.js'
+import { isAiFinish, isFullSweep } from '../../../../src/features/evidence/appSteps.js'
 
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS * 3 })
 
@@ -255,6 +256,38 @@ describe('runCheck: stopping', () => {
     const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), ...open, FINISH], {}, { autoOpenSettings: true })
     const lines = outcome.steps.map((s) => s.line)
     expect(lines.filter((l) => l.includes('opened /settings/sharing'))).toHaveLength(1)
+  })
+
+  it('skips two-factor and import/export pages in its own sweep, and names them in a full-sweep record', async () => {
+    world.social.setMode({ settingsMenu: true })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/settings'), FINISH, FINISH], {}, { autoOpenSettings: true })
+    const all = lines(outcome.steps).join('\n')
+    expect(all).not.toMatch(/opened \/settings\/two-factor/)
+    expect(all).not.toMatch(/opened \/settings\/data/)
+    const sweep = outcome.steps.filter(isFullSweep)
+    expect(sweep).toHaveLength(1)
+    expect(sweep[0].line).toMatch(/Sharing/)
+    expect(sweep[0].line).toMatch(/skipped[^]*Login security/i)
+    // Recorded with a page, so the judge reads it among the step lines; the AI's finish stays the last step.
+    expect(sweep[0].pageId).not.toBeNull()
+    expect(isAiFinish(outcome.steps.at(-1)!)).toBe(true)
+    expect(outcome.finished).toBe(true)
+  })
+
+  it('opens the remaining settings pages by itself when the AI runs out of steps, then records the full sweep', async () => {
+    world.social.setMode({ settingsMenu: true })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/search'), FINISH], {}, { autoOpenSettings: true, maxSteps: 3 })
+    const all = lines(outcome.steps).join('\n')
+    expect(all).toMatch(/opened \/settings\/sharing/)
+    expect(all).toMatch(/opened \/settings\/messaging/)
+    expect(outcome.steps.filter(isFullSweep)).toHaveLength(1)
+    expect(outcome.finished).toBe(false)
+  })
+
+  it('records no full-sweep step when settings pages are left unopened', async () => {
+    world.social.setMode({ settingsMenu: true })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/search'), FINISH, FINISH], {}, { autoOpenSettings: false })
+    expect(outcome.steps.some(isFullSweep)).toBe(false)
   })
 
   it(`stops counting sign-in steps free after ${APP_MAX_SIGN_IN_STEPS}, so they cannot run for ever`, async () => {

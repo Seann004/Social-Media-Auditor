@@ -76,6 +76,13 @@ export const SAFE_NAVIGATION =
 export const ACCOUNT_FIELD = /\b(?:e-?mail|username|user name|mobile|birth\w*|dob)\b/i
 export const LOGIN_PATH = /\/(?:log-?in|sign-?in|sso|auth)(?:\/|$)/i
 
+/**
+ * Settings pages SafetyAudit's own sweep leaves out, matched on the link's name or address: they cannot hold a safety
+ * setting, and opening them could stop the check (a security code) or start something (an export, an invite, a log out).
+ */
+export const SWEEP_SKIP =
+  /\b(?:two[- ]?factor|2fa|otp|security|passwords?|develop\w*|import\w*|export\w*|invit\w*|authori[sz]ed (?:apps?|applications?)|log ?out|sign ?out)\b/i
+
 export const TWO_FACTOR =
   /two-factor|2-step|two-step|verification code|security code|enter the code|authenticator|code we sent|login code|log-in code|confirmation code|\d[- ]?digit code|one-time (?:code|passcode)|passcode/i
 export const SUSPICIOUS =

@@ -289,9 +289,30 @@ export function detectChange(action: AppAction, before: AppView, after: AppView)
   return direct === null && gone ? unknownOf(el, before) : direct
 }
 
-/** A finish the AI chose. Blocked and unreadable-reply steps also store a finish action, as a placeholder. */
+/** What a step SafetyAudit recorded itself stores as its action's observations. */
+const SYSTEM_NOTE = 'Recorded by SafetyAudit, not chosen by the AI.'
+
+/** The action of a done step SafetyAudit recorded itself, such as its settings sweep: never taken for the AI's finish. */
+export const SYSTEM_STEP: AppAction = { type: 'finish', observations: SYSTEM_NOTE, evidenceSteps: [] }
+
+/** A finish the AI chose. Blocked, unreadable-reply and SafetyAudit's own steps also store a finish action, as a placeholder. */
 export function isAiFinish(step: AppStep): boolean {
-  return step.action.type === 'finish' && step.outcome === 'done'
+  return step.action.type === 'finish' && step.outcome === 'done' && step.action.observations !== SYSTEM_NOTE
+}
+
+/** How the record of a complete settings sweep starts: every settings section the account's pages linked to was opened or skipped. */
+export const SETTINGS_SWEEP_DONE = 'Every settings section found was opened.'
+
+/** The detail of the sweep record: the sections opened, then those skipped as they could stop the check. */
+export function sweepDetail(opened: string[], skipped: string[]): string {
+  const skippedPart = skipped.length === 0 ? '' : ` Skipped, as they could stop the check: ${skipped.join(', ')}.`
+  return `${SETTINGS_SWEEP_DONE} Opened: ${opened.join(', ')}.${skippedPart}`
+}
+
+/** The step SafetyAudit recorded for a complete settings sweep; never a step the AI chose, whatever its line says. */
+export function isFullSweep(step: AppStep): boolean {
+  const own = step.action.type === 'finish' && step.action.observations === SYSTEM_NOTE
+  return own && step.outcome === 'done' && step.line.includes(SETTINGS_SWEEP_DONE)
 }
 
 /** What redactUrl and the session put in place of a hidden value. */

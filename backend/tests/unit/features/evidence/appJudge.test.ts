@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_NO_STEPS_REASON, judgeItem, liveHighlighter, selectStepPassages } from '../../../../src/features/evidence/appJudge.js'
 import type { AppSession, AppSessionPool } from '../../../../src/features/evidence/appSession.js'
-import { recordStep, type StepContext, type StepInput } from '../../../../src/features/evidence/appSteps.js'
+import { recordStep, sweepDetail, SYSTEM_STEP, type StepContext, type StepInput } from '../../../../src/features/evidence/appSteps.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppView, StoppedBy } from '../../../../src/features/evidence/appTypes.js'
 import { buildPrompt, type AssessedItem, type AssessInput, type AssessItem, type AssessOutput } from '../../../../src/features/evidence/assess.js'
 import { fakeAudit, PROJECT } from '../../../fixtures/runnerWorld.js'
@@ -866,9 +866,14 @@ describe('judgeItem: a "no" that rests on a search', () => {
   })
   const types = (s: { flags: { type: string }[] } | null) => s?.flags.map((f) => f.type) ?? []
 
-  it('a not-found "no" after the AI\'s finish is stored as no, medium at most, with the flag', async () => {
+  /** SafetyAudit's own record that it opened every settings section it found. */
+  const recordSweep = (kit: Kit) =>
+    kit.record({ action: SYSTEM_STEP, description: 'checked the settings sections', detail: sweepDetail(['Privacy', 'Notifications'], ['Two-factor Auth']), view: SETTINGS })
+
+  it('a not-found "no" after a full settings sweep is stored as no, medium at most, with the flag', async () => {
     const kit = await createKit()
     await recordDefault(kit)
+    await recordSweep(kit)
     kit.answer.current = notFound()
 
     const s = await judge(kit)
@@ -878,7 +883,32 @@ describe('judgeItem: a "no" that rests on a search', () => {
     expect(types(s)).toContain('not_found_after_search')
   })
 
-  it('a not-found "no" when the check never finished is withdrawn to no answer', async () => {
+  it('a not-found "no" after the AI\'s finish but without a full settings sweep is withdrawn to no answer', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = notFound()
+
+    const s = await judge(kit)
+
+    expect(s?.suggestedResult).toBeNull()
+    expect(s?.reason).toMatch(/search was not complete/i)
+    expect(s?.confidence).toBe('low')
+  })
+
+  it('a not-found "no" when the AI ran out of steps but the sweep covered every section stands', async () => {
+    const kit = await createKit()
+    await kit.record({ action: { type: 'open_link', url: '/home' }, detail: 'page /home opened', view: HOME })
+    await kit.record({ action: { type: 'open_link', ref: 'e1' }, detail: 'page /settings opened', view: SETTINGS, describedOn: HOME })
+    await recordSweep(kit)
+    kit.answer.current = notFound()
+
+    const s = await judge(kit)
+
+    expect(s?.suggestedResult).toBe('no')
+    expect(types(s)).toContain('not_found_after_search')
+  })
+
+  it('a not-found "no" when the check never finished and was not swept is withdrawn to no answer', async () => {
     const kit = await createKit()
     await kit.record({ action: { type: 'open_link', url: '/home' }, detail: 'page /home opened', view: HOME })
     await kit.record({ action: { type: 'open_link', ref: 'e1' }, detail: 'page /settings opened', view: SETTINGS, describedOn: HOME })
@@ -895,6 +925,7 @@ describe('judgeItem: a "no" that rests on a search', () => {
   it('a not-found "no" from a check stopped by a block is withdrawn', async () => {
     const kit = await createKit()
     await recordDefault(kit)
+    await recordSweep(kit)
     kit.answer.current = notFound()
 
     const s = await judge(kit, { stoppedBy: { url: 'http://app.test/challenge', detail: 'A captcha.' } })
@@ -905,6 +936,7 @@ describe('judgeItem: a "no" that rests on a search', () => {
   it('a not-found "no" with no quote is withdrawn', async () => {
     const kit = await createKit()
     await recordDefault(kit)
+    await recordSweep(kit)
     kit.answer.current = notFound({ quotes: [] })
 
     const s = await judge(kit)
@@ -929,6 +961,7 @@ describe('judgeItem: a "no" that rests on a search', () => {
     for (const answer of [notFound(), notFound({ notFoundAfterSearch: false })]) {
       const kit = await createKit()
       await recordDefault(kit)
+      await recordSweep(kit)
       kit.answer.current = answer
       kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: verify as never }
       await judge(kit)
@@ -939,6 +972,7 @@ describe('judgeItem: a "no" that rests on a search', () => {
   it('a not-found "no" the second check rejects becomes no answer', async () => {
     const kit = await createKit()
     await recordDefault(kit)
+    await recordSweep(kit)
     kit.answer.current = notFound()
     kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: async () => ({ supported: false, tokensUsed: 5 }) }
 

@@ -18,13 +18,15 @@ export function applyStatePatch(state: SocialState, patch: SocialStatePatch = {}
   return { ...state, ...Object.fromEntries(merged) }
 }
 
-/** On /settings with the settingsMenu mode: a link to each settings page, which /settings otherwise never links. */
+/** On /settings with the settingsMenu mode: a link to each settings page, which /settings otherwise never links, and two the sweep must skip. */
 export const SETTINGS_MENU_HTML = `<nav aria-label="More settings"><h2>More settings</h2>
   <a href="/settings/privacy">Post privacy</a>
   <a href="/settings/notifications">Notifications</a>
   <a href="/settings/contact">Contact and birthday</a>
   <a href="/settings/messaging">Messaging</a>
   <a href="/settings/sharing">Sharing</a>
+  <a href="/settings/two-factor">Login security</a>
+  <a href="/settings/data">Import and export</a>
 </nav>`
 
 /** On /settings with the teenDefaultsHelp mode. */

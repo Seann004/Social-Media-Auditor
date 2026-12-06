@@ -4,7 +4,11 @@ import {
   describeAction,
   detectChange,
   isAiFinish,
+  isFullSweep,
   locateControl,
+  SETTINGS_SWEEP_DONE,
+  sweepDetail,
+  SYSTEM_STEP,
   recordStep,
   restoreAddress,
   stepLine,
@@ -343,6 +347,40 @@ describe('isAiFinish', () => {
     expect(isAiFinish(step(finish, 'blocked'))).toBe(false)
     expect(isAiFinish(step(finish, 'failed'))).toBe(false)
     expect(isAiFinish(step({ type: 'back' }, 'done'))).toBe(false)
+  })
+
+  it('is false for a step SafetyAudit recorded itself, such as its settings sweep', () => {
+    expect(isAiFinish(step(SYSTEM_STEP, 'done'))).toBe(false)
+  })
+})
+
+describe('the settings sweep record', () => {
+  const swept = (line: string, outcome: AppStep['outcome'] = 'done'): AppStep => ({
+    id: 's', runId: 'r', itemId: 'i', position: 9, accountId: null, accountLabel: null,
+    action: SYSTEM_STEP, line, outcome, refusalReason: null, pageId: 'p', createdAt: '',
+  })
+
+  it('sweepDetail names the sections opened and the sections skipped', () => {
+    const detail = sweepDetail(['Privacy and reach', 'Filters'], ['Two-factor Auth'])
+    expect(detail.startsWith(SETTINGS_SWEEP_DONE)).toBe(true)
+    expect(detail).toContain('Privacy and reach, Filters')
+    expect(detail).toMatch(/skipped[^.]*Two-factor Auth/i)
+  })
+
+  it('sweepDetail leaves out the skipped part when nothing was skipped', () => {
+    expect(sweepDetail(['Filters'], [])).not.toMatch(/skipped/i)
+  })
+
+  it('isFullSweep is true only for a done step whose line holds the sweep record', () => {
+    expect(isFullSweep(swept(`Step 9 · teen · checked the settings sections → ${sweepDetail(['Filters'], [])}`))).toBe(true)
+    expect(isFullSweep(swept(`Step 9 · teen · ${sweepDetail(['Filters'], [])}`, 'failed'))).toBe(false)
+    expect(isFullSweep(swept('Step 9 · teen · opened /settings → page /settings opened'))).toBe(false)
+  })
+
+  it('isFullSweep is false for a step the AI chose, even when its line holds the same words', () => {
+    const action: AppAction = { type: 'type', ref: 'e1', text: SETTINGS_SWEEP_DONE }
+    const typed = { ...swept(`Step 9 · teen · typed "${SETTINGS_SWEEP_DONE}" into "Search" → page unchanged`), action }
+    expect(isFullSweep(typed)).toBe(false)
   })
 })
 

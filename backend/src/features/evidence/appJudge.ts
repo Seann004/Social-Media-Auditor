@@ -14,7 +14,7 @@ import { isAboutDefault } from './flags.js'
 import { normaliseForMatch } from './quotes.js'
 import { storeRound, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
-import { isAiFinish } from './appSteps.js'
+import { isFullSweep } from './appSteps.js'
 import { withdrawnClaim } from './claimCheck.js'
 import { abortable, isGroqLimit, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { CapturedPage, Passage, Suggestion } from './types.js'
@@ -164,14 +164,15 @@ function groupByPage(passages: Passage[]): Map<string, Passage[]> {
 }
 
 /**
- * A "no" that rests on a search (no page states the feature is missing) stands only when the AI itself
- * finished the check, nothing stopped it, and it quotes where it looked. It is never "high": an
- * inference from a search is weaker than a quoted statement. The field means nothing on other answers.
+ * A "no" that rests on a search (no page states the feature is missing) stands only when SafetyAudit
+ * recorded that it opened every settings section it found, nothing stopped the check, and it quotes
+ * where it looked. It is never "high": an inference from a search is weaker than a quoted statement.
+ * The field means nothing on other answers.
  */
-function honestNotFound(results: AssessedItem[], check: { finished: boolean; stopped: boolean }): AssessedItem[] {
+function honestNotFound(results: AssessedItem[], check: { swept: boolean; stopped: boolean }): AssessedItem[] {
   return results.map((r) => {
     if (!r.notFoundAfterSearch || r.suggestedResult !== 'no') return { ...r, notFoundAfterSearch: false }
-    if (!check.finished || check.stopped || r.quotes.length === 0) {
+    if (!check.swept || check.stopped || r.quotes.length === 0) {
       return { ...r, suggestedResult: null, evidenceSufficient: false, notFoundAfterSearch: false, confidence: 'low', reason: `${SEARCH_INCOMPLETE} ${r.reason}` }
     }
     return r.confidence === 'high' ? { ...r, confidence: 'medium' } : r
@@ -259,7 +260,7 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
     ctx.signal,
   )
   input.meter.add(output.tokensUsed)
-  const check = { finished: input.steps.some(isAiFinish), stopped: input.stoppedBy !== null }
+  const check = { swept: input.steps.some(isFullSweep), stopped: input.stoppedBy !== null }
   const results = await confirmClaims(ctx, item, honestNotFound(output.results.filter((r) => r.itemId === item.id), check), input.meter)
 
   const round: Round = {

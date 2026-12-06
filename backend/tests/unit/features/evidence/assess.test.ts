@@ -311,8 +311,9 @@ describe('a "no" that rests on a search (notFoundAfterSearch)', () => {
   it('the app prompt names the field and the not-found rule; the page and repo prompts do not', () => {
     const system = (kind: 'app' | 'pages' | 'repo') => buildPrompt([item('i1')], [], 'T', kind).system
     expect(system('app')).toContain('notFoundAfterSearch')
-    expect(system('app')).toMatch(/every section listed on the app's Settings page where such a feature could plausibly be/)
-    expect(system('app')).toMatch(/the sections opened, the sections skipped/)
+    expect(system('app')).toMatch(/a step line says SafetyAudit opened every settings section it found/)
+    expect(system('app')).toMatch(/Quote that step line/)
+    expect(system('app')).toMatch(/search box is not required/)
     expect(system('pages')).not.toContain('notFoundAfterSearch')
     expect(system('repo')).not.toContain('notFoundAfterSearch')
   })
