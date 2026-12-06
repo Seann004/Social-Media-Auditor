@@ -44,7 +44,7 @@ const RECORDS: RepeatRecord[] = [
   record({ repeat: 1, lines: ['Step 1 · Teen 15 · CORRECT-LINE'] }),
   record({ repeat: 2, answer: 'yes', reason: 'The banner says private.', quotes: [{ text: 'Your account is private', verified: true }], lines: ['Step 4 · Teen 15 · WRONG-LINE'] }),
   record({ caseId: 'repo-b', source: 'repo', repeat: 1, answer: 'yes', quotes: [{ text: 'blockUser(', verified: false }], steps: null, lines: ['File src/safety/block.ts, lines 1–20'] }),
-  record({ caseId: 'repo-b', source: 'repo', repeat: 2, answer: null, quotes: [], runStatus: 'partial', runError: 'AI daily limit reached; 1 item not checked', steps: null, lines: [], excluded: 'daily_limit' }),
+  record({ caseId: 'repo-b', source: 'repo', repeat: 2, answer: null, quotes: [], runStatus: 'partial', runError: 'AI limit reached (the daily limit, or the Claude credit is used up); 1 item not checked', steps: null, lines: [], excluded: 'daily_limit' }),
 ]
 
 describe('buildReport', () => {
@@ -62,7 +62,7 @@ describe('buildReport', () => {
     expect(markdown).toContain('WRONG-LINE')
     expect(markdown).toContain('File src/safety/block.ts, lines 1–20')
     expect(markdown).not.toContain('CORRECT-LINE')
-    expect(markdown).toContain('AI daily limit reached; 1 item not checked')
+    expect(markdown).toContain('AI limit reached (the daily limit, or the Claude credit is used up); 1 item not checked')
   })
 
   it('writes JSON with the meta, the summaries, the case scores and every record', () => {

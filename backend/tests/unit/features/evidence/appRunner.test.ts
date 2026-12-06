@@ -53,7 +53,7 @@ function recordPatches(): RunPatch[] {
 
 describe('appPartialSummary', () => {
   it.each([
-    ['limit', 2, 'AI daily limit reached; 2 items not checked'],
+    ['limit', 2, 'AI limit reached (the daily limit, or the Claude credit is used up); 2 items not checked'],
     ['tokens', 1, 'The AI budget for one run was used up; 1 item not checked'],
     ['timeout', 3, 'The run ran out of time; 3 items not checked'],
     [null, 1, '1 item could not be checked'],
@@ -205,7 +205,7 @@ describe('executeAppRun, a capture run', () => {
     expect(run.status).toBe('partial')
     expect(await kit.suggestions(run.id)).toEqual([])
     expect(run.uncheckedItemIds).toEqual(['i1', 'i3'])
-    expect(run.error).toBe('AI daily limit reached; 2 items not checked')
+    expect(run.error).toBe('AI limit reached (the daily limit, or the Claude credit is used up); 2 items not checked')
     expect(kit.prompts.some((p) => p.item.id === 'i3')).toBe(false)
   })
 
@@ -222,7 +222,7 @@ describe('executeAppRun, a capture run', () => {
     expect(changes.map((c) => [c.control, c.restored, c.restoreDetail])).toEqual([['Private account', true, 'Put back.']])
     expect(run.status).toBe('partial')
     expect(run.uncheckedItemIds).toEqual(['i1', 'i3'])
-    expect(run.error).toBe('AI daily limit reached; 2 items not checked')
+    expect(run.error).toBe('AI limit reached (the daily limit, or the Claude credit is used up); 2 items not checked')
     // Its steps are kept for a re-assess.
     expect((await kit.appRepo.listSteps(run.id, 'i1')).length).toBe(6)
     expect(kit.judged).toHaveLength(0)

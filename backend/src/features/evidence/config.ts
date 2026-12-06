@@ -181,8 +181,8 @@ export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5'
 export const CLAUDE_EFFORT = 'low'
 /** Added to each caller's reply limit: Claude's thinking counts toward it, and the answer still needs its room. */
 export const CLAUDE_THINKING_ROOM_TOKENS = 4_000
-/** Tries the library makes again after a rate limit or an overloaded server, before giving up. */
-export const CLAUDE_MAX_RETRIES = 2
+/** Tries the library makes again after a rate limit or an overloaded server, each after the wait Claude asks for: a per-minute limit clears well within them. */
+export const CLAUDE_MAX_RETRIES = 6
 export const CLAUDE_TIMEOUT_MS = 120_000
 
 // Own-Chrome mode: the app audit runs in a Chrome the auditor started (npm run audit-chrome)

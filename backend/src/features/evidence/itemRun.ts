@@ -32,7 +32,7 @@ const plural = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`
 
 /** The sentence for the summary of a partial app or repo run. */
 export function appPartialSummary(stop: StopReason | null, unchecked: number): string {
-  if (stop === 'limit') return `AI daily limit reached; ${plural(unchecked)} not checked`
+  if (stop === 'limit') return `AI limit reached (the daily limit, or the Claude credit is used up); ${plural(unchecked)} not checked`
   if (stop === 'tokens') return `The AI budget for one run was used up; ${plural(unchecked)} not checked`
   if (stop === 'timeout') return `The run ran out of time; ${plural(unchecked)} not checked`
   return `${plural(unchecked)} could not be checked`

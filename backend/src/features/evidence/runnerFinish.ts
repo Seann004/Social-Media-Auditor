@@ -10,7 +10,7 @@ const plural = (n: number): string => `${n} ${n === 1 ? 'category' : 'categories
 
 /** The sentence for the summary of a partial run. No stack traces, no keys. */
 export function partialSummary(stop: StopReason | null, unassessed: number, notKept = 0): string {
-  if (stop === 'limit') return `AI daily limit reached; ${plural(unassessed)} not assessed`
+  if (stop === 'limit') return `AI limit reached (the daily limit, or the Claude credit is used up); ${plural(unassessed)} not assessed`
   if (stop === 'tokens') return `The AI budget for one run was used up; ${plural(unassessed)} not assessed`
   if (stop === 'timeout') return `The run ran out of time; ${plural(unassessed)} not assessed`
   if (notKept > 0 && notKept === unassessed) {

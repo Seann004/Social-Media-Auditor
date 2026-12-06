@@ -43,7 +43,7 @@ describe('executeRepoRun: capture', () => {
     kit.judge.current = limitOn('i2')
     const run = await kit.run()
     expect(run.status).toBe('partial')
-    expect(run.error).toBe('AI daily limit reached; 1 item not checked')
+    expect(run.error).toBe('AI limit reached (the daily limit, or the Claude credit is used up); 1 item not checked')
     expect(run.uncheckedItemIds).toEqual(['i2'])
     expect((await kit.suggestions(run.id)).map((s) => s.itemId)).toEqual(['i1'])
     // Item 2's pieces were stored before the limit, so a re-assess can judge them.
@@ -55,7 +55,7 @@ describe('executeRepoRun: capture', () => {
     kit.groqFetch.mockImplementation(async () => new Response('{}', { status: 429, headers: { 'retry-after': '7200' } }))
     const run = await kit.run()
     expect(run.status).toBe('partial')
-    expect(run.error).toBe('AI daily limit reached; 2 items not checked')
+    expect(run.error).toBe('AI limit reached (the daily limit, or the Claude credit is used up); 2 items not checked')
     expect(kit.judged).toHaveLength(0)
     expect(await kit.repoRepo.getSnapshot(run.id)).not.toBeNull()
   })

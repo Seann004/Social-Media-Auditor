@@ -106,7 +106,7 @@ describe('executeCases', () => {
     let n = 0
     const limited: RunRepeat = async (c, repeat) => {
       n += 1
-      return n === 2 ? record(c, repeat, { answer: null, runStatus: 'partial', runError: 'AI daily limit reached; 1 item not checked' }) : record(c, repeat)
+      return n === 2 ? record(c, repeat, { answer: null, runStatus: 'partial', runError: 'AI limit reached (the daily limit, or the Claude credit is used up); 1 item not checked' }) : record(c, repeat)
     }
     const result = await executeCases(CASES, 2, createBudget(1_000_000), limited, quiet)
     expect(result.records).toHaveLength(2)
