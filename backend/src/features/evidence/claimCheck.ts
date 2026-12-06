@@ -7,6 +7,8 @@ export interface ClaimCheckInput {
   item: AssessItem
   claim: 'yes' | 'no'
   quotes: string[]
+  /** A "no" that rests on a search: the quotes show where the AI looked, not a statement that the feature is missing. */
+  notFound?: boolean
   apiKey: string
   model: string
   signal?: AbortSignal
@@ -58,6 +60,7 @@ export function withdrawnClaim(result: AssessedItem): AssessedItem {
     ...result,
     suggestedResult: null,
     evidenceSufficient: false,
+    notFoundAfterSearch: false,
     confidence: 'low',
     reason: `A second check did not confirm the answer "${result.suggestedResult}" from the quoted text, so no answer is suggested. ${result.reason}`,
   }

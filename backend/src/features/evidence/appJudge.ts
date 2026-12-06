@@ -14,11 +14,13 @@ import { isAboutDefault } from './flags.js'
 import { normaliseForMatch } from './quotes.js'
 import { storeRound, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
+import { isAiFinish } from './appSteps.js'
 import { withdrawnClaim } from './claimCheck.js'
 import { abortable, isGroqLimit, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { CapturedPage, Passage, Suggestion } from './types.js'
 
 export const APP_NO_STEPS_REASON = 'The check ended before any page of the app could be recorded.'
+const SEARCH_INCOMPLETE = 'The search was not complete, so no answer is suggested.'
 
 /** What the judge's copy of a step line says in place of the text the AI typed (ruling A20). */
 const TYPED_IN_LINE = 'typed text into'
@@ -166,6 +168,21 @@ function groupByPage(passages: Passage[]): Map<string, Passage[]> {
  * do not show becomes "no answer". Errors of the second call never lose the first answer, except an abort
  * and a Groq limit, which end the check as they would anywhere else.
  */
+/**
+ * A "no" that rests on a search (no page states the feature is missing) stands only when the AI itself
+ * finished the check, nothing stopped it, and it quotes where it looked. It is never "high": an
+ * inference from a search is weaker than a quoted statement. The field means nothing on other answers.
+ */
+function honestNotFound(results: AssessedItem[], check: { finished: boolean; stopped: boolean }): AssessedItem[] {
+  return results.map((r) => {
+    if (!r.notFoundAfterSearch || r.suggestedResult !== 'no') return { ...r, notFoundAfterSearch: false }
+    if (!check.finished || check.stopped || r.quotes.length === 0) {
+      return { ...r, suggestedResult: null, evidenceSufficient: false, notFoundAfterSearch: false, reason: `${SEARCH_INCOMPLETE} ${r.reason}` }
+    }
+    return r.confidence === 'high' ? { ...r, confidence: 'medium' } : r
+  })
+}
+
 async function confirmClaims(ctx: RunCtx, item: AssessItem, results: AssessedItem[], meter: TokenMeter): Promise<AssessedItem[]> {
   const verify = ctx.deps.app?.verifyClaim
   if (!verify) return results
@@ -178,7 +195,10 @@ async function confirmClaims(ctx: RunCtx, item: AssessItem, results: AssessedIte
       continue
     }
     try {
-      const verdict = await abortable(verify({ item, claim, quotes, apiKey: ctx.deps.apiKey, model: ctx.deps.model, signal: ctx.signal }), ctx.signal)
+      const verdict = await abortable(
+        verify({ item, claim, quotes, apiKey: ctx.deps.apiKey, model: ctx.deps.model, signal: ctx.signal, ...(r.notFoundAfterSearch ? { notFound: true } : {}) }),
+        ctx.signal,
+      )
       meter.add(verdict.tokensUsed)
       checked.push(verdict.supported ? r : withdrawnClaim(r))
     } catch (err) {
@@ -239,7 +259,8 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
     ctx.signal,
   )
   input.meter.add(output.tokensUsed)
-  const results = await confirmClaims(ctx, item, output.results.filter((r) => r.itemId === item.id), input.meter)
+  const check = { finished: input.steps.some(isAiFinish), stopped: input.stoppedBy !== null }
+  const results = await confirmClaims(ctx, item, honestNotFound(output.results.filter((r) => r.itemId === item.id), check), input.meter)
 
   const round: Round = {
     selected,

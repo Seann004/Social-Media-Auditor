@@ -847,3 +847,103 @@ describe('judgeItem: the second check of a claim', () => {
     expect(stored?.suggestedResult).toBe('partially')
   })
 })
+
+describe('judgeItem: a "no" that rests on a search', () => {
+  const MENU = 'Your account is private. Only approved followers see your posts.'
+  const notFound = (over: Partial<AssessedItem> = {}) => (input: AssessInput) => ({
+    results: [
+      result({
+        suggestedResult: 'no',
+        confidence: 'high',
+        notFoundAfterSearch: true,
+        reason: 'Opened every Settings section; none offers it.',
+        quotes: [quoting((p) => p.text.includes('Only approved'), MENU)(input)],
+        ...over,
+      }),
+    ],
+    missingItemIds: [],
+    tokensUsed: 60,
+  })
+  const types = (s: { flags: { type: string }[] } | null) => s?.flags.map((f) => f.type) ?? []
+
+  it('a not-found "no" after the AI\'s finish is stored as no, medium at most, with the flag', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = notFound()
+
+    const s = await judge(kit)
+
+    expect(s?.suggestedResult).toBe('no')
+    expect(s?.confidence).toBe('medium')
+    expect(types(s)).toContain('not_found_after_search')
+  })
+
+  it('a not-found "no" when the check never finished is withdrawn to no answer', async () => {
+    const kit = await createKit()
+    await kit.record({ action: { type: 'open_link', url: '/home' }, detail: 'page /home opened', view: HOME })
+    await kit.record({ action: { type: 'open_link', ref: 'e1' }, detail: 'page /settings opened', view: SETTINGS, describedOn: HOME })
+    kit.answer.current = notFound()
+
+    const s = await judge(kit)
+
+    expect(s?.suggestedResult).toBeNull()
+    expect(s?.reason).toMatch(/search was not complete/i)
+    expect(types(s)).not.toContain('not_found_after_search')
+  })
+
+  it('a not-found "no" from a check stopped by a block is withdrawn', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = notFound()
+
+    const s = await judge(kit, { stoppedBy: { url: 'http://app.test/challenge', detail: 'A captcha.' } })
+
+    expect(s?.suggestedResult).toBeNull()
+  })
+
+  it('a not-found "no" with no quote is withdrawn', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = notFound({ quotes: [] })
+
+    const s = await judge(kit)
+
+    expect(s?.suggestedResult).toBeNull()
+  })
+
+  it('notFoundAfterSearch on a "yes" is ignored: no flag, confidence kept', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = notFound({ suggestedResult: 'yes' })
+
+    const s = await judge(kit)
+
+    expect(s?.suggestedResult).toBe('yes')
+    expect(s?.confidence).toBe('high')
+    expect(types(s)).not.toContain('not_found_after_search')
+  })
+
+  it('the second check is told when a "no" rests on a search, and not otherwise', async () => {
+    const verify = vi.fn(async (_input: { notFound?: boolean }) => ({ supported: true, tokensUsed: 5 }))
+    for (const answer of [notFound(), notFound({ notFoundAfterSearch: false })]) {
+      const kit = await createKit()
+      await recordDefault(kit)
+      kit.answer.current = answer
+      kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: verify as never }
+      await judge(kit)
+    }
+    expect(verify.mock.calls.map(([input]) => input.notFound === true)).toEqual([true, false])
+  })
+
+  it('a not-found "no" the second check rejects becomes no answer', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = notFound()
+    kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: async () => ({ supported: false, tokensUsed: 5 }) }
+
+    const s = await judge(kit)
+
+    expect(s?.suggestedResult).toBeNull()
+    expect(types(s)).not.toContain('not_found_after_search')
+  })
+})
