@@ -214,3 +214,22 @@ describe('isAboutDefault', () => {
     },
   )
 })
+
+describe('computeFlags: a "no" that rests on a search', () => {
+  const searched = (over: Partial<FlagInput> = {}) =>
+    input({ source: 'app', suggestedResult: 'no', confidence: 'medium', notFoundAfterSearch: true, aiReason: 'Opened every Settings section and searched "parental".', ...over })
+
+  it('adds not_found_after_search to an app "no" marked not found, with the AI\'s reason', () => {
+    const flag = computeFlags(searched()).find((f) => f.type === 'not_found_after_search')
+    expect(flag?.reason).toBe('Opened every Settings section and searched "parental".')
+  })
+
+  it('no such flag for a page check, or for a "yes"', () => {
+    expect(types(searched({ source: 'pages' }))).not.toContain('not_found_after_search')
+    expect(types(searched({ suggestedResult: 'yes' }))).not.toContain('not_found_after_search')
+  })
+
+  it('no missing_evidence on a not-found "no" that has a quote', () => {
+    expect(types(searched())).toEqual(['not_found_after_search'])
+  })
+})

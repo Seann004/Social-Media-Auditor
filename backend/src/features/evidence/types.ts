@@ -18,6 +18,7 @@ export type FlagType =
   | 'not_web_assessable'
   | 'comments_only'
   | 'default_unverified'
+  | 'not_found_after_search'
 
 export interface ReviewFlag {
   type: FlagType

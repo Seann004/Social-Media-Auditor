@@ -19,6 +19,8 @@ export interface FlagInput {
   commentsOnly?: boolean
   /** An app check of an item about a default setting (see `isAboutDefault`). */
   aboutDefault?: boolean
+  /** An app check's "no" that rests on a full search that never found the feature (see `judgeItem`). */
+  notFoundAfterSearch?: boolean
 }
 
 const MAX_URLS_NAMED = 3
@@ -30,6 +32,7 @@ const NOT_ASSESSABLE_REASON: Readonly<Record<RunSource, string>> = {
 }
 const CLAIM_RESULTS: readonly SuggestedResult[] = ['yes', 'no', 'partially']
 const DEFAULT_WORDING = /\bby default\b|\bdefaults?\b|\bdefault(ing)? to\b/i
+const NOT_FOUND_REASON = 'No page showed this feature; the answer rests on a search of the app.'
 const DEFAULT_UNVERIFIED_REASON =
   "This item is about a default setting, but the check only saw this account's current setting. Confirm the default yourself, for example with a newly created account."
 
@@ -121,6 +124,11 @@ export function computeFlags(input: FlagInput): ReviewFlag[] {
     CLAIM_RESULTS.includes(input.suggestedResult)
   ) {
     flags.push({ type: 'default_unverified', reason: DEFAULT_UNVERIFIED_REASON })
+  }
+
+  // No page states the feature is missing: the auditor sees where the AI looked before trusting the "no".
+  if (input.source === 'app' && input.notFoundAfterSearch === true && input.suggestedResult === 'no') {
+    flags.push({ type: 'not_found_after_search', reason: reasonFromAi(input.aiReason, NOT_FOUND_REASON) })
   }
 
   // For app and repo checks, a null result with too little evidence is already missing_evidence: the AI
