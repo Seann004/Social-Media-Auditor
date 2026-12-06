@@ -322,3 +322,13 @@ describe('buildStepPrompt and the repeat hint', () => {
     expect(line.length).toBeLessThanOrEqual(APP_HISTORY_LINE_CHARS)
   })
 })
+
+describe('buildStepPrompt: searching for a feature that has not turned up', () => {
+  it('asks for every Settings section and the app\'s search before finishing, and a note of what was covered', () => {
+    const { system } = buildStepPrompt(promptWith({}))
+    expect(system).toMatch(/whether a feature or option exists/)
+    expect(system).toMatch(/open every section listed on the Settings page/)
+    expect(system).toMatch(/search box/)
+    expect(system).toMatch(/which sections and searches you covered/)
+  })
+})
