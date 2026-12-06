@@ -11,6 +11,7 @@
 import 'dotenv/config'
 import { getSupabaseAdmin } from '../src/config/supabaseAdmin.js'
 import { createAuditData } from '../src/features/evidence/auditData.js'
+import { closeBrowser } from '../src/features/evidence/browser.js'
 import { verifyClaim } from '../src/features/evidence/claimCheck.js'
 import { APP_PROMPT_VERSION, DEFAULT_CLAUDE_MODEL } from '../src/features/evidence/config.js'
 import { runEvidenceJob } from '../src/features/evidence/runner.js'
@@ -86,6 +87,8 @@ async function main(): Promise<void> {
     console.log(`${textOf.get(s.itemId) ?? s.itemId}\n  suggested ${s.suggestedResult ?? 'no answer'} (${s.confidence}) | ${steps.length} steps | flags: ${s.flags.map((f) => f.type).join(', ') || 'none'}\n  ${s.reason.slice(0, 260).replace(/\s+/g, ' ')}\n`)
   }
   console.log(`Run id: ${run.id}  Project id: ${projectId}`)
+  // Ends the connection to the browser, which would keep the script running. A Chrome the auditor started stays open.
+  await closeBrowser()
 }
 
 main().catch((err) => {
