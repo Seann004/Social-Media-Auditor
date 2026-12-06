@@ -9,6 +9,7 @@ dist/
 backend/node_modules/
 backend/dist/
 backend/.env
+backend/.audit-chrome-profile/
 frontend/node_modules/
 frontend/dist/
 frontend/.env

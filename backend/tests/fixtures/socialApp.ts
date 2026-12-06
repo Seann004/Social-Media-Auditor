@@ -596,6 +596,17 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /icons': (ctx) => send(ctx.res, page('Icons', ICONS_BODY)),
     // A page that never draws anything.
     'GET /blank': (ctx) => send(ctx.res, page('Blank', '<div id="app"></div>')),
+    // A bot check, as Cloudflare's "Just a moment...": it clears by itself after a short wait, or never.
+    'GET /checking': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Just a moment...',
+          '<p>Checking your browser before accessing the site.</p>',
+          "<script>setTimeout(() => { document.title = 'Feed'; document.body.innerHTML = '<h1>Feed</h1><p>Posts from friends.</p><a href=\"/settings\">Settings</a>' }, 2500)</script>",
+        ),
+      ),
+    'GET /checking-forever': (ctx) => send(ctx.res, page('Just a moment...', '<p>Checking your browser before accessing the site.</p>')),
   }
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {

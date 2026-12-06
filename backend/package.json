@@ -13,7 +13,8 @@
     "test:security": "vitest run tests/security",
     "test:functional": "node tests/functional/functionalTest.cjs",
     "benchmark": "npx tsx benchmarks/run.ts",
-    "benchmark:classify": "npx tsx benchmarks/classifyMain.ts"
+    "benchmark:classify": "npx tsx benchmarks/classifyMain.ts",
+    "audit-chrome": "npx tsx scripts/startAuditChrome.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

@@ -3,6 +3,7 @@
  * check it, the session carries it out, and every step is recorded as evidence. Setting changes are
  * recorded so that they can be put back.
  */
+import { wait } from '../../lib/groq.js'
 import { StepDecisionError, type AccountStatus, type DecideStep, type StepPrompt } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
 import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.js'
@@ -61,7 +62,14 @@ export interface CheckDeps {
   autoSignIn?: boolean
   /** When the AI is about to finish, open the settings pages it saw a link to but never opened. Off by default. */
   autoOpenSettings?: boolean
+  /**
+   * Own-Chrome mode: wait this long for a bot check or captcha to clear before stopping. It may clear by itself,
+   * or the auditor may solve it in the window; the AI never does. Off by default: the check stops at once.
+   */
+  blockWait?: { maxMs: number; pollMs: number }
 }
+
+const BLOCK_CLEARED = 'A bot check showed; it cleared (a person may have solved it) and the check carried on.'
 
 export interface CheckOutcome {
   steps: AppStep[]
@@ -309,6 +317,24 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     return null
   }
 
+  /** In own-Chrome mode, waits for a bot check to clear, re-reading the page. True when it cleared; view is then the page behind it. */
+  async function waitForBlockToClear(): Promise<boolean> {
+    const limits = deps.blockWait
+    if (limits === undefined) return false
+    const deadline = Date.now() + limits.maxMs
+    while (Date.now() < deadline && !signal.aborted) {
+      // A stopped run ends the pause at once; the loop then gives up.
+      await wait(limits.pollMs, signal).catch(() => undefined)
+      if (signal.aborted) return false
+      const now = await readView()
+      if (now !== null && detectBlock(now) === null) {
+        view = now
+        return true
+      }
+    }
+    return false
+  }
+
   /** Steps counted against the limit: all of them but the sign-in steps. */
   const stepsUsed = (): number => steps.length - signInSteps - autoOpenSteps
 
@@ -493,6 +519,11 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       return outcome({ stop: 'error' })
     }
     if (view !== null) noteSettingsLinks(view)
+    if (view !== null && detectBlock(view) !== null && deps.blockWait !== undefined) {
+      const cleared = await waitForBlockToClear()
+      if (signal.aborted) return outcome({ stop: 'timeout' })
+      if (cleared) await record({ action: NO_ACTION, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
+    }
     const block = view === null ? null : detectBlock(view)
     if (view !== null && block !== null) {
       await record({ action: NO_ACTION, outcome: 'blocked', detail: block, refusalReason: null, view, screenshot: await shoot(), blocked: true })

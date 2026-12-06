@@ -15,7 +15,8 @@ import { createSessionPool, type AppSessionPool } from './appSession.js'
 import { isAiFinish } from './appSteps.js'
 import type { AgentAccount, AppChange, AppSource, AppStep, StoppedBy, TestAccount } from './appTypes.js'
 import type { AssessItem } from './assess.js'
-import { APP_MAX_TOKENS_PER_RUN, APP_RESTORE_GRACE_MS } from './config.js'
+import { isOwnChrome } from './browser.js'
+import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_TOKENS_PER_RUN, APP_RESTORE_GRACE_MS } from './config.js'
 import { endItemRun, judgeOrStop, pickedItems, withResult, type ItemResult, type Progress } from './itemRun.js'
 import type { TokenMeter } from './runnerAssess.js'
 import {
@@ -30,6 +31,11 @@ import {
   type RunCtx,
 } from './runnerShared.js'
 import type { CapturedPage } from './types.js'
+
+/** In the auditor's own Chrome a bot check is waited out, so the auditor can solve it; elsewhere a check stops at once. */
+export function blockWaitSetting(): CheckDeps['blockWait'] {
+  return isOwnChrome() ? { maxMs: APP_BLOCK_WAIT_MS, pollMs: APP_BLOCK_POLL_MS } : undefined
+}
 
 export { appPartialSummary, itemIdsOfLostCategories } from './itemRun.js'
 export type { AppRunnerDeps } from './runnerShared.js'
@@ -202,7 +208,7 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   const { repo, screenshots, apiKey, model } = ctx.deps
   const setup: CheckSetup = {
     appRepo: app.appRepo,
-    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true },
+    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: blockWaitSetting() },
     source,
     agents: accounts.map((a) => ({ id: a.id, label: a.label, ageGroup: a.ageGroup, age: a.age, handles: [...a.handles] })),
     pool,

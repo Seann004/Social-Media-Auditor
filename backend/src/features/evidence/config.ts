@@ -185,6 +185,14 @@ export const CLAUDE_THINKING_ROOM_TOKENS = 4_000
 export const CLAUDE_MAX_RETRIES = 2
 export const CLAUDE_TIMEOUT_MS = 120_000
 
+// Own-Chrome mode: the app audit runs in a Chrome the auditor started (npm run audit-chrome)
+/** How long a bot check or captcha is waited out, so the auditor can solve it in the window. */
+export const APP_BLOCK_WAIT_MS = 120_000
+export const APP_BLOCK_POLL_MS = 2_000
+/** The audit Chrome's own profile folder, under backend/: never the auditor's everyday profile. */
+export const AUDIT_CHROME_PROFILE_DIR = '.audit-chrome-profile'
+export const AUDIT_CHROME_DEBUG_PORT = 9222
+
 // Repo evidence: the AI checks items against the code of a public GitHub repository
 export const REPO_PROMPT_VERSION = 'repo-evidence-v1'
 export const REPO_MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
