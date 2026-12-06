@@ -10,7 +10,7 @@ import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.
 import { isRepeat, labelOf, pageState, repeatRefusal, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { checkAction, DESTRUCTIVE_ACTION, detectBlock, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
-import { isSettingsEntryLink, isSettingsLink } from './appSafetyNav.js'
+import { isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry } from './appSafetyNav.js'
 import { plain } from './appSafetyText.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
 import {
@@ -183,6 +183,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** The settings links left out of the sweep (path to name), and whether the full-sweep record was made. */
   let skippedSettings: ReadonlyMap<string, string> = new Map()
   let sweepRecorded = false
+  /** Per link outside the settings area, the settings pages (paths) that showed it: on two, it is a menu entry. */
+  let menuSightings: ReadonlyMap<string, ReadonlySet<string>> = new Map()
   /** The last step when it was a done action: an identical action next, on an unchanged page, is refused. */
   let lastDone: DoneAction | null = null
   /** Per account, the fields this check filled (a fill or a typed text), by path, form and label: for the repeat hint. */
@@ -278,10 +280,27 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** Per account: what one account has seen or opened says nothing about what another one would show. */
   const accountKey = (path: string): string => `${account?.id ?? ''}|${path}`
 
+  /**
+   * The links of a settings page's own menu that lead outside the settings area, such as Mastodon's "Filters" at /filters:
+   * a same-site link counts once two settings pages have shown it, as a sidebar does. The app's start page never counts.
+   */
+  function menuEntriesOf(at: AppView): AppElement[] {
+    const here = pathOf(at.url)
+    const candidates = at.elements.filter((el) => el.href !== null && isSettingsMenuEntry(el, at) && !isSettingsLink(el, at) && pathOf(new URL(el.href, at.url).href) !== '/')
+    const next = new Map(menuSightings)
+    for (const el of candidates) {
+      const key = accountKey(pathOf(new URL(el.href as string, at.url).href))
+      next.set(key, new Set(next.get(key) ?? []).add(here))
+    }
+    menuSightings = next
+    return candidates.filter((el) => (next.get(accountKey(pathOf(new URL(el.href as string, at.url).href)))?.size ?? 0) >= 2)
+  }
+
   /** Notes the settings pages this page links to, and that this page has been seen, for the account in use. */
   function noteSettingsLinks(at: AppView): void {
     seenPaths = new Set(seenPaths).add(accountKey(pathOf(at.url)))
-    const found = at.elements.filter((el) => (isSettingsLink(el, at) || isSettingsEntryLink(el, at)) && !DESTRUCTIVE_ACTION.test(plain(el.name)) && el.href !== null)
+    const linked = at.elements.filter((el) => isSettingsLink(el, at) || isSettingsEntryLink(el, at))
+    const found = [...linked, ...menuEntriesOf(at)].filter((el) => !DESTRUCTIVE_ACTION.test(plain(el.name)) && el.href !== null)
     if (found.length === 0) return
     const next = new Map(settingsLinks)
     const skipped = new Map(skippedSettings)

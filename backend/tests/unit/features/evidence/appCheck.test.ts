@@ -284,6 +284,19 @@ describe('runCheck: stopping', () => {
     expect(outcome.finished).toBe(false)
   })
 
+  it('counts a menu entry outside /settings that repeats on settings pages as a section: opens it and names it in the record', async () => {
+    world.social.setMode({ settingsMenu: true, sideMenu: true })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/settings'), FINISH, FINISH], {}, { autoOpenSettings: true })
+    const all = lines(outcome.steps).join('\n')
+    expect(all).toMatch(/opened \/filters/)
+    // A help link shown on one settings page is not a menu entry, and the link back to the app's start is not a section.
+    expect(all).not.toMatch(/help\/blocking/)
+    const sweep = outcome.steps.filter(isFullSweep)
+    expect(sweep).toHaveLength(1)
+    expect(sweep[0].line).toMatch(/Opened:[^.]*Filters/)
+    expect(sweep[0].line).not.toMatch(/Back to the app/)
+  })
+
   it('records no full-sweep step when settings pages are left unopened', async () => {
     world.social.setMode({ settingsMenu: true })
     const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/search'), FINISH, FINISH], {}, { autoOpenSettings: false })

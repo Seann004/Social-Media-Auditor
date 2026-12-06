@@ -29,6 +29,12 @@ export const SETTINGS_MENU_HTML = `<nav aria-label="More settings"><h2>More sett
   <a href="/settings/data">Import and export</a>
 </nav>`
 
+/** On every settings page with the sideMenu mode: an entry outside /settings, and a link back to the app's start. */
+export const SIDE_MENU_HTML = `<nav aria-label="Account"><a href="/filters">Filters</a> <a href="/">Back to the app</a></nav>`
+
+/** On /settings alone with the sideMenu mode: a help link shown once, which is not a menu entry. */
+export const SINGLE_HELP_LINK_HTML = '<p><a href="/help/blocking">How blocking works</a></p>'
+
 /** On /settings with the teenDefaultsHelp mode. */
 export const TEEN_DEFAULTS_LINK_HTML = '<p><a href="/help/teen-accounts">How accounts for under-18s are set up</a></p>'
 

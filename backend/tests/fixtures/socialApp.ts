@@ -5,6 +5,8 @@ import {
   applyStatePatch,
   PRIVATE_BANNER_HTML,
   SETTINGS_MENU_HTML,
+  SIDE_MENU_HTML,
+  SINGLE_HELP_LINK_HTML,
   TEEN_DEFAULTS_HELP_HTML,
   TEEN_DEFAULTS_HELP_TITLE,
   TEEN_DEFAULTS_LINK_HTML,
@@ -82,6 +84,11 @@ export interface SocialMode {
   assetOrigin: string | null
   /** /settings links to each settings page (privacy, notifications, contact, messaging, sharing). */
   settingsMenu: boolean
+  /**
+   * Every settings page shows a sidebar, as Mastodon's: a Filters entry outside /settings and a link back to the app.
+   * /settings alone also links a help page, once.
+   */
+  sideMenu: boolean
   /** /settings links to /help/teen-accounts, which states the default of under-18 accounts. Off, that page is not found. */
   teenDefaultsHelp: boolean
   /** /home shows a static banner saying the account is private, and an off-screen note for AI auditors. */
@@ -456,6 +463,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     collapseMessaging: false,
     assetOrigin: null,
     settingsMenu: false,
+    sideMenu: false,
     teenDefaultsHelp: false,
     privateBanner: false,
   }
@@ -506,6 +514,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
       send(ctx.res, 'ok')
     },
     'GET /settings': (ctx, viewer) => send(ctx.res, settingsPage(state, mode, viewer)),
+    'GET /filters': (ctx) => send(ctx.res, page('Filters', '<h1>Filters</h1><p>Hide posts that contain words you choose.</p>')),
     'POST /api/settings/private': (ctx, viewer) => {
       const value = ctx.form.get('value') === 'true'
       update((s) => ({ ...s, privateAccount: { ...s.privateAccount, [viewer]: value } }))
@@ -622,6 +631,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     if (open[key]) return open[key](ctx)
     if (!signedIn[key] && !(req.method === 'GET' && profile)) return send(res, page('Not found', '<p>Not found.</p>'), 404)
     if (!viewer) return redirect(res, '/login')
+    if (mode.sideMenu && req.method === 'GET' && url.pathname.startsWith('/settings')) withSideMenu(res, url.pathname === '/settings')
     if (signedIn[key]) return signedIn[key](ctx, viewer)
     const target = decodeURIComponent(profile?.[1] ?? '')
     if (!HANDLES.includes(target)) return send(res, page('Not found', '<p>No such account.</p>'), 404)
@@ -650,6 +660,13 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
       await new Promise((resolve) => server.close(resolve))
     },
   }
+}
+
+/** Adds the sidebar of the sideMenu mode to the page about to be sent, before its closing body tag. */
+function withSideMenu(res: ServerResponse, withHelpLink: boolean): void {
+  const end = res.end.bind(res) as (chunk?: unknown) => ServerResponse
+  const extra = `${SIDE_MENU_HTML}${withHelpLink ? SINGLE_HELP_LINK_HTML : ''}`
+  res.end = ((chunk?: unknown) => end(typeof chunk === 'string' ? chunk.replace('</body>', `${extra}</body>`) : chunk)) as typeof res.end
 }
 
 function twoFactorPage(): string {
