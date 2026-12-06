@@ -33,7 +33,9 @@ setDefaultResultOrder('ipv4first')
  * to reach an internal address otherwise: WebSockets, speculation-rules prefetch and prerender,
  * and WebRTC STUN packets. A browser reached through BROWSER_WS_ENDPOINT was started by someone
  * else, so these flags are not ours to set: if it shares a network with anything internal,
- * start it with them.
+ * start it with them. In own-Chrome mode (isOwnChrome) that Chrome loads pages itself, so its
+ * WebSockets and redirect hops are seen after the fact rather than prevented: a mode only for a
+ * Chrome on the auditor's own computer.
  */
 export const LOCKED_DOWN_BROWSER_ARGS = [
   '--host-resolver-rules=MAP * ~NOTFOUND',
@@ -52,6 +54,16 @@ const NAVIGATION_HEADERS = {
 }
 
 let sharedBrowser: Promise<Browser> | null = null
+
+/**
+ * Own-Chrome mode: BROWSER_WS_ENDPOINT points at a Chrome the auditor started on their own computer
+ * (npm run audit-chrome) and BROWSER_OWN_CHROME is on. App runs then let that Chrome load pages itself,
+ * on the auditor's connection and with its own identity, after the guard has allowed each address.
+ * BROWSER_WS_ENDPOINT alone keeps the remote browser locked down, with every request made from Node.
+ */
+export function isOwnChrome(): boolean {
+  return Boolean(process.env.BROWSER_WS_ENDPOINT) && process.env.BROWSER_OWN_CHROME === 'on'
+}
 
 function openBrowser(): Promise<Browser> {
   const endpoint = process.env.BROWSER_WS_ENDPOINT
@@ -247,6 +259,8 @@ interface RouteSetup {
   documentGuard: UrlGuard
   violations: string[]
   followPageRedirects: boolean
+  /** Own-Chrome mode: an allowed request is loaded by the browser itself instead of from Node. */
+  ownBrowser: boolean
   arrivalTtlMs: number
   /**
    * In app mode: the final response of a followed redirect, held for the one GET navigation the
@@ -366,12 +380,30 @@ async function followNavigation(route: Route, setup: RouteSetup): Promise<void> 
   })
 }
 
+/**
+ * Own-Chrome mode: the guard checks the address, and the browser then loads it on its own connection.
+ * The browser follows any redirect itself, without calling a route handler, so a redirect hop is not
+ * checked before it is requested: the request listener records it as a violation, and gotoGuarded and the
+ * app session see where the page ended up. An accepted limit, only for a Chrome on the auditor's computer.
+ */
+async function letBrowserLoad(route: Route, setup: RouteSetup): Promise<void> {
+  const request = route.request()
+  const verdict = await guardFor(setup, request).check(request.url())
+  if (!verdict.allowed) {
+    recordViolations(setup.violations, [request.url()])
+    await route.abort('blockedbyclient')
+    return
+  }
+  await route.continue()
+}
+
 function guardRoute(setup: RouteSetup) {
   return async (route: Route): Promise<void> => {
     const request = route.request()
     try {
       if (request.resourceType() === 'media') await route.abort('aborted')
       else if (isLocalScheme(request.url())) await route.continue()
+      else if (setup.ownBrowser) await letBrowserLoad(route, setup)
       else await carryOutRequest(route, setup)
     } catch (err) {
       // A page close ends up here too, and then the abort fails as well, which is harmless.
@@ -405,14 +437,23 @@ export interface GuardedContextOptions {
    * context's guard, as for a capture (Phase 1).
    */
   documentGuard?: UrlGuard
+  /** Own-Chrome mode (see isOwnChrome): allowed requests are loaded by the browser, under its own identity. */
+  ownBrowser?: boolean
 }
+
+/** Contexts in own-Chrome mode, so gotoGuarded lets the browser load their navigations itself. */
+const ownBrowserContexts = new WeakSet<BrowserContext>()
 
 /**
  * A browser context in which every request goes through the guard. Only use the context
  * with a browser from getBrowser, or one given LOCKED_DOWN_BROWSER_ARGS. The caller closes it.
+ * With ownBrowser, an allowed request is loaded by the browser itself (see letBrowserLoad).
  */
 export async function createGuardedContext(browser: Browser, guard: UrlGuard, opts: GuardedContextOptions = {}): Promise<GuardedContext> {
-  const context = await browser.newContext({ serviceWorkers: 'block', userAgent: USER_AGENT, acceptDownloads: false })
+  const ownBrowser = opts.ownBrowser ?? false
+  // A real Chrome keeps its own identity: the audit's bot name is what gets it blocked.
+  const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false, ...(ownBrowser ? {} : { userAgent: USER_AGENT }) })
+  if (ownBrowser) ownBrowserContexts.add(context)
   const violations: string[] = []
 
   const setup: RouteSetup = {
@@ -421,6 +462,7 @@ export async function createGuardedContext(browser: Browser, guard: UrlGuard, op
     documentGuard: opts.documentGuard ?? guard,
     violations,
     followPageRedirects: opts.followPageRedirects ?? false,
+    ownBrowser,
     arrivalTtlMs: opts.arrivalTtlMs ?? APP_REDIRECT_ARRIVAL_MS,
     arrivals: new Map(),
   }
@@ -532,6 +574,7 @@ export async function gotoGuarded(page: Page, url: string, guard: UrlGuard, time
   // Never 0, which would tell Playwright to wait forever.
   const remaining = () => Math.max(1, deadline - Date.now())
 
+  if (ownBrowserContexts.has(page.context())) return gotoInOwnBrowser(page, url, guard, remaining, timeoutMs)
   const gate = await gateFor(page, guard)
   const request = page.context().request
   const walk = await walkRedirects(withoutFragment(url), guard, MAX_REDIRECT_HOPS, (hopUrl) =>
@@ -559,7 +602,12 @@ export async function gotoGuarded(page: Page, url: string, guard: UrlGuard, time
     await unused?.response.dispose().catch(() => undefined)
   }
   await waitForNetworkIdle(page, timeoutMs)
+  return afterNavigation(page, response, guard, walk.finalUrl)
+}
 
+/** The checks after a navigation: every hop of its redirects, a Chromium error page, and where the page ended up. */
+async function afterNavigation(page: Page, response: Response | null, guard: UrlGuard, lastAllowed: string): Promise<GuardedNavigation> {
+  const blocked = (blockedReason: string): GuardedNavigation => ({ response: null, finalUrl: lastAllowed, blockedReason })
   const chainRefusal = await refusalInRedirectChain(response, guard)
   if (chainRefusal !== null) return blocked(chainRefusal)
   const finalUrl = page.url()
@@ -568,6 +616,24 @@ export async function gotoGuarded(page: Page, url: string, guard: UrlGuard, time
   const finalVerdict = await guard.check(finalUrl)
   if (!finalVerdict.allowed) return blocked(finalVerdict.reason)
   return { response, finalUrl, blockedReason: null }
+}
+
+/** Own-Chrome mode: the address is checked, then the browser loads it and follows its redirects itself. */
+async function gotoInOwnBrowser(page: Page, url: string, guard: UrlGuard, remaining: () => number, timeoutMs: number): Promise<GuardedNavigation> {
+  const target = withoutFragment(url)
+  const verdict = await guard.check(target)
+  if (!verdict.allowed) return { response: null, finalUrl: target, blockedReason: verdict.reason }
+  let response: Response | null
+  try {
+    response = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: remaining() })
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('ERR_BLOCKED_BY_CLIENT')) {
+      return { response: null, finalUrl: target, blockedReason: 'The page tried to move to an address that is not allowed.' }
+    }
+    throw err
+  }
+  await waitForNetworkIdle(page, timeoutMs)
+  return afterNavigation(page, response, guard, target)
 }
 
 export function withinTimeout<T>(work: Promise<T>, timeoutMs: number, what: string): Promise<T> {
@@ -623,6 +689,8 @@ export interface RunContextOptions {
   followPageRedirects?: boolean
   /** App mode, as in GuardedContextOptions. */
   documentGuard?: UrlGuard
+  /** As in GuardedContextOptions. */
+  ownBrowser?: boolean
 }
 
 /**
@@ -635,6 +703,7 @@ export async function openRunContext(opts: RunContextOptions): Promise<RunContex
   const opening = createGuardedContext(opts.browser, opts.guard, {
     followPageRedirects: opts.followPageRedirects,
     documentGuard: opts.documentGuard,
+    ownBrowser: opts.ownBrowser,
   })
   try {
     const opened = await withinTimeoutOrAbort(opening, opts.timeoutMs, 'Opening a browser context', opts.aborted)

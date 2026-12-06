@@ -1,0 +1,165 @@
+import { chromium, type Browser } from 'playwright'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
+import { startFixtureSite, unusedPort, type FixtureSite } from '../../../fixtures/site.js'
+import { createGuardedContext, gotoGuarded, isOwnChrome } from '../../../../src/features/evidence/browser.js'
+import { USER_AGENT } from '../../../../src/features/evidence/config.js'
+import { createUrlGuard, type UrlGuard } from '../../../../src/features/evidence/urlGuard.js'
+import { createSessionPool } from '../../../../src/features/evidence/appSession.js'
+import { startAppWorld } from '../../../fixtures/appWorld.js'
+
+/**
+ * Own-Chrome mode: the audit drives a Chrome the auditor started, which loads pages itself on the
+ * auditor's connection and with its own identity. Each address is still checked by the guard first.
+ * The Chrome here is a test Chrome reached through its remote-control port, as the real one is.
+ */
+vi.setConfig({ testTimeout: TEST_TIMEOUT_MS })
+
+let site: FixtureSite
+let remote: Browser
+let connected: Browser
+let guard: UrlGuard
+
+beforeAll(async () => {
+  site = await startFixtureSite()
+  guard = createUrlGuard({ allowedPrivateHosts: [`127.0.0.1:${site.port}`] })
+  const debugPort = await unusedPort()
+  remote = await chromium.launch({ args: [`--remote-debugging-port=${debugPort}`] })
+  connected = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`)
+})
+
+afterAll(async () => {
+  await connected.close()
+  await remote.close()
+  await site.close()
+})
+
+const userAgentsFor = (path: string): string[] => site.requests().filter((r) => r.path === path).map((r) => r.userAgent)
+
+async function open(path: string, ownBrowser: boolean) {
+  const { context, violations } = await createGuardedContext(connected, guard, { ownBrowser, followPageRedirects: true })
+  const page = await context.newPage()
+  const nav = await gotoGuarded(page, `${site.url}${path}`, guard, 10_000)
+  return { context, page, nav, violations }
+}
+
+describe('own-Chrome mode on', () => {
+  it("loads the page from Chrome itself, with Chrome's own identity", async () => {
+    const { context, nav } = await open('/privacy', true)
+    try {
+      expect(nav.blockedReason).toBeNull()
+      const agents = userAgentsFor('/privacy')
+      expect(agents.at(-1)).toMatch(/Chrome\//)
+      expect(agents.at(-1)).not.toContain(USER_AGENT)
+    } finally {
+      await context.close()
+    }
+  })
+
+  it('never contacts an address the guard refuses', async () => {
+    const before = site.forbiddenHits()
+    const { context, page, violations } = await open('/privacy', true)
+    try {
+      await page.evaluate((url) => fetch(url, { mode: 'no-cors' }).catch(() => null), `${site.internalUrl}/fetch`)
+      expect(site.forbiddenHits()).toBe(before)
+      expect(violations.some((v) => v.startsWith(site.internalUrl))).toBe(true)
+    } finally {
+      await context.close()
+    }
+  })
+
+  it('records a redirect to a refused address and reports the navigation as blocked', async () => {
+    const { context, nav, violations } = await open('/redirect-internal', true)
+    try {
+      expect(nav.blockedReason).not.toBeNull()
+      expect(violations.some((v) => v.startsWith(site.internalUrl))).toBe(true)
+    } finally {
+      await context.close()
+    }
+  })
+
+  it('opens a normal allowed page and reports its address', async () => {
+    const { context, nav } = await open('/redirect-ok', true)
+    try {
+      expect(nav.blockedReason).toBeNull()
+      expect(nav.finalUrl).toBe(`${site.url}/privacy`)
+    } finally {
+      await context.close()
+    }
+  })
+})
+
+describe('own-Chrome mode off', () => {
+  it('still has our server make the request, with the audit bot identity', async () => {
+    const { context, nav } = await open('/help', false)
+    try {
+      expect(nav.blockedReason).toBeNull()
+      expect(userAgentsFor('/help').at(-1)).toBe(USER_AGENT)
+    } finally {
+      await context.close()
+    }
+  })
+})
+
+describe('the app audit session', () => {
+  it('opens in own-Chrome mode when it is switched on, keeping Chrome’s own identity', async () => {
+    const saved = { endpoint: process.env.BROWSER_WS_ENDPOINT, own: process.env.BROWSER_OWN_CHROME }
+    const world = await startAppWorld()
+    process.env.BROWSER_WS_ENDPOINT = 'http://127.0.0.1:1'
+    process.env.BROWSER_OWN_CHROME = 'on'
+    const pool = createSessionPool({
+      browser: connected,
+      baseGuard: world.baseGuard,
+      app: world.app,
+      accounts: [world.teen],
+      secretKey: world.secretKey,
+      signal: world.abort.signal,
+      aborted: world.aborted,
+    })
+    try {
+      const session = await pool.open(world.teen.id)
+      const agent = await session.page.evaluate(() => navigator.userAgent)
+      expect(agent).toMatch(/Chrome\//)
+      expect(agent).not.toContain(USER_AGENT)
+    } finally {
+      await pool.closeAll()
+      await world.close()
+      if (saved.endpoint === undefined) delete process.env.BROWSER_WS_ENDPOINT
+      else process.env.BROWSER_WS_ENDPOINT = saved.endpoint
+      if (saved.own === undefined) delete process.env.BROWSER_OWN_CHROME
+      else process.env.BROWSER_OWN_CHROME = saved.own
+    }
+  })
+})
+
+describe('isOwnChrome', () => {
+  const saved = { endpoint: process.env.BROWSER_WS_ENDPOINT, own: process.env.BROWSER_OWN_CHROME }
+
+  afterEach(() => {
+    for (const [name, value] of [
+      ['BROWSER_WS_ENDPOINT', saved.endpoint],
+      ['BROWSER_OWN_CHROME', saved.own],
+    ] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+
+  it('is on with both settings', () => {
+    process.env.BROWSER_WS_ENDPOINT = 'http://127.0.0.1:9222'
+    process.env.BROWSER_OWN_CHROME = 'on'
+    expect(isOwnChrome()).toBe(true)
+  })
+
+  it('is off with only the browser address: the existing remote-browser use', () => {
+    process.env.BROWSER_WS_ENDPOINT = 'http://127.0.0.1:9222'
+    delete process.env.BROWSER_OWN_CHROME
+    expect(isOwnChrome()).toBe(false)
+  })
+
+  it('is off with only the own-Chrome flag', () => {
+    delete process.env.BROWSER_WS_ENDPOINT
+    process.env.BROWSER_OWN_CHROME = 'on'
+    expect(isOwnChrome()).toBe(false)
+  })
+})

@@ -16,6 +16,7 @@ import {
   gotoGuarded,
   isMainFrameNavigation,
   isTimeoutError,
+  isOwnChrome,
   openRunContext,
   waitForNetworkIdle,
   withinTimeout,
@@ -111,6 +112,7 @@ async function createSession(opts: SessionPoolOptions, guard: UrlGuard, account:
     timeoutMs: APP_ACTION_TIMEOUT_MS,
     logUrl: redactUrl(app.appUrl),
     followPageRedirects: true,
+    ownBrowser: isOwnChrome(),
   })
   if (context === null) throw new Error(`Could not open a browser session for ${account.label}.`)
   try {
