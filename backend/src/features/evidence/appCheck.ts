@@ -332,7 +332,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   }
 
   /**
-   * After a switch to an account whose sign-in form shows, fills it and clicks Sign in without asking the AI.
+   * After a switch to an account, or any other step, that ends on its sign-in form, fills it and clicks Sign in without asking the AI.
    * Each step goes through the same safety rules and is recorded like any other. It stops at the first step
    * that is not done, and the AI takes over.
    */
@@ -543,8 +543,12 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       if (signInStep) signInSteps += 1
       await signInByItself()
     } else {
+      const onFormBefore = view?.hasPasswordField === true
       await act(action)
       if (signInStep) signInSteps += 1
+      // A link such as "Log in" on a public start page leads to the form later: sign in there too. Steps taken on the
+      // form itself are left to the AI, so a sign-in that failed is not tried again in a loop.
+      if (!onFormBefore && steps.at(-1)?.outcome === 'done') await signInByItself()
     }
     stalledInARow = steps.at(-1)?.outcome === 'refused' || steps.at(-1)?.outcome === 'failed' ? stalledInARow + 1 : 0
     if (stalledInARow >= APP_STALLED_STEPS_BEFORE_STOP) return outcome()
