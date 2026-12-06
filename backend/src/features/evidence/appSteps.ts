@@ -305,7 +305,7 @@ export const SETTINGS_SWEEP_DONE = 'Every settings section found was opened.'
 
 /** The detail of the sweep record: the sections opened, then those skipped as they could stop the check. */
 export function sweepDetail(opened: string[], skipped: string[]): string {
-  const skippedPart = skipped.length === 0 ? '' : ` Skipped, as they could stop the check: ${skipped.join(', ')}.`
+  const skippedPart = skipped.length === 0 ? '' : ` Skipped, as opening them could stop the check or change something: ${skipped.join(', ')}.`
   return `${SETTINGS_SWEEP_DONE} Opened: ${opened.join(', ')}.${skippedPart}`
 }
 

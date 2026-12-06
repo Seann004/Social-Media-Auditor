@@ -300,14 +300,15 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   function noteSettingsLinks(at: AppView): void {
     seenPaths = new Set(seenPaths).add(accountKey(pathOf(at.url)))
     const linked = at.elements.filter((el) => isSettingsLink(el, at) || isSettingsEntryLink(el, at))
-    const found = [...linked, ...menuEntriesOf(at)].filter((el) => !DESTRUCTIVE_ACTION.test(plain(el.name)) && el.href !== null)
+    // A link whose name sounds destructive is never opened by the sweep, but it is named as skipped.
+    const found = [...linked, ...menuEntriesOf(at)].filter((el) => el.href !== null)
     if (found.length === 0) return
     const next = new Map(settingsLinks)
     const skipped = new Map(skippedSettings)
     for (const el of found) {
       const url = new URL(el.href as string, at.url).href
       const key = accountKey(pathOf(url))
-      if (SWEEP_SKIP.test(el.name) || SWEEP_SKIP.test(pathOf(url))) skipped.set(key, el.name)
+      if (SWEEP_SKIP.test(el.name) || SWEEP_SKIP.test(pathOf(url)) || DESTRUCTIVE_ACTION.test(plain(el.name))) skipped.set(key, el.name)
       else if (!next.has(key)) next.set(key, { name: el.name, url })
     }
     settingsLinks = next

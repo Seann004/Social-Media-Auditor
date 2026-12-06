@@ -268,6 +268,9 @@ describe('runCheck: stopping', () => {
     expect(sweep).toHaveLength(1)
     expect(sweep[0].line).toMatch(/Sharing/)
     expect(sweep[0].line).toMatch(/skipped[^]*Login security/i)
+    // A section whose name sounds destructive is never opened, but it is named as skipped, not left out of the record.
+    expect(all).not.toMatch(/opened \/settings\/cleanup/)
+    expect(sweep[0].line).toMatch(/skipped[^]*Automated post deletion/i)
     // Recorded with a page, so the judge reads it among the step lines; the AI's finish stays the last step.
     expect(sweep[0].pageId).not.toBeNull()
     expect(isAiFinish(outcome.steps.at(-1)!)).toBe(true)

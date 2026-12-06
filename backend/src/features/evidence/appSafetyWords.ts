@@ -77,7 +77,7 @@ export const ACCOUNT_FIELD = /\b(?:e-?mail|username|user name|mobile|birth\w*|do
 export const LOGIN_PATH = /\/(?:log-?in|sign-?in|sso|auth)(?:\/|$)/i
 
 /**
- * Settings pages SafetyAudit's own sweep leaves out, matched on the link's name or address: they cannot hold a safety
+ * Settings pages SafetyAudit's own sweep leaves out (as it does any link named like a destructive action), matched on the link's name or address: they cannot hold a safety
  * setting, and opening them could stop the check (a security code) or start something (an export, an invite, a log out).
  */
 export const SWEEP_SKIP =

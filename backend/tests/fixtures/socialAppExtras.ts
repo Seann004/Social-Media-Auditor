@@ -27,6 +27,7 @@ export const SETTINGS_MENU_HTML = `<nav aria-label="More settings"><h2>More sett
   <a href="/settings/sharing">Sharing</a>
   <a href="/settings/two-factor">Login security</a>
   <a href="/settings/data">Import and export</a>
+  <a href="/settings/cleanup">Automated post deletion</a>
 </nav>`
 
 /** On every settings page with the sideMenu mode: an entry outside /settings, and a link back to the app's start. */
