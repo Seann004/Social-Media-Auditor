@@ -12,7 +12,7 @@ import { createProjectQueue, jsonErrorHandler, projectGate, route, userLimiter, 
 export interface ItemKindRouterDeps {
   audit: Pick<AuditData, 'listChecklistItems' | 'getProjectAccess'>
   sessions: Sessions
-  /** False when GROQ_API_KEY is missing: the route answers 503, as the run routes do. */
+  /** False when neither CLAUDE_API_KEY nor GROQ_API_KEY is set: the route answers 503, as the run routes do. */
   aiConfigured: boolean
   apiKey: string
   model: string
@@ -21,7 +21,7 @@ export interface ItemKindRouterDeps {
   classify?: (items: KindItem[], opts: ClassifyOptions) => Promise<ClassifyResult>
 }
 
-const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: GROQ_API_KEY is missing.'
+const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'
 const BOTH: readonly ProjectAccess[] = ['head_auditor', 'auditor']
 
 export function createItemKindRouter(deps: ItemKindRouterDeps): Router {

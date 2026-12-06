@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { callGroqJson } from './aiCall.js'
+import { callAiJson } from './aiCall.js'
 import {
   MAX_INPUT_TOKENS_PER_CALL,
   MAX_ITEMS_PER_CALL,
@@ -192,7 +192,7 @@ interface Attempt {
 }
 
 async function callGroq(input: AssessInput, system: string, user: string): Promise<Attempt> {
-  const { content, tokens } = await callGroqJson({
+  const { content, tokens } = await callAiJson({
     apiKey: input.apiKey,
     model: input.model,
     system,

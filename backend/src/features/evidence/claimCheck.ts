@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { callGroqJson } from './aiCall.js'
+import { callAiJson } from './aiCall.js'
 import type { AssessedItem, AssessItem } from './assess.js'
 
 /** A second, small call that looks at one yes/no claim and the quotes behind it. */
@@ -40,7 +40,7 @@ export const verifyClaim: VerifyClaim = async ({ item, claim, quotes, apiKey, mo
     claim,
     quotes: quotes.slice(0, MAX_QUOTES).map((q) => q.slice(0, MAX_QUOTE_CHARS)),
   })
-  const { content, tokens } = await callGroqJson({
+  const { content, tokens } = await callAiJson({
     apiKey,
     model,
     system: SYSTEM_PROMPT,

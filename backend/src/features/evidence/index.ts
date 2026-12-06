@@ -7,7 +7,7 @@ import { createAppRouter } from './appRoutes.js'
 import { createEmbedder } from '../../lib/embedder.js'
 import { verifyClaim } from './claimCheck.js'
 import { createAuditData, type AuditData } from './auditData.js'
-import { MAX_ROUTE_PARAM_LENGTH, ROUTE_ID_PATTERN } from './config.js'
+import { DEFAULT_CLAUDE_MODEL, MAX_ROUTE_PARAM_LENGTH, ROUTE_ID_PATTERN } from './config.js'
 import { createItemKindRouter } from './itemKindRoutes.js'
 import { createRunQueue } from './queue.js'
 import { createRepoRouter } from './repoRoutes.js'
@@ -53,6 +53,20 @@ export const NOT_CONFIGURED_MESSAGE =
  * features, whose model may not support reasoning_effort or JSON mode.
  */
 export const DEFAULT_EVIDENCE_MODEL = 'openai/gpt-oss-120b'
+
+export interface AiChoice {
+  provider: 'claude' | 'groq' | null
+  apiKey: string
+  model: string
+}
+
+/** The audit's AI: Claude when its key is set, Groq otherwise, and nothing when neither key is set. */
+export function pickAi(env: Record<string, string | undefined>): AiChoice {
+  const claudeKey = env.CLAUDE_API_KEY?.trim() ?? ''
+  if (claudeKey !== '') return { provider: 'claude', apiKey: claudeKey, model: env.EVIDENCE_CLAUDE_MODEL || DEFAULT_CLAUDE_MODEL }
+  const groqKey = env.GROQ_API_KEY ?? ''
+  return { provider: groqKey === '' ? null : 'groq', apiKey: groqKey, model: env.EVIDENCE_GROQ_MODEL || DEFAULT_EVIDENCE_MODEL }
+}
 
 const SECRET_KEY_MISSING = '[evidence] EVIDENCE_SECRET_KEY is not set: test accounts and app runs are unavailable.'
 
@@ -131,10 +145,10 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
   const repoRepo = options.repoRepo ?? createSupabaseRepoRepository(admin as SupabaseClient)
   const hosts = allowedPrivateHosts(env)
   const guard = () => createUrlGuard({ allowedPrivateHosts: hosts })
-  const apiKey = env.GROQ_API_KEY ?? ''
-  const model = env.EVIDENCE_GROQ_MODEL || DEFAULT_EVIDENCE_MODEL
+  const { provider, apiKey, model } = pickAi(env)
 
-  if (!apiKey) console.error('[evidence] GROQ_API_KEY is not set: suggestions can be read but runs cannot start.')
+  if (provider === null) console.error('[evidence] Neither CLAUDE_API_KEY nor GROQ_API_KEY is set: suggestions can be read but runs cannot start.')
+  else console.info(`[evidence] AI: ${provider} (${model})`)
   if (!secretKey) console.error(SECRET_KEY_MISSING)
 
   const embedder = createEmbedder(env)
@@ -153,7 +167,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
   )
   // One lock for both routers: a page run and an app run of a project never start at the same time.
   const acquire = createProjectLock()
-  const aiConfigured = apiKey !== ''
+  const aiConfigured = provider !== null
   const requestsPerMinute = options.requestsPerMinute
 
   return {

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { GroqLimitError } from '../../../../src/lib/groq.js'
-import { callGroqJson } from '../../../../src/features/evidence/aiCall.js'
+import { callAiJson } from '../../../../src/features/evidence/aiCall.js'
 import { GROQ_NETWORK_RETRY_DELAYS_MS } from '../../../../src/features/evidence/config.js'
 
 function reply(content: unknown, total = 321): Response {
@@ -8,7 +8,7 @@ function reply(content: unknown, total = 321): Response {
   return new Response(JSON.stringify({ choices: [{ message: { content: text } }], usage: { total_tokens: total } }))
 }
 const call = (model = 'openai/gpt-oss-120b', maxTokens = 777) =>
-  callGroqJson({ apiKey: 'KEY', model, system: 'sys', user: 'usr', maxTokens })
+  callAiJson({ apiKey: 'KEY', model, system: 'sys', user: 'usr', maxTokens })
 const bodyOf = (f: ReturnType<typeof vi.fn>, n = 0) => JSON.parse((f.mock.calls[n][1] as RequestInit).body as string)
 
 afterEach(() => {
@@ -17,7 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('callGroqJson', () => {
+describe('callAiJson with a Groq model', () => {
   it('adds reasoning_effort low for openai/gpt-oss models and not for others', async () => {
     const f = vi.fn().mockImplementation(async () => reply({ a: 1 }))
     vi.stubGlobal('fetch', f)
@@ -63,7 +63,7 @@ describe('callGroqJson', () => {
     const body = { error: { message: 'Failed to validate JSON', type: 'invalid_request_error', code: 'json_validate_failed' }, usage: { total_tokens: 44 } }
     const f = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 400 }))
     vi.stubGlobal('fetch', f)
-    expect(await callGroqJson({ apiKey: 'sk-secret-key', model: 'm', system: 's', user: 'u', maxTokens: 5 })).toEqual({ content: null, tokens: 44 })
+    expect(await callAiJson({ apiKey: 'sk-secret-key', model: 'm', system: 's', user: 'u', maxTokens: 5 })).toEqual({ content: null, tokens: 44 })
     expect(f).toHaveBeenCalledTimes(1)
     const logged = JSON.stringify(log.mock.calls)
     expect(logged).toContain('json_validate_failed')
@@ -92,7 +92,7 @@ describe('callGroqJson', () => {
     const f = vi.fn().mockResolvedValue(reply({ a: 1 }))
     vi.stubGlobal('fetch', f)
     const run = new AbortController()
-    await callGroqJson({ apiKey: 'KEY', model: 'm', system: 's', user: 'u', maxTokens: 5, signal: run.signal })
+    await callAiJson({ apiKey: 'KEY', model: 'm', system: 's', user: 'u', maxTokens: 5, signal: run.signal })
     expect((f.mock.calls[0][1] as RequestInit).signal).toBe(run.signal)
   })
 })
@@ -100,7 +100,7 @@ describe('callGroqJson', () => {
 const fetchFailed = () => new TypeError('fetch failed')
 const allWaits = () => GROQ_NETWORK_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0)
 
-describe('callGroqJson on a network failure', () => {
+describe('callAiJson with a Groq model on a network failure', () => {
   it('waits about 1 s and then 3 s between tries', () => {
     expect(GROQ_NETWORK_RETRY_DELAYS_MS).toEqual([1_000, 3_000])
   })
@@ -109,7 +109,7 @@ describe('callGroqJson on a network failure', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const f = vi.fn().mockRejectedValueOnce(fetchFailed()).mockRejectedValueOnce(fetchFailed()).mockResolvedValue(reply({ a: 1 }, 9))
     vi.stubGlobal('fetch', f)
-    const p = callGroqJson({ apiKey: 'sk-secret-key', model: 'm', system: 's', user: 'u', maxTokens: 5 })
+    const p = callAiJson({ apiKey: 'sk-secret-key', model: 'm', system: 's', user: 'u', maxTokens: 5 })
     await vi.advanceTimersByTimeAsync(allWaits())
     expect(await p).toEqual({ content: { a: 1 }, tokens: 9 })
     expect(f).toHaveBeenCalledTimes(3)
@@ -145,7 +145,7 @@ describe('callGroqJson on a network failure', () => {
     const f = vi.fn().mockRejectedValue(fetchFailed())
     vi.stubGlobal('fetch', f)
     const run = new AbortController()
-    const p = callGroqJson({ apiKey: 'KEY', model: 'm', system: 's', user: 'u', maxTokens: 5, signal: run.signal }).catch((e) => e)
+    const p = callAiJson({ apiKey: 'KEY', model: 'm', system: 's', user: 'u', maxTokens: 5, signal: run.signal }).catch((e) => e)
     await vi.advanceTimersByTimeAsync(100)
     const stopped = new Error('run stopped')
     run.abort(stopped)

@@ -279,7 +279,7 @@ describe('how the module is wired', () => {
     const { app } = build({ ...CONFIGURED, GROQ_API_KEY: undefined })
     const res = await request(app).post('/api/projects/p-1/item-kinds').set(head)
     expect(res.status).toBe(503)
-    expect(res.body).toEqual({ error: 'AI assessment is not configured on this server: GROQ_API_KEY is missing.' })
+    expect(res.body).toEqual({ error: 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.' })
   })
 
   it('checks start addresses against the allow-list from the environment, and only that', async () => {

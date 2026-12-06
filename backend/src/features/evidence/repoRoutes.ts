@@ -25,12 +25,12 @@ export interface RepoRouterDeps {
   sessions: Sessions
   /** The project lock shared with the evidence and app routers. */
   acquire: (projectId: string) => (() => void) | null
-  /** False when GROQ_API_KEY is missing: code runs cannot start. */
+  /** False when neither CLAUDE_API_KEY nor GROQ_API_KEY is set: code runs cannot start. */
   aiConfigured: boolean
   requestsPerMinute?: number
 }
 
-const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: GROQ_API_KEY is missing.'
+const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'
 const BAD_ADDRESS = 'Enter a public GitHub repository address, like https://github.com/owner/name.'
 const BAD_BRANCH = "That branch name isn't valid."
 const NO_CODE = 'This suggestion has no code from a repository.'

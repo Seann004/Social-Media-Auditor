@@ -41,7 +41,7 @@ export interface AppRouterDeps {
   sessions: Sessions
   /** The project lock shared with the evidence router. */
   acquire: (projectId: string) => (() => void) | null
-  /** False when GROQ_API_KEY is missing: app runs cannot start. */
+  /** False when neither CLAUDE_API_KEY nor GROQ_API_KEY is set: app runs cannot start. */
   aiConfigured: boolean
   /** Null when EVIDENCE_SECRET_KEY is not set: no password can be saved and app runs cannot start. Removing an account still works. */
   secretKey: Buffer | null
@@ -50,7 +50,7 @@ export interface AppRouterDeps {
 
 export const APP_NOT_CONFIGURED = "Checking inside the app isn't configured: set EVIDENCE_SECRET_KEY (32 random bytes, base64)."
 
-const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: GROQ_API_KEY is missing.'
+const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'
 const PUBLIC_APP_ADDRESS = 'Use a public http or https address for the app.'
 const SHARED_APP_ADDRESS = "Use the app's own address, not a shared ending such as github.io or co.uk."
 const APP_ADDRESS_USERINFO = 'Leave the user name and password out of the app address.'

@@ -33,7 +33,7 @@ export interface EvidenceRouterDeps {
   /** A new guard each time: a guard caches DNS answers for as long as it lives. */
   guard: () => UrlGuard
   sessions: Sessions
-  /** False when GROQ_API_KEY is missing: runs cannot start, everything else works. */
+  /** False when neither CLAUDE_API_KEY nor GROQ_API_KEY is set: runs cannot start, everything else works. */
   aiConfigured: boolean
   /** One lock per process, shared with the app router so that a page run and an app run never start together. Defaults to a lock of its own. */
   acquire?: (projectId: string) => (() => void) | null
@@ -48,7 +48,7 @@ const BOTH: readonly ProjectAccess[] = ['head_auditor', 'auditor']
 const HEAD_ONLY: readonly ProjectAccess[] = ['head_auditor']
 const AUDITOR_ONLY: readonly ProjectAccess[] = ['auditor']
 
-const NOT_CONFIGURED = 'AI assessment is not configured on this server: GROQ_API_KEY is missing.'
+const NOT_CONFIGURED = 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'
 
 const sourcesBody = z.object({
   startUrls: z.array(z.string().trim().min(1).max(MAX_URL_LENGTH)).min(1).max(MAX_START_URLS),

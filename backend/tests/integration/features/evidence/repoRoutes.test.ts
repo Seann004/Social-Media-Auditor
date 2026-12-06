@@ -159,7 +159,7 @@ describe('repo runs', () => {
     const w = setup({ aiConfigured: false })
     const res = await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.head)).send({ itemIds: ['item-1'] })
     expect(res.status).toBe(503)
-    expect(res.body.error).toBe('AI assessment is not configured on this server: GROQ_API_KEY is missing.')
+    expect(res.body.error).toBe('AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.')
   })
 
   it('refuses a bad body and another project', async () => {

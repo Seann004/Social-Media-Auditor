@@ -5,7 +5,7 @@
  * what to search for inside the stored files: a path it names must be one of the repository's own.
  */
 import { z } from 'zod'
-import { callGroqJson } from './aiCall.js'
+import { callAiJson } from './aiCall.js'
 import type { AssessItem } from './assess.js'
 import { REPO_MAX_AVOID_PATHS, REPO_MAX_MORE_TERMS, REPO_MAX_PATH_HINTS, REPO_MAX_SEARCH_WORDS, REPO_MIN_SEARCH_WORDS, REPO_PROMPT_PATHS_CHARS } from './config.js'
 import { usableAvoidWords } from './repoSearch.js'
@@ -152,7 +152,7 @@ export interface SearchTermsInput {
  */
 export async function askSearchTerms(input: SearchTermsInput): Promise<{ terms: Map<string, SearchTerms>; tokensUsed: number }> {
   const data = { platform: input.platform, items: input.items.map(itemData), paths: promptPaths(input.paths) }
-  const { content, tokens } = await callGroqJson({
+  const { content, tokens } = await callAiJson({
     apiKey: input.apiKey,
     model: input.model,
     system: TERMS_SYSTEM_PROMPT,
@@ -187,7 +187,7 @@ export interface MoreTermsInput {
 export async function askMoreTerms(input: MoreTermsInput): Promise<{ terms: SearchTerms; tokensUsed: number }> {
   const seen = [...new Set(input.seenPaths)]
   const data = { platform: input.platform, item: itemData(input.item), seenPaths: seen, avoidPaths: input.avoidPaths ?? [], paths: promptPaths(input.paths) }
-  const { content, tokens } = await callGroqJson({
+  const { content, tokens } = await callAiJson({
     apiKey: input.apiKey,
     model: input.model,
     system: MORE_SYSTEM_PROMPT,

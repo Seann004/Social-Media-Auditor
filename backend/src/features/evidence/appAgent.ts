@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { callGroqJson } from './aiCall.js'
+import { callAiJson } from './aiCall.js'
 import { outlineLines } from './appRead.js'
 import type { AgentAccount, AppAction, AppView } from './appTypes.js'
 import type { AssessItem } from './assess.js'
@@ -225,9 +225,9 @@ export const decideStep: DecideStep = async ({ prompt, apiKey, model, signal, ru
   const { system, user } = buildStepPrompt(prompt)
   let tokensUsed = 0
   for (let attempt = 0; attempt < 2; attempt++) {
-    let result: Awaited<ReturnType<typeof callGroqJson>>
+    let result: Awaited<ReturnType<typeof callAiJson>>
     try {
-      result = await callGroqJson({ apiKey, model, system, user, maxTokens: APP_STEP_OUTPUT_TOKENS, signal })
+      result = await callAiJson({ apiKey, model, system, user, maxTokens: APP_STEP_OUTPUT_TOKENS, signal })
     } catch (err) {
       if (err instanceof Error) Object.assign(err, { tokensUsed })
       throw err

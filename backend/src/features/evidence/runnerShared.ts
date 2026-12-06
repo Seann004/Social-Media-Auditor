@@ -2,6 +2,7 @@ import type { Embedder } from '../../lib/embedder.js'
 import type { VerifyClaim } from './claimCheck.js'
 import type { Browser } from 'playwright'
 import { GroqLimitError } from '../../lib/groq.js'
+import { ClaudeLimitError } from './claudeCall.js'
 import type { DecideStep } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
 import type { AssessInput, AssessItem, AssessOutput } from './assess.js'
@@ -132,11 +133,11 @@ export function logRunProblem(ctx: RunHandle, what: string, err: unknown): void 
 }
 
 /**
- * Groq's daily limit. groq.ts raises GroqLimitError when the wait asked for is too long, but a
+ * The AI cannot go on today: Groq's daily limit, or Claude's used-up credit or outlasting rate limit. groq.ts raises GroqLimitError when the wait asked for is too long, but a
  * final 429 after the short retries comes out of assess.ts as a plain error with this message.
  */
 export function isGroqLimit(err: unknown): boolean {
-  if (err instanceof GroqLimitError) return true
+  if (err instanceof GroqLimitError || err instanceof ClaudeLimitError) return true
   return err instanceof Error && /Groq request failed with status 429\b/.test(err.message)
 }
 

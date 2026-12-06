@@ -3,7 +3,8 @@
  * everything in the database so the result can be opened in the browser.
  *
  * Run from backend/:  npx tsx scripts/runAppAudit.ts --project <projectId> [--only <itemId-prefix,...>]
- *   --key-env NAME   the environment variable holding the Groq key (default GROQ_API_KEY2, then GROQ_API_KEY)
+ *   Uses Claude (CLAUDE_API_KEY, model EVIDENCE_CLAUDE_MODEL or Sonnet 5.5) when its key is set.
+ *   --key-env NAME   use Groq instead, with the key in this variable (without the flag and without a Claude key: GROQ_API_KEY2, then GROQ_API_KEY)
  *
  * The app is whatever the project's app source says. Nothing is created or deleted except the run and its steps.
  */
@@ -11,7 +12,7 @@ import 'dotenv/config'
 import { getSupabaseAdmin } from '../src/config/supabaseAdmin.js'
 import { createAuditData } from '../src/features/evidence/auditData.js'
 import { verifyClaim } from '../src/features/evidence/claimCheck.js'
-import { APP_PROMPT_VERSION } from '../src/features/evidence/config.js'
+import { APP_PROMPT_VERSION, DEFAULT_CLAUDE_MODEL } from '../src/features/evidence/config.js'
 import { runEvidenceJob } from '../src/features/evidence/runner.js'
 import { parseSecretKey } from '../src/features/evidence/secrets.js'
 import { createSupabaseAppRepository } from '../src/features/evidence/supabaseAppRepository.js'
@@ -19,20 +20,22 @@ import { createSupabaseRepository, createSupabaseScreenshotStore } from '../src/
 import { createUrlGuard } from '../src/features/evidence/urlGuard.js'
 import * as db from '../src/services/dbService.js'
 
-const MODEL = process.env.EVIDENCE_GROQ_MODEL || 'openai/gpt-oss-120b'
 const args = process.argv.slice(2)
 const flag = (name: string): string | null => {
   const at = args.indexOf(`--${name}`)
   return at >= 0 ? (args[at + 1] ?? '') : null
 }
 
-function groqKey(): string {
+/** Claude when CLAUDE_API_KEY is set and no Groq key is asked for with --key-env; otherwise a Groq key, as before. */
+function aiKeyAndModel(): { apiKey: string; model: string } {
+  const claudeKey = process.env.CLAUDE_API_KEY?.trim()
+  if (claudeKey && !flag('key-env')) return { apiKey: claudeKey, model: process.env.EVIDENCE_CLAUDE_MODEL || DEFAULT_CLAUDE_MODEL }
   const names = flag('key-env') ? [flag('key-env') as string] : ['GROQ_API_KEY2', 'GROQ_API_KEY']
   for (const name of names) {
     const value = process.env[name]?.trim()
-    if (value) return value
+    if (value) return { apiKey: value, model: process.env.EVIDENCE_GROQ_MODEL || 'openai/gpt-oss-120b' }
   }
-  throw new Error(`No Groq key found in ${names.join(' or ')}.`)
+  throw new Error(`No Claude key, and no Groq key found in ${names.join(' or ')}.`)
 }
 
 async function main(): Promise<void> {
@@ -52,6 +55,7 @@ async function main(): Promise<void> {
   const { data: project } = await admin.from('Audit_Project').select('projectTitle,headAuditorId').eq('projectId', projectId).maybeSingle()
   if (!project) throw new Error('Project not found.')
 
+  const { apiKey, model } = aiKeyAndModel()
   const only = flag('only')?.split(',').map((x) => x.trim()) ?? null
   const checklist = await db.fetchProjectChecklistItems(projectId)
   const picked = checklist.filter((c) => only === null || only.some((prefix) => c.itemId.startsWith(prefix)))
@@ -59,7 +63,7 @@ async function main(): Promise<void> {
 
   console.log(`Project: ${project.projectTitle}\nApp: ${source.appUrl}\nAccounts: ${accounts.map((a) => `${a.label} (${a.ageGroup})`).join(', ')}`)
   const run = await repo.createRun({ projectId, startedBy: project.headAuditorId, scope: 'all', source: 'app', checkedItemIds: picked.map((c) => c.itemId), promptVersion: APP_PROMPT_VERSION })
-  console.log(`Run ${run.id} started: ${picked.length} items, model ${MODEL}. This takes several minutes.`)
+  console.log(`Run ${run.id} started: ${picked.length} items, model ${model}. This takes several minutes.`)
   const started = Date.now()
   const host = new URL(source.appUrl).host
   await runEvidenceJob(run.id, {
@@ -67,8 +71,8 @@ async function main(): Promise<void> {
     screenshots: createSupabaseScreenshotStore(admin),
     audit: createAuditData({ client: () => admin }),
     guard: createUrlGuard({ allowedPrivateHosts: [host] }),
-    apiKey: groqKey(),
-    model: MODEL,
+    apiKey,
+    model,
     app: { appRepo, secretKey, verifyClaim },
     embedder: null,
   })

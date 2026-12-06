@@ -6,7 +6,7 @@ import { createItemKindRouter, type ItemKindRouterDeps } from '../../../../src/f
 import type { ClassifyResult, ItemKindAnswer, KindItem } from '../../../../src/features/evidence/itemKinds.js'
 import { P1, P2, SECRET, USERS, makeAudit, type TestUser } from '../../../../src/features/evidence/routesTestKit.js'
 
-const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: GROQ_API_KEY is missing.'
+const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'
 
 const answer = (kind: ItemKindAnswer['kind'], confidence: ItemKindAnswer['confidence'], reason = 'Because.'): ItemKindAnswer => ({ kind, reason, confidence })
 const result = (answers: [string, ItemKindAnswer][]): ClassifyResult => ({ answers: new Map(answers), tokens: 10, failedCalls: 0, stoppedByCap: false })

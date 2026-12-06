@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { callGroqJson, type GroqJsonOptions, type GroqJsonResult } from './aiCall.js'
+import { callAiJson, type AiJsonOptions, type AiJsonResult } from './aiCall.js'
 import { describeFailure } from './networkRetry.js'
 
 export type ItemKind = 'app' | 'code' | 'both' | 'neither'
@@ -126,7 +126,7 @@ export interface ClassifyOptions {
   /** Defaults to the process's shared cache; null keeps nothing (the benchmark). */
   cache?: KindCache | null
   /** For tests. Defaults to the real Groq call. */
-  call?: (opts: GroqJsonOptions) => Promise<GroqJsonResult>
+  call?: (opts: AiJsonOptions) => Promise<AiJsonResult>
 }
 
 export interface ClassifyResult {
@@ -185,10 +185,10 @@ const chunksOf = <T>(list: readonly T[], size: number): T[][] =>
 
 /** One call for one chunk, tried once more when the reply is unreadable. Null when both replies were. */
 async function askChunk(chunk: readonly KindItem[], opts: ClassifyOptions, counted: (tokens: number) => void): Promise<Map<string, ItemKindAnswer> | null> {
-  const call = opts.call ?? callGroqJson
+  const call = opts.call ?? callAiJson
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? ITEM_KINDS_CALL_TIMEOUT_MS)
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout
-  const request: GroqJsonOptions = {
+  const request: AiJsonOptions = {
     apiKey: opts.apiKey,
     model: opts.model,
     system: ITEM_KINDS_SYSTEM_PROMPT,

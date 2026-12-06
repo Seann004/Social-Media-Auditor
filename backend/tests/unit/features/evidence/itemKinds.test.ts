@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GroqJsonOptions, GroqJsonResult } from '../../../../src/features/evidence/aiCall.js'
+import type { AiJsonOptions, AiJsonResult } from '../../../../src/features/evidence/aiCall.js'
 import {
   ITEM_KINDS_CACHE_TTL_MS,
   ITEM_KINDS_MAX_ITEMS_PER_CALL,
@@ -21,14 +21,14 @@ interface SentItem {
   id: string
   text: string
 }
-const sentItems = (opts: GroqJsonOptions): SentItem[] => {
+const sentItems = (opts: AiJsonOptions): SentItem[] => {
   const json = opts.user.slice(opts.user.indexOf('{'))
   return (JSON.parse(json) as { items: SentItem[] }).items
 }
 
 /** A fake Groq call that answers every item it was sent with `answer(index)`. */
 function answering(answer: (sent: SentItem, index: number) => unknown = () => ({ kind: 'app', reason: 'A setting a user can see.', confidence: 'high' })) {
-  return vi.fn(async (opts: GroqJsonOptions): Promise<GroqJsonResult> => ({
+  return vi.fn(async (opts: AiJsonOptions): Promise<AiJsonResult> => ({
     content: { items: sentItems(opts).map((sent, i) => ({ id: sent.id, ...(answer(sent, i) as object) })) },
     tokens: 100,
   }))
@@ -64,7 +64,7 @@ describe('classifyItemKinds', () => {
   })
 
   it('drops unknown ids, malformed entries and repeats, and leaves a missing item without a kind', async () => {
-    const call = vi.fn(async (): Promise<GroqJsonResult> => ({
+    const call = vi.fn(async (): Promise<AiJsonResult> => ({
       content: {
         items: [
           { id: 'i1', kind: 'code', reason: 'Only the server shows this.', confidence: 'high' },
@@ -89,7 +89,7 @@ describe('classifyItemKinds', () => {
 
   it('tries an unreadable reply once more, and gives up on that call after a second one', async () => {
     let calls = 0
-    const call = vi.fn(async (opts: GroqJsonOptions): Promise<GroqJsonResult> => {
+    const call = vi.fn(async (opts: AiJsonOptions): Promise<AiJsonResult> => {
       calls += 1
       if (calls <= 2) return { content: calls === 1 ? null : { wrong: true }, tokens: 10 }
       return { content: { items: sentItems(opts).map((s) => ({ id: s.id, kind: 'app', reason: 'Seen in the app.', confidence: 'high' })) }, tokens: 10 }
@@ -102,7 +102,7 @@ describe('classifyItemKinds', () => {
   })
 
   it('never throws: a failed call gives its items and the rest no kind', async () => {
-    const call = vi.fn(async (): Promise<GroqJsonResult> => {
+    const call = vi.fn(async (): Promise<AiJsonResult> => {
       throw new Error('Groq request failed with status 500')
     })
     const result = await classifyItemKinds(items(45), { ...base, call })
@@ -113,8 +113,8 @@ describe('classifyItemKinds', () => {
 
   it('gives up when a call takes longer than the timeout', async () => {
     const call = vi.fn(
-      (opts: GroqJsonOptions) =>
-        new Promise<GroqJsonResult>((_resolve, reject) => {
+      (opts: AiJsonOptions) =>
+        new Promise<AiJsonResult>((_resolve, reject) => {
           opts.signal?.addEventListener('abort', () => reject(opts.signal?.reason))
         }),
     )
@@ -178,7 +178,7 @@ describe('the cache', () => {
 
   it('keeps nothing from a failed call', async () => {
     const cache = createKindCache()
-    const failing = vi.fn(async (): Promise<GroqJsonResult> => ({ content: null, tokens: 0 }))
+    const failing = vi.fn(async (): Promise<AiJsonResult> => ({ content: null, tokens: 0 }))
     await classifyItemKinds(items(2), { ...base, call: failing, cache })
     expect(cache.size()).toBe(0)
   })
