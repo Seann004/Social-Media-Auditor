@@ -27,7 +27,8 @@ const MAX_QUOTE_CHARS = 600
 const MAX_QUOTES = 4
 
 const SYSTEM_PROMPT = `You check one claim made by another assistant about a checklist item, using only the quotes given.
-"yes" claims the platform meets the item; "no" claims it does not. Decide whether the quotes, read on their own, show that claim.
+The claim is the answer to the item as written: for a question, "yes" or "no" answers the question; for a statement, "yes" means it is true and "no" that it is false. Decide whether the quotes, read on their own, show that answer.
+When "notFound" is true, the claim is "no" because the feature was not found: the quotes show where the other assistant looked (such as the full list of settings sections), not a sentence saying the feature is missing. Then answer "supports" if those places plausibly cover where such a feature would be and nothing in the quotes shows the feature.
 - "supports": the quotes plainly show the claim.
 - "not_shown": the quotes are about something else, are unclear, or only show part of it.
 - "contradicts": the quotes show the opposite.
@@ -36,11 +37,12 @@ Return JSON only: {"verdict":"supports|not_shown|contradicts"}`
 
 const replySchema = z.object({ verdict: z.enum(['supports', 'not_shown', 'contradicts']) })
 
-export const verifyClaim: VerifyClaim = async ({ item, claim, quotes, apiKey, model, signal }) => {
+export const verifyClaim: VerifyClaim = async ({ item, claim, quotes, notFound, apiKey, model, signal }) => {
   const user = JSON.stringify({
     item: { name: item.name, text: item.text },
     claim,
     quotes: quotes.slice(0, MAX_QUOTES).map((q) => q.slice(0, MAX_QUOTE_CHARS)),
+    ...(notFound === true ? { notFound: true } : {}),
   })
   const { content, tokens } = await callAiJson({
     apiKey,

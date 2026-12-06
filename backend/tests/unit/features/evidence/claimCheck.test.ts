@@ -51,3 +51,29 @@ describe('withdrawnClaim', () => {
     expect(out.reason).toContain('Because.')
   })
 })
+
+describe('verifyClaim: reading "no" as the answer to the item', () => {
+  const sent = async (input: Partial<Parameters<typeof verifyClaim>[0]> = {}) => {
+    fetchMock.mockResolvedValueOnce(reply({ verdict: 'supports' }))
+    await verifyClaim({ item: ITEM, claim: 'no', quotes: ['Settings: Account, Privacy, Notifications'], apiKey: 'k', model: 'openai/gpt-oss-120b', ...input })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    return { system: body.messages[0].content as string, user: JSON.parse(body.messages[1].content) }
+  }
+
+  it('the instructions read yes and no as the answer to the item as written', async () => {
+    const { system } = await sent()
+    expect(system).toContain('answer to the item as written')
+    expect(system).not.toContain('does not meet')
+  })
+
+  it('sends notFound true and explains it when the answer rests on a search', async () => {
+    const { system, user } = await sent({ notFound: true })
+    expect(user.notFound).toBe(true)
+    expect(system).toMatch(/notFound/)
+  })
+
+  it('leaves notFound out otherwise', async () => {
+    const { user } = await sent()
+    expect(user).not.toHaveProperty('notFound')
+  })
+})
