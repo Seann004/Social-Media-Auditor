@@ -888,6 +888,7 @@ describe('judgeItem: a "no" that rests on a search', () => {
 
     expect(s?.suggestedResult).toBeNull()
     expect(s?.reason).toMatch(/search was not complete/i)
+    expect(s?.confidence).toBe('low')
     expect(types(s)).not.toContain('not_found_after_search')
   })
 

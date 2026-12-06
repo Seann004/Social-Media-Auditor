@@ -164,11 +164,6 @@ function groupByPage(passages: Passage[]): Map<string, Passage[]> {
 }
 
 /**
- * A yes or no that has quotes gets a second look when the server is set up for it. A claim the quotes
- * do not show becomes "no answer". Errors of the second call never lose the first answer, except an abort
- * and a Groq limit, which end the check as they would anywhere else.
- */
-/**
  * A "no" that rests on a search (no page states the feature is missing) stands only when the AI itself
  * finished the check, nothing stopped it, and it quotes where it looked. It is never "high": an
  * inference from a search is weaker than a quoted statement. The field means nothing on other answers.
@@ -177,12 +172,17 @@ function honestNotFound(results: AssessedItem[], check: { finished: boolean; sto
   return results.map((r) => {
     if (!r.notFoundAfterSearch || r.suggestedResult !== 'no') return { ...r, notFoundAfterSearch: false }
     if (!check.finished || check.stopped || r.quotes.length === 0) {
-      return { ...r, suggestedResult: null, evidenceSufficient: false, notFoundAfterSearch: false, reason: `${SEARCH_INCOMPLETE} ${r.reason}` }
+      return { ...r, suggestedResult: null, evidenceSufficient: false, notFoundAfterSearch: false, confidence: 'low', reason: `${SEARCH_INCOMPLETE} ${r.reason}` }
     }
     return r.confidence === 'high' ? { ...r, confidence: 'medium' } : r
   })
 }
 
+/**
+ * A yes or no that has quotes gets a second look when the server is set up for it. A claim the quotes
+ * do not show becomes "no answer". Errors of the second call never lose the first answer, except an abort
+ * and a Groq limit, which end the check as they would anywhere else.
+ */
 async function confirmClaims(ctx: RunCtx, item: AssessItem, results: AssessedItem[], meter: TokenMeter): Promise<AssessedItem[]> {
   const verify = ctx.deps.app?.verifyClaim
   if (!verify) return results
