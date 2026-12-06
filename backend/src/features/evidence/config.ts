@@ -175,6 +175,16 @@ export const APP_STALLED_STEPS_BEFORE_STOP = 4
 export const SECRET_KEY_BYTES = 32
 export const AI_REASONING_EFFORT = 'low'
 
+// Claude, used instead of Groq when CLAUDE_API_KEY is set
+export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5'
+/** Claude's thinking depth: low, as Groq's reasoning effort, to keep the cost per step down. */
+export const CLAUDE_EFFORT = 'low'
+/** Added to each caller's reply limit: Claude's thinking counts toward it, and the answer still needs its room. */
+export const CLAUDE_THINKING_ROOM_TOKENS = 4_000
+/** Tries the library makes again after a rate limit or an overloaded server, before giving up. */
+export const CLAUDE_MAX_RETRIES = 2
+export const CLAUDE_TIMEOUT_MS = 120_000
+
 // Repo evidence: the AI checks items against the code of a public GitHub repository
 export const REPO_PROMPT_VERSION = 'repo-evidence-v1'
 export const REPO_MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024

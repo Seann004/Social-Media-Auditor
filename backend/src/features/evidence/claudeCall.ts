@@ -1,0 +1,97 @@
+/**
+ * One JSON call to Claude, the same shape as the Groq call, for when CLAUDE_API_KEY is set. Claude has no
+ * "reply in JSON only" switch, so the JSON is read out of its text: a reply with none counts as unreadable,
+ * which every caller already answers by asking once more. The key is never logged or put in an error.
+ */
+import Anthropic from '@anthropic-ai/sdk'
+import type { MessageCreateParamsNonStreaming } from '@anthropic-ai/sdk/resources/beta/messages/messages'
+import { recordAiUsage } from '../../lib/aiUsage.js'
+import type { AiJsonOptions, AiJsonResult } from './aiTypes.js'
+import { CLAUDE_EFFORT, CLAUDE_MAX_RETRIES, CLAUDE_THINKING_ROOM_TOKENS, CLAUDE_TIMEOUT_MS } from './config.js'
+
+/** A declined request is re-run on the next model inside the same call, chosen by Anthropic from the kind of refusal. */
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
+const CREDIT_USED_UP = /credit balance/i
+
+/** Claude cannot go on: the credit balance is used up, or its rate limit outlasted the retries. A run stops on it. */
+export class ClaudeLimitError extends Error {
+  readonly reason: 'credit' | 'rate'
+
+  constructor(reason: 'credit' | 'rate') {
+    super(reason === 'credit' ? 'Claude credit balance is used up' : 'Claude rate limit: the retries were used up')
+    this.name = 'ClaudeLimitError'
+    this.reason = reason
+  }
+}
+
+export interface ClaudeCallDeps {
+  /** For tests: a fake Messages endpoint. */
+  baseURL?: string
+  maxRetries?: number
+}
+
+const clients = new Map<string, Anthropic>()
+
+function clientFor(apiKey: string, deps: ClaudeCallDeps): Anthropic {
+  const maxRetries = deps.maxRetries ?? CLAUDE_MAX_RETRIES
+  const cacheKey = `${apiKey}|${deps.baseURL ?? ''}|${maxRetries}`
+  const known = clients.get(cacheKey)
+  if (known !== undefined) return known
+  const client = new Anthropic({
+    apiKey,
+    maxRetries,
+    timeout: CLAUDE_TIMEOUT_MS,
+    ...(deps.baseURL === undefined ? {} : { baseURL: deps.baseURL }),
+  })
+  clients.set(cacheKey, client)
+  return client
+}
+
+/** The JSON object in a reply: the whole text, or else the span from its first { to its last }. Null when there is none. */
+export function parseJsonReply(text: string): unknown | null {
+  const trimmed = text.trim()
+  const start = trimmed.indexOf('{')
+  const end = trimmed.lastIndexOf('}')
+  for (const candidate of [trimmed, start >= 0 && end > start ? trimmed.slice(start, end + 1) : null]) {
+    if (candidate === null || candidate === '') continue
+    try {
+      return JSON.parse(candidate) as unknown
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return null
+}
+
+function failure(err: unknown): unknown {
+  if (err instanceof Anthropic.RateLimitError) return new ClaudeLimitError('rate')
+  if (err instanceof Anthropic.BadRequestError && CREDIT_USED_UP.test(err.message)) return new ClaudeLimitError('credit')
+  if (err instanceof Anthropic.APIUserAbortError) return err
+  if (err instanceof Anthropic.APIError && err.status !== undefined) return new Error(`Claude request failed with status ${err.status}`)
+  return err
+}
+
+export async function callClaudeJson(opts: AiJsonOptions, deps: ClaudeCallDeps = {}): Promise<AiJsonResult> {
+  const params: MessageCreateParamsNonStreaming = {
+    model: opts.model,
+    max_tokens: opts.maxTokens + CLAUDE_THINKING_ROOM_TOKENS,
+    system: [{ type: 'text', text: opts.system, cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: opts.user }],
+    output_config: { effort: CLAUDE_EFFORT },
+    betas: [FALLBACK_BETA],
+    fallbacks: 'default',
+  }
+  let message: Anthropic.Beta.BetaMessage
+  try {
+    message = await clientFor(opts.apiKey, deps).beta.messages.create(params, opts.signal === undefined ? {} : { signal: opts.signal })
+  } catch (err) {
+    throw failure(err)
+  }
+  const usage = message.usage
+  const input = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+  const tokens = input + usage.output_tokens
+  recordAiUsage('evidence', opts.model, { prompt_tokens: input, completion_tokens: usage.output_tokens, total_tokens: tokens })
+  if (message.stop_reason === 'refusal') return { content: null, tokens }
+  const text = message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
+  return { content: parseJsonReply(text), tokens }
+}
