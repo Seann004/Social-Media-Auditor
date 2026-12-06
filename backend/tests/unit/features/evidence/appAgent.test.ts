@@ -327,8 +327,9 @@ describe('buildStepPrompt: searching for a feature that has not turned up', () =
   it('asks for every Settings section and the app\'s search before finishing, and a note of what was covered', () => {
     const { system } = buildStepPrompt(promptWith({}))
     expect(system).toMatch(/whether a feature or option exists/)
-    expect(system).toMatch(/open every section listed on the Settings page/)
+    expect(system).toMatch(/open every section on the Settings page where such a feature could plausibly be/)
+    expect(system).toMatch(/Skip sections that cannot hold it and could stop the check: security codes or two-factor/)
     expect(system).toMatch(/search box/)
-    expect(system).toMatch(/which sections and searches you covered/)
+    expect(system).toMatch(/which sections and searches you covered and which sections you skipped/)
   })
 })
