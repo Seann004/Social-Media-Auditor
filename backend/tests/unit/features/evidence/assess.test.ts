@@ -286,3 +286,33 @@ describe('assessBatch reasoning_effort (deliberate Phase 1 change)', () => {
     expect(await bodyAfter('llama-3.3-70b')).not.toHaveProperty('reasoning_effort')
   })
 })
+
+describe('a "no" that rests on a search (notFoundAfterSearch)', () => {
+  const runKind = (kind: 'app' | 'pages' | 'repo', over: Record<string, unknown>) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(groqResponse({ results: [goodResult('i1', over)] })))
+    return assessBatch({ items: [item('i1')], passages: [passage('hello world', 'real-1')], platform: 'T', apiKey: 'K', model: 'm', evidenceKind: kind })
+  }
+
+  it('app: reads notFoundAfterSearch true on a "no"', async () => {
+    const out = await runKind('app', { suggestedResult: 'no', notFoundAfterSearch: true })
+    expect(out.results[0].notFoundAfterSearch).toBe(true)
+  })
+
+  it('defaults notFoundAfterSearch to false when the reply leaves it out', async () => {
+    const out = await runKind('app', { suggestedResult: 'no' })
+    expect(out.results[0].notFoundAfterSearch).toBe(false)
+  })
+
+  it.each(['pages', 'repo'] as const)('%s: notFoundAfterSearch is always false', async (kind) => {
+    const out = await runKind(kind, { suggestedResult: 'no', notFoundAfterSearch: true })
+    expect(out.results[0].notFoundAfterSearch).toBe(false)
+  })
+
+  it('the app prompt names the field and the not-found rule; the page and repo prompts do not', () => {
+    const system = (kind: 'app' | 'pages' | 'repo') => buildPrompt([item('i1')], [], 'T', kind).system
+    expect(system('app')).toContain('notFoundAfterSearch')
+    expect(system('app')).toMatch(/every section listed on the app's Settings page/)
+    expect(system('pages')).not.toContain('notFoundAfterSearch')
+    expect(system('repo')).not.toContain('notFoundAfterSearch')
+  })
+})
