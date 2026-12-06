@@ -396,6 +396,15 @@ describe('SuggestionCard for an app suggestion about a default', () => {
   })
 })
 
+describe('SuggestionCard for a "no" that rests on a search', () => {
+  it('shows the Not found after search label with the places searched', () => {
+    const reason = 'Opened every Settings section and searched "parental"; none offers it.'
+    renderCard({ suggestion: makeSuggestion({ source: 'app', suggestedResult: 'no', flags: [{ type: 'not_found_after_search', reason }] }) })
+    expect(screen.getByText('Not found after search')).toBeInTheDocument()
+    expect(screen.getByText(reason)).toBeInTheDocument()
+  })
+})
+
 describe('SuggestionCard for a code repository suggestion', () => {
   const repoCard = (over: Partial<SuggestionView> = {}) =>
     makeSuggestion({ source: 'repo', commitSha: 'abc1234def5678', hasCode: true, flags: [{ type: 'comments_only', reason: 'Only comments or documentation support this.' }], ...over })

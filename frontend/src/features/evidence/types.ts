@@ -21,6 +21,7 @@ export type FlagType =
   | 'not_web_assessable'
   | 'comments_only'
   | 'default_unverified'
+  | 'not_found_after_search'
 
 export interface ReviewFlag {
   type: FlagType
@@ -274,4 +275,5 @@ export interface ItemKindsResponse {
 export const FLAG_LABEL: Partial<Record<FlagType, string>> = {
   comments_only: 'Comments only',
   default_unverified: 'Check the default',
+  not_found_after_search: 'Not found after search',
 }
