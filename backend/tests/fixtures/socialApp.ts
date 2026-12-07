@@ -621,6 +621,19 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'POST /two-factor': (ctx) => send(ctx.res, twoFactorPage()),
     'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
+    // A sign-in pop-up over a mask that covers the whole page behind it, as TikTok draws it.
+    'GET /masked': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Masked',
+          `<nav><a href="/home">For You</a> <a href="/home?p=1">Profile</a> <button>Log in</button> <button>More</button></nav>
+          <div style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:4"></div>
+          <div role="dialog" aria-label="Log in" style="position:fixed;top:40px;left:40px;background:#fff;padding:20px;z-index:5">
+            <h2>Log in to Social</h2><div role="link" tabindex="0">Use phone or email</div> <button>Close</button>
+          </div>`,
+        ),
+      ),
     // More links than the reader lists, then an open sign-in dialog at the end of the page, as TikTok draws its pop-up.
     'GET /crowded': (ctx) =>
       send(

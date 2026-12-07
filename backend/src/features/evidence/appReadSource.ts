@@ -377,6 +377,21 @@ export const APP_READ_SOURCE = String.raw`(() => {
   const lookOf = (el, seen) =>
     JSON.stringify([seen.tag, seen.href, seen.role, seen.name, seen.inputType, seen.contextText, seen.state, dom.closest(el, GROUP_SELECTOR) !== null])
 
+  // Whether something covers the page behind an open pop-up: of the shown elements behind it that are in view, at least
+  // COVERED_MIN are, and at least COVERED_SHARE of them, have something else on top at their centre. Elements out of view
+  // cannot be tested without scrolling, so they are left out of the count.
+  const COVERED_MIN = 3
+  const COVERED_SHARE = 0.8
+  const coversPage = (behind, hidden) => {
+    const inView = behind.filter((el) => el instanceof HTMLElement && isListed(el, hidden) && hasBox(el) && isInView(dom.rect(el)))
+    const covered = inView.filter((el) => {
+      const r = dom.rect(el)
+      const top = dom.elementFromPoint(document, (r.left + r.right) / 2, (r.top + r.bottom) / 2)
+      return !top || ![el, ...labelsOf(el)].some((owner) => owner === top || dom.contains(owner, top))
+    })
+    return covered.length >= COVERED_MIN && covered.length >= inView.length * COVERED_SHARE
+  }
+
   const read = () => {
     const hidden = hiddenNow()
     notePasswordFields()
@@ -416,7 +431,11 @@ export const APP_READ_SOURCE = String.raw`(() => {
     // the cap on elements must leave out the page behind it, not the pop-up. Elements of a hidden dialog are left out below anyway.
     const all = Array.from(dom.querySelectorAll(document, SELECTOR))
     const inDialog = all.filter((el) => dom.closest(el, DIALOG_SELECTOR) !== null)
-    const ordered = inDialog.length === 0 ? all : [...inDialog, ...all.filter((el) => dom.closest(el, DIALOG_SELECTOR) === null)]
+    const behind = all.filter((el) => dom.closest(el, DIALOG_SELECTOR) === null)
+    // A pop-up that covers the page behind it (a mask over everything): only the pop-up can be used, so the page behind is not
+    // offered, or the AI keeps pressing a covered button.
+    const shownInDialog = inDialog.filter((el) => el instanceof HTMLElement && isListed(el, hidden))
+    const ordered = inDialog.length === 0 ? all : shownInDialog.length > 0 && coversPage(behind, hidden) ? inDialog : [...inDialog, ...behind]
     for (const el of ordered) {
       if (elements.length >= MAX_ELEMENTS) break
       if (!(el instanceof HTMLElement) || !isListed(el, hidden)) continue

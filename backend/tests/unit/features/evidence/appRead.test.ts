@@ -159,6 +159,12 @@ function expectBlack(pixels: Pixels): void {
 }
 
 describe('readAppView', () => {
+  it('lists only the pop-up when it covers the page behind it, so a covered button is never offered', async () => {
+    await go('/masked')
+    const { view } = await readAppView(page, null)
+    expect(view.elements.map((el) => el.name)).toEqual(['Use phone or email', 'Close'])
+  })
+
   it('lists the elements of an open dialog first, so the element cap never leaves out a pop-up at the end of the page', async () => {
     await go('/crowded')
     const { view } = await readAppView(page, null)
