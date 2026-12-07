@@ -37,6 +37,21 @@ describe('destructive: labels', () => {
   it('allows clicking links named Email or Username, which are only sections of the settings', () => {
     for (const name of ['Email', 'Username']) allowed(CLICK, one(name))
   })
+  it.each(['Use phone or email', 'Use phone / email / username', 'Log in with phone', 'Sign in with email or username', 'Phone or email', 'Continue with phone'])(
+    'allows clicking the sign-in choice "%s"',
+    (name) => {
+      allowed(CLICK, one(name, { role: 'link' }))
+    },
+  )
+  it.each(['Phone', 'Change phone', 'Use phone or email to delete', 'Remove phone or email', 'Phone or email change'])('still refuses "%s"', (name) => {
+    refused(CLICK, one(name, { role: 'link' }), 'destructive')
+  })
+  it('refuses a sign-in choice whose link goes to a destructive address', () => {
+    refused(CLICK, one('Use phone or email', { role: 'link', href: 'https://app.test/settings/delete-account' }), 'destructive')
+  })
+  it('does not let a sign-in choice be typed into', () => {
+    refused({ type: 'type', ref: 'e1', text: 'x' }, one('Phone or email', { tag: 'input', inputType: 'text' }), 'destructive')
+  })
   it('does not stumble on a label with a stray percent sign', () => {
     allowed(CLICK, one('Zoom 100%'))
   })

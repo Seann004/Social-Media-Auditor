@@ -1,6 +1,7 @@
 import type { Browser, Page } from 'playwright'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { quietLogUnlessTestFails, TEST_PAGE_TIMEOUT_MS, TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
+import { APP_MAX_ELEMENTS } from '../../../../src/features/evidence/config.js'
 import { startSocialApp, type SocialApp } from '../../../fixtures/socialApp.js'
 import { createAppGuard } from '../../../../src/features/evidence/appGuard.js'
 import {
@@ -158,6 +159,14 @@ function expectBlack(pixels: Pixels): void {
 }
 
 describe('readAppView', () => {
+  it('lists the elements of an open dialog first, so the element cap never leaves out a pop-up at the end of the page', async () => {
+    await go('/crowded')
+    const { view } = await readAppView(page, null)
+    expect(view.elements).toHaveLength(APP_MAX_ELEMENTS)
+    expect(view.elements.slice(0, 2).map((el) => el.name)).toEqual(['Use phone or email', 'Close'])
+    expect(view.elements[2].name).toBe('Topic 0')
+  })
+
   it('signs in through the login form, whose POST is answered with a real 302', async () => {
     await signIn()
     expect(page.url()).toBe(`${social.url}/home`)

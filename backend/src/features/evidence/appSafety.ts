@@ -20,7 +20,7 @@ import {
 } from './appSafetyTargets.js'
 import { isSettingsMenuEntry } from './appSafetyNav.js'
 import { decodeSafely, parseUrl, plain, wordsOfUrl } from './appSafetyText.js'
-import { ACCOUNT_FIELD, DESTRUCTIVE_ACTION, LOGIN_PATH, PRICE } from './appSafetyWords.js'
+import { ACCOUNT_FIELD, DESTRUCTIVE_ACTION, LOGIN_PATH, PRICE, SIGN_IN_CHOICE } from './appSafetyWords.js'
 
 export * from './appSafetyWords.js'
 export { detectBlock } from './appSafetyBlock.js'
@@ -154,6 +154,9 @@ export function removesContentOnly(label: string): boolean {
 
 function labelRefusal(action: AppAction, element: AppElement, view: AppView | null, base: string): SafetyVerdict | null {
   if (!destructiveText(element.name)) return null
+  // A sign-in method choice ("Use phone or email") is pressed, never typed into, and its address (if any) must still open.
+  const pressed = action.type === 'click' || action.type === 'open_link'
+  if (pressed && SIGN_IN_CHOICE.test(element.name) && (element.href === null || addressRefusal(element.href, base) === null)) return null
   const safeMenuEntry =
     view !== null &&
     element.href !== null &&

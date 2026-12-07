@@ -58,6 +58,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
   const SELECTOR = ${JSON.stringify(INTERACTIVE_SELECTOR)}
   const GROUP_SELECTOR = 'form, dialog, [role="dialog"], [role="form"]'
   const SET_SELECTOR = 'fieldset, [role="radiogroup"], [role="group"]'
+  const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
   const LIST_SELECTOR ='[role="listbox"], [role="menu"], [role="menubar"]'
   const NOT_PAGE_TEXT = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'TITLE', 'SELECT', 'OPTION'])
   const FORM_CONTROLS = new Set(['INPUT', 'SELECT', 'TEXTAREA'])
@@ -411,7 +412,12 @@ export const APP_READ_SOURCE = String.raw`(() => {
     const textCache = new Map()
     const next = new Map()
     const elements = []
-    for (const el of dom.querySelectorAll(document, SELECTOR)) {
+    // An open dialog's elements come first: a pop-up drawn at the end of the page (TikTok's sign-in) is what the person sees, and
+    // the cap on elements must leave out the page behind it, not the pop-up. Elements of a hidden dialog are left out below anyway.
+    const all = Array.from(dom.querySelectorAll(document, SELECTOR))
+    const inDialog = all.filter((el) => dom.closest(el, DIALOG_SELECTOR) !== null)
+    const ordered = inDialog.length === 0 ? all : [...inDialog, ...all.filter((el) => dom.closest(el, DIALOG_SELECTOR) === null)]
+    for (const el of ordered) {
       if (elements.length >= MAX_ELEMENTS) break
       if (!(el instanceof HTMLElement) || !isListed(el, hidden)) continue
       const tag = tagOf(el)

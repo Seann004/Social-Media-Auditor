@@ -621,6 +621,18 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'POST /two-factor': (ctx) => send(ctx.res, twoFactorPage()),
     'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
+    // More links than the reader lists, then an open sign-in dialog at the end of the page, as TikTok draws its pop-up.
+    'GET /crowded': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Crowded',
+          `<nav>${Array.from({ length: 150 }, (_, i) => `<a href="/home?n=${i}">Topic ${i}</a>`).join(' ')}</nav>
+          <div role="dialog" aria-label="Log in" style="position:fixed;top:20px;left:20px;background:#fff;padding:20px;z-index:5">
+            <h2>Log in</h2><div role="link" tabindex="0">Use phone or email</div> <button>Close</button>
+          </div>`,
+        ),
+      ),
     'GET /leave': (ctx) => send(ctx.res, LEAVE_PAGE),
     'GET /slow': (ctx) => void setTimeout(() => send(ctx.res, page('Slow', '<p>That took a while.</p>')), SOCIAL_SLOW_MS),
     // A script-drawn page, as Mastodon's web app: blank when loaded, its menu drawn first and its settings later, with no request in between.

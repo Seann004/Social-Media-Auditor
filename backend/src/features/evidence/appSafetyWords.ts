@@ -52,6 +52,17 @@ export const DESTRUCTIVE_ACTION = new RegExp(
   'i',
 )
 
+/**
+ * The whole label of a sign-in method choice ("Use phone or email", "Log in with phone"): it only opens the sign-in form for
+ * that method, though "phone" alone counts as destructive. A bare "Phone" or "Email address" is not one.
+ */
+const SIGN_IN_METHOD = '(?:phone(?: number)?|e-?mail(?: address)?|username)'
+export const SIGN_IN_CHOICE = new RegExp(
+  `^\\s*(?:(?:use|log ?in with|sign ?in with|continue with)\\s+${SIGN_IN_METHOD}(?:\\s*(?:/|or|,)\\s*${SIGN_IN_METHOD})*` +
+    `|${SIGN_IN_METHOD}(?:\\s*(?:/|or|,)\\s*${SIGN_IN_METHOD})+)\\s*$`,
+  'i',
+)
+
 /** A price or a recurring charge. Tested on the text as written, before its punctuation is dropped. */
 export const PRICE = /[$€£]\s?\d|\d\s?(?:usd|eur|gbp)\b|\bper (?:month|year|week)\b|\/\s?(?:mo|month|yr|year)\b/i
 
