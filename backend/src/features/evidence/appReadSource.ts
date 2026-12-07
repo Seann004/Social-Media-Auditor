@@ -364,15 +364,21 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return state
   }
 
+  // A button reports its type only inside a form, where the browser would submit (or reset) with it.
+  const inputTypeOf = (el) => {
+    if (el instanceof HTMLInputElement) return dom.inputType(el)
+    if (el instanceof HTMLButtonElement && dom.buttonForm(el) !== null) return dom.buttonType(el)
+    return null
+  }
+
+  // What the safety rules and the step's record say of an element, as one string: two elements that give the same one are the same
+  // control to them. Nearby text and state keep a button of another row, or a switch in the other position, from passing as it.
+  const lookOf = (el, seen) =>
+    JSON.stringify([seen.tag, seen.href, seen.role, seen.name, seen.inputType, seen.contextText, seen.state, dom.closest(el, GROUP_SELECTOR) !== null])
+
   const read = () => {
     const hidden = hiddenNow()
     notePasswordFields()
-    // A button reports its type only inside a form, where the browser would submit (or reset) with it.
-    const inputTypeOf = (el) => {
-      if (el instanceof HTMLInputElement) return dom.inputType(el)
-      if (el instanceof HTMLButtonElement && dom.buttonForm(el) !== null) return dom.buttonType(el)
-      return null
-    }
     const groups = new Map()
     const groupOf = (el) => {
       const group = dom.closest(el, GROUP_SELECTOR)
@@ -411,18 +417,23 @@ export const APP_READ_SOURCE = String.raw`(() => {
       const tag = tagOf(el)
       const ref = 'e' + (elements.length + 1)
       const href = el instanceof HTMLAnchorElement ? dom.anchorHref(el) : null
-      next.set(ref, { el, href })
+      const role = roleOf(el, tag)
+      const name = nameOf(el, tag, hidden)
+      const inputType = inputTypeOf(el)
+      const contextText = contextOf(el, hidden, textCache)
+      const state = stateOf(el, tag)
+      next.set(ref, { el, href, look: lookOf(el, { tag, href, role, name, inputType, contextText, state }) })
       elements.push({
         ref,
-        role: roleOf(el, tag),
-        name: nameOf(el, tag, hidden),
+        role,
+        name,
         tag: tag.toLowerCase(),
-        inputType: inputTypeOf(el),
+        inputType,
         href,
         groupId: groupOf(el),
         listId: listOf(el),
-        state: stateOf(el, tag),
-        contextText: contextOf(el, hidden, textCache),
+        state,
+        contextText,
         groupLabel: setLabelOf(el),
       })
     }
@@ -447,10 +458,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
   const isInView = (r) => r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth
 
   // The centre of the element, in viewport coordinates, if that is where a click would land on it.
-  const point = (ref) => {
-    const entry = live(ref)
-    if (!entry) return null
-    const { el } = entry
+  const pointOf = (el) => {
     const target = hasBox(el) ? el : shownLabelOf(el)
     if (!target) return null
     if (!isInView(dom.rect(target))) dom.scrollIntoView(target, { block: 'center', inline: 'center', behavior: 'instant' })
@@ -462,6 +470,33 @@ export const APP_READ_SOURCE = String.raw`(() => {
     if (!top) return null
     const owners = [el, ...labelsOf(el)]
     return owners.some((owner) => owner === top || dom.contains(owner, top)) ? { x, y } : null
+  }
+
+  // The page drew the element again since it was read (it replaced it, or hid it and showed a copy): the one shown element that
+  // the safety rules would judge alike (same tag, address, role, name, input type, nearby text, state, and in a form or dialog or not),
+  // or null when there is none or more than one. The read element itself is counted while it is still shown, so a match next
+  // to it is never chosen.
+  const findAgain = (entry) => {
+    const hidden = hiddenNow()
+    const same = Array.from(dom.querySelectorAll(document, SELECTOR)).filter((el) => {
+      if (!(el instanceof HTMLElement) || !isListed(el, hidden)) return false
+      const tag = tagOf(el)
+      const href = el instanceof HTMLAnchorElement ? dom.anchorHref(el) : null
+      const seen = { tag, href, role: roleOf(el, tag), name: nameOf(el, tag, hidden), inputType: inputTypeOf(el), contextText: contextOf(el, hidden, new Map()), state: stateOf(el, tag) }
+      return lookOf(el, seen) === entry.look
+    })
+    return same.length === 1 && same[0] !== entry.el ? same[0] : null
+  }
+
+  const point = (ref) => {
+    const entry = entries.get(ref)
+    if (!entry) return null
+    const at = dom.isConnected(entry.el) ? pointOf(entry.el) : null
+    if (at) return at
+    const again = findAgain(entry)
+    if (!again) return null
+    entries = new Map(entries).set(ref, { ...entry, el: again })
+    return pointOf(again)
   }
 
   const focus = (ref) => {

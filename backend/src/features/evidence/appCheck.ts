@@ -9,8 +9,8 @@ import type { AppRepository } from './appRepository.js'
 import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.js'
 import { isRepeat, labelOf, pageState, repeatRefusal, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
-import { checkAction, DESTRUCTIVE_ACTION, detectBlock, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
-import { isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry } from './appSafetyNav.js'
+import { addressOpens, checkAction, DESTRUCTIVE_ACTION, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
+import { isSafetyPlaceLink, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry } from './appSafetyNav.js'
 import { plain } from './appSafetyText.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
 import {
@@ -179,10 +179,14 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** The settings pages linked from pages seen (path to the link), the paths opened, and the free steps spent opening the rest. */
   let settingsLinks: ReadonlyMap<string, { name: string; url: string }> = new Map()
   let seenPaths: ReadonlySet<string> = new Set()
+  /** The settings pages the sweep tried to open: tried once, and counted as opened only when the page loaded. */
+  let triedPaths: ReadonlySet<string> = new Set()
   let autoOpenSteps = 0
   /** The settings links left out of the sweep (path to name), and whether the full-sweep record was made. */
   let skippedSettings: ReadonlyMap<string, string> = new Map()
   let sweepRecorded = false
+  /** The block page that stopped the check, once one did. */
+  let blockedAt: { url: string; detail: string } | null = null
   /** Per link outside the settings area, the settings pages (paths) that showed it: on two, it is a menu entry. */
   let menuSightings: ReadonlyMap<string, ReadonlySet<string>> = new Map()
   /** The last step when it was a done action: an identical action next, on an unchanged page, is refused. */
@@ -286,7 +290,10 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
    */
   function menuEntriesOf(at: AppView): AppElement[] {
     const here = pathOf(at.url)
-    const candidates = at.elements.filter((el) => el.href !== null && isSettingsMenuEntry(el, at) && !isSettingsLink(el, at) && pathOf(new URL(el.href, at.url).href) !== '/')
+    // A generic name such as "Go there" or "Learn more" names no place, however often it repeats.
+    const candidates = at.elements.filter(
+      (el) => el.href !== null && isSettingsMenuEntry(el, at) && !isSettingsLink(el, at) && !GENERIC_LINK.test(el.name) && pathOf(new URL(el.href, at.url).href) !== '/',
+    )
     const next = new Map(menuSightings)
     for (const el of candidates) {
       const key = accountKey(pathOf(new URL(el.href as string, at.url).href))
@@ -299,16 +306,22 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** Notes the settings pages this page links to, and that this page has been seen, for the account in use. */
   function noteSettingsLinks(at: AppView): void {
     seenPaths = new Set(seenPaths).add(accountKey(pathOf(at.url)))
-    const linked = at.elements.filter((el) => isSettingsLink(el, at) || isSettingsEntryLink(el, at))
-    // A link whose name sounds destructive is never opened by the sweep, but it is named as skipped.
-    const found = [...linked, ...menuEntriesOf(at)].filter((el) => el.href !== null)
+    // Family and wellbeing places count wherever they are linked, as an app may keep its safety features outside settings.
+    const inSettings = [...at.elements.filter((el) => isSettingsLink(el, at) || isSettingsEntryLink(el, at)), ...menuEntriesOf(at)]
+    const places = at.elements.filter((el) => isSafetyPlaceLink(el, at) && !inSettings.includes(el))
+    // A link whose name sounds destructive is never opened by the sweep, but it is named as skipped. A settings section that only
+    // speaks of removing content ("Automated post deletion") is opened to be read, when its address opens: the rules refuse any click
+    // on it. A family or wellbeing link outside settings gets no such exception.
+    const found = [...inSettings.map((el) => ({ el, section: true })), ...places.map((el) => ({ el, section: false }))].filter(({ el }) => el.href !== null)
     if (found.length === 0) return
     const next = new Map(settingsLinks)
     const skipped = new Map(skippedSettings)
-    for (const el of found) {
+    for (const { el, section } of found) {
       const url = new URL(el.href as string, at.url).href
       const key = accountKey(pathOf(url))
-      if (SWEEP_SKIP.test(el.name) || SWEEP_SKIP.test(pathOf(url)) || DESTRUCTIVE_ACTION.test(plain(el.name))) skipped.set(key, el.name)
+      const readOnly = section && removesContentOnly(el.name) && addressOpens(url, at.url)
+      const destructive = DESTRUCTIVE_ACTION.test(plain(el.name)) && !readOnly
+      if (SWEEP_SKIP.test(el.name) || SWEEP_SKIP.test(pathOf(url)) || destructive) skipped.set(key, el.name)
       else if (!next.has(key)) next.set(key, { name: el.name, url })
     }
     settingsLinks = next
@@ -317,6 +330,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   const unopenedKeys = (): string[] => [...settingsLinks.keys()].filter((key) => key.startsWith(accountKey('')) && !seenPaths.has(key))
   const hasUnopenedSettings = (): boolean => unopenedKeys().length > 0
+  const untriedKeys = (): string[] => unopenedKeys().filter((key) => !triedPaths.has(key))
+  const hasUntriedSettings = (): boolean => untriedKeys().length > 0
 
   /**
    * Opens, without asking the AI, the settings pages that pages seen link to and that the account in use never opened,
@@ -325,15 +340,28 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   async function openSettingsByItself(): Promise<void> {
     const who = account
     // One at a time, because a page opened here may link to more settings pages.
-    for (let next = unopenedKeys()[0]; next !== undefined; next = unopenedKeys()[0]) {
+    for (let next = untriedKeys()[0]; next !== undefined; next = untriedKeys()[0]) {
       if (signal.aborted || autoOpenSteps >= APP_MAX_AUTO_OPEN_STEPS || account !== who) return
       const link = settingsLinks.get(next)
-      seenPaths = new Set(seenPaths).add(next)
+      triedPaths = new Set(triedPaths).add(next)
       if (link === undefined) continue
       await act({ type: 'open_link', url: link.url })
       autoOpenSteps += 1
+      // Opened only when its page loaded (it may have moved to another address); a refused or failed opening stays uncovered.
+      if (steps.at(-1)?.outcome === 'done') seenPaths = new Set(seenPaths).add(next)
       if (view !== null) noteSettingsLinks(view)
+      // A block page ends the sweep: the check stops there, as it does for the AI's own steps.
+      if (view !== null && detectBlock(view) !== null) return
     }
+  }
+
+  /** When the page in view is a block page, records the stop and returns true: the check ends there. */
+  async function stoppedByBlock(): Promise<boolean> {
+    const block = view === null ? null : detectBlock(view)
+    if (view === null || block === null) return false
+    await record({ action: NO_ACTION, outcome: 'blocked', detail: block, refusalReason: null, view, screenshot: await shoot(), blocked: true })
+    blockedAt = { url: view.url, detail: block }
+    return true
   }
 
   /**
@@ -567,11 +595,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       if (signal.aborted) return outcome({ stop: 'timeout' })
       if (cleared) await record({ action: SYSTEM_STEP, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
     }
-    const block = view === null ? null : detectBlock(view)
-    if (view !== null && block !== null) {
-      await record({ action: NO_ACTION, outcome: 'blocked', detail: block, refusalReason: null, view, screenshot: await shoot(), blocked: true })
-      return outcome({ stoppedBy: { url: view.url, detail: block } })
-    }
+    if (await stoppedByBlock()) return outcome({ stoppedBy: blockedAt })
 
     let action: AppAction
     try {
@@ -600,7 +624,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       await record({ action, outcome: 'refused', detail: '', refusalReason: refusal, view: null, screenshot: null })
       continue
     }
-    if (action.type === 'finish' && deps.autoOpenSettings && account !== null && hasUnopenedSettings() && autoOpenSteps < APP_MAX_AUTO_OPEN_STEPS) {
+    if (action.type === 'finish' && deps.autoOpenSettings && account !== null && hasUntriedSettings() && autoOpenSteps < APP_MAX_AUTO_OPEN_STEPS) {
       // The finish is not recorded: the AI is asked again, with the opened pages among its steps.
       await openSettingsByItself()
       continue
@@ -629,7 +653,13 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (stalledInARow >= APP_STALLED_STEPS_BEFORE_STOP) return outcome()
   }
   // Out of steps: the settings pages the AI never opened are opened all the same, as at a finish.
-  if (deps.autoOpenSettings && account !== null && hasUnopenedSettings()) await openSettingsByItself()
+  if (deps.autoOpenSettings && account !== null && hasUntriedSettings()) await openSettingsByItself()
+  // As in the loop: in the user's own Chrome, a block the sweep met may be cleared by hand before the check stops on it.
+  if (view !== null && detectBlock(view) !== null && deps.blockWait !== undefined && (await waitForBlockToClear())) {
+    await record({ action: SYSTEM_STEP, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
+  }
+  if (signal.aborted) return outcome({ stop: 'timeout' })
+  if (await stoppedByBlock()) return outcome({ stoppedBy: blockedAt })
   await recordFullSweep()
   return outcome()
 }

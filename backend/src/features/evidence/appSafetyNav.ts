@@ -1,6 +1,7 @@
 /** Rule helper: a link between settings pages only opens a page, whatever words its label holds. */
 import type { AppElement, AppView } from './appTypes.js'
 import { parseUrl, pathSegments } from './appSafetyText.js'
+import { SAFETY_PLACE } from './appSafetyWords.js'
 
 /** Path parts that mark the settings area of an app. */
 const SETTINGS_SEGMENT = /^(?:settings|preferences|privacy|account|accounts)$/
@@ -39,14 +40,27 @@ export function isSettingsMenuEntry(element: AppElement, view: AppView): boolean
   return inSettings(view.url)
 }
 
+/** A link to a page of the same site whose address only shows a page. */
+function opensPageOnSite(element: AppElement, view: AppView): boolean {
+  if (element.role !== 'link' || element.href === null) return false
+  const target = parseUrl(element.href, view.url)
+  const here = parseUrl(view.url)
+  if (target === null || here === null || target.origin !== here.origin) return false
+  return !ACTING_ADDRESS.test(`${target.pathname}${target.search}`)
+}
+
 /**
  * A plain "Settings" link on any page of the app, to an address that is not an acting address. It is only used to find
  * the settings area, never to allow a click: the click is judged by the usual rules.
  */
 export function isSettingsEntryLink(element: AppElement, view: AppView): boolean {
-  if (element.role !== 'link' || element.href === null || !/^\s*settings\s*$/i.test(element.name)) return false
-  const target = parseUrl(element.href, view.url)
-  const here = parseUrl(view.url)
-  if (target === null || here === null || target.origin !== here.origin) return false
-  return !ACTING_ADDRESS.test(`${target.pathname}${target.search}`)
+  return /^\s*settings\s*$/i.test(element.name) && opensPageOnSite(element, view)
+}
+
+/**
+ * A link named after a place for family or wellbeing features (a family centre, screen time), on any page of the app, to
+ * an address of the same site that is not an acting address. Only used to find pages for the sweep, never to allow a click.
+ */
+export function isSafetyPlaceLink(element: AppElement, view: AppView): boolean {
+  return SAFETY_PLACE.test(element.name) && opensPageOnSite(element, view)
 }

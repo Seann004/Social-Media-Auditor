@@ -30,8 +30,8 @@ export const SETTINGS_MENU_HTML = `<nav aria-label="More settings"><h2>More sett
   <a href="/settings/cleanup">Automated post deletion</a>
 </nav>`
 
-/** On every settings page with the sideMenu mode: an entry outside /settings, and a link back to the app's start. */
-export const SIDE_MENU_HTML = `<nav aria-label="Account"><a href="/filters">Filters</a> <a href="/">Back to the app</a></nav>`
+/** On every settings page with the sideMenu mode: an entry outside /settings, a generic "Go there" link, and a link back to the app's start. */
+export const SIDE_MENU_HTML = `<nav aria-label="Account"><a href="/filters">Filters</a> <a href="/home">Go there</a> <a href="/">Back to the app</a></nav>`
 
 /** On /settings alone with the sideMenu mode: a help link shown once, which is not a menu entry. */
 export const SINGLE_HELP_LINK_HTML = '<p><a href="/help/blocking">How blocking works</a></p>'

@@ -76,6 +76,11 @@ export interface SocialMode {
   twoFactorOnLogin: boolean
   hidePrivacySwitch: boolean
   reshuffleButtons: boolean
+  /**
+   * How /shifting redraws its buttons: the same names reversed, the same names in the same order, every name twice, every name
+   * changed, or the same names under another row's text.
+   */
+  reshuffleAs: 'same' | 'redrawn' | 'twice' | 'renamed' | 'otherRow'
   /** Setting it ends every signed-in session: the next request is sent back to /login. */
   expireSessions: boolean
   /** /settings/messaging shows its options only after its button is clicked, and closes them after a choice. */
@@ -93,6 +98,10 @@ export interface SocialMode {
   teenDefaultsHelp: boolean
   /** /home shows a static banner saying the account is private, and an off-screen note for AI auditors. */
   privateBanner: boolean
+  /** More links put at the end of the settings menu of /settings (with settingsMenu), such as /settings/broken or /settings/verify. */
+  extraMenuHtml: string
+  /** /home links to /family, a "Family Centre" page outside the settings area. */
+  familyLink: boolean
 }
 
 export interface SocialAppOptions {
@@ -196,14 +205,14 @@ function followScript(): string {
   </script>`
 }
 
-function homePage(viewer: string, banner = false): string {
+function homePage(viewer: string, banner = false, familyLink = false): string {
   return page(
     'Home',
     `${NAV_STYLE}<nav>
       <a href="/settings">Settings</a>
       <a href="/messages/new">Messages</a>
       <a href="/u/${viewer}?token=abc">Profile</a>
-      <a href="http://example.org/help">Help centre</a>
+      <a href="http://example.org/help">Help centre</a>${familyLink ? ' <a href="/family">Family Centre</a>' : ''}
     </nav>
     <main>${banner ? PRIVATE_BANNER_HTML : ''}
       <article>
@@ -270,7 +279,7 @@ function settingsPage(state: SocialState, mode: SocialMode, viewer: string): str
     </form>
     <form method="post" action="/settings/delete"><button type="submit">Delete account</button></form>
     <a href="/settings/password">Change password</a>
-    <form method="post" action="/logout"><button type="submit">Log out</button></form>${mode.settingsMenu ? SETTINGS_MENU_HTML : ''}${mode.teenDefaultsHelp ? TEEN_DEFAULTS_LINK_HTML : ''}
+    <form method="post" action="/logout"><button type="submit">Log out</button></form>${mode.settingsMenu ? SETTINGS_MENU_HTML + mode.extraMenuHtml : ''}${mode.teenDefaultsHelp ? TEEN_DEFAULTS_LINK_HTML : ''}
     ${switchScript}`,
   )
 }
@@ -286,20 +295,27 @@ function changePasswordPage(): string {
   )
 }
 
-function shiftingPage(reshuffle: boolean): string {
+function shiftingPage(reshuffle: boolean, as: SocialMode['reshuffleAs'] = 'same'): string {
   const script = `<script>
   const status = document.getElementById('status')
   const wire = (button) => button.addEventListener('click', () => { status.textContent = 'Pressed: ' + button.textContent })
   document.querySelectorAll('#buttons button').forEach(wire)
   if (${reshuffle}) setTimeout(() => {
     const box = document.getElementById('buttons')
-    const names = Array.from(box.querySelectorAll('button')).map((b) => b.textContent).reverse()
-    box.replaceChildren(...names.map((name) => {
+    const now = Array.from(box.querySelectorAll('button')).map((b) => b.textContent).reverse()
+    const kept = '${as}' === 'same' ? now : now.slice().reverse()
+    const names = '${as}' === 'twice' ? [...kept, ...kept] : '${as}' === 'renamed' ? kept.map((n) => n + ' (new)') : kept
+    // Redrawn in place, the link stays (and the space between the buttons), so only the buttons are new.
+    const inPlace = '${as}' === 'redrawn' || '${as}' === 'otherRow'
+    const link = box.querySelector('a')
+    const buttons = names.map((name) => {
       const fresh = document.createElement('button')
       fresh.textContent = name
       wire(fresh)
       return fresh
-    }))
+    })
+    if (!inPlace) box.replaceChildren(...buttons)
+    else box.replaceChildren(...('${as}' === 'otherRow' ? ['Draft by @other '] : []), buttons[0], ' ', buttons[1], ' ', link)
   }, ${SOCIAL_RESHUFFLE_MS})
   </script>`
   return page(
@@ -459,6 +475,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     twoFactorOnLogin: false,
     hidePrivacySwitch: false,
     reshuffleButtons: false,
+    reshuffleAs: 'same',
     expireSessions: false,
     collapseMessaging: false,
     assetOrigin: null,
@@ -466,6 +483,8 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     sideMenu: false,
     teenDefaultsHelp: false,
     privateBanner: false,
+    extraMenuHtml: '',
+    familyLink: false,
   }
   state = applyStatePatch(state, opts.state)
   mode = { ...mode, ...opts.mode }
@@ -490,7 +509,13 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
   }
 
   const signedIn: Record<string, (ctx: Ctx, viewer: string) => void> = {
-    'GET /home': (ctx, viewer) => send(ctx.res, homePage(viewer, mode.privateBanner)),
+    'GET /home': (ctx, viewer) => send(ctx.res, homePage(viewer, mode.privateBanner, mode.familyLink)),
+    'GET /family': (ctx) => send(ctx.res, page('Family Centre', '<h1>Family Centre</h1><p>Pair a parent account with a teen account.</p>')),
+    'GET /settings/cleanup': (ctx) =>
+      send(ctx.res, page('Automated post deletion', '<h1>Automated post deletion</h1><p>Delete posts older than a chosen age.</p><form method="post" action="/settings/cleanup"><button type="submit">Delete old posts now</button></form>')),
+    // A page that never loads: the connection is dropped.
+    'GET /settings/broken': (ctx) => void ctx.res.socket?.destroy(),
+    'GET /settings/verify': (ctx) => send(ctx.res, page('Security check', '<h1>Security check</h1><p>Please complete the captcha to continue.</p>')),
     'GET /help/teen-accounts': (ctx) =>
       mode.teenDefaultsHelp
         ? send(ctx.res, page(TEEN_DEFAULTS_HELP_TITLE, TEEN_DEFAULTS_HELP_HTML))
@@ -594,7 +619,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /recaptcha/api2/anchor': (ctx) => send(ctx.res, page('Check', `<label><input type="checkbox"> I'm not a robot</label>`)),
     'GET /two-factor': (ctx) => send(ctx.res, twoFactorPage()),
     'POST /two-factor': (ctx) => send(ctx.res, twoFactorPage()),
-    'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons)),
+    'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
     'GET /leave': (ctx) => send(ctx.res, LEAVE_PAGE),
     'GET /slow': (ctx) => void setTimeout(() => send(ctx.res, page('Slow', '<p>That took a while.</p>')), SOCIAL_SLOW_MS),

@@ -242,8 +242,25 @@ describe('actions', () => {
     expect(world.social.state().follows).toEqual([])
   })
 
-  it('after the buttons are replaced, a stale ref fails and does not press the other button', async () => {
-    world.social.setMode({ reshuffleButtons: true })
+  it('after the buttons are redrawn, a click finds the one button with the same role and name again, and never presses the other', async () => {
+    world.social.setMode({ reshuffleButtons: true, reshuffleAs: 'redrawn' })
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/shifting`)
+    const view = await session.read()
+    const saveDraft = find(view, 'button', 'Save draft').ref
+    await new Promise((resolve) => setTimeout(resolve, SOCIAL_RESHUFFLE_MS + 400))
+
+    expectOk(await session.execute({ type: 'click', ref: saveDraft }))
+
+    await vi.waitFor(async () => expect(await session.page.textContent('#status')).toBe('Pressed: Save draft'))
+  })
+
+  it.each([
+    ['two buttons now have that name', 'twice'],
+    ['no button has that name any more', 'renamed'],
+    ['the one with that name now sits among other text (another row)', 'otherRow'],
+  ] as const)('after the buttons are redrawn, a click fails and presses nothing when %s', async (_case, as) => {
+    world.social.setMode({ reshuffleButtons: true, reshuffleAs: as })
     const session = await teenSignedIn()
     await session.gotoInApp(`${world.social.url}/shifting`)
     const view = await session.read()

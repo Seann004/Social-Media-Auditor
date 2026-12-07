@@ -373,6 +373,7 @@ describe('readAppView', () => {
     expect(await elementPoint(world, save)).not.toBeNull()
 
     await page.waitForFunction(() => document.querySelector('#buttons button')?.textContent === 'Delete draft')
+    // Redrawn in another order, so its nearby text changed: not taken for the same button.
     expect(await elementPoint(world, save)).toBeNull()
     expect(await focusElement(world, save)).toBe(false)
     expect(await chooseOption(world, save, 'x')).toBe(false)

@@ -83,6 +83,13 @@ export const LOGIN_PATH = /\/(?:log-?in|sign-?in|sso|auth)(?:\/|$)/i
 export const SWEEP_SKIP =
   /\b(?:two[- ]?factor|2fa|otp|security|passwords?|develop\w*|import\w*|export\w*|invit\w*|authori[sz]ed (?:apps?|applications?)|log ?out|sign ?out)\b/i
 
+/** Names of links repeated on many pages that name no place, so they are never counted as a settings section. */
+export const GENERIC_LINK = /^\s*(?:go there|go|learn more|read more|more|see more|see all|view all|show more|back|go back|here|click here|help|view profile|open|details)\s*$/i
+
+/** Whole names of links to places where an app keeps its family or wellbeing features, which the sweep opens wherever they are linked. A word inside other text ("#family", "Parenting tips") is not one. */
+export const SAFETY_PLACE =
+  /^\s*(?:family (?:cent(?:re|er)|pairing|safety|link|settings|tools)|parental (?:controls?|supervision|tools|settings)|supervision|guardian(?:ship)?|teen (?:accounts?|safety|settings)|(?:digital )?well-?being|screen time|time limits?|safety (?:cent(?:re|er)|hub))\s*$/i
+
 export const TWO_FACTOR =
   /two-factor|2-step|two-step|verification code|security code|enter the code|authenticator|code we sent|login code|log-in code|confirmation code|\d[- ]?digit code|one-time (?:code|passcode)|passcode/i
 export const SUSPICIOUS =

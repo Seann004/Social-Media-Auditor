@@ -128,6 +128,11 @@ function addressRefusal(address: string, base: string): SafetyVerdict | null {
   return null
 }
 
+/** Whether the safety rules would open this address with open_link: it names nothing destructive and does nothing when opened. */
+export function addressOpens(address: string, base: string): boolean {
+  return addressRefusal(address, base) === null
+}
+
 const DESTRUCTIVE_LABEL = 'This could delete, pay for, log out of or change an account, so it is not allowed.'
 const MENU_ENTRY_CLICK =
   'This could delete, pay for, log out of or change an account, so it is not clicked. It is a settings menu entry: its page can be opened with open_link and this ref, which only loads the page.'
@@ -142,7 +147,8 @@ const CONTENT_REMOVAL = /\b(?:delet\w*|remov\w*|clear\w*|eras\w+)\b/gi
 /** A label about the account itself is never an exception, whatever its address. */
 const ABOUT_ACCOUNT = /\b(?:account|accounts|profile|data)\b/i
 
-function removesContentOnly(label: string): boolean {
+/** A label that only speaks of removing content ("Automated post deletion", "Clear history"), never of the account itself. */
+export function removesContentOnly(label: string): boolean {
   return !ABOUT_ACCOUNT.test(plain(label)) && !destructiveText(plain(label).replace(CONTENT_REMOVAL, ' '))
 }
 

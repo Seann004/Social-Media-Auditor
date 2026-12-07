@@ -268,9 +268,11 @@ describe('runCheck: stopping', () => {
     expect(sweep).toHaveLength(1)
     expect(sweep[0].line).toMatch(/Sharing/)
     expect(sweep[0].line).toMatch(/skipped[^]*Login security/i)
-    // A section whose name sounds destructive is never opened, but it is named as skipped, not left out of the record.
-    expect(all).not.toMatch(/opened \/settings\/cleanup/)
-    expect(sweep[0].line).toMatch(/skipped[^]*Automated post deletion/i)
+    // A section that only speaks of removing content is opened to be read, and listed as opened; its delete button is never pressed.
+    expect(all).toMatch(/opened \/settings\/cleanup/)
+    expect(all).not.toMatch(/Delete old posts/)
+    expect(sweep[0].line).toMatch(/Opened:[^.]*Automated post deletion/)
+    expect(sweep[0].line).not.toMatch(/skipped[^]*Automated post deletion/i)
     // Recorded with a page, so the judge reads it among the step lines; the AI's finish stays the last step.
     expect(sweep[0].pageId).not.toBeNull()
     expect(isAiFinish(outcome.steps.at(-1)!)).toBe(true)
@@ -298,6 +300,61 @@ describe('runCheck: stopping', () => {
     expect(sweep).toHaveLength(1)
     expect(sweep[0].line).toMatch(/Opened:[^.]*Filters/)
     expect(sweep[0].line).not.toMatch(/Back to the app/)
+  })
+
+  it('does not count a section whose page failed to load as opened, so no full-sweep step is recorded', async () => {
+    world.social.setMode({ settingsMenu: true, extraMenuHtml: ' <a href="/settings/broken">Broken page</a>' })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/settings'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+    const broken = outcome.steps.filter((s) => s.line.includes('/settings/broken'))
+    // Tried once by the sweep, failed, and not tried again.
+    expect(broken).toHaveLength(1)
+    expect(broken[0].outcome).not.toBe('done')
+    expect(outcome.steps.some(isFullSweep)).toBe(false)
+    expect(outcome.finished).toBe(true)
+  })
+
+  it('stops the check when a page opened by the sweep at the step limit is a block page', async () => {
+    world.social.setMode({ settingsMenu: true, extraMenuHtml: ' <a href="/settings/verify">Verify you</a>' })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/search'), FINISH], {}, { autoOpenSettings: true, maxSteps: 3 })
+    expect(outcome.stoppedBy?.url).toBe(`${world.social.url}/settings/verify`)
+    expect(outcome.steps.at(-1)?.outcome).toBe('blocked')
+    expect(outcome.steps.some(isFullSweep)).toBe(false)
+    expect(outcome.finished).toBe(false)
+  })
+
+  it('stops the check when a page opened by the sweep at a finish is a block page, without opening more sections', async () => {
+    world.social.setMode({ settingsMenu: true, extraMenuHtml: ' <a href="/settings/verify">Verify you</a> <a href="/settings/broken">Broken page</a>' })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/settings'), FINISH, FINISH], {}, { autoOpenSettings: true })
+    expect(outcome.stoppedBy?.url).toBe(`${world.social.url}/settings/verify`)
+    expect(lines(outcome.steps).join('\n')).not.toMatch(/\/settings\/broken/)
+    expect(outcome.steps.some(isFullSweep)).toBe(false)
+  })
+
+  it('skips, and names, a content-removal section whose address the safety rules would refuse, so the full-sweep record is still made', async () => {
+    world.social.setMode({ settingsMenu: true, extraMenuHtml: ' <a href="/settings/delete-history">Clear search history</a>' })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/settings'), FINISH, FINISH], {}, { autoOpenSettings: true })
+    expect(lines(outcome.steps).join('\n')).not.toMatch(/delete-history/)
+    const sweep = outcome.steps.filter(isFullSweep)
+    expect(sweep).toHaveLength(1)
+    expect(sweep[0].line).toMatch(/skipped[^]*Clear search history/i)
+  })
+
+  it('does not count a generic repeated link such as "Go there" as a settings section', async () => {
+    world.social.setMode({ settingsMenu: true, sideMenu: true })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/settings'), FINISH, FINISH], {}, { autoOpenSettings: true })
+    const sweep = outcome.steps.filter(isFullSweep)
+    expect(sweep).toHaveLength(1)
+    expect(sweep[0].line).toMatch(/Filters/)
+    expect(sweep[0].line).not.toMatch(/Go there/)
+  })
+
+  it('opens a family-centre link seen outside settings by itself, and names it in the record', async () => {
+    world.social.setMode({ settingsMenu: true, familyLink: true })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), openPath('/home'), openPath('/settings'), FINISH, FINISH], {}, { autoOpenSettings: true })
+    expect(lines(outcome.steps).join('\n')).toMatch(/opened \/family/)
+    const sweep = outcome.steps.filter(isFullSweep)
+    expect(sweep).toHaveLength(1)
+    expect(sweep[0].line).toMatch(/Opened:[^.]*Family Centre/)
   })
 
   it('records no full-sweep step when settings pages are left unopened', async () => {

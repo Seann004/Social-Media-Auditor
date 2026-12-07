@@ -114,6 +114,37 @@ describe('isQuoteVerified', () => {
   it('rejects text not in the passage', () => {
     expect(isQuoteVerified('we verify every age', 'no such text')).toBe(false)
   })
+  describe('a quote with a part left out ("..." or "…")', () => {
+    const passage = 'You may prefer to keep it hidden. Display the app you post from. The choice is now made from your profile.'
+    it('verifies it when every part is in the passage, in order', () => {
+      expect(isQuoteVerified('you may prefer to keep it hidden. ... The choice is now made from your profile.', passage.replace('You', 'you'))).toBe(true)
+      expect(isQuoteVerified('You may prefer to keep it hidden.… The choice is now made', passage)).toBe(true)
+    })
+    it('rejects it when a part is not in the passage', () => {
+      expect(isQuoteVerified('You may prefer to keep it hidden. ... The choice is never made', passage)).toBe(false)
+    })
+    it('rejects it when the parts are in the wrong order', () => {
+      expect(isQuoteVerified('The choice is now made ... You may prefer to keep', passage)).toBe(false)
+    })
+    it('rejects it when a part is shorter than 3 words', () => {
+      expect(isQuoteVerified('You may prefer to keep it hidden ... profile', passage)).toBe(false)
+    })
+    it('rejects a cut that starts mid-sentence, as it could change the meaning', () => {
+      const p = 'Sensitive content filter is not turned on for teens. Location sharing is turned on for teens.'
+      expect(isQuoteVerified('Sensitive content filter is ... turned on for teens', p)).toBe(false)
+    })
+    it('rejects a cut that leaves out a negation', () => {
+      const p = 'Location sharing is on. It is not. Turned off for teens by default.'
+      expect(isQuoteVerified('Location sharing is on. ... Turned off for teens by default.', p)).toBe(false)
+    })
+    it('verifies a quote with only a leading or trailing "..."', () => {
+      expect(isQuoteVerified('...The choice is now made from your profile.', passage)).toBe(true)
+      expect(isQuoteVerified('You may prefer to keep it …', passage)).toBe(true)
+    })
+    it('still checks each part on word boundaries', () => {
+      expect(isQuoteVerified('may prefer to keep it hid ... The choice is now', passage)).toBe(false)
+    })
+  })
 })
 
 describe('normaliseForMatch', () => {
