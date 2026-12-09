@@ -73,6 +73,13 @@ export interface CheckDeps {
 
 const BLOCK_CLEARED = 'A bot check showed; it cleared (a person may have solved it) and the check carried on.'
 
+/** How long the wait is, in words. */
+const waitWords = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minute(s)` : `${Math.round(ms / 1000)} seconds`)
+
+/** The waiting step's text: what the page asks, and where the person finishes it. SafetyAudit never does it, and never types a code. */
+const waitingDetail = (block: string, maxMs: number): string =>
+  `Waiting for you: ${block} Finish it in the audit Chrome window (read any code on your phone or in another browser: other tabs of that window only open the app during a run); the check waits up to ${waitWords(maxMs)}, then carries on or stops.`
+
 export interface CheckOutcome {
   steps: AppStep[]
   changes: AppChange[]
@@ -388,10 +395,23 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     return null
   }
 
-  /** In own-Chrome mode, waits for a bot check to clear, re-reading the page. True when it cleared; view is then the page behind it. */
-  async function waitForBlockToClear(): Promise<boolean> {
+  /**
+   * In own-Chrome mode, at a block page, records that the check waits for the person and prints it, then waits for the page to clear,
+   * re-reading it. When it clears, records that and view is the page behind it. Does nothing outside own-Chrome mode.
+   */
+  async function waitOutBlock(): Promise<void> {
+    const block = view === null ? null : detectBlock(view)
     const limits = deps.blockWait
-    if (limits === undefined) return false
+    if (block === null || limits === undefined) return
+    const detail = waitingDetail(block, limits.maxMs)
+    console.warn(`[appCheck] run ${input.run.id}: ${detail}`)
+    await record({ action: SYSTEM_STEP, outcome: 'done', detail, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
+    if (!(await waitForBlockToClear(limits))) return
+    await record({ action: SYSTEM_STEP, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
+  }
+
+  /** Waits for a block page to clear, re-reading the page. True when it cleared; view is then the page behind it. */
+  async function waitForBlockToClear(limits: { maxMs: number; pollMs: number }): Promise<boolean> {
     const deadline = Date.now() + limits.maxMs
     while (Date.now() < deadline && !signal.aborted) {
       // A stopped run ends the pause at once; the loop then gives up.
@@ -455,7 +475,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   function accountStatus(a: AgentAccount): AccountStatus {
     const { unusable } = pool.stateOf(a.id)
     const status = unusable !== null ? `unusable: ${unusable}` : pool.get(a.id) !== null ? 'open' : 'not opened'
-    return { id: a.id, label: a.label, ageGroup: a.ageGroup, age: a.age, handles: [...a.handles], session: status }
+    return { id: a.id, label: a.label, ageGroup: a.ageGroup, age: a.age, handles: [...a.handles], loginKind: a.loginKind, session: status }
   }
 
   function prompt(): StepPrompt {
@@ -590,11 +610,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       return outcome({ stop: 'error' })
     }
     if (view !== null) noteSettingsLinks(view)
-    if (view !== null && detectBlock(view) !== null && deps.blockWait !== undefined) {
-      const cleared = await waitForBlockToClear()
-      if (signal.aborted) return outcome({ stop: 'timeout' })
-      if (cleared) await record({ action: SYSTEM_STEP, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
-    }
+    await waitOutBlock()
+    if (signal.aborted) return outcome({ stop: 'timeout' })
     if (await stoppedByBlock()) return outcome({ stoppedBy: blockedAt })
 
     let action: AppAction
@@ -655,9 +672,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   // Out of steps: the settings pages the AI never opened are opened all the same, as at a finish.
   if (deps.autoOpenSettings && account !== null && hasUntriedSettings()) await openSettingsByItself()
   // As in the loop: in the user's own Chrome, a block the sweep met may be cleared by hand before the check stops on it.
-  if (view !== null && detectBlock(view) !== null && deps.blockWait !== undefined && (await waitForBlockToClear())) {
-    await record({ action: SYSTEM_STEP, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
-  }
+  await waitOutBlock()
   if (signal.aborted) return outcome({ stop: 'timeout' })
   if (await stoppedByBlock()) return outcome({ stoppedBy: blockedAt })
   await recordFullSweep()

@@ -1,5 +1,7 @@
 /** Types for app evidence: the AI uses the platform's web app with test accounts. */
 
+import type { LoginKind } from './loginKind.js'
+
 export type AgeGroup = 'under_18' | 'adult'
 export type RunSource = 'pages' | 'app' | 'repo'
 
@@ -33,13 +35,14 @@ export type TestAccountPatch = Partial<
   Pick<TestAccount, 'label' | 'ageGroup' | 'age' | 'loginName' | 'handles' | 'passwordCiphertext'>
 >
 
-/** What the AI may know about an account. Deliberately no login name and no password. */
+/** What the AI may know about an account. Deliberately no login name and no password: only the kind of login. */
 export interface AgentAccount {
   id: string
   label: string
   ageGroup: AgeGroup
   age: number | null
   handles: string[]
+  loginKind: LoginKind
 }
 
 export interface AppElementState {

@@ -163,7 +163,7 @@ describe('detectChange', () => {
 
 describe('recordStep', () => {
   const run = { id: 'run-1', projectId: 'project-1' }
-  const teen: AgentAccount = { id: 'acc-teen', label: 'Teen 15', ageGroup: 'under_18', age: 15, handles: ['teen15'] }
+  const teen: AgentAccount = { id: 'acc-teen', label: 'Teen 15', ageGroup: 'under_18', age: 15, handles: ['teen15'], loginKind: 'email' }
 
   function context(over: Partial<StepContext> = {}): StepContext & { repo: ReturnType<typeof createMemoryRepository> } {
     const repo = createMemoryRepository()

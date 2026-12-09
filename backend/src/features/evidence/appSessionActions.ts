@@ -61,6 +61,11 @@ async function typeText(env: ActionEnv, ref: string, text: string): Promise<Acti
   return ok('Typed the text.')
 }
 
+/** What an address the app will not load from its address gives: a click on its link may still open it. */
+export const REFUSED_ADDRESS = 'The app would not open this page from its address; click the link instead.'
+/** Chrome's errors for a server that answered the request but gave no page. */
+const REFUSED_BY_SERVER = /net::ERR_(?:FAILED|HTTP_RESPONSE_CODE_FAILURE|INVALID_RESPONSE|EMPTY_RESPONSE)\b/
+
 async function openLink(env: ActionEnv, action: { ref?: string; url?: string }): Promise<ActionResult> {
   if (action.ref !== undefined) {
     // The real address is followed from inside the world: it never leaves it.
@@ -73,7 +78,15 @@ async function openLink(env: ActionEnv, action: { ref?: string; url?: string }):
   } catch {
     return fail('That is not a valid address.')
   }
-  const navigation = await gotoGuarded(env.page, target, env.guard, APP_ACTION_TIMEOUT_MS)
+  let navigation: Awaited<ReturnType<typeof gotoGuarded>>
+  try {
+    navigation = await gotoGuarded(env.page, target, env.guard, APP_ACTION_TIMEOUT_MS)
+  } catch (err) {
+    // The server would not give the page for its address (TikTok answers some of its own pages only to a click). A name
+    // that does not resolve, a lost connection or a redirect that cut the load short is another failure, left as it is.
+    if (err instanceof Error && REFUSED_BY_SERVER.test(err.message)) return fail(REFUSED_ADDRESS)
+    throw err
+  }
   return navigation.blockedReason === null ? ok('Opened the address.') : fail(navigation.blockedReason)
 }
 

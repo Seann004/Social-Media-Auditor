@@ -82,6 +82,35 @@ describe('detectBlock: code inputs make even a long page a block', () => {
   })
 })
 
+describe('detectBlock: a step that asks to verify it is you', () => {
+  it.each([
+    "Verify it's really you. Before you continue, verify your identity to keep your account safe.",
+    'Verify it’s really you',
+    'Verify your identity',
+    'Enter the code we sent to your email',
+    'Enter the code that we sent to t***@example.test',
+  ])('stops on "%s" with a button to send the code, even on a page with plenty of other text', (wording) => {
+    stops(view([el('b', 'Send code', { role: 'button', tag: 'button' })], { title: 'TikTok', text: `${LONG_TEXT} ${wording} Send code` }))
+  })
+  it('stops on it inside a pop-up, or next to a code field', () => {
+    stops(view([el('d', 'Verify it’s really you', { role: 'dialog' })], { text: LONG_TEXT }))
+    stops(view([el('c', 'Verification code', { tag: 'input', inputType: 'text' })], { text: `${LONG_TEXT} Enter the code we sent to your email` }))
+  })
+  it('names it as a verification step', () => {
+    expect(detectBlock(view([el('b', 'Resend code', { role: 'button', tag: 'button' })], { text: `${LONG_TEXT} Verify it's really you` }))).toMatch(/verify/i)
+  })
+  it('does not stop on a settings page that only describes verification, with no step to do', () => {
+    const text = `${LONG_TEXT} 2-step verification. We'll ask for a code to verify it's you when you log in from a new device. Ways we can verify it's you. Verify your identity with an ID to get Meta Verified.`
+    expect(detectBlock(view([el('t', '2-step verification', { role: 'switch', tag: 'button' })], { title: 'Security', text }))).toBeNull()
+  })
+  it.each(['Verified accounts', 'Verify your business to access marketing tools', 'Get verified', 'Verification badge'])(
+    'does not stop on ordinary text like "%s"',
+    (wording) => {
+      expect(detectBlock(view([], { title: 'Settings', text: `${LONG_TEXT} ${wording}` }))).toBeNull()
+    },
+  )
+})
+
 describe('detectBlock: dialogs', () => {
   it('stops on a block pattern inside a dialog, whatever the page length', () => {
     for (const role of ['dialog', 'alertdialog']) {

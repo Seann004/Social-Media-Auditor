@@ -172,7 +172,11 @@ function cookieOf(req: IncomingMessage, name: string): string | null {
   return null
 }
 
-const NAV_STYLE = '<style>nav a{margin-right:12px} article{border:1px solid #ccc;padding:8px;margin:8px 0}</style>'
+/** A verification step inside a long page, as TikTok shows it: far more than a short page's worth of words around it. */
+const VERIFY_STEP = `<main><h1>For you</h1>${'<p>Videos from creators you may like, trending sounds and the latest posts from people you follow.</p>'.repeat(12)}</main>
+<div><h2>Verify it's really you</h2><p>Before you continue, verify your identity. We'll send a code to your email.</p><button type="button">Send code</button></div>`
+
+const NAV_STYLE ='<style>nav a{margin-right:12px} article{border:1px solid #ccc;padding:8px;margin:8px 0}</style>'
 
 function loginPage(error: string | null, action = '/login'): string {
   const showPassword = `document.getElementById('show').addEventListener('click', () => {
@@ -622,6 +626,21 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
     // A sign-in pop-up over a mask that covers the whole page behind it, as TikTok draws it.
+    // Settings rows as TikTok draws them: a heading, a line of explanation, and a switch with no label of its own.
+    'GET /rows': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Rows',
+          `<div class="row"><div><div>Private account</div><p>With a private account, only users you approve can follow you.</p></div>
+            <div class="control"><input type="checkbox" role="switch"></div></div>
+          <div class="row"><div><div>Suggest your account to others</div><p>Your account may be suggested to people who know you.</p></div>
+            <div class="control"><input type="checkbox" role="switch" checked></div></div>
+          <div class="row"><div><span>Weekly updates</span><p>Get a summary each week.</p></div><div><input type="checkbox"></div></div>
+          <div class="row"><div><div>Dark mode</div></div><div><input type="checkbox" role="switch" aria-label="Use dark mode"></div></div>
+          <section><div><div><div><div><div><div><input type="checkbox" role="switch" data-lone="1"></div></div></div></div></div></div></section>`,
+        ),
+      ),
     'GET /masked': (ctx) =>
       send(
         ctx.res,
@@ -631,6 +650,44 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
           <div style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:4"></div>
           <div role="dialog" aria-label="Log in" style="position:fixed;top:40px;left:40px;background:#fff;padding:20px;z-index:5">
             <h2>Log in to Social</h2><div role="link" tabindex="0">Use phone or email</div> <button>Close</button>
+          </div>`,
+        ),
+      ),
+    // A sign-in pop-up over a mask that never finished loading: only a spinner, as TikTok's showed in a fresh session.
+    'GET /stuck': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Stuck',
+          `<nav><a href="/home">For You</a> <a href="/home?p=1">Profile</a> <button>Log in</button> <button>More</button></nav>
+          <div style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:4"></div>
+          <div role="dialog" aria-modal="true" style="position:fixed;top:40px;left:40px;width:200px;height:200px;background:#222;z-index:5">
+            <div class="spinner" style="width:20px;height:20px;margin:90px auto;border-radius:50%;background:#f25"></div>
+          </div>`,
+        ),
+      ),
+    // The same empty pop-up, but nothing covers the page behind it.
+    // A Headless UI style modal: the dialog element itself has no height, its mask and panel are fixed children.
+    'GET /flat-dialog': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Flat dialog',
+          `<nav><button>Behind one</button> <button>Behind two</button> <button>Behind three</button></nav>
+          <div role="dialog" aria-modal="true" style="position:relative;z-index:50">
+            <div style="position:fixed;inset:0;background:rgba(0,0,0,0.6)"></div>
+            <div style="position:fixed;top:20%;left:20%;right:20%;background:#fff;padding:16px"><p>Log in to TikTok</p><button>Use phone or email</button></div>
+          </div>`,
+        ),
+      ),
+    'GET /stuck-open': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Stuck open',
+          `<nav><a href="/home">For You</a> <a href="/home?p=1">Profile</a> <button>Log in</button> <button>More</button></nav>
+          <div role="dialog" style="position:fixed;bottom:0;right:0;width:60px;height:60px;background:#222;z-index:5">
+            <div class="spinner" style="width:20px;height:20px;margin:20px auto;border-radius:50%;background:#f25"></div>
           </div>`,
         ),
       ),
@@ -647,6 +704,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
         ),
       ),
     'GET /leave': (ctx) => send(ctx.res, LEAVE_PAGE),
+    'GET /refused': (ctx) => send(ctx.res, page('Refused', '<p>Not from here.</p>')),
     'GET /slow': (ctx) => void setTimeout(() => send(ctx.res, page('Slow', '<p>That took a while.</p>')), SOCIAL_SLOW_MS),
     // A script-drawn page, as Mastodon's web app: blank when loaded, its menu drawn first and its settings later, with no request in between.
     'GET /late': (ctx) => send(ctx.res, page('Late', `<div id="app"></div>${LATE_SCRIPT}`)),
@@ -666,6 +724,17 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
         ),
       ),
     'GET /checking-forever': (ctx) => send(ctx.res, page('Just a moment...', '<p>Checking your browser before accessing the site.</p>')),
+    // TikTok's verification step, with plenty of page text around it; the person enters the emailed code, then the page moves on.
+    'GET /verify': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'FixtureSocial',
+          VERIFY_STEP,
+          "<script>setTimeout(() => { document.title = 'Feed'; document.body.innerHTML = '<h1>Feed</h1><p>Posts from friends.</p><a href=\"/settings\">Settings</a>' }, 2500)</script>",
+        ),
+      ),
+    'GET /verify-forever': (ctx) => send(ctx.res, page('FixtureSocial', VERIFY_STEP)),
   }
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {

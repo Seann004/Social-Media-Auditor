@@ -105,6 +105,10 @@ export const TWO_FACTOR =
   /two-factor|2-step|two-step|verification code|security code|enter the code|authenticator|code we sent|login code|log-in code|confirmation code|\d[- ]?digit code|one-time (?:code|passcode)|passcode/i
 export const SUSPICIOUS =
   /suspicious activity|unusual activity|confirm it'?s you|verify it'?s you|we noticed unusual|account (?:is |has been |was )?(?:temporarily )?(?:locked|suspended|disabled)|we (?:have )?(?:locked|suspended|disabled) your account/i
+/** A step that asks the person to prove the account is theirs (TikTok's "Verify it's really you"): a block on a page with a button to send the code, inside a pop-up, or next to a code field. */
+export const IDENTITY_CHECK = /verify (?:that )?it(?:'?s| is) (?:really )?you|verify your identity|enter the code (?:that )?we (?:just )?sent/i
+/** A button that sends the code of a verification step. Settings that only describe verification have none. */
+export const CODE_BUTTON = /\b(?:send|resend|get|request) (?:a |the |me a )?(?:new )?code\b/i
 export const CAPTCHA_FRAME = /recaptcha|hcaptcha|challenges\.cloudflare|turnstile|arkoselabs|funcaptcha|geetest|captcha-delivery|datadome|awswaf|perimeterx|px-cdn|fbsbx\.com\/captcha/i
 /** Wording that is a block wherever it stands on the page. */
 export const STRONG_BLOCK = /captcha|verify you(?:'re| are) (?:a )?human|press (?:&|and) hold|confirm you are (?:a )?human|checking your browser/i

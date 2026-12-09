@@ -17,7 +17,45 @@ export interface UrlGuardOptions {
 
 const DEFAULT_PORTS: Record<string, string> = { 'http:': '80', 'https:': '443' }
 
-const defaultLookup: LookupFn = (host) => dns.lookup(host, { all: true })
+/** The lookups createHostLookup is made of, so tests can stand in for the real ones. */
+export interface HostLookupParts {
+  /** IPv4 addresses, asked of the DNS servers directly. */
+  dns4: LookupFn
+  /** IPv6 addresses, asked of the DNS servers directly. */
+  dns6: LookupFn
+  /** Every address from the system: the hosts file and localhost included, but slow on Windows. */
+  system: LookupFn
+}
+
+/** A missing record or host, as opposed to a query that could not get an answer. */
+const NO_RECORD = new Set(['ENODATA', 'ENOTFOUND'])
+const isNoRecord = (err: unknown): boolean => NO_RECORD.has((err as { code?: string } | null)?.code ?? '')
+
+const asAddresses = (list: string[]) => list.map((address) => ({ address }))
+
+const REAL_LOOKUP: HostLookupParts = {
+  dns4: async (host) => asAddresses(await dns.resolve4(host)),
+  dns6: async (host) => asAddresses(await dns.resolve6(host)),
+  system: (host) => dns.lookup(host, { all: true }),
+}
+
+/**
+ * Every address of a host. On Windows the system lookup of a host with no IPv6 address waits about 11 seconds, longer
+ * than an app such as TikTok waits for its own request, so its sign-in never loads. The DNS servers are asked directly
+ * instead, for IPv4 and IPv6 at once. The system lookup is used only when they find nothing (a hosts-file name,
+ * localhost) or one of them cannot answer. It fails closed: when nothing finds an address it rejects, and the guard blocks.
+ */
+export function createHostLookup(parts: HostLookupParts = REAL_LOOKUP): LookupFn {
+  return async (host) => {
+    const [v4, v6] = await Promise.allSettled([parts.dns4(host), parts.dns6(host)])
+    const unanswered = [v4, v6].some((r) => r.status === 'rejected' && !isNoRecord(r.reason))
+    const addresses = [v4, v6].flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+    if (unanswered || addresses.length === 0) return parts.system(host)
+    return addresses
+  }
+}
+
+const defaultLookup: LookupFn = createHostLookup()
 
 const blocked = (reason: string): UrlCheckResult => ({ allowed: false, reason })
 

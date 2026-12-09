@@ -6,6 +6,7 @@
  */
 import { decideStep as groqDecideStep } from './appAgent.js'
 import { runCheck, type CheckDeps } from './appCheck.js'
+import { agentAccountOf } from './loginKind.js'
 import { judgeItem, liveHighlighter } from './appJudge.js'
 import type { AppRepository } from './appRepository.js'
 import { restoreChanges } from './appRestore.js'
@@ -210,7 +211,7 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
     appRepo: app.appRepo,
     checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: blockWaitSetting() },
     source,
-    agents: accounts.map((a) => ({ id: a.id, label: a.label, ageGroup: a.ageGroup, age: a.age, handles: [...a.handles] })),
+    agents: accounts.map(agentAccountOf),
     pool,
     endSessions: () => sessions.abort(),
     restoreGraceMs: app.restoreGraceMs ?? APP_RESTORE_GRACE_MS,

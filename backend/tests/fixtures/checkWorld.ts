@@ -4,6 +4,7 @@ import { runCheck, type CheckDeps, type CheckInput, type CheckOutcome } from '..
 import type { SafetyContext } from '../../src/features/evidence/appSafety.js'
 import { createSessionPool, type AppSessionPool } from '../../src/features/evidence/appSession.js'
 import type { AgentAccount, AppAction, AppSource, TestAccount } from '../../src/features/evidence/appTypes.js'
+import { agentAccountOf } from '../../src/features/evidence/loginKind.js'
 import type { AssessItem } from '../../src/features/evidence/assess.js'
 import { createMemoryAppRepository } from '../../src/features/evidence/memoryAppRepository.js'
 import { createMemoryRepository } from '../../src/features/evidence/memoryRepository.js'
@@ -24,7 +25,7 @@ export const ITEM: AssessItem = {
 }
 
 export function agentOf(account: TestAccount): AgentAccount {
-  return { id: account.id, label: account.label, ageGroup: account.ageGroup, age: account.age, handles: [...account.handles] }
+  return agentAccountOf(account)
 }
 
 export function createMeter(start = 0): TokenMeter {

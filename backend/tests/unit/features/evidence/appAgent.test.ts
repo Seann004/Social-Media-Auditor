@@ -23,6 +23,7 @@ const teen = {
   age: 15,
   handles: ['teen15'],
   session: 'not opened',
+  loginKind: 'email',
   loginName: 'teen.login@example.test',
   password: 'Teen-Pass-111',
   passwordCiphertext: 'CIPHER-XYZ',
@@ -96,6 +97,20 @@ describe('buildStepPrompt', () => {
     expect(data.accounts[0]).toMatchObject({ label: 'Teen 15', ageGroup: 'under_18', age: 15, handles: ['teen15'], session: 'not opened' })
     expect(data.accounts[1]).toMatchObject({ label: 'Adult', session: 'unusable: sign-in failed twice' })
     expect(data.currentAccount).toBe('Teen 15')
+  })
+  it('gives each account the kind of login saved for it, never the login itself', () => {
+    const phone = { ...teen, id: 'a3', label: 'Adult', loginKind: 'phone', loginName: '+60 12-999 8877' } as AccountStatus
+    const named = { ...teen, id: 'a4', label: 'Other', loginKind: 'username', loginName: 'zz.distinct_login_42' } as AccountStatus
+    const { system, user } = buildStepPrompt(promptWith({ accounts: [teen, phone, named] }))
+    expect(JSON.parse(user).accounts.map((a: { loginKind: string }) => a.loginKind)).toEqual(['email', 'phone', 'username'])
+    expect(`${system}\n${user}`).not.toMatch(/teen\.login@example\.test|12-999 8877|zz\.distinct_login_42/)
+  })
+  it('tells the AI to pick the sign-in option that matches the kind of login, and to avoid QR code and social sign-in', () => {
+    const { system } = buildStepPrompt(promptWith())
+    expect(system).toMatch(/"loginKind"/)
+    expect(system).toMatch(/email, phone or username/i)
+    expect(system).toMatch(/QR code/i)
+    expect(system).toMatch(/Google, Apple or Facebook/i)
   })
   it('sends the item, platform, page url and title, outline and steps left', () => {
     const data = parsedUser(promptWith())

@@ -188,7 +188,7 @@ export const CLAUDE_TIMEOUT_MS = 120_000
 
 // Own-Chrome mode: the app audit runs in a Chrome the auditor started (npm run audit-chrome)
 /** How long a bot check or captcha is waited out, so the auditor can solve it in the window. */
-export const APP_BLOCK_WAIT_MS = 120_000
+export const APP_BLOCK_WAIT_MS = 300_000
 export const APP_BLOCK_POLL_MS = 2_000
 /** The audit Chrome's own profile folder, under backend/: never the auditor's everyday profile. */
 export const AUDIT_CHROME_PROFILE_DIR = '.audit-chrome-profile'

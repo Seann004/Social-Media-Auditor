@@ -13,11 +13,11 @@ afterEach(() => {
 })
 
 describe('blockWaitSetting', () => {
-  it('waits up to 2 minutes in own-Chrome mode', () => {
+  it('waits up to 5 minutes in own-Chrome mode, time to fetch an emailed code', () => {
     process.env.BROWSER_WS_ENDPOINT = 'http://127.0.0.1:9222'
     process.env.BROWSER_OWN_CHROME = 'on'
     expect(blockWaitSetting()).toEqual({ maxMs: APP_BLOCK_WAIT_MS, pollMs: APP_BLOCK_POLL_MS })
-    expect(APP_BLOCK_WAIT_MS).toBe(120_000)
+    expect(APP_BLOCK_WAIT_MS).toBe(300_000)
   })
 
   it('does not wait otherwise', () => {

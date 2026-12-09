@@ -1,8 +1,8 @@
-import { chromium, type Browser } from 'playwright'
+import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { startFixtureSite, unusedPort, type FixtureSite } from '../../../fixtures/site.js'
-import { createGuardedContext, gotoGuarded, isOwnChrome } from '../../../../src/features/evidence/browser.js'
+import { createGuardedContext, gotoGuarded, isOwnChrome, openRunContext } from '../../../../src/features/evidence/browser.js'
 import { USER_AGENT } from '../../../../src/features/evidence/config.js'
 import { createUrlGuard, type UrlGuard } from '../../../../src/features/evidence/urlGuard.js'
 import { createSessionPool } from '../../../../src/features/evidence/appSession.js'
@@ -128,6 +128,170 @@ describe('the app audit session', () => {
       else process.env.BROWSER_WS_ENDPOINT = saved.endpoint
       if (saved.own === undefined) delete process.env.BROWSER_OWN_CHROME
       else process.env.BROWSER_OWN_CHROME = saved.own
+    }
+  })
+})
+
+describe("borrowing the Chrome's own profile", () => {
+  const openRun = (abort = new AbortController()) =>
+    openRunContext({
+      browser: connected,
+      guard,
+      signal: abort.signal,
+      aborted: new Promise<null>(() => undefined),
+      timeoutMs: 10_000,
+      logUrl: 'test',
+      followPageRedirects: true,
+      ownBrowser: true,
+      borrowProfile: true,
+    })
+  const profile = () => connected.contexts()[0]
+  const cookieAt = (page: Page) => page.evaluate(() => document.cookie)
+
+  it("uses the profile's own cookies, as a sign-in made there once", async () => {
+    await profile().addCookies([{ name: 'known', value: 'device', url: site.url }])
+    const run = await openRun()
+    try {
+      const page = await run!.newPage()
+      expect(page.context()).toBe(profile())
+      await gotoGuarded(page, `${site.url}/privacy`, guard, 10_000)
+      expect(await cookieAt(page)).toContain('known=device')
+    } finally {
+      await run!.end()
+      await profile().clearCookies()
+    }
+  })
+
+  it('still never contacts an address the guard refuses, and records it', async () => {
+    const before = site.forbiddenHits()
+    const run = await openRun()
+    try {
+      const page = await run!.newPage()
+      await gotoGuarded(page, `${site.url}/privacy`, guard, 10_000)
+      await page.evaluate((url) => fetch(url, { mode: 'no-cors' }).catch(() => null), `${site.internalUrl}/fetch`)
+      expect(site.forbiddenHits()).toBe(before)
+      expect(run!.violations.some((v) => v.startsWith(site.internalUrl))).toBe(true)
+    } finally {
+      await run!.end()
+    }
+  })
+
+  it('still reports a redirect to a refused address as blocked', async () => {
+    const run = await openRun()
+    try {
+      const nav = await gotoGuarded(await run!.newPage(), `${site.url}/redirect-internal`, guard, 10_000)
+      expect(nav.blockedReason).not.toBeNull()
+    } finally {
+      await run!.end()
+    }
+  })
+
+  it('on end closes only its own pages, takes the guard off and leaves Chrome open', async () => {
+    const other = await profile().newPage()
+    const run = await openRun()
+    const own = await run!.newPage()
+    await run!.end()
+    try {
+      expect(own.isClosed()).toBe(true)
+      expect(other.isClosed()).toBe(false)
+      expect(connected.isConnected()).toBe(true)
+      const before = site.forbiddenHits()
+      await other.goto(`${site.url}/privacy`)
+      await other.evaluate((url) => fetch(url, { mode: 'no-cors' }).catch(() => null), `${site.internalUrl}/fetch`)
+      expect(site.forbiddenHits()).toBeGreaterThan(before)
+    } finally {
+      await other.close()
+    }
+  })
+
+  it('can be ended twice, and an abort closes its pages but not Chrome', async () => {
+    const abort = new AbortController()
+    const run = await openRun(abort)
+    const own = await run!.newPage()
+    abort.abort()
+    await vi.waitFor(() => expect(own.isClosed()).toBe(true))
+    await run!.end()
+    await expect(run!.end()).resolves.toBeUndefined()
+    expect(connected.isConnected()).toBe(true)
+  })
+
+  it('opens no page once the run has ended or been stopped, and leaves none behind in the profile', async () => {
+    const pagesBefore = profile().pages().length
+    const ended = await openRun()
+    await ended!.end()
+    await expect(ended!.newPage()).rejects.toThrow()
+
+    const abort = new AbortController()
+    const stopped = await openRun(abort)
+    const opening = stopped!.newPage()
+    abort.abort()
+    await expect(opening).rejects.toThrow()
+    await vi.waitFor(() => expect(profile().pages().length).toBe(pagesBefore))
+  })
+})
+
+describe('the app audit session in own-Chrome mode', () => {
+  const saved = { endpoint: process.env.BROWSER_WS_ENDPOINT, own: process.env.BROWSER_OWN_CHROME }
+  afterEach(() => {
+    if (saved.endpoint === undefined) delete process.env.BROWSER_WS_ENDPOINT
+    else process.env.BROWSER_WS_ENDPOINT = saved.endpoint
+    if (saved.own === undefined) delete process.env.BROWSER_OWN_CHROME
+    else process.env.BROWSER_OWN_CHROME = saved.own
+  })
+
+  async function poolWith(own: boolean, accounts: 'one' | 'two') {
+    const world = await startAppWorld()
+    if (own) {
+      process.env.BROWSER_WS_ENDPOINT = 'http://127.0.0.1:1'
+      process.env.BROWSER_OWN_CHROME = 'on'
+    } else {
+      delete process.env.BROWSER_OWN_CHROME
+    }
+    const pool = createSessionPool({
+      browser: connected,
+      baseGuard: world.baseGuard,
+      app: world.app,
+      accounts: accounts === 'one' ? [world.teen] : [world.teen, world.adult],
+      secretKey: world.secretKey,
+      signal: world.abort.signal,
+      aborted: world.aborted,
+    })
+    return { world, pool }
+  }
+
+  it("with one test account, runs in Chrome's own profile and leaves Chrome open", async () => {
+    const { world, pool } = await poolWith(true, 'one')
+    try {
+      const session = await pool.open(world.teen.id)
+      expect(session.page.context()).toBe(connected.contexts()[0])
+    } finally {
+      await pool.closeAll()
+      await world.close()
+    }
+    expect(connected.isConnected()).toBe(true)
+  })
+
+  it('with two test accounts, gives each a fresh session of its own', async () => {
+    const { world, pool } = await poolWith(true, 'two')
+    try {
+      const teen = await pool.open(world.teen.id)
+      const adult = await pool.open(world.adult.id)
+      expect(teen.page.context()).not.toBe(connected.contexts()[0])
+      expect(adult.page.context()).not.toBe(teen.page.context())
+    } finally {
+      await pool.closeAll()
+      await world.close()
+    }
+  })
+
+  it('with own-Chrome mode off, keeps a fresh session', async () => {
+    const { world, pool } = await poolWith(false, 'one')
+    try {
+      const session = await pool.open(world.teen.id)
+      expect(session.page.context()).not.toBe(connected.contexts()[0])
+    } finally {
+      await pool.closeAll()
+      await world.close()
     }
   })
 })

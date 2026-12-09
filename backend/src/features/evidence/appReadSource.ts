@@ -112,6 +112,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
     closest: method(Element.prototype, 'closest'),
     matches: method(Element.prototype, 'matches'),
     querySelector: method(Element.prototype, 'querySelector'),
+    querySelectorAllIn: method(Element.prototype, 'querySelectorAll'),
     rect: method(Element.prototype, 'getBoundingClientRect'),
     checkVisibility: method(Element.prototype, 'checkVisibility'),
     scrollIntoView: method(Element.prototype, 'scrollIntoView'),
@@ -279,6 +280,31 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return 'textbox'
   }
 
+  // A switch or checkbox with no name of its own, as TikTok draws its settings: the setting is named only by the text of
+  // its row. The name is the first piece of text in the nearest enclosing row that has any, the control's own excluded.
+  const isUnnamedToggle = (el, tag) => {
+    const role = clean(dom.getAttribute(el, 'role')).split(' ')[0]
+    return role === 'switch' || role === 'checkbox' || (tag === 'INPUT' && dom.inputType(el) === 'checkbox')
+  }
+  const rowHeadingOf = (el, hidden) => {
+    let at = el
+    for (let level = 0; level < CONTEXT_LEVELS; level += 1) {
+      at = dom.parentElement(at)
+      if (!at || at === dom.root(document)) return ''
+      const whole = visibleText(at, hidden)
+      if (whole === null || whole.length > CONTEXT_CHARS) return ''
+      if (!whole) continue
+      for (const child of Array.from(dom.querySelectorAllIn(at, '*'))) {
+        if (child === el || dom.contains(child, el)) continue
+        const own = Array.from(dom.childNodes(child)).some((node) => dom.nodeType(node) === Node.TEXT_NODE && clean(dom.data(node)))
+        const text = own ? visibleText(child, hidden) : ''
+        if (text) return text
+      }
+      return ''
+    }
+    return ''
+  }
+
   const nameOf = (el, tag, hidden) => {
     const labelledBy = () =>
       clean(dom.getAttribute(el, 'aria-labelledby'))
@@ -305,6 +331,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
       () => dom.getAttribute(el, 'alt'),
       image,
       () => (FORM_CONTROLS.has(tag) ? '' : screenReaderText(el)),
+      () => (isUnnamedToggle(el, tag) ? rowHeadingOf(el, hidden) : ''),
     ]
     for (const candidate of candidates) {
       const name = clean(candidate())
@@ -380,6 +407,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
   // Whether something covers the page behind an open pop-up: of the shown elements behind it that are in view, at least
   // COVERED_MIN are, and at least COVERED_SHARE of them, have something else on top at their centre. Elements out of view
   // cannot be tested without scrolling, so they are left out of the count.
+  const STILL_LOADING_NOTE = '[A pop-up covers the page and shows nothing yet: it may still be loading.]'
   const COVERED_MIN = 3
   const COVERED_SHARE = 0.8
   const coversPage = (behind, hidden) => {
@@ -434,8 +462,15 @@ export const APP_READ_SOURCE = String.raw`(() => {
     const behind = all.filter((el) => dom.closest(el, DIALOG_SELECTOR) === null)
     // A pop-up that covers the page behind it (a mask over everything): only the pop-up can be used, so the page behind is not
     // offered, or the AI keeps pressing a covered button.
+    // A pop-up that covers the page but has nothing to use yet (TikTok's sign-in, stuck on its spinner) offers nothing either:
+    // its page text says so, so the AI does not press covered buttons that change nothing.
     const shownInDialog = inDialog.filter((el) => el instanceof HTMLElement && isListed(el, hidden))
-    const ordered = inDialog.length === 0 ? all : shownInDialog.length > 0 && coversPage(behind, hidden) ? inDialog : [...inDialog, ...behind]
+    // A dialog is open when something in it shows, or (an empty pop-up) when it shows itself. Its own element may have no box:
+    // a Headless UI modal draws its mask and panel as fixed children of a dialog element with no height.
+    const dialogOpen = shownInDialog.length > 0 || Array.from(dom.querySelectorAll(document, DIALOG_SELECTOR)).some((d) => d instanceof HTMLElement && isShown(d))
+    const covering = dialogOpen && coversPage(behind, hidden)
+    const stillLoading = covering && shownInDialog.length === 0
+    const ordered = covering ? inDialog : [...inDialog, ...behind]
     for (const el of ordered) {
       if (elements.length >= MAX_ELEMENTS) break
       if (!(el instanceof HTMLElement) || !isListed(el, hidden)) continue
@@ -466,7 +501,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return {
       url: location.href,
       title: dom.title(document),
-      text: globalThis.__evidenceHighlighter.builtText(),
+      text: (stillLoading ? STILL_LOADING_NOTE + '\n' : '') + globalThis.__evidenceHighlighter.builtText(),
       elements,
       frameUrls: Array.from(dom.querySelectorAll(document, 'iframe'))
         .map((frame) => dom.iframeSrc(frame))

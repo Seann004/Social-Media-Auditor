@@ -61,6 +61,41 @@ describe('runCheck: waiting at a bot check', () => {
     expect(outcome.steps.at(-1)?.outcome).toBe('blocked')
   })
 
+  it('at a verification step, records that it waits for you, then that it cleared, and the AI carries on with the next page', async () => {
+    kit = kitAt('/verify')
+    const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { outcome, agent } = await kit.check([SWITCH, FINISH, FINISH, FINISH], {}, WAIT)
+
+    const lines = outcome.steps.map((s) => s.line)
+    const waiting = lines.findIndex((l) => /waiting for you/i.test(l))
+    expect(waiting).toBeGreaterThanOrEqual(0)
+    expect(lines[waiting]).toMatch(/verify it is you/i)
+    expect(lines[waiting]).toMatch(/audit Chrome window/i)
+    expect(lines.findIndex((l) => l.includes('it cleared'))).toBeGreaterThan(waiting)
+    expect(outcome.stoppedBy).toBeNull()
+    expect(agent.prompts[1]?.view?.title).toBe('Feed')
+    expect(logged.mock.calls.filter((c) => /waiting for you/i.test(String(c[0])))).toHaveLength(1)
+    logged.mockRestore()
+  })
+
+  it('at a verification step nobody completes, stops as blocked once the wait runs out, with no AI step in between', async () => {
+    kit = kitAt('/verify-forever')
+    const { outcome, agent } = await kit.check([SWITCH, FINISH, FINISH], {}, { blockWait: { maxMs: 500, pollMs: 100 } })
+
+    expect(outcome.stoppedBy).not.toBeNull()
+    expect(outcome.steps.at(-1)?.outcome).toBe('blocked')
+    expect(outcome.steps.some((s) => /waiting for you/i.test(s.line))).toBe(true)
+    expect(agent.prompts).toHaveLength(1)
+  })
+
+  it('at a verification step outside own-Chrome mode, stops at once with no waiting step', async () => {
+    kit = kitAt('/verify-forever')
+    const { outcome } = await kit.check([SWITCH, FINISH, FINISH], {})
+
+    expect(outcome.steps.at(-1)?.outcome).toBe('blocked')
+    expect(outcome.steps.some((s) => /waiting for you/i.test(s.line))).toBe(false)
+  })
+
   it('ends the wait at once when the run is stopped', async () => {
     kit = kitAt('/checking-forever')
     const stop = new AbortController()

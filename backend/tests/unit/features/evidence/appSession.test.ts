@@ -15,6 +15,7 @@ const COVERED = 'The element was covered or had moved, so it was not clicked.'
 const OUTSIDE = 'The app moved to an address outside it, so the page was left.'
 const LOGIN = 'teen.login@example.test'
 const LINK_OUTSIDE = 'The link led outside the app, so it was not followed.'
+const REFUSED_ADDRESS = 'The app would not open this page from its address; click the link instead.'
 
 let world: AppWorld
 let pool: AppSessionPool
@@ -373,6 +374,47 @@ describe('leaving the app', () => {
 
     expect((await session.read()).text).toContain('Script not run')
     expect(other.requests()).toEqual([])
+  })
+
+  it('a page the app will not serve from its address is reported as that, with a hint to click, and the session goes back', async () => {
+    const session = await teenSignedIn()
+    // As TikTok answers a profile opened by its address: the browser fails the load and shows its own error page.
+    await session.page.route('**/refused', (route) => route.abort('failed'))
+    const result = await session.execute({ type: 'open_link', url: `${world.social.url}/refused` })
+
+    expect(result).toEqual({ ok: false, detail: REFUSED_ADDRESS })
+    expect(session.currentUrl().startsWith(world.social.url)).toBe(true)
+  })
+
+  it('a click that ends on the browser error page says the page could not be loaded, never to click again', async () => {
+    const session = await teenSignedIn()
+    const view = await session.read()
+    const link = view.elements.find((el) => el.role === 'link' && el.href !== null && el.href.startsWith(world.social.url) && !el.href.includes('#'))!
+    await session.page.route(link.href!, (route) => route.abort('failed'))
+    const result = await session.execute({ type: 'click', ref: link.ref })
+
+    expect(result).toEqual({ ok: false, detail: 'The page could not be loaded.' })
+    expect(session.currentUrl().startsWith(world.social.url)).toBe(true)
+  })
+
+  it('an address that fails for another reason (the name does not resolve) is not called refused', async () => {
+    const session = await teenSignedIn()
+    await session.page.route('**/unresolved', (route) => route.abort('namenotresolved'))
+    const result = await session.execute({ type: 'open_link', url: `${world.social.url}/unresolved` })
+
+    expect(result.ok).toBe(false)
+    expect(result.detail).not.toBe(REFUSED_ADDRESS)
+  })
+
+  it('a link of the app followed by its address that ends on the browser error page is reported the same way', async () => {
+    const session = await teenSignedIn()
+    const view = await session.read()
+    const link = view.elements.find((el) => el.role === 'link' && el.href !== null && el.href.startsWith(world.social.url) && !el.href.includes('#'))!
+    await session.page.route(link.href!, (route) => route.abort('failed'))
+    const result = await session.execute({ type: 'open_link', ref: link.ref })
+
+    expect(result).toEqual({ ok: false, detail: REFUSED_ADDRESS })
+    expect(session.currentUrl().startsWith(world.social.url)).toBe(true)
   })
 
   it('an action that ends outside the app is undone and fails', async () => {

@@ -3,7 +3,7 @@ import { checkAction, type SafetyContext } from './appSafety.js'
 import type { AgentAccount, AppAction, AppElement, AppView } from './appTypes.js'
 
 export function account(label: string, handles: string[]): AgentAccount {
-  return { id: label, label, ageGroup: 'under_18', age: 15, handles }
+  return { id: label, label, ageGroup: 'under_18', age: 15, handles, loginKind: 'username' }
 }
 export const TEEN = account('Teen 15', ['@teen15', 'Teen Fifteen'])
 export const ADULT = account('Adult', ['adult_a'])

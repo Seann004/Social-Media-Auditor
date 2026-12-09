@@ -4,13 +4,18 @@ import type { AppElement, AppView } from './appTypes.js'
 import {
   BLOCK_TITLE_EXTRA,
   CAPTCHA_FRAME,
+  CODE_BUTTON,
   CODE_FIELD,
+  IDENTITY_CHECK,
   NOT_A_SECURITY_CODE,
   STRONG_BLOCK,
   SUSPICIOUS,
   TWO_FACTOR,
 } from './appSafetyWords.js'
 import { normalised } from './appSafetyText.js'
+
+/** The reason for a verification step: the person can finish it in the audit Chrome window. */
+export const IDENTITY_REASON = 'The app asks to verify it is you.'
 
 const CODE_INPUT_TYPES = [null, 'text', 'tel', 'number', 'password', 'search']
 
@@ -23,7 +28,10 @@ function isCodeInput(element: AppElement): boolean {
   return CODE_FIELD.test(element.name) && !NOT_A_SECURITY_CODE.test(element.name)
 }
 
+const isCodeButton = (element: AppElement): boolean => (element.role === 'button' || element.tag === 'button') && CODE_BUTTON.test(element.name)
+
 function softReason(text: string): string | null {
+  if (IDENTITY_CHECK.test(text)) return IDENTITY_REASON
   if (BLOCK_TEXT_PATTERN.test(text)) return 'The page asks to prove the visitor is human.'
   if (TWO_FACTOR.test(text)) return 'The page asks for a 2-factor or login code.'
   if (SUSPICIOUS.test(text)) return 'The page reports suspicious activity or a locked account.'
@@ -37,6 +45,8 @@ export function detectBlock(view: AppView): string | null {
   if (BLOCK_TITLE_PATTERN.test(title) || BLOCK_TITLE_EXTRA.test(title)) return 'The page is a bot check or an access block.'
   const text = normalised(view.text)
   if (STRONG_BLOCK.test(text)) return 'The page asks to prove the visitor is human.'
+  // A verification step inside a full page (TikTok's): its button to send the code tells it from settings that only describe one.
+  if (IDENTITY_CHECK.test(text) && view.elements.some(isCodeButton)) return IDENTITY_REASON
   for (const dialog of view.elements.filter((el) => el.role === 'dialog' || el.role === 'alertdialog')) {
     const reason = softReason(normalised(`${dialog.name} ${dialog.contextText}`))
     if (reason !== null) return reason

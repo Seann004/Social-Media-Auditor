@@ -454,21 +454,46 @@ export async function createGuardedContext(browser: Browser, guard: UrlGuard, op
   // A real Chrome keeps its own identity: the audit's bot name is what gets it blocked.
   const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false, ...(ownBrowser ? {} : { userAgent: USER_AGENT }) })
   if (ownBrowser) ownBrowserContexts.add(context)
-  const violations: string[] = []
+  const { violations } = await putGuardOn(context, guard, { ...opts, ownBrowser })
+  return { context, violations }
+}
 
+/** A guarded context lent by a browser that keeps it: release() takes the guard off and leaves the context open. */
+export interface BorrowedGuardedContext extends GuardedContext {
+  release(): Promise<void>
+}
+
+/**
+ * Own-Chrome mode only: guards the auditor's Chrome's own profile instead of opening a fresh context, so a sign-in the
+ * auditor made there once (with any emailed code an app such as TikTok asks a new device for) is used by every check. The
+ * same guard as createGuardedContext covers every request of the profile, all its tabs included, until release(). The
+ * caller opens its own pages and closes them; the profile itself is never closed. Its service workers cannot be blocked
+ * as a fresh context's are.
+ */
+export async function borrowGuardedContext(browser: Browser, guard: UrlGuard, opts: Omit<GuardedContextOptions, 'ownBrowser'> = {}): Promise<BorrowedGuardedContext> {
+  const context = browser.contexts()[0]
+  if (context === undefined) throw new Error('The browser has no profile to lend.')
+  ownBrowserContexts.add(context)
+  const { violations, release } = await putGuardOn(context, guard, { ...opts, ownBrowser: true })
+  return { context, violations, release }
+}
+
+/** Puts the guard on every request of the context: the route, and the request listener as a detection backstop. */
+async function putGuardOn(context: BrowserContext, guard: UrlGuard, opts: GuardedContextOptions): Promise<{ violations: string[]; release(): Promise<void> }> {
+  const violations: string[] = []
   const setup: RouteSetup = {
     context,
     guard,
     documentGuard: opts.documentGuard ?? guard,
     violations,
     followPageRedirects: opts.followPageRedirects ?? false,
-    ownBrowser,
+    ownBrowser: opts.ownBrowser ?? false,
     arrivalTtlMs: opts.arrivalTtlMs ?? APP_REDIRECT_ARRIVAL_MS,
     arrivals: new Map(),
   }
 
   // Detection backstop: sees every request the browser makes, redirect hops included.
-  context.on('request', (request) => {
+  const onRequest = (request: Request): void => {
     const url = request.url()
     if (isLocalScheme(url)) return
     void guardFor(setup, request).check(url).then(
@@ -477,10 +502,17 @@ export async function createGuardedContext(browser: Browser, guard: UrlGuard, op
       },
       () => recordViolations(violations, [url]),
     )
-  })
-
-  await context.route('**/*', guardRoute(setup))
-  return { context, violations }
+  }
+  context.on('request', onRequest)
+  const handler = guardRoute(setup)
+  await context.route('**/*', handler)
+  return {
+    violations,
+    async release() {
+      context.off('request', onRequest)
+      await context.unroute('**/*', handler)
+    },
+  }
 }
 
 /** What gotoGuarded has set up on a page. It stays in force for as long as the page is open. */
@@ -673,7 +705,12 @@ export function watchAbort(signal: AbortSignal): AbortWatch {
 }
 
 export interface RunContext extends GuardedContext {
-  /** Takes the abort listener off and closes the context, within BROWSER_CLOSE_TIMEOUT_MS. Never rejects. */
+  /** Opens a page of this run. Use it rather than context.newPage: a borrowed profile closes only the run's own pages. */
+  newPage(): Promise<Page>
+  /**
+   * Takes the abort listener off and closes the context, within BROWSER_CLOSE_TIMEOUT_MS. Never rejects. A borrowed
+   * profile is never closed: its run's pages are, and its guard is taken off.
+   */
   end(): Promise<void>
 }
 
@@ -691,20 +728,23 @@ export interface RunContextOptions {
   documentGuard?: UrlGuard
   /** As in GuardedContextOptions. */
   ownBrowser?: boolean
+  /** Own-Chrome mode: use the browser's own profile (borrowGuardedContext) instead of a fresh context. */
+  borrowProfile?: boolean
 }
+
+type Opened = GuardedContext & { release?: () => Promise<void> }
 
 /**
  * A guarded context for one run, or null when there is none to work with: the signal aborted, or
- * the browser did not answer in time. A context that arrives late is closed. Aborting the signal
- * closes it at once, which makes anything in flight in the browser give up. Call end() when done.
+ * the browser did not answer in time. A context that arrives late is closed (a borrowed one released).
+ * Aborting the signal closes it at once, which makes anything in flight in the browser give up. Call end() when done.
  */
 export async function openRunContext(opts: RunContextOptions): Promise<RunContext | null> {
   const { signal, logUrl } = opts
-  const opening = createGuardedContext(opts.browser, opts.guard, {
-    followPageRedirects: opts.followPageRedirects,
-    documentGuard: opts.documentGuard,
-    ownBrowser: opts.ownBrowser,
-  })
+  const guardOpts = { followPageRedirects: opts.followPageRedirects, documentGuard: opts.documentGuard }
+  const opening: Promise<Opened> = opts.borrowProfile
+    ? borrowGuardedContext(opts.browser, opts.guard, guardOpts)
+    : createGuardedContext(opts.browser, opts.guard, { ...guardOpts, ownBrowser: opts.ownBrowser })
   try {
     const opened = await withinTimeoutOrAbort(opening, opts.timeoutMs, 'Opening a browser context', opts.aborted)
     if (opened !== null) return withEnd(opened, signal, logUrl)
@@ -712,21 +752,40 @@ export async function openRunContext(opts: RunContextOptions): Promise<RunContex
     if (!signal.aborted) logCaptureFailure('Could not open a browser context', logUrl, err)
   }
   // It may still arrive, and nobody else would close it.
-  void opening.then(({ context }) => context.close()).catch(() => undefined)
+  void opening.then((late) => (late.release ? late.release() : late.context.close())).catch(() => undefined)
   return null
 }
 
-function withEnd(opened: GuardedContext, signal: AbortSignal, logUrl: string): RunContext {
+function withEnd(opened: Opened, signal: AbortSignal, logUrl: string): RunContext {
+  const { release, ...guarded } = opened
+  // Replaced, never changed in place.
+  let ownPages: readonly Page[] = []
   let closing: Promise<void> | null = null
+  const shut = async (): Promise<void> => {
+    if (release === undefined) return opened.context.close()
+    await Promise.all(ownPages.map((page) => page.close().catch(() => undefined)))
+    await release()
+  }
   const close = (): Promise<void> => {
-    closing ??= opened.context.close().catch((err: unknown) => {
+    closing ??= shut().catch((err: unknown) => {
       if (!signal.aborted && !isClosedError(err)) logCaptureFailure('Could not close the browser context', logUrl, err)
     })
     return closing
   }
   signal.addEventListener('abort', close, { once: true })
   return {
-    ...opened,
+    ...guarded,
+    async newPage() {
+      // A borrowed profile stays open after the run ends, so a page opened then would have no guard and no one to close it.
+      if (closing !== null) throw new Error('The run has ended, so no page is opened.')
+      const page = await opened.context.newPage()
+      if (closing !== null) {
+        await page.close().catch(() => undefined)
+        throw new Error('The run has ended, so no page is opened.')
+      }
+      ownPages = [...ownPages, page]
+      return page
+    },
     async end() {
       signal.removeEventListener('abort', close)
       await withinTimeout(close(), BROWSER_CLOSE_TIMEOUT_MS, 'Closing the browser context').catch((err: unknown) => {

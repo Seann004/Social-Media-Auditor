@@ -163,6 +163,40 @@ describe('readAppView', () => {
     await go('/masked')
     const { view } = await readAppView(page, null)
     expect(view.elements.map((el) => el.name)).toEqual(['Use phone or email', 'Close'])
+    expect(view.text).not.toMatch(/still loading/i)
+  })
+
+  it('names an unlabelled switch from the heading of its row, with its own state', async () => {
+    await go('/rows')
+    const { view } = await readAppView(page, null)
+    const toggles = view.elements.filter((el) => el.role === 'switch' || el.role === 'checkbox')
+    expect(toggles.map((el) => [el.name, el.state?.checked])).toEqual([
+      ['Private account', false],
+      ['Suggest your account to others', true],
+      ['Weekly updates', false],
+      ['Use dark mode', false],
+      ['', false],
+    ])
+  })
+
+  it('offers nothing behind a covering pop-up that shows nothing yet, and says it may still be loading', async () => {
+    await go('/stuck')
+    const { view } = await readAppView(page, null)
+    expect(view.elements).toEqual([])
+    expect(view.text).toMatch(/a pop-up covers the page and shows nothing yet: it may still be loading/i)
+  })
+
+  it('still lists the page behind an empty pop-up that does not cover it, with no loading note', async () => {
+    await go('/stuck-open')
+    const { view } = await readAppView(page, null)
+    expect(view.elements.map((el) => el.name)).toEqual(expect.arrayContaining(['Log in', 'More']))
+    expect(view.text).not.toMatch(/still loading/i)
+  })
+
+  it('offers only the pop-up when its dialog element has no box of its own but its fixed panel covers the page', async () => {
+    await go('/flat-dialog')
+    const { view } = await readAppView(page, null)
+    expect(view.elements.map((el) => el.name)).toEqual(['Use phone or email'])
   })
 
   it('lists the elements of an open dialog first, so the element cap never leaves out a pop-up at the end of the page', async () => {

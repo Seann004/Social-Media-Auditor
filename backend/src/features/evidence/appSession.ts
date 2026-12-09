@@ -5,6 +5,7 @@ import {
   isPageChanged,
   PAGE_CHANGED,
   perform,
+  REFUSED_ADDRESS,
   type ActionEnv,
   type ActionResult,
   type SessionAction,
@@ -75,6 +76,7 @@ export interface AppSessionPool {
 
 const OUTSIDE_APP = 'The app moved to an address outside it, so the page was left.'
 const LINK_OUTSIDE = 'The link led outside the app, so it was not followed.'
+const NOT_LOADED = 'The page could not be loaded.'
 const STILL_LOADING = 'The page was still loading.'
 
 /** Whether a done action's result says the page had not settled: what it shows may still change. */
@@ -113,10 +115,14 @@ async function createSession(opts: SessionPoolOptions, guard: UrlGuard, account:
     logUrl: redactUrl(app.appUrl),
     followPageRedirects: true,
     ownBrowser: isOwnChrome(),
+    // In the auditor's own Chrome, a single test account uses that Chrome's own profile, so a sign-in the auditor made
+    // there once (with any emailed code an app asks a new device for) carries over. Two or more accounts keep fresh
+    // contexts, never sharing cookies.
+    borrowProfile: isOwnChrome() && opts.accounts.length === 1,
   })
   if (context === null) throw new Error(`Could not open a browser session for ${account.label}.`)
   try {
-    const page = await context.context.newPage()
+    const page = await context.newPage()
     page.setDefaultTimeout(APP_ACTION_TIMEOUT_MS)
     page.on('popup', (popup) => void popup.close().catch(() => undefined))
     const inFlight = trackRequests(page)
@@ -226,6 +232,12 @@ function buildSession(
       result = describeFailure(err, shown())
     }
     const linkStopped = stopped > stoppedBefore
+    // Chrome's own error page that the guard did not cause. After an opened address, the app would not serve it, so the hint
+    // is to click its link; after a click there is nothing better to try, so it only says so.
+    if (!linkStopped && page.url().startsWith('chrome-error:')) {
+      await returnToApp()
+      return { ok: false, detail: action.type === 'open_link' ? REFUSED_ADDRESS : NOT_LOADED }
+    }
     if (inScope()) return linkStopped && result.ok ? { ok: false, detail: LINK_OUTSIDE } : result
     await returnToApp()
     return { ok: false, detail: linkStopped ? LINK_OUTSIDE : OUTSIDE_APP }

@@ -22,8 +22,8 @@ const ITEM: AssessItem = {
   text: 'Are teen accounts private by default?',
   helpText: null,
 }
-const TEEN: AgentAccount = { id: 'acc-teen', label: 'Teen 15', ageGroup: 'under_18', age: 15, handles: ['@teen'] }
-const ADULT: AgentAccount = { id: 'acc-adult', label: 'Adult 30', ageGroup: 'adult', age: 30, handles: ['@adult'] }
+const TEEN: AgentAccount = { id: 'acc-teen', label: 'Teen 15', ageGroup: 'under_18', age: 15, handles: ['@teen'], loginKind: 'email' }
+const ADULT: AgentAccount = { id: 'acc-adult', label: 'Adult 30', ageGroup: 'adult', age: 30, handles: ['@adult'], loginKind: 'email' }
 const HOME_TEXT = 'Welcome home. Your feed shows the newest posts first.'
 const SETTINGS_TEXT = 'Your account is private. Only approved followers see your posts.'
 const TYPED = 'Teen accounts are private'
