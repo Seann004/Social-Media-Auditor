@@ -180,6 +180,21 @@ describe('fetchGuidelines and fetchGuidelineItems', () => {
     expect(await db.fetchGuidelineItems(PG)).toEqual([])
   })
 
+  it('answers every library item in one call, with its guideline and in reference order', async () => {
+    const items = await db.fetchLibraryItems()
+    expect(items.map((i) => i.itemId)).toEqual([GI1, GI2])
+    expect(items.every((i) => i.guidelineId === G)).toBe(true)
+    expect(items[0]).not.toHaveProperty('checklistId')
+  })
+
+  it('answers [] for library items when there are no library checklists, and throws when a read fails', async () => {
+    tables.Checklist = tables.Checklist.filter((c) => c.projectId !== null)
+    expect(await db.fetchLibraryItems()).toEqual([])
+    resetTables(coreWorld())
+    failNext('Checklist_Item', 'select')
+    await expect(db.fetchLibraryItems()).rejects.toBeTruthy()
+  })
+
   it('throws when a read fails', async () => {
     failNext('Guideline')
     await expect(db.fetchGuidelines()).rejects.toBeTruthy()

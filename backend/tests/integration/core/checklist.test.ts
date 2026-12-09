@@ -92,6 +92,13 @@ describe('GET /api/guidelines and items', () => {
     expect(res.body.map((i: any) => i.reference)).toEqual(['Clause 2', 'Clause 10'])
     expect((await request(app).get(`/api/guidelines/${id(999)}/items`).set('Authorization', as.aud)).body).toEqual([])
   })
+
+  it('lists every library item in one call, and refuses a signed-out caller', async () => {
+    const res = await request(app).get('/api/guidelines/items').set('Authorization', as.aud)
+    expect(res.status).toBe(200)
+    expect(res.body.map((i: any) => [i.guidelineId, i.reference])).toEqual([[G, 'Clause 2'], [G, 'Clause 10']])
+    expect((await request(app).get('/api/guidelines/items')).status).toBe(401)
+  })
 })
 
 describe('DELETE /api/guidelines/:id', () => {

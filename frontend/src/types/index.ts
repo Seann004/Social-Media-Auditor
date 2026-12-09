@@ -93,6 +93,7 @@ export interface AuditResponse {
   findings?: string
   auditorId: string
   updatedAt: string
+  disputedRating?: number
 }
 
 export interface ProjectScore {
@@ -101,6 +102,7 @@ export interface ProjectScore {
   nonCompliant: number
   notApplicable: number
   answered: number
+  disputed: number
   applicable: number
   percentage: number
   progress: number

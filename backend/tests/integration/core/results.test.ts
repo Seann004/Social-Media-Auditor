@@ -120,14 +120,14 @@ describe('reading results', () => {
     expect((await request(app).get(`/api/projects/${P}/results`).set('Authorization', as.outsider)).status).toBe(403)
   })
 
-  it('GET reliability answers weighted kappa for the pair that shares most items', async () => {
+  it('GET reliability answers weighted kappa overall and per guideline', async () => {
     tables.Audit_Result.push(
       answer(P, PI1, U.aud, 'compliant'), answer(P, PI1, U.aud2, 'compliant'),
       answer(P, PI2, U.aud, 'non_compliant'), answer(P, PI2, U.aud2, 'non_compliant'),
     )
     const res = await request(app).get(`/api/projects/${P}/reliability`).set('Authorization', as.head)
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ kappa: 1, sharedItems: 2, raterPair: [U.aud, U.aud2].sort() })
+    expect(res.body).toEqual({ kappa: 1, sharedItems: 2, raterCount: 2, byGuideline: { [PG]: { kappa: 1, sharedItems: 2 } } })
   })
 })
 

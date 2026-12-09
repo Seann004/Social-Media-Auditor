@@ -15,6 +15,7 @@ import {
 } from '@phosphor-icons/react'
 import { useStore } from '../../../store/useStore'
 import * as db from '../../../lib/db'
+import { reliabilityLabel } from '../../../lib/statusColors'
 import type { DbAuditReport, DbComplianceScore, DbAuditResult, DbChecklistItem, DbResolution } from '../../../lib/db'
 import ScoreRing from '../../audits/components/ScoreRing'
 import StatusBadge from '../../audits/components/StatusBadge'
@@ -79,6 +80,7 @@ export default function ReportsPage() {
 
   const [selectedReport, setSelectedReport] = useState<DbAuditReport | null>(null)
   const [complianceScores, setComplianceScores] = useState<DbComplianceScore[]>([])
+  const [reliability, setReliability] = useState<db.ProjectReliability | null>(null)
   const [loadingScores, setLoadingScores] = useState(false)
   const [auditResults, setAuditResults] = useState<DbAuditResult[]>([])
   const [resolutions, setResolutions] = useState<DbResolution[]>([])
@@ -126,19 +128,22 @@ export default function ReportsPage() {
     setScoresError(null)
     // Clear the previous report's data so it can't be shown (or printed) under this report's header.
     setComplianceScores([])
+    setReliability(null)
     setAuditResults([])
     setReportChecklistItems([])
     setResolutions([])
     try {
-      const [scores, results, items, reportResolutions] = await Promise.all([
+      const [scores, results, items, reportResolutions, rel] = await Promise.all([
         db.fetchComplianceScores(report.projectId),
         db.fetchAuditResults(report.projectId),
         db.fetchProjectChecklistItems(report.projectId),
         db.fetchResolutions(report.projectId),
+        db.fetchProjectReliability(report.projectId).catch(() => null),
       ])
       // Ignore responses for a report the user has already clicked away from.
       if (myGen !== detailsReqGen.current) return
       setComplianceScores(scores ?? [])
+      setReliability(rel)
       setAuditResults(results ?? [])
       setReportChecklistItems(items ?? [])
       setResolutions(reportResolutions ?? [])
@@ -207,7 +212,7 @@ export default function ReportsPage() {
     window.print()
   }
 
-  const totalApplicableForScore = complianceScores.reduce((s, c) => s + (c.answeredItems - c.notApplicableItems), 0)
+  const totalApplicableForScore = complianceScores.reduce((s, c) => s + (c.answeredItems - c.notApplicableItems + (c.disputedItems ?? 0)), 0)
   const totalWeightedCompliant = complianceScores.reduce((s, c) => s + c.weightedCompliant, 0)
   const overallScore = totalApplicableForScore > 0
     ? Math.round((totalWeightedCompliant / totalApplicableForScore) * 1000) / 10
@@ -218,6 +223,10 @@ export default function ReportsPage() {
   const totalNonCompliant = complianceScores.reduce((s, c) => s + c.nonCompliantItems, 0)
   const totalNA = complianceScores.reduce((s, c) => s + c.notApplicableItems, 0)
   const totalAnswered = complianceScores.reduce((s, c) => s + c.answeredItems, 0)
+  const totalDisputed = complianceScores.reduce((s, c) => s + (c.disputedItems ?? 0), 0)
+  const agreementText = reliability?.kappa != null
+    ? `${reliabilityLabel(reliability.kappa).label} between auditors (weighted κ ${reliability.kappa.toFixed(2)}, ${reliability.sharedItems} shared item${reliability.sharedItems !== 1 ? 's' : ''})`
+    : null
 
   if (currentUser?.role === 'admin') {
     return (
@@ -385,7 +394,9 @@ export default function ReportsPage() {
                       <h2 className="text-lg font-semibold text-slate-900 tracking-tight">{selectedReport.projectTitle}</h2>
                       <div className="flex items-center gap-2 mt-1 flex-wrap">
                         <span className="text-xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md font-medium">{selectedReport.smPlatform}</span>
-                        <StatusBadge type="audit" status={selectedReport.projectStatus} />
+                        {(selectedReport.submissionStatus === 'not_submitted' || selectedReport.submissionStatus === 'rejected') && (
+                          <StatusBadge type="audit" status={selectedReport.projectStatus} />
+                        )}
                         <StatusBadge type="submission" status={selectedReport.submissionStatus} />
                       </div>
                     </div>
@@ -439,6 +450,10 @@ export default function ReportsPage() {
                   <div>
                     <p className="text-base font-semibold text-slate-800">Overall Compliance Score</p>
                     <p className="text-sm text-slate-500 mt-0.5">Based on {totalAnswered} of {totalItems} items answered</p>
+                    {totalDisputed > 0 && (
+                      <p className="text-xs text-amber-700 mt-1">{totalDisputed} disputed item{totalDisputed !== 1 ? 's' : ''} scored at the average of the auditors' answers until resolved</p>
+                    )}
+                    {agreementText && <p className="text-xs text-slate-500 mt-1">{agreementText}</p>}
                     <p className="text-xs text-slate-400 mt-2">
                       {selectedReport.projectStatus === 'completed' ? 'Completed' : 'Last updated'} {new Date(selectedReport.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
                     </p>
@@ -531,12 +546,21 @@ export default function ReportsPage() {
                           <div className="w-28 shrink-0">
                             <p className="text-sm font-medium text-slate-800">{s.shortName}</p>
                             <p className="text-2xs text-slate-400 font-mono">{s.answeredItems}/{s.totalItems}</p>
+                            {s.kappa !== null && (
+                              <p
+                                className="text-2xs text-slate-500 font-mono"
+                                title={`Cohen's weighted κ across auditors, from ${s.kappaSharedItems} shared item${s.kappaSharedItems !== 1 ? 's' : ''}: ${reliabilityLabel(s.kappa).label.toLowerCase()}`}
+                              >
+                                κ {s.kappa.toFixed(2)}
+                              </p>
+                            )}
                           </div>
                           <div className="flex-1"><ScoreBar pct={s.scorePercentage ?? 0} /></div>
                           <div className="hidden sm:flex items-center gap-3 text-xs font-mono tabular-nums shrink-0">
                             <span className="text-emerald-600">{s.compliantItems} pass</span>
                             <span className="text-rose-500">{s.nonCompliantItems} fail</span>
                             <span className="text-slate-400">{s.notApplicableItems} n/a</span>
+                            {s.disputedItems > 0 && <span className="text-amber-600" title="Answered differently by the auditors and not yet resolved. Each counts at the average of their answers.">{s.disputedItems} disputed</span>}
                           </div>
                         </div>
                       ))}
@@ -575,6 +599,7 @@ export default function ReportsPage() {
               <span className={scoreColor(overallScore).text}>{formatPercent(overallScore)}%</span>
             </p>
             <p className="text-sm text-slate-600">{totalCompliant} compliant · {totalNonCompliant} non-compliant · {totalNA} not applicable · {totalItems - totalAnswered} pending</p>
+            {agreementText && <p className="text-sm text-slate-600 mt-1">{agreementText}</p>}
           </div>
 
           {(failingResults.length > 0 || naResults.length > 0) && (
@@ -635,6 +660,8 @@ export default function ReportsPage() {
                     <th className="text-right py-2 font-semibold text-slate-600">Pass</th>
                     <th className="text-right py-2 font-semibold text-slate-600">Fail</th>
                     <th className="text-right py-2 font-semibold text-slate-600">N/A</th>
+                    <th className="text-right py-2 font-semibold text-slate-600">Disputed</th>
+                    <th className="text-right py-2 font-semibold text-slate-600">Agreement (κ)</th>
                     <th className="text-right py-2 font-semibold text-slate-600">Total</th>
                   </tr>
                 </thead>
@@ -646,6 +673,8 @@ export default function ReportsPage() {
                       <td className="text-right py-2 text-emerald-600">{s.compliantItems}</td>
                       <td className="text-right py-2 text-rose-600">{s.nonCompliantItems}</td>
                       <td className="text-right py-2 text-slate-500">{s.notApplicableItems}</td>
+                      <td className="text-right py-2 text-amber-600">{s.disputedItems}</td>
+                      <td className="text-right py-2 font-mono">{s.kappa !== null ? s.kappa.toFixed(2) : '–'}</td>
                       <td className="text-right py-2">{s.totalItems}</td>
                     </tr>
                   ))}
