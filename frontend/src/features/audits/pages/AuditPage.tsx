@@ -327,6 +327,7 @@ function AuditPageContent() {
   }, [id, responses])
 
   const [showReviewPanel, setShowReviewPanel] = useState(false)
+  const [confirmSubmit, setConfirmSubmit] = useState(false)
   const [reviewRemarks, setReviewRemarks] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -1008,6 +1009,7 @@ helpText: newItemHelp.trim() || undefined,
   }
 
   async function handleSubmitForReview() {
+    setConfirmSubmit(false)
     setSubmitting(true)
     setSubmitError(null)
     try {
@@ -1160,7 +1162,9 @@ helpText: newItemHelp.trim() || undefined,
                   {g.shortName}
                 </span>
               ))}
-              <StatusBadge type="audit" status={project.status} />
+              {(project.submissionStatus === 'not_submitted' || project.submissionStatus === 'rejected') && (
+                <StatusBadge type="audit" status={project.status} />
+              )}
               {project.submissionStatus !== 'not_submitted' && (
                 <span className={[
                   'text-2xs px-2 py-0.5 rounded-md font-medium border',
@@ -1192,7 +1196,7 @@ helpText: newItemHelp.trim() || undefined,
                   variant="primary"
                   size="sm"
                   disabled={!canSubmit || submitting}
-                  onClick={handleSubmitForReview}
+                  onClick={() => setConfirmSubmit(true)}
                   aria-describedby={!canSubmit && incompleteItems.length > 0 ? 'submit-blocked-reason' : undefined}
                 >
                   {submitting ? <Spinner size={13} className="animate-spin" /> : <PaperPlaneTilt size={13} />}
@@ -1235,17 +1239,29 @@ helpText: newItemHelp.trim() || undefined,
                 <p className="text-2xs text-slate-400 mt-0.5">{label}</p>
               </div>
             ))}
-            {reliability && reliability.kappa !== null && reliability.sharedItems >= 5 && (() => {
-              const rel = reliabilityLabel(reliability.kappa)
+            {score.disputed > 0 && (
+              <div
+                className="text-left sm:text-center"
+                title="Items the auditors answered differently. Until the head auditor resolves them, each counts toward the score at the average of the auditors' answers."
+              >
+                <p className="font-sans text-sm font-semibold tabular-nums leading-none text-amber-600">{score.disputed}</p>
+                <p className="text-2xs text-slate-400 mt-0.5">Disputed</p>
+              </div>
+            )}
+            {reliability && reliability.kappa !== null && (() => {
+              const fewItems = reliability.sharedItems < 5
+              const rel = fewItems
+                ? { label: `κ ${reliability.kappa.toFixed(2)}`, badge: 'bg-slate-100 text-slate-600' }
+                : reliabilityLabel(reliability.kappa)
               return (
                 <div
                   className="text-left sm:text-center"
-                  title={`Cohen's weighted κ = ${reliability.kappa.toFixed(2)}, based on ${reliability.sharedItems} items answered by both overlapping auditors`}
+                  title={`Cohen's weighted κ = ${reliability.kappa.toFixed(2)}, averaged over every pair of auditors, from ${reliability.sharedItems} item${reliability.sharedItems !== 1 ? 's' : ''} answered by more than one auditor${fewItems ? '. Too few shared items for a reliable reading.' : ''}`}
                 >
                   <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-2xs font-medium ${rel.badge}`}>
-                    {rel.label}
+                    {fewItems ? rel.label : `${rel.label} · κ ${reliability.kappa.toFixed(2)}`}
                   </span>
-                  <p className="text-2xs text-slate-400 mt-0.5">Auditor agreement</p>
+                  <p className="text-2xs text-slate-400 mt-0.5">Auditor agreement{fewItems ? ` (${reliability.sharedItems} shared)` : ''}</p>
                 </div>
               )
             })()}
@@ -2081,7 +2097,7 @@ helpText: newItemHelp.trim() || undefined,
                                     onClick={() => { setSelectedItemForModal(ci); setItemModalTab('traceability'); }}
                                     className="text-2xs text-blue-600 bg-blue-50 hover:bg-blue-100 font-mono px-1.5 py-0.5 rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                                   >
-                                    {ci.reference || 'N/A'}
+                                    {ci.reference || 'No ref'}
                                   </button>
                                   <SeverityBadge severity={ci.severity} />
                                   {groupStatus === 'needs_review' && (
@@ -2360,6 +2376,15 @@ helpText: newItemHelp.trim() || undefined,
                                 <Flag size={12} weight="fill" />
                                 {raters.length > 1 ? 'Auditors disagree: resolve this item' : resolution ? 'Change resolution' : 'Flagged for review: resolve this item'}
                               </p>
+                              <textarea
+                                value={resolveNotes[ci.id] ?? ''}
+                                onChange={(e) => setResolveNotes((prev) => ({ ...prev, [ci.id]: e.target.value }))}
+                                placeholder="Optional note explaining the resolution…"
+                                aria-label="Resolution note"
+                                rows={2}
+                                className="w-full text-xs text-slate-700 placeholder:text-slate-400 bg-white border border-amber-200 rounded-lg px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-amber-300 focus:border-transparent"
+                              />
+                              <p className="text-2xs text-amber-700">Add a note first if needed. Choosing an answer saves the resolution.</p>
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                                 {AUDITOR_RESPONSE_OPTIONS.map(({ value, label, icon: Icon }) => (
                                   <button key={value} type="button"
@@ -2370,14 +2395,6 @@ helpText: newItemHelp.trim() || undefined,
                                   </button>
                                 ))}
                               </div>
-                              <textarea
-                                value={resolveNotes[ci.id] ?? ''}
-                                onChange={(e) => setResolveNotes((prev) => ({ ...prev, [ci.id]: e.target.value }))}
-                                placeholder="Optional note explaining the resolution…"
-                                aria-label="Resolution note"
-                                rows={2}
-                                className="w-full text-xs text-slate-700 placeholder:text-slate-400 bg-white border border-amber-200 rounded-lg px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-amber-300 focus:border-transparent"
-                              />
                               {resolveError?.itemId === ci.id && (
                                 <p role="alert" className="flex items-center gap-1.5 text-2xs text-rose-700">
                                   <WarningCircle size={12} weight="fill" className="shrink-0" />
@@ -2559,6 +2576,42 @@ helpText: newItemHelp.trim() || undefined,
             </div>
           </>
         )}
+      </Modal>
+
+      <Modal
+        open={confirmSubmit}
+        onClose={() => setConfirmSubmit(false)}
+        size="sm"
+        panelClassName="p-6"
+        labelledBy="confirm-submit-title"
+      >
+        <h3 id="confirm-submit-title" className="text-base font-bold text-slate-900 text-center mb-1">Submit for review?</h3>
+        <p className="text-sm text-slate-500 text-center mb-4">
+          Answers are locked for every auditor on this project until the head auditor reviews it.
+        </p>
+        <ul className="mb-6 divide-y divide-slate-100 border border-slate-200 rounded-lg">
+          {auditors.filter((u) => u.role === 'auditor').map((u) => {
+            const done = checklistItems.filter((ci) =>
+              getAllResponses(ci.id).some((r) => r.auditorId === u.id && r.status !== 'not_started'),
+            ).length
+            return (
+              <li key={u.id} className="flex items-center justify-between px-3 py-2 text-sm">
+                <span className="text-slate-700">{u.name}{u.id === currentUserId ? ' (you)' : ''}</span>
+                <span className={`tabular-nums text-xs font-medium ${done < checklistItems.length ? 'text-amber-600' : 'text-emerald-600'}`}>
+                  {done}/{checklistItems.length} answered
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+        <div className="flex gap-3">
+          <Button variant="neutral" size="md" fullWidth onClick={() => setConfirmSubmit(false)}>
+            Cancel
+          </Button>
+          <Button variant="primary" size="md" fullWidth onClick={handleSubmitForReview}>
+            Submit
+          </Button>
+        </div>
       </Modal>
 
       <Modal

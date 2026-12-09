@@ -370,6 +370,14 @@ app.delete('/api/guidelines/:id', requireAuth, requireRole('admin'), async (req,
   }
 })
 
+app.get('/api/guidelines/items', requireAuth, async (req, res) => {
+  try {
+    res.json(await db.fetchLibraryItems())
+  } catch (error) {
+    sendError(res, error)
+  }
+})
+
 app.get('/api/guidelines/:id/items', requireAuth, async (req, res) => {
   try {
     const items = await db.fetchGuidelineItems(req.params.id)

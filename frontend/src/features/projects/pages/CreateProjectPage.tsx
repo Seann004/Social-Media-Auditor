@@ -254,7 +254,7 @@ export default function CreateProjectPage() {
                               : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50',
                           ].join(' ')}
                         >
-                          <div className={`w-10 h-10 rounded-lg ${platformColor(value)} flex items-center justify-center`}>
+                          <div aria-hidden="true" className={`w-10 h-10 rounded-lg ${platformColor(value)} flex items-center justify-center`}>
                             <span className={`${platformTextColor(value)} text-xs font-bold`}>
                               {value.slice(0, 2).toUpperCase()}
                             </span>

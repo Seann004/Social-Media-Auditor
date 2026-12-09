@@ -7,6 +7,7 @@ vi.mock('../../../src/lib/db', async (orig) => ({
   fetchUserProjects: vi.fn(),
   fetchProjectComplianceSummary: vi.fn(),
   fetchGuidelineItems: vi.fn(),
+  fetchLibraryItems: vi.fn(),
   createProject: vi.fn(),
   syncProjectMembers: vi.fn(),
   syncProjectGuidelines: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock('../../../src/lib/db', async (orig) => ({
 vi.mock('../../../src/lib/crypto', () => ({ hashPassword: vi.fn(async () => 'hashed') }))
 
 // The store first: lib/db imports the store, so loading the store first gives it the mocked lib/db.
-import { calcScore, useStore } from '../../../src/store/useStore'
+import { calcScore, reconcileResponse, useStore } from '../../../src/store/useStore'
 import * as db from '../../../src/lib/db'
 import type { AuditProject, AuditResponse, ChecklistItem, Guideline } from '../../../src/types'
 
@@ -78,7 +79,7 @@ describe('initFromDb', () => {
     ] as never)
     m(db.fetchUserProjects).mockResolvedValue([dbProject('p1'), dbProject('p2')] as never)
     m(db.fetchProjectComplianceSummary).mockResolvedValue({ p1: { percentage: 50, answered: 1, total: 2 } } as never)
-    m(db.fetchGuidelineItems).mockImplementation(async (gid: string) => (gid === 'gB' ? Promise.reject(new Error('x')) : [dbItem('iA', gid)]) as never)
+    m(db.fetchLibraryItems).mockResolvedValue([dbItem('iA', 'gA')] as never)
   })
 
   it('does nothing when nobody is signed in', async () => {
@@ -390,8 +391,21 @@ describe('scores', () => {
 
   it('calcScore weighs partial answers as half and leaves out N/A and unanswered items', () => {
     expect(calcScore(items, responses, 'p1')).toEqual({
-      total: 7, compliant: 1, nonCompliant: 2, notApplicable: 1, answered: 4, applicable: 3, percentage: 50, progress: 57,
+      total: 7, compliant: 1, nonCompliant: 2, notApplicable: 1, answered: 4, disputed: 0, applicable: 3, percentage: 50, progress: 57,
     })
+  })
+
+  it('calcScore counts an unresolved disagreement at the mean of the auditors answers', () => {
+    const disputed = { ...responses, p1__e: { ...resp('e', 'needs_review'), disputedRating: 0.5 } }
+    expect(calcScore(items, disputed, 'p1')).toMatchObject({ answered: 4, disputed: 1, applicable: 4, percentage: 50 })
+    const leaning = { ...responses, p1__e: { ...resp('e', 'needs_review'), disputedRating: 1 } }
+    expect(calcScore(items, leaning, 'p1').percentage).toBe(62.5)
+  })
+
+  it('reconcileResponse rates a disagreement by its substantive answers only', () => {
+    const rows = [resp('a', 'compliant'), { ...resp('a', 'partially'), auditorId: 'u2' }, { ...resp('a', 'not_applicable'), auditorId: 'u3' }]
+    expect(reconcileResponse(rows)).toMatchObject({ status: 'needs_review', disputedRating: 0.75 })
+    expect(reconcileResponse(rows, 'compliant')).toMatchObject({ status: 'compliant', disputedRating: undefined })
   })
 
   it('calcScore is zero for no items', () => {

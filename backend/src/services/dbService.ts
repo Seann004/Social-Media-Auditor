@@ -175,6 +175,12 @@ export interface DbComplianceScore {
 
   notApplicableItems: number
 
+  disputedItems: number
+
+  kappa: number | null
+
+  kappaSharedItems: number
+
   weightedCompliant: number
 
   scorePercentage: number
@@ -302,58 +308,30 @@ export async function fetchUserProjects(userId: string): Promise<DbProject[]> {
 }
 
 export async function fetchProjectDetails(projectId: string) {
-
-
-  const { data: project, error: pError } = await supabase
-
-    .from('Audit_Project')
-
-    .select('*')
-
-    .eq('projectId', projectId)
-
-    .single()
-
+  const [
+    { data: project, error: pError },
+    { data: membersData, error: mError },
+    { data: gData, error: gError },
+    { data: scopeData, error: sError },
+  ] = await Promise.all([
+    supabase.from('Audit_Project').select('*').eq('projectId', projectId).single(),
+    supabase.from('Project_Member').select('userId, User(userName, role)').eq('projectId', projectId),
+    supabase
+      .from('Guideline')
+      .select('guidelineId, guidelineName, shortName, version, description, source, categories, lastUpdated, originalGuidelineId')
+      .eq('projectId', projectId),
+    supabase.from('Project_Scope').select('feature').eq('projectId', projectId),
+  ])
   if (pError) throw pError
-
-
-
-
-  const { data: membersData, error: mError } = await supabase
-
-    .from('Project_Member')
-
-    .select(`
-
-      userId,
-
-      User(userName, role)
-
-    `)
-
-    .eq('projectId', projectId)
-
   if (mError) throw mError
-
-
+  if (gError) throw gError
+  if (sError) throw sError
 
   const members = (membersData || []).map((row: any) => ({
-
     userId: row.userId,
-
     userName: row.User?.userName || '',
-
     role: row.User?.role || '',
-
   }))
-
-
-
-  const { data: gData, error: gError } = await supabase
-    .from('Guideline')
-    .select('guidelineId, guidelineName, shortName, version, description, source, categories, lastUpdated, originalGuidelineId')
-    .eq('projectId', projectId)
-  if (gError) throw gError
 
   const guidelines = (gData || []).map((row: any) => ({
     guidelineId: row.guidelineId,
@@ -366,19 +344,6 @@ export async function fetchProjectDetails(projectId: string) {
     lastUpdated: row.lastUpdated || '',
     originalGuidelineId: row.originalGuidelineId || null,
   }))
-  
-
-  const { data: scopeData, error: sError } = await supabase
-
-    .from('Project_Scope')
-
-    .select('feature')
-
-    .eq('projectId', projectId)
-
-  if (sError) throw sError
-
-
 
   const scope = (scopeData || []).map((row: any) => row.feature)
 
@@ -506,41 +471,45 @@ export async function fetchProjectComplianceSummary(
 ): Promise<Record<string, ProjectComplianceSummary>> {
   if (projectIds.length === 0) return {}
 
-  const { data: checklists, error: clError } = await supabase
-    .from('Checklist')
-    .select('checklistId,projectId')
-    .in('projectId', projectIds)
-  if (clError) throw clError
+  const loadActiveItems = async () => {
+    const { data: checklists, error: clError } = await supabase
+      .from('Checklist')
+      .select('checklistId,projectId')
+      .in('projectId', projectIds)
+    if (clError) throw clError
 
-  const checklistToProject = new Map<string, string>()
-  for (const c of (checklists ?? []) as { checklistId: string; projectId: string }[]) {
-    checklistToProject.set(c.checklistId, c.projectId)
-  }
-  const checklistIds = Array.from(checklistToProject.keys())
-
-  const activeItemToProject = new Map<string, string>()
-  const totalByProject: Record<string, number> = {}
-  if (checklistIds.length > 0) {
-    const { data: activeItems, error: itemsError } = await supabase
-      .from('Checklist_Item')
-      .select('itemId,checklistId')
-      .in('checklistId', checklistIds)
-      .not('category', 'like', '__deactivated__%')
-    if (itemsError) throw itemsError
-    for (const item of (activeItems ?? []) as { itemId: string; checklistId: string }[]) {
-      const pid = checklistToProject.get(item.checklistId)
-      if (!pid) continue
-      activeItemToProject.set(item.itemId, pid)
-      totalByProject[pid] = (totalByProject[pid] ?? 0) + 1
+    const checklistToProject = new Map<string, string>()
+    for (const c of (checklists ?? []) as { checklistId: string; projectId: string }[]) {
+      checklistToProject.set(c.checklistId, c.projectId)
     }
+    const checklistIds = Array.from(checklistToProject.keys())
+
+    const activeItemToProject = new Map<string, string>()
+    const totalByProject: Record<string, number> = {}
+    if (checklistIds.length > 0) {
+      const { data: activeItems, error: itemsError } = await supabase
+        .from('Checklist_Item')
+        .select('itemId,checklistId')
+        .in('checklistId', checklistIds)
+        .not('category', 'like', '__deactivated__%')
+      if (itemsError) throw itemsError
+      for (const item of (activeItems ?? []) as { itemId: string; checklistId: string }[]) {
+        const pid = checklistToProject.get(item.checklistId)
+        if (!pid) continue
+        activeItemToProject.set(item.itemId, pid)
+        totalByProject[pid] = (totalByProject[pid] ?? 0) + 1
+      }
+    }
+    return { activeItemToProject, totalByProject }
   }
 
-  const { data, error } = await supabase
-    .from('Audit_Result')
-    .select('projectId,result,itemId')
-    .in('projectId', projectIds)
-
+  const [{ activeItemToProject, totalByProject }, { data, error }, { data: resolutionRows, error: resError }] = await Promise.all([
+    loadActiveItems(),
+    supabase.from('Audit_Result').select('projectId,result,itemId').in('projectId', projectIds),
+    supabase.from('Checklist_Resolution').select('projectId, itemId, resolvedStatus').in('projectId', projectIds),
+  ])
   if (error) throw error
+  if (resError) throw resError
 
   const byProjectItem = new Map<string, Map<string, string[]>>()
   for (const row of (data ?? []) as { projectId: string; result: string; itemId: string }[]) {
@@ -551,11 +520,6 @@ export async function fetchProjectComplianceSummary(
     itemMap.get(row.itemId)!.push(row.result)
   }
 
-  const { data: resolutionRows, error: resError } = await supabase
-    .from('Checklist_Resolution')
-    .select('projectId, itemId, resolvedStatus')
-    .in('projectId', projectIds)
-  if (resError) throw resError
   const resolutionsByProjectItem = new Map<string, string>()
   for (const r of (resolutionRows ?? []) as { projectId: string; itemId: string; resolvedStatus: string }[]) {
     resolutionsByProjectItem.set(`${r.projectId}__${r.itemId}`, r.resolvedStatus)
@@ -563,18 +527,17 @@ export async function fetchProjectComplianceSummary(
 
   const countsByProject = new Map<string, EffectiveScoreCounts>()
   for (const [projectId, itemMap] of byProjectItem) {
-    const effectiveStatuses = Array.from(itemMap, ([itemId, statuses]) =>
-      reconcileEffectiveStatus(statuses, resolutionsByProjectItem.get(`${projectId}__${itemId}`))
+    const itemStatuses = Array.from(itemMap, ([itemId, statuses]) =>
+      ({ statuses, resolved: resolutionsByProjectItem.get(`${projectId}__${itemId}`) })
     )
-    countsByProject.set(projectId, bucketEffectiveStatuses(effectiveStatuses))
+    countsByProject.set(projectId, bucketItemStatuses(itemStatuses))
   }
 
   const result: Record<string, ProjectComplianceSummary> = {}
   for (const pid of projectIds) {
     const c = countsByProject.get(pid)
-    const applicable = c ? c.answered - c.notApplicable : 0
     result[pid] = {
-      percentage: c && applicable > 0 ? Math.round((c.weightedCompliant / applicable) * 1000) / 10 : 0,
+      percentage: c ? scorePercentage(c) : 0,
       answered: c?.answered ?? 0,
       total: totalByProject[pid] ?? 0,
     }
@@ -905,12 +868,19 @@ export async function fetchGuidelineItems(guidelineId: string): Promise<DbCheckl
 
   const { data: items, error: itemsError } = await supabase
     .from('Checklist_Item')
-    .select('itemId,category,itemDescription,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions')
+    .select(LIBRARY_ITEM_COLUMNS)
     .eq('checklistId', checklistId)
 
   if (itemsError) throw itemsError
 
-  const mapped = (items ?? []).map((i: any) => ({
+  return (items ?? []).map((i: any) => mapLibraryItem(i, guidelineId)).sort((a, b) => compareReferences(a.reference, b.reference))
+}
+
+const LIBRARY_ITEM_COLUMNS = 'itemId,checklistId,category,itemDescription,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions'
+const LIBRARY_PAGE = 1000
+
+function mapLibraryItem(i: any, guidelineId: string): DbChecklistItem {
+  return {
     itemId: i.itemId,
     guidelineId,
     category: i.category,
@@ -923,9 +893,43 @@ export async function fetchGuidelineItems(guidelineId: string): Promise<DbCheckl
     helpText: i.helpText,
     verbatimClauseText: i.verbatimClauseText,
     answerOptions: i.answerOptions,
-  }))
+  }
+}
 
-  return mapped.sort((a, b) => compareReferences(a.reference, b.reference))
+/** Every library guideline's checklist items in one call, so the app does not ask once per guideline. */
+export async function fetchLibraryItems(): Promise<DbChecklistItem[]> {
+  const { data: checklists, error: clError } = await supabase
+    .from('Checklist')
+    .select('checklistId,guidelineId')
+    .is('projectId', null)
+  if (clError) throw clError
+
+  const guidelineByChecklist = new Map<string, string>()
+  const seen = new Set<string>()
+  for (const c of (checklists ?? []) as { checklistId: string; guidelineId: string }[]) {
+    if (seen.has(c.guidelineId)) continue
+    seen.add(c.guidelineId)
+    guidelineByChecklist.set(c.checklistId, c.guidelineId)
+  }
+  const checklistIds = [...guidelineByChecklist.keys()]
+  if (checklistIds.length === 0) return []
+
+  const rows: any[] = []
+  for (let from = 0; ; from += LIBRARY_PAGE) {
+    const { data, error } = await supabase
+      .from('Checklist_Item')
+      .select(LIBRARY_ITEM_COLUMNS)
+      .in('checklistId', checklistIds)
+      .order('itemId')
+      .range(from, from + LIBRARY_PAGE - 1)
+    if (error) throw error
+    rows.push(...(data ?? []))
+    if ((data ?? []).length < LIBRARY_PAGE) break
+  }
+
+  return rows
+    .map((i) => mapLibraryItem(i, guidelineByChecklist.get(i.checklistId)!))
+    .sort((a, b) => a.guidelineId.localeCompare(b.guidelineId) || compareReferences(a.reference, b.reference))
 }
 
 
@@ -943,15 +947,15 @@ export async function initializeProjectChecklists(projectId: string): Promise<vo
   const guidelineIds = (projectGuidelines ?? []).map((row: any) => row.guidelineId)
   if (guidelineIds.length === 0) return
 
-  for (const guidelineId of guidelineIds) {
-    const { data: existing, error: exError } = await supabase
-      .from('Checklist')
-      .select('checklistId')
-      .eq('projectId', projectId)
-      .eq('guidelineId', guidelineId)
-    if (exError) throw exError
+  const { data: existing, error: exError } = await supabase
+    .from('Checklist')
+    .select('guidelineId')
+    .eq('projectId', projectId)
+  if (exError) throw exError
+  const withChecklist = new Set((existing ?? []).map((c: any) => c.guidelineId))
 
-    if (!existing || existing.length === 0) {
+  for (const guidelineId of guidelineIds) {
+    if (!withChecklist.has(guidelineId)) {
       const { data: cloneInfo, error: cloneError } = await supabase
         .from('Guideline')
         .select('originalGuidelineId')
@@ -1479,13 +1483,27 @@ interface EffectiveScoreCounts {
   compliant: number
   nonCompliant: number
   notApplicable: number
+  disputed: number
   weightedCompliant: number
 }
 
-function bucketEffectiveStatuses(effectiveStatuses: Iterable<string>): EffectiveScoreCounts {
-  const counts: EffectiveScoreCounts = { answered: 0, compliant: 0, nonCompliant: 0, notApplicable: 0, weightedCompliant: 0 }
-  for (const effective of effectiveStatuses) {
-    if (effective === 'needs_review') continue
+const STATUS_RATING: Record<string, number> = { compliant: 1, partially: 0.5, non_compliant: 0 }
+
+/** Mean rating of the substantive answers, used to score an item the auditors disagree on until it is resolved. */
+export function disputedRating(statuses: string[]): number | null {
+  const ratings = statuses.filter((s) => s in STATUS_RATING).map((s) => STATUS_RATING[s])
+  return ratings.length > 0 ? ratings.reduce((a, b) => a + b, 0) / ratings.length : null
+}
+
+export function bucketItemStatuses(items: Iterable<{ statuses: string[]; resolved?: string }>): EffectiveScoreCounts {
+  const counts: EffectiveScoreCounts = { answered: 0, compliant: 0, nonCompliant: 0, notApplicable: 0, disputed: 0, weightedCompliant: 0 }
+  for (const { statuses, resolved } of items) {
+    const effective = reconcileEffectiveStatus(statuses, resolved)
+    if (effective === 'needs_review') {
+      const rating = disputedRating(statuses)
+      if (rating !== null) { counts.disputed++; counts.weightedCompliant += rating }
+      continue
+    }
     counts.answered++
     if (effective === 'not_applicable') counts.notApplicable++
     else if (effective === 'compliant') { counts.compliant++; counts.weightedCompliant += 1 }
@@ -1493,6 +1511,11 @@ function bucketEffectiveStatuses(effectiveStatuses: Iterable<string>): Effective
     else if (effective === 'non_compliant') counts.nonCompliant++
   }
   return counts
+}
+
+export function scorePercentage(c: EffectiveScoreCounts): number {
+  const applicable = c.answered - c.notApplicable + c.disputed
+  return applicable > 0 ? Math.round((c.weightedCompliant / applicable) * 1000) / 10 : 0
 }
 
 async function fetchResolutionMap(projectId: string): Promise<Map<string, string>> {
@@ -1572,69 +1595,85 @@ export async function fetchResolutions(projectId: string): Promise<DbResolution[
 const RELIABILITY_ORDER: Record<string, number> = { non_compliant: 0, partially: 1, compliant: 2 }
 const RELIABILITY_CATEGORIES = 3
 
-export interface InterRaterReliability {
+export interface KappaResult {
   kappa: number | null
   sharedItems: number
-  raterPair: [string, string] | null
+}
+
+export interface InterRaterReliability extends KappaResult {
+  raterCount: number
+  byGuideline: Record<string, KappaResult>
+}
+
+/** Quadratic-weighted Cohen's kappa for one pair of auditors over the items both rated. */
+export function weightedKappa(pairs: [number, number][]): number | null {
+  const n = pairs.length
+  if (n === 0) return null
+  const k = RELIABILITY_CATEGORIES
+  const matrix: number[][] = Array.from({ length: k }, () => Array(k).fill(0))
+  for (const [a, b] of pairs) matrix[a][b]++
+  const rowTotal = matrix.map((row) => row.reduce((s, v) => s + v, 0))
+  const colTotal = Array.from({ length: k }, (_, j) => matrix.reduce((s, row) => s + row[j], 0))
+  let observed = 0
+  let expected = 0
+  for (let i = 0; i < k; i++) {
+    for (let j = 0; j < k; j++) {
+      const w = Math.pow((i - j) / (k - 1), 2)
+      observed += w * matrix[i][j]
+      expected += w * (rowTotal[i] * colTotal[j]) / n
+    }
+  }
+  if (expected === 0) return 1
+  return 1 - observed / expected
+}
+
+/** Mean pairwise weighted kappa (Light's kappa) across every pair of auditors who rated the same items. */
+export function meanPairwiseKappa(rows: { itemId: string; userId: string; result: string }[]): KappaResult {
+  const byItem = new Map<string, Map<string, number>>()
+  for (const r of rows) {
+    if (!(r.result in RELIABILITY_ORDER)) continue
+    if (!byItem.has(r.itemId)) byItem.set(r.itemId, new Map())
+    byItem.get(r.itemId)!.set(r.userId, RELIABILITY_ORDER[r.result])
+  }
+
+  const pairRatings = new Map<string, [number, number][]>()
+  const shared = new Set<string>()
+  for (const [itemId, raters] of byItem) {
+    const users = [...raters.keys()].sort()
+    for (let i = 0; i < users.length; i++) {
+      for (let j = i + 1; j < users.length; j++) {
+        const key = `${users[i]}|${users[j]}`
+        if (!pairRatings.has(key)) pairRatings.set(key, [])
+        pairRatings.get(key)!.push([raters.get(users[i])!, raters.get(users[j])!])
+        shared.add(itemId)
+      }
+    }
+  }
+
+  const kappas = [...pairRatings.values()].map(weightedKappa).filter((k): k is number => k !== null)
+  if (kappas.length === 0) return { kappa: null, sharedItems: 0 }
+  const mean = kappas.reduce((a, b) => a + b, 0) / kappas.length
+  return { kappa: Math.round(mean * 1000) / 1000, sharedItems: shared.size }
 }
 
 export async function computeInterRaterReliability(projectId: string): Promise<InterRaterReliability> {
   const { data, error } = await supabase
     .from('Audit_Result')
-    .select('itemId, userId, result')
+    .select('itemId, userId, guidelineId, result')
     .eq('projectId', projectId)
   if (error) throw error
 
-  const rows = (data ?? []) as { itemId: string; userId: string; result: string }[]
-
-  const byItem = new Map<string, { userId: string; result: string }[]>()
-  for (const r of rows) {
-    if (!byItem.has(r.itemId)) byItem.set(r.itemId, [])
-    byItem.get(r.itemId)!.push({ userId: r.userId, result: r.result })
+  const rows = (data ?? []) as { itemId: string; userId: string; guidelineId: string; result: string }[]
+  const byGuideline: Record<string, KappaResult> = {}
+  for (const gid of new Set(rows.map((r) => r.guidelineId))) {
+    byGuideline[gid] = meanPairwiseKappa(rows.filter((r) => r.guidelineId === gid))
   }
 
-  const pairCounts = new Map<string, number>()
-  for (const raters of byItem.values()) {
-    const substantive = raters.filter((r) => r.result in RELIABILITY_ORDER)
-    for (let i = 0; i < substantive.length; i++) {
-      for (let j = i + 1; j < substantive.length; j++) {
-        const pairKey = [substantive[i].userId, substantive[j].userId].sort().join('|')
-        pairCounts.set(pairKey, (pairCounts.get(pairKey) ?? 0) + 1)
-      }
-    }
+  return {
+    ...meanPairwiseKappa(rows),
+    raterCount: new Set(rows.map((r) => r.userId)).size,
+    byGuideline,
   }
-  if (pairCounts.size === 0) return { kappa: null, sharedItems: 0, raterPair: null }
-
-  const [bestPairKey] = [...pairCounts.entries()].sort((a, b) => b[1] - a[1])[0]
-  const [userA, userB] = bestPairKey.split('|')
-
-  const k = RELIABILITY_CATEGORIES
-  const matrix: number[][] = Array.from({ length: k }, () => Array(k).fill(0))
-  let n = 0
-  for (const raters of byItem.values()) {
-    const a = raters.find((r) => r.userId === userA && r.result in RELIABILITY_ORDER)
-    const b = raters.find((r) => r.userId === userB && r.result in RELIABILITY_ORDER)
-    if (!a || !b) continue
-    matrix[RELIABILITY_ORDER[a.result]][RELIABILITY_ORDER[b.result]]++
-    n++
-  }
-  if (n === 0) return { kappa: null, sharedItems: 0, raterPair: [userA, userB] }
-
-  const rowTotal = matrix.map((row) => row.reduce((s, v) => s + v, 0))
-  const colTotal = Array.from({ length: k }, (_, j) => matrix.reduce((s, row) => s + row[j], 0))
-
-  let weightedObserved = 0
-  let weightedExpected = 0
-  for (let i = 0; i < k; i++) {
-    for (let j = 0; j < k; j++) {
-      const w = Math.pow((i - j) / (k - 1), 2)
-      weightedObserved += w * matrix[i][j]
-      weightedExpected += w * (rowTotal[i] * colTotal[j]) / n
-    }
-  }
-  const kappa = weightedExpected > 0 ? 1 - weightedObserved / weightedExpected : 1
-
-  return { kappa: Math.round(kappa * 1000) / 1000, sharedItems: n, raterPair: [userA, userB] }
 }
 
 
@@ -1808,6 +1847,7 @@ export async function fetchComplianceScores(projectId: string): Promise<DbCompli
     byItem.get(r.itemId)!.push(r.result)
   }
   const resolutions = await fetchResolutionMap(projectId)
+  const reliability = await computeInterRaterReliability(projectId)
 
   const scores: DbComplianceScore[] = []
   for (const guidelineId of guidelineIds) {
@@ -1816,13 +1856,11 @@ export async function fetchComplianceScores(projectId: string): Promise<DbCompli
     const clId = cl?.checklistId
 
     const clItems = items.filter((i) => i.checklistId === clId)
-    const effectiveStatuses = clItems
-      .map((item) => ({ itemId: item.itemId, statuses: byItem.get(item.itemId) }))
-      .filter((x): x is { itemId: string; statuses: string[] } => !!x.statuses && x.statuses.length > 0)
-      .map((x) => reconcileEffectiveStatus(x.statuses, resolutions.get(x.itemId)))
-    const counts = bucketEffectiveStatuses(effectiveStatuses)
-    const applicable = counts.answered - counts.notApplicable
-    const scorePercentage = applicable > 0 ? Math.round((counts.weightedCompliant / applicable) * 1000) / 10 : 0
+    const counts = bucketItemStatuses(
+      clItems
+        .map((item) => ({ statuses: byItem.get(item.itemId) ?? [], resolved: resolutions.get(item.itemId) }))
+        .filter((x) => x.statuses.length > 0)
+    )
 
     scores.push({
       scoreId: crypto.randomUUID(),
@@ -1834,8 +1872,11 @@ export async function fetchComplianceScores(projectId: string): Promise<DbCompli
       compliantItems: counts.compliant,
       nonCompliantItems: counts.nonCompliant,
       notApplicableItems: counts.notApplicable,
+      disputedItems: counts.disputed,
       weightedCompliant: counts.weightedCompliant,
-      scorePercentage,
+      scorePercentage: scorePercentage(counts),
+      kappa: reliability.byGuideline[guidelineId]?.kappa ?? null,
+      kappaSharedItems: reliability.byGuideline[guidelineId]?.sharedItems ?? 0,
       timeCalculated: new Date().toISOString()
     })
   }

@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { Outlet } from 'react-router-dom'
+import { useState, useEffect, useRef } from 'react'
+import { Outlet, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import Sidebar from './Sidebar'
 import Topbar from './Topbar'
@@ -25,6 +25,10 @@ export default function Layout() {
   const collapsed = useStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
   const isDesktop = useIsDesktop()
+  const mainRef = useRef<HTMLElement>(null)
+  const { pathname } = useLocation()
+
+  useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0 }, [pathname])
 
   useRealtimeGuidelines()
 
@@ -80,7 +84,7 @@ export default function Layout() {
 
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden print:block print:overflow-visible">
         <Topbar onOpenMenu={() => setDrawerOpen(true)} />
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-none print:overflow-visible print:h-auto print:block">
+        <main ref={mainRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-none print:overflow-visible print:h-auto print:block">
           <Outlet />
         </main>
       </div>
