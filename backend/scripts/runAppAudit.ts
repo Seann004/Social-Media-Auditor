@@ -20,6 +20,7 @@ import { createSupabaseAppRepository } from '../src/features/evidence/supabaseAp
 import { createSupabaseRepository, createSupabaseScreenshotStore } from '../src/features/evidence/supabaseRepository.js'
 import { createUrlGuard } from '../src/features/evidence/urlGuard.js'
 import * as db from '../src/services/dbService.js'
+import { pathToFileURL } from 'node:url'
 
 const args = process.argv.slice(2)
 const flag = (name: string): string | null => {
@@ -39,9 +40,8 @@ function aiKeyAndModel(): { apiKey: string; model: string } {
   throw new Error(`No Claude key, and no Groq key found in ${names.join(' or ')}.`)
 }
 
-async function main(): Promise<void> {
-  const projectId = flag('project')
-  if (!projectId) throw new Error('Give the project with --project <projectId>.')
+/** Runs the app audit on the project's items whose ids start with one of `only` (all items when null), and prints each answer. */
+export async function runAppAuditOn(projectId: string, only: readonly string[] | null): Promise<{ runId: string }> {
   const secretKey = parseSecretKey(process.env.EVIDENCE_SECRET_KEY)
   if (!secretKey) throw new Error('EVIDENCE_SECRET_KEY is not set: test-account passwords cannot be read.')
   const admin = getSupabaseAdmin()
@@ -57,7 +57,6 @@ async function main(): Promise<void> {
   if (!project) throw new Error('Project not found.')
 
   const { apiKey, model } = aiKeyAndModel()
-  const only = flag('only')?.split(',').map((x) => x.trim()) ?? null
   const checklist = await db.fetchProjectChecklistItems(projectId)
   const picked = checklist.filter((c) => only === null || only.some((prefix) => c.itemId.startsWith(prefix)))
   if (picked.length === 0) throw new Error('No checklist items to run.')
@@ -89,9 +88,19 @@ async function main(): Promise<void> {
   console.log(`Run id: ${run.id}  Project id: ${projectId}`)
   // Ends the connection to the browser, which would keep the script running. A Chrome the auditor started stays open.
   await closeBrowser()
+  return { runId: run.id }
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err)
-  process.exit(1)
-})
+async function main(): Promise<void> {
+  const projectId = flag('project')
+  if (!projectId) throw new Error('Give the project with --project <projectId>.')
+  await runAppAuditOn(projectId, flag('only')?.split(',').map((x) => x.trim()) ?? null)
+}
+
+// Runs only when started as a script, not when another script imports runAppAuditOn.
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : err)
+    process.exit(1)
+  })
+}

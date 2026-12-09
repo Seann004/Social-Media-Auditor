@@ -95,6 +95,29 @@ export function isRepeat(last: DoneAction | null, action: ActAction, el: AppElem
   return samePage(last.before, last.after)
 }
 
+/** How many dead ends a check remembers: the oldest go first. */
+export const DEAD_ENDS_KEPT = 30
+
+/**
+ * A done action that left its page exactly as it was. A fill or a typed text never counts: a typed value is left out of the
+ * page state, so every fill would look like one, and a fill again has its own rule (isRepeat, with a hint of the next field).
+ */
+export const isDeadEnd = (done: DoneAction): boolean =>
+  done.action.type !== 'fill_credential' && done.action.type !== 'type' && samePage(done.before, done.after)
+
+/**
+ * Whether `action` goes back to a dead end: an earlier action of this check, the same type, element and payload, that changed
+ * nothing on a page that looked exactly as the page does now. The live TikTok run clicked a dead "More", went to the profile and
+ * back, and clicked it again: isRepeat only sees the step just before. A click that opened a menu changed the page, so it is
+ * never a dead end.
+ */
+export function returnsToDeadEnd(deadEnds: readonly DoneAction[], action: ActAction, el: AppElement | null, now: PageState): boolean {
+  const label = labelOf(el)
+  return deadEnds.some(
+    (done) => done.action.type === action.type && samePayload(action, done.action) && sameTarget(done, action, label) && samePage(done.before, now),
+  )
+}
+
 /** What the repeat hint knows: the account in use, and whether this check filled a field for it. */
 export interface RepeatHintContext {
   account: string | null

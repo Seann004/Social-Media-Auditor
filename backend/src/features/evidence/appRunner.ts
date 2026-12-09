@@ -7,17 +7,19 @@
 import { decideStep as groqDecideStep } from './appAgent.js'
 import { runCheck, type CheckDeps } from './appCheck.js'
 import { agentAccountOf } from './loginKind.js'
+import { loadHelpPages, readHelpPages, type HelpPages } from './appHelpPages.js'
 import { judgeItem, liveHighlighter } from './appJudge.js'
 import type { AppRepository } from './appRepository.js'
 import { restoreChanges } from './appRestore.js'
 import { unfinishedAppItems } from './appRunPlan.js'
 import type { SafetyContext } from './appSafety.js'
 import { createSessionPool, type AppSessionPool } from './appSession.js'
-import { isAiFinish } from './appSteps.js'
+import { isAiFinish, recordStep, SYSTEM_STEP } from './appSteps.js'
 import type { AgentAccount, AppChange, AppSource, AppStep, StoppedBy, TestAccount } from './appTypes.js'
 import type { AssessItem } from './assess.js'
+import type { HelpLink } from './appHelpLinks.js'
 import { isOwnChrome } from './browser.js'
-import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_TOKENS_PER_RUN, APP_RESTORE_GRACE_MS } from './config.js'
+import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_HELP_PAGES, APP_MAX_TOKENS_PER_RUN, APP_RESTORE_GRACE_MS } from './config.js'
 import { endItemRun, judgeOrStop, pickedItems, withResult, type ItemResult, type Progress } from './itemRun.js'
 import type { TokenMeter } from './runnerAssess.js'
 import {
@@ -56,11 +58,34 @@ interface CheckSetup {
   restoreGraceMs: number
   platform: string
   meter: TokenMeter
+  /** The run's checked items: a help page deeper than the one the app links is read when its address matches them. */
+  items: AssessItem[]
 }
+
+/** The help addresses this run has read from, and how many more help pages it may read. */
+interface HelpState {
+  read: ReadonlySet<string>
+  pagesLeft: number
+}
+
+const HELP_READ = 'read the help pages the app links to'
 
 function abortedOf(signal: AbortSignal): Promise<null> {
   if (signal.aborted) return Promise.resolve(null)
   return new Promise((resolve) => signal.addEventListener('abort', () => resolve(null), { once: true }))
+}
+
+/**
+ * The help pages for the judge: those the app run whose steps are judged read itself, and those the auditor listed. A failure
+ * to load them is logged, and the items are judged without them.
+ */
+async function helpPagesOf(ctx: RunCtx, appRepo: AppRepository): Promise<HelpPages | undefined> {
+  try {
+    return await loadHelpPages(ctx.deps.repo, appRepo, ctx.run.projectId, ctx.run.capturedInRunId)
+  } catch (err) {
+    logRunProblem(ctx, 'Could not read the help pages, so the items are judged from the app steps only', err)
+    return undefined
+  }
 }
 
 /** The stored pages of the given steps, for close-ups. Without them, the card shows the step screenshots. */
@@ -119,8 +144,24 @@ async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string): Promise<
   }
 }
 
+/**
+ * Reads the help pages the check's pages linked to and this run has not read yet, and records what was read as a SafetyAudit
+ * step of the item, after its own steps. Gives the item's steps with that step, and what is left of the run's help reading.
+ */
+async function readHelpAfter(ctx: RunCtx, setup: CheckSetup, item: AssessItem, outcome: { steps: AppStep[]; helpLinks: HelpLink[] }, help: HelpState) {
+  const reading = await readHelpPages(ctx, { links: outcome.helpLinks, items: setup.items, alreadyRead: help.read, pagesLeft: help.pagesLeft })
+  const next: HelpState = { read: new Set([...help.read, ...reading.started]), pagesLeft: help.pagesLeft - reading.visited }
+  if (reading.pages.length === 0) return { steps: outcome.steps, help: next }
+  const detail = reading.pages.map((p) => (p.title ? `"${p.title}" (${p.url})` : p.url)).join(', ')
+  const step = await recordStep(
+    { run: { id: ctx.run.id, projectId: ctx.run.projectId }, itemId: item.id, repo: ctx.deps.repo, screenshots: ctx.deps.screenshots, appRepo: setup.appRepo },
+    { position: outcome.steps.length + 1, account: null, action: SYSTEM_STEP, outcome: 'done', detail, refusalReason: null, view: null, screenshot: null, description: HELP_READ },
+  )
+  return { steps: [...outcome.steps, step], help: next }
+}
+
 /** Checks and judges one item. A stop of 'error' leaves the item without a suggestion and lets the run go on. */
-async function checkOne(ctx: RunCtx, setup: CheckSetup, item: AssessItem, leftChanged: AppChange[]) {
+async function checkOne(ctx: RunCtx, setup: CheckSetup, item: AssessItem, leftChanged: AppChange[], help: HelpState): Promise<{ result: ItemResult; help: HelpState }> {
   const outcome = await runCheck(
     {
       run: { id: ctx.run.id, projectId: ctx.run.projectId },
@@ -138,30 +179,37 @@ async function checkOne(ctx: RunCtx, setup: CheckSetup, item: AssessItem, leftCh
     },
     setup.checkDeps,
   )
-  if (outcome.stop !== null) return { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }
+  if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help }
+  const read = await readHelpAfter(ctx, setup, item, outcome, help)
   const pages = await pagesOf(ctx, ctx.run.id, outcome.steps)
-  return judgeOrStop(ctx, { meter: setup.meter, maxTokens: APP_MAX_TOKENS_PER_RUN }, () =>
+  const helpPages = await helpPagesOf(ctx, setup.appRepo)
+  const result = await judgeOrStop(ctx, { meter: setup.meter, maxTokens: APP_MAX_TOKENS_PER_RUN }, () =>
     judgeItem(ctx, {
       item,
       platform: setup.platform,
-      steps: outcome.steps,
+      steps: read.steps,
       evidenceSteps: outcome.evidenceSteps,
       stoppedBy: outcome.stoppedBy,
       meter: setup.meter,
       highlighter: liveHighlighter(ctx, setup.pool, outcome.steps, pages),
+      helpPages,
     }),
   )
+  return { result, help: read.help }
 }
 
 async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): Promise<Progress> {
   let progress: Progress = { done: 0, stop: null, created: [] }
   let leftChanged: AppChange[] = []
+  let help: HelpState = { read: new Set(), pagesLeft: APP_MAX_HELP_PAGES }
   for (const item of items) {
     if (progress.stop !== null) break
     await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
     let result: ItemResult
     try {
-      result = await checkOne(ctx, setup, item, leftChanged)
+      const checked = await checkOne(ctx, setup, item, leftChanged, help)
+      result = checked.result
+      help = checked.help
     } finally {
       leftChanged = [...leftChanged, ...(await putBack(ctx, setup, item.id))]
     }
@@ -217,6 +265,7 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
     restoreGraceMs: app.restoreGraceMs ?? APP_RESTORE_GRACE_MS,
     platform,
     meter,
+    items: checked,
   }
   let progress: Progress
   try {
@@ -267,6 +316,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
 
   const pages = await pagesOf(ctx, ctx.run.capturedInRunId, steps.filter((s) => s.outcome === 'blocked'))
   const meter = createMeter()
+  const helpPages = await helpPagesOf(ctx, appRepo)
   let progress: Progress = { done: 0, stop: null, created: [] }
   for (const item of checked.filter((i) => targets.has(i.id))) {
     if (progress.stop !== null) break
@@ -281,6 +331,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
         stoppedBy: stoppedByOf(itemSteps, pages),
         meter,
         highlighter: null,
+        helpPages,
       }),
     )
     progress = withResult(progress, result)

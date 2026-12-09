@@ -115,11 +115,14 @@ describe('runEvidenceJob', () => {
     expect(world.calls.highlights).toHaveLength(0)
   })
 
-  it('does not verify a real sentence quoted from a different passage than the one it names', async () => {
+  it('does not verify a real sentence quoted from a different page than the one it names', async () => {
+    // A sentence in another passage of the SAME page is verified there (runnerAssess.quotes.test.ts); another page never is.
     const world = await createWorld({
       items: [DEFAULT_ITEMS[2]],
+      pages: [okPage(), page('https://p.test/safety', 'Reporting abuse from a post takes two taps on the share menu. Help is open all day.')],
       assess: (input) => {
-        const [named, other] = input.passages
+        const named = input.passages[0]
+        const other = input.passages.find((p) => p.pageId !== named.pageId) as (typeof input.passages)[number]
         const sentence = other.text.split(/(?<=\.)\s/)[0]
         return {
           results: input.items.map((it) => ({

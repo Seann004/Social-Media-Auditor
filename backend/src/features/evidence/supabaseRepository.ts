@@ -228,6 +228,13 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
     },
     latestRun: (projectId) => latestWhere('latestRun', projectId),
     latestResultRun: (projectId) => latestWhere('latestResultRun', projectId, RESULT),
+    async latestResultRunOfSource(projectId, source) {
+      // A run stored before sources existed has none, and was a pages run.
+      let q = admin.from('Evidence_Run').select('*').eq('projectId', projectId).in('status', RESULT)
+      q = source === 'pages' ? q.or('source.eq.pages,source.is.null') : q.eq('source', source)
+      const row = unwrap('latestResultRunOfSource', await q.order('createdAt', { ascending: false }).limit(1).maybeSingle())
+      return row ? toRun(row) : null
+    },
     async countRunsSince(projectId, iso) {
       const res = await admin
         .from('Evidence_Run')

@@ -184,3 +184,50 @@ describe('runCheck: a stuck AI', () => {
     expect(outcome.steps.length).toBeGreaterThan(5)
   })
 })
+
+describe('runCheck: going back to a dead end', () => {
+  const kitAt = (path: string) => createCheckKit(world, [world.teen, world.adult], { ...world.app, appUrl: `${world.social.url}${path}` })
+  const SWITCH = { type: 'switch_account', account: 'Teen 15' } as const
+  const more = on('button', 'More')
+  const lines = (steps: { outcome: string; refusalReason: string | null }[]) => steps.map((s) => [s.outcome, s.refusalReason])
+
+  it('refuses a button that did nothing when the AI comes back to the same page and tries it again', async () => {
+    await kit.pool.closeAll()
+    kit = kitAt('/deadend')
+    const { outcome } = await kit.check([SWITCH, more, on('link', 'Profile'), on('link', 'Home'), more, FINISH, FINISH, FINISH])
+    expect(lines(outcome.steps.slice(1, 5))).toEqual([
+      ['done', null],
+      ['done', null],
+      ['done', null],
+      ['refused', REPEATED_ACTION],
+    ])
+  })
+
+  it('never refuses a "More" that opens and closes a menu', async () => {
+    await kit.pool.closeAll()
+    kit = kitAt('/menu-page')
+    const { outcome } = await kit.check([SWITCH, more, more, more, FINISH, FINISH, FINISH])
+    expect(outcome.steps.slice(1, 4).map((s) => s.outcome)).toEqual(['done', 'done', 'done'])
+    expect(outcome.steps[1].line).toContain('a menu or panel opened with: "General", "Help Center", "Studio", "Get Coins"')
+  })
+
+  it('a dead end of one account is not refused for another account on a page that looks the same', async () => {
+    await kit.pool.closeAll()
+    kit = kitAt('/deadend')
+    const ADULT = { type: 'switch_account', account: 'Adult 30' } as const
+    const { outcome } = await kit.check([SWITCH, more, on('link', 'Profile'), on('link', 'Home'), ADULT, more, SWITCH, more, FINISH, FINISH, FINISH])
+    const byAccount = outcome.steps.filter((s) => s.line.includes('"More"')).map((s) => [s.accountLabel, s.outcome])
+    expect(byAccount).toEqual([
+      ['Teen 15', 'done'],
+      ['Adult 30', 'done'],
+      ['Teen 15', 'refused'],
+    ])
+  })
+
+  it('allows the same click again once the page has changed', async () => {
+    await kit.pool.closeAll()
+    kit = kitAt('/deadend')
+    const { outcome } = await kit.check([SWITCH, more, on('button', 'Load more'), more, FINISH, FINISH, FINISH])
+    expect(outcome.steps.slice(1, 4).map((s) => s.outcome)).toEqual(['done', 'done', 'done'])
+  })
+})

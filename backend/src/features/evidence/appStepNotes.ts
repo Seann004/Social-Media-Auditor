@@ -94,6 +94,32 @@ export function errorPageNote(after: AppView): string | null {
   return null
 }
 
+/** How many new named elements make a click count as having opened a menu or panel (TikTok's "More" adds 20). */
+const MENU_MIN_ENTRIES = 3
+const MENU_NAMED_ENTRIES = 8
+
+/**
+ * The names of the elements a click added to the same page, when there are enough of them to be a menu or panel: the address
+ * stays the same, so without them the step would read "page unchanged" and the AI would take a working menu for a dead button.
+ */
+function openedEntriesOf(before: AppView, after: AppView): { text: string; words: ReadonlySet<string> } | null {
+  const had = new Set(before.elements.map((el) => `${el.role}|${el.name}`))
+  // A menu opens over a page that stays: when most of the page's own controls are gone, the page was replaced instead.
+  // Except a dialog that covers the page: then only the dialog is read, so all that is new sits in one group.
+  const kept = new Set(after.elements.map((el) => `${el.role}|${el.name}`))
+  const named = [...had].filter((key) => !key.endsWith('|'))
+  const added = after.elements.filter((el) => el.name.trim() !== '' && !had.has(`${el.role}|${el.name}`))
+  const oneGroup = added.length > 0 && added[0]?.groupId != null && added.every((el) => el.groupId === added[0]?.groupId)
+  if (!oneGroup && named.length >= MENU_MIN_ENTRIES && named.filter((key) => kept.has(key)).length * 2 < named.length) return null
+  const names =[...new Set(after.elements.filter((el) => el.name.trim() !== '' && !had.has(`${el.role}|${el.name}`)).map((el) => shorten(el.name)))]
+  if (names.length < MENU_MIN_ENTRIES) return null
+  const shown = names.slice(0, MENU_NAMED_ENTRIES).map((name) => `"${name}"`).join(', ')
+  const text = names.length > MENU_NAMED_ENTRIES ? `${shown} (+${names.length - MENU_NAMED_ENTRIES} more)` : shown
+  return { text, words: new Set(names.flatMap((name) => wordsOf(comparable(name)))) }
+}
+
+const onlyEntryWords = (message: string, words: ReadonlySet<string>): boolean => wordsOf(comparable(message)).every((word) => words.has(word))
+
 export interface PageDetailOptions {
   /** Every text the AI typed in this check: a fragment repeating one is left out. */
   typed?: readonly string[]
@@ -108,7 +134,10 @@ export interface PageDetailOptions {
 export function pageDetail(before: AppView | null, after: AppView | null, afterUrl: string, opts: PageDetailOptions = {}): string {
   if (before !== null && before.url === afterUrl) {
     const message = after === null || opts.stillLoading ? null : newMessageOf(before, after, opts.typed)
-    return message === null ? 'page unchanged' : `page unchanged, now showing: "${message}"`
+    const opened = after === null || opts.stillLoading ? null : openedEntriesOf(before, after)
+    // A short menu's text reads as a message too: when the message holds only the entries' words, it is the menu.
+    if (message !== null && (opened === null || !onlyEntryWords(message, opened.words))) return `page unchanged, now showing: "${message}"`
+    return opened === null ? 'page unchanged' : `page unchanged; a menu or panel opened with: ${opened.text}`
   }
   const opened = `page ${pathOf(afterUrl)} opened`
   const error = after === null ? null : errorPageNote(after)

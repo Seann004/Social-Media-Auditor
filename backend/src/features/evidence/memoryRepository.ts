@@ -149,6 +149,10 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
       const run = last(runs.filter((r) => r.projectId === projectId && RESULT.includes(r.status)))
       return run ? copy(run) : null
     },
+    async latestResultRunOfSource(projectId, source) {
+      const run = last(runs.filter((r) => r.projectId === projectId && RESULT.includes(r.status) && (r.source ?? 'pages') === source))
+      return run ? copy(run) : null
+    },
     async countRunsSince(projectId, iso) {
       return runs.filter((r) => r.projectId === projectId && r.createdAt >= iso).length
     },

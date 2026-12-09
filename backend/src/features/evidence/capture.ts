@@ -62,6 +62,8 @@ export interface CaptureOptions {
   robots?: RobotsChecker
   signal: AbortSignal
   limits?: Partial<CaptureLimits>
+  /** Which same-site links to follow, by address. Without it, every one (within the depth and page limits). */
+  followLink?: (url: string) => boolean
   onPage: (page: CapturedPageData) => Promise<void>
 }
 
@@ -377,7 +379,7 @@ async function crawl(opts: CaptureOptions, run: CaptureRun): Promise<void> {
       await reportUnavailable(queue.slice(next + 1, run.limits.maxPages), opts, run.aborted)
       return
     }
-    if (entry.depth < run.limits.maxDepth) linksToFollow(visit.links, entry).forEach(enqueue)
+    if (entry.depth < run.limits.maxDepth) linksToFollow(visit.links, entry).filter((e) => opts.followLink?.(e.url) ?? true).forEach(enqueue)
   }
 }
 

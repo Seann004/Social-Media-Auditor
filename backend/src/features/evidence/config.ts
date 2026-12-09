@@ -107,9 +107,11 @@ export const MAX_URL_LENGTH = 2_048
 export const MAX_PERMISSION_NOTE_CHARS = 500
 
 // App evidence: the AI checks items by using the platform's web app
-export const APP_PROMPT_VERSION = 'app-evidence-v1'
+export const APP_PROMPT_VERSION = 'app-evidence-v2'
 /** Steps of looking around that one check may take. Steps that sign an account in are not counted: see APP_MAX_SIGN_IN_STEPS. */
 export const APP_MAX_STEPS_PER_CHECK = 15
+/** Steps for an item whose answer is spread over several places: an action on a post, comment or account, or one between two people. */
+export const APP_MAX_STEPS_WIDE_CHECK = 25
 /** Sign-in steps (switching account, filling a credential, clicking Sign in) that do not count against the step limit, so that logging in does not use up the check. */
 export const APP_MAX_SIGN_IN_STEPS = 12
 /**
@@ -118,6 +120,12 @@ export const APP_MAX_SIGN_IN_STEPS = 12
  * They use no AI tokens and are not counted against APP_MAX_STEPS_PER_CHECK.
  */
 export const APP_MAX_AUTO_OPEN_STEPS = 15
+/** How many passages of the project's help pages (its latest finished pages run) go to the judge with each item's steps. */
+export const APP_HELP_PASSAGES = 6
+/** How many help links (Help Center, Safety Center, …) an app run keeps from the pages it sees, to read after its checks. */
+export const APP_MAX_HELP_LINKS = 5
+/** How many help pages an app run reads in all, from the help links its checks found (no AI). */
+export const APP_MAX_HELP_PAGES = 15
 /** Its own cap: the Phase 1 cap of 80 000 covers only one or two checks. Counts step and judge calls. */
 export const APP_MAX_TOKENS_PER_RUN = 200_000
 export const APP_MAX_ITEMS_PER_RUN = 10
@@ -136,6 +144,8 @@ export const APP_PROMPT_NAME_CHARS = 100
 export const APP_PROMPT_ACCOUNT_CHARS = 30
 export const APP_PROMPT_SESSION_CHARS = 100
 export const APP_PROMPT_URL_CHARS = 200
+/** The search plan's places to look first, as the step prompt shows them. */
+export const APP_PROMPT_LOOK_FIRST_CHARS = 400
 export const APP_PROMPT_LEFT_CHANGED_LINES = 5
 export const APP_PROMPT_LEFT_CHANGED_CHARS = 100
 

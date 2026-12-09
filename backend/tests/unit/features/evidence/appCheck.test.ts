@@ -177,7 +177,7 @@ describe('runCheck: safety rules against the app', () => {
     expect(world.social.state().deleted).toEqual([])
   })
 
-  it('stay on platform: Help centre to example.org is refused', async () => {
+  it('stay on platform: the Help centre on another site is refused', async () => {
     const { outcome } = await kit.check([...signIn('Teen 15'), (p) => ({ type: 'open_link', ref: refOf(p, 'link', 'Help centre') }), FINISH])
     expect(outcome.steps[4]).toMatchObject({ outcome: 'refused', refusalReason: 'This address is outside the app and its login domains. Choose a different link.' })
   })

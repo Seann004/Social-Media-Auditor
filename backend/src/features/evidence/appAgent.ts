@@ -14,6 +14,7 @@ import {
   APP_PROMPT_ITEM_TEXT_CHARS,
   APP_PROMPT_LEFT_CHANGED_CHARS,
   APP_PROMPT_LEFT_CHANGED_LINES,
+  APP_PROMPT_LOOK_FIRST_CHARS,
   APP_PROMPT_NAME_CHARS,
   APP_PROMPT_SESSION_CHARS,
   APP_PROMPT_URL_CHARS,
@@ -35,6 +36,8 @@ export interface StepPrompt {
   /** Settings that earlier checks left changed. */
   leftChanged: string[]
   stepsLeft: number
+  /** Where this kind of item's answer usually is, from the item's search plan. */
+  lookFirst?: string
 }
 
 const SYSTEM_PROMPT = `You check one checklist item inside a social media platform's web app, using the test accounts listed in the "accounts" data. You see the page the browser is on now and the steps recorded so far.
@@ -57,7 +60,7 @@ Rules you MUST follow:
 2. "target" is ONLY for an action that reaches another person (a message, a follow, a comment, a tag, an invite, a friend request, a report). Such an action needs it, and it names another test account, never the one in use ("currentAccount"). Leave "target" out for ordinary clicks, navigation, settings and sign-in. Never act on anyone outside the test accounts.
 3. Never publish anything to other people. Never delete or deactivate an account, pay for anything, or change a password, email address or phone number.
 4. Stay inside the app. Do not leave it.
-5. Before finishing, open the page where the relevant setting or feature lives, such as settings, privacy or messaging. The page you land on after signing in is rarely enough. Find that page from the links shown on the Settings page (click them) and do not invent addresses. If a link is refused, choose a different link, never the same one again.
+5. Before finishing, open the page where the relevant setting or feature lives, such as settings, privacy or messaging. The "lookFirst" field, when present, names where this kind of item's answer usually is: look there first. The page you land on after signing in is rarely enough. Find that page from the links shown on the Settings page (click them) and do not invent addresses. If a link is refused, choose a different link, never the same one again.
 6. For an item about contact or messaging between people, use both an under-18 and an adult account: have the adult try the action towards the teen's handle (for example open the teen's profile and look for a way to message or follow), and observe the result.
 7. For an item about a default setting (for example "private by default"), a setting's current state does not prove its default. Look for text on the page that states the default, such as help text or a settings description, and note whether anything shows the account is new. Never create or change an account to test the default.
 8. For an item asking whether a feature or option exists, if you have not found it, do not finish yet: open every section on the Settings page where such a feature could plausibly be (for example privacy, account, preferences, notifications, safety or family sections). Skip sections that cannot hold it and could stop the check: security codes or two-factor, passwords, developer, import and export, invites and log out. If the app has a search box, you may also search it for two or three likely names of the feature. SafetyAudit opens any settings sections you leave unopened before the check ends. Then finish, and say in "observations" which sections and searches you covered and which sections you skipped.
@@ -116,6 +119,7 @@ function render(p: StepPrompt, shape: Shape): string {
     leftChanged: leftChanged.map((l) => cut(l, APP_PROMPT_LEFT_CHANGED_CHARS)),
     leftChangedLeftOut: p.leftChanged.length - leftChanged.length,
     stepsLeft: p.stepsLeft,
+    ...(p.lookFirst === undefined ? {} : { lookFirst: cut(p.lookFirst, APP_PROMPT_LOOK_FIRST_CHARS) }),
   })
 }
 

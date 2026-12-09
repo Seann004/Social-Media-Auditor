@@ -125,6 +125,20 @@ describe.each(variants)('evidence repository (%s)', (variant, factory) => {
     expect((await h.repo.latestRun(h.projectId))?.id).toBe(running.id)
   })
 
+  it('latestResultRunOfSource gives the newest finished run of that source only', async () => {
+    expect(await h.repo.latestResultRunOfSource(h.projectId, 'pages')).toBeNull()
+    const pages = await newRun()
+    await h.repo.updateRun(pages.id, { status: 'completed' })
+    const app = await newRun({ source: 'app' })
+    await h.repo.updateRun(app.id, { status: 'completed' })
+    const failedPages = await newRun()
+    await h.repo.updateRun(failedPages.id, { status: 'failed' })
+    await newRun()
+    expect((await h.repo.latestResultRunOfSource(h.projectId, 'pages'))?.id).toBe(pages.id)
+    expect((await h.repo.latestResultRunOfSource(h.projectId, 'app'))?.id).toBe(app.id)
+    expect(await h.repo.latestResultRunOfSource('another-project', 'pages')).toBeNull()
+  })
+
   it('activeRun returns the latest queued, capturing or assessing run only', async () => {
     const a = await newRun()
     await h.repo.updateRun(a.id, { status: 'completed' })

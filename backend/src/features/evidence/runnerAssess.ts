@@ -46,16 +46,24 @@ interface QuoteDraft {
   verified: boolean
 }
 
-function queryOf(item: AssessItem): string {
+/** The wording of an item that searches and rankings use: its name, text and help text. */
+export function queryOf(item: AssessItem): string {
   return [item.name, item.text, item.helpText].filter(Boolean).join(' ')
 }
 
-function draftQuotes(result: AssessedItem, sent: ReadonlyMap<string, Passage>, round: Round): QuoteDraft[] {
+export function draftQuotes(result: AssessedItem, sent: ReadonlyMap<string, Passage>, round: Round): QuoteDraft[] {
+  const holds = (p: Passage, text: string): boolean => isQuoteVerified(text, p.text) && !(round.isUnproven?.(text, p) ?? false)
   return result.quotes.map((q) => {
-    // A quote counts only against the passage it names, and only if that passage was sent.
-    const passage = q.passageId === null ? undefined : sent.get(q.passageId)
-    const verified = passage !== undefined && isQuoteVerified(q.text, passage.text) && !(round.isUnproven?.(q.text, passage) ?? false)
-    return { text: q.text, passage, verified }
+    // A quote counts against the passage it names, if that passage was sent. A long page is cut into slices, and the AI may name
+    // the wrong slice of the right page (the live TikTok Family Pairing quote): then the first other sent slice of that same page
+    // that holds it. Never a slice of another page.
+    const named = q.passageId === null ? undefined : sent.get(q.passageId)
+    if (named === undefined || holds(named, q.text)) return { text: q.text, passage: named, verified: named !== undefined }
+    const sibling = [...sent.values()]
+      .filter((p) => p.pageId === named.pageId && p.id !== named.id)
+      .sort((a, b) => a.position - b.position)
+      .find((p) => holds(p, q.text))
+    return sibling === undefined ? { text: q.text, passage: named, verified: false } : { text: q.text, passage: sibling, verified: true }
   })
 }
 

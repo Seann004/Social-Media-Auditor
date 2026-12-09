@@ -33,7 +33,8 @@ async function saveScreenshot(ctx: RunCtx, data: CapturedPageData): Promise<stri
  * passages: login, blocked and error pages are kept for the auditor and never reach the AI.
  * Returns whether the page was stored.
  */
-async function storePage(ctx: RunCtx, data: CapturedPageData): Promise<boolean> {
+/** Stores a captured page (and its passages when readable) with the run. Shared with the help pages an app run reads. */
+export async function storePage(ctx: RunCtx, data: CapturedPageData): Promise<boolean> {
   const screenshotPath = await saveScreenshot(ctx, data)
   try {
     const row = await ctx.deps.repo.addPage(ctx.run.id, {

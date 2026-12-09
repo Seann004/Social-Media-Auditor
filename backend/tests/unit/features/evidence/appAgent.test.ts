@@ -9,6 +9,7 @@ import {
   APP_STEP_INPUT_TOKENS,
   APP_STEP_OUTPUT_TOKENS,
 } from '../../../../src/features/evidence/config.js'
+import { APP_PROMPT_LOOK_FIRST_CHARS } from '../../../../src/features/evidence/config.js'
 import { appActionSchema, buildStepPrompt, decideStep, StepDecisionError, type AccountStatus, type StepPrompt } from '../../../../src/features/evidence/appAgent.js'
 import type { AppElement, AppView } from '../../../../src/features/evidence/appTypes.js'
 import { repeatRefusal } from '../../../../src/features/evidence/appRepeat.js'
@@ -175,6 +176,16 @@ describe('buildStepPrompt', () => {
   it('tells the AI what earlier checks left changed', () => {
     const data = parsedUser(promptWith({ leftChanged: ['Teen 15: Private account is on'] }))
     expect(data.leftChanged).toEqual(['Teen 15: Private account is on'])
+  })
+  it('tells the AI where to look first, cut to its limit, and the rules point to it', () => {
+    const data = parsedUser(promptWith({ lookFirst: "a post's '…' menu" }))
+    expect(data.lookFirst).toBe("a post's '…' menu")
+    const long = parsedUser(promptWith({ lookFirst: 'x'.repeat(5_000) }))
+    expect(long.lookFirst.length).toBe(APP_PROMPT_LOOK_FIRST_CHARS)
+    expect(buildStepPrompt(promptWith()).system).toContain('"lookFirst"')
+  })
+  it('leaves lookFirst out when there is no plan', () => {
+    expect(parsedUser(promptWith())).not.toHaveProperty('lookFirst')
   })
 })
 

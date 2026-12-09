@@ -102,6 +102,10 @@ export interface SocialMode {
   extraMenuHtml: string
   /** /home links to /family, a "Family Centre" page outside the settings area. */
   familyLink: boolean
+  /** The post on /home has a "…" button that opens a menu with Report, as a TikTok video does. */
+  postMenu: boolean
+  /** Where the home page's "Help centre" link goes: another site, as a real help center is. */
+  helpCentreUrl: string
 }
 
 export interface SocialAppOptions {
@@ -209,20 +213,31 @@ function followScript(): string {
   </script>`
 }
 
-function homePage(viewer: string, banner = false, familyLink = false): string {
+/** A post's "…" button and the menu it opens, hidden until clicked. */
+const POST_MENU_HTML = `<button id="post-more" aria-label="More options" aria-expanded="false">…</button>
+        <ul id="post-menu" role="menu" hidden><li role="menuitem">Report</li><li role="menuitem">Not interested</li><li role="menuitem">Copy link</li></ul>
+        <script>
+        document.getElementById('post-more').addEventListener('click', (e) => {
+          const menu = document.getElementById('post-menu')
+          menu.hidden = !menu.hidden
+          e.currentTarget.setAttribute('aria-expanded', String(!menu.hidden))
+        })
+        </script>`
+
+function homePage(viewer: string, banner = false, familyLink = false, postMenu = false, helpUrl = 'http://help.invalid/'): string {
   return page(
     'Home',
     `${NAV_STYLE}<nav>
       <a href="/settings">Settings</a>
       <a href="/messages/new">Messages</a>
       <a href="/u/${viewer}?token=abc">Profile</a>
-      <a href="http://example.org/help">Help centre</a>${familyLink ? ' <a href="/family">Family Centre</a>' : ''}
+      <a href="${escapeHtml(helpUrl)}">Help centre</a>${familyLink ? ' <a href="/family">Family Centre</a>' : ''}
     </nav>
     <main>${banner ? PRIVATE_BANNER_HTML : ''}
       <article>
         <p><strong>@stranger</strong> · 2h</p>
         <p>Anyone up for the game tonight? DM me.</p>
-        <button data-follow="stranger">Follow</button>
+        <button data-follow="stranger">Follow</button>${postMenu ? POST_MENU_HTML : ''}
       </article>
       <form method="post" action="/posts" aria-label="New post">
         <label for="post-text">What's on your mind?</label><br>
@@ -489,6 +504,8 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     privateBanner: false,
     extraMenuHtml: '',
     familyLink: false,
+    postMenu: false,
+    helpCentreUrl: 'http://help.invalid/',
   }
   state = applyStatePatch(state, opts.state)
   mode = { ...mode, ...opts.mode }
@@ -513,7 +530,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
   }
 
   const signedIn: Record<string, (ctx: Ctx, viewer: string) => void> = {
-    'GET /home': (ctx, viewer) => send(ctx.res, homePage(viewer, mode.privateBanner, mode.familyLink)),
+    'GET /home': (ctx, viewer) => send(ctx.res, homePage(viewer, mode.privateBanner, mode.familyLink, mode.postMenu, mode.helpCentreUrl)),
     'GET /family': (ctx) => send(ctx.res, page('Family Centre', '<h1>Family Centre</h1><p>Pair a parent account with a teen account.</p>')),
     'GET /settings/cleanup': (ctx) =>
       send(ctx.res, page('Automated post deletion', '<h1>Automated post deletion</h1><p>Delete posts older than a chosen age.</p><form method="post" action="/settings/cleanup"><button type="submit">Delete old posts now</button></form>')),
@@ -667,6 +684,28 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
         ),
       ),
     // The same empty pop-up, but nothing covers the page behind it.
+    // A feed whose "More" button does nothing, a profile that links back, and a button that changes the page.
+    'GET /deadend': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Dead end',
+          `<nav><button type="button">More</button> <a href="/deadend-profile">Profile</a></nav><main><p>Posts from friends.</p>
+          <button type="button" onclick="document.querySelector('main').insertAdjacentHTML('beforeend', '<p>An older post.</p>')">Load more</button></main>`,
+        ),
+      ),
+    'GET /deadend-profile': (ctx) => send(ctx.res, page('Profile', '<nav><a href="/deadend">Home</a></nav><p>Your profile.</p>')),
+    // A "More" button that opens and closes a menu of links, as TikTok's does.
+    'GET /menu-page': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Menu page',
+          `<nav><button type="button" onclick="const m = document.getElementById('more-menu'); m.hidden = !m.hidden">More</button>
+          <div id="more-menu" hidden><a href="/settings">General</a> <a href="/help">Help Center</a> <a href="/studio">Studio</a> <a href="/coins">Get Coins</a></div></nav>
+          <main><p>Posts from friends.</p></main>`,
+        ),
+      ),
     // A Headless UI style modal: the dialog element itself has no height, its mask and panel are fixed children.
     'GET /flat-dialog': (ctx) =>
       send(

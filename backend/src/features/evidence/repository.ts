@@ -103,6 +103,8 @@ export interface EvidenceRepository {
   latestRun(projectId: string): Promise<EvidenceRun | null>
   /** Latest run with status completed or partial. */
   latestResultRun(projectId: string): Promise<EvidenceRun | null>
+  /** Latest completed or partial run of one source (a run with no source is a pages run). */
+  latestResultRunOfSource(projectId: string, source: RunSource): Promise<EvidenceRun | null>
   countRunsSince(projectId: string, iso: string): Promise<number>
   /** Latest run that is queued, capturing or assessing. */
   activeRun(projectId: string): Promise<EvidenceRun | null>

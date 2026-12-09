@@ -7,12 +7,13 @@ import { randomUUID } from 'node:crypto'
 import type { AppSession, AppSessionPool } from './appSession.js'
 import type { AppStep, StoppedBy } from './appTypes.js'
 import { withoutChrome } from './appChrome.js'
+import { helpPassagesFor, type HelpPages } from './appHelpPages.js'
 import { rankPages } from './appRelevance.js'
 import { estimateTokens, type AssessedItem, type AssessItem, type PassageSource } from './assess.js'
 import { MAX_INPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
 import { normaliseForMatch } from './quotes.js'
-import { storeRound, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
+import { queryOf, storeRound, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
 import { isFullSweep } from './appSteps.js'
 import { withdrawnClaim } from './claimCheck.js'
@@ -43,6 +44,8 @@ export interface JudgeInput {
   stoppedBy: StoppedBy | null
   meter: TokenMeter
   highlighter: Highlighter | null
+  /** The project's help pages, when a pages run has read them: the passages that match the item go to the judge too. */
+  helpPages?: HelpPages
 }
 
 /**
@@ -75,6 +78,28 @@ export function selectStepPassages(stepLines: Passage[], pagePassages: Passage[]
     }
   }
   return selected
+}
+
+/** The step passages, then the help passages that still fit in the budget, in their order. */
+export function withHelpPassages(selected: Passage[], help: readonly Passage[], maxTokens: number = MAX_INPUT_TOKENS_PER_CALL): Passage[] {
+  let used = selected.reduce((total, p) => total + estimateTokens(p.text), 0)
+  const sent = new Set(selected.map((p) => p.id))
+  const added: Passage[] = []
+  for (const p of help) {
+    const cost = estimateTokens(p.text)
+    if (sent.has(p.id) || used + cost > maxTokens) continue
+    added.push(p)
+    used += cost
+  }
+  return [...selected, ...added]
+}
+
+/** Per help passage id, the address of the help page it was read from. */
+function helpSourcesOf(help: readonly Passage[], helpPages: HelpPages | undefined): Array<readonly [string, PassageSource]> {
+  return help.flatMap((p) => {
+    const url = helpPages?.urlOf.get(p.pageId)
+    return url === undefined ? [] : [[p.id, { helpPage: url }] as const]
+  })
 }
 
 /** Every text the AI typed in this check, whatever the outcome. */
@@ -241,11 +266,12 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
       passages: (byPage.get(s.pageId as string) ?? []).filter((p) => p.position !== STEP_LINE_POSITION),
     })),
   )
-  const itemWording = [item.name, item.text, item.helpText].filter(Boolean).join(' ')
-  const ranked = rankPages(itemWording, rankable, namedPages(stepPages, input.evidenceSteps))
+  const ranked = rankPages(queryOf(item), rankable, namedPages(stepPages, input.evidenceSteps))
   // The most relevant pages are read whole (their text and their controls, where the chosen option shows) before the others.
   const pagePassages = ranked.flatMap((page, rank) => (rank < FULL_PAGES && page.score > 0 ? page.passages.map((p) => [p]) : [page.passages]))
-  const selected = selectStepPassages(stepLines, pagePassages)
+  const help = input.helpPages === undefined ? [] : await helpPassagesFor(ctx.deps.repo, item, input.helpPages)
+  const selected = withHelpPassages(selectStepPassages(stepLines, pagePassages), help)
+  const passageSources = new Map([...sourcesOf(selected, stepPages), ...helpSourcesOf(help.filter((p) => selected.includes(p)), input.helpPages)])
 
   const output = await abortable(
     ctx.deps.assessBatch({
@@ -255,7 +281,7 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
       apiKey: ctx.deps.apiKey,
       model: ctx.deps.model,
       evidenceKind: 'app',
-      passageSources: sourcesOf(selected, stepPages),
+      passageSources,
     }),
     ctx.signal,
   )

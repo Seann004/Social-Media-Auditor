@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { APP_NO_STEPS_REASON, judgeItem, liveHighlighter, selectStepPassages } from '../../../../src/features/evidence/appJudge.js'
+import type { HelpPages } from '../../../../src/features/evidence/appHelpPages.js'
+import { APP_NO_STEPS_REASON, judgeItem, liveHighlighter, selectStepPassages, withHelpPassages } from '../../../../src/features/evidence/appJudge.js'
 import type { AppSession, AppSessionPool } from '../../../../src/features/evidence/appSession.js'
 import { recordStep, sweepDetail, SYSTEM_STEP, type StepContext, type StepInput } from '../../../../src/features/evidence/appSteps.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppView, StoppedBy } from '../../../../src/features/evidence/appTypes.js'
@@ -980,5 +981,87 @@ describe('judgeItem: a "no" that rests on a search', () => {
 
     expect(s?.suggestedResult).toBeNull()
     expect(types(s)).not.toContain('not_found_after_search')
+  })
+})
+
+describe('judgeItem: help pages as proof', () => {
+  const HELP_URL = 'https://help.app.test/privacy'
+  const DEFAULT_TEXT = 'Teen accounts are set to private by default when they are made.'
+  const COOKIE_TEXT = 'Our cookie notice explains browser storage.'
+
+  /** One help page in the kit's run (no step points to it), holding these texts; their passage ids in order. */
+  async function helpPages(kit: Kit, texts: string[]) {
+    const page = await kit.repo.addPage(kit.ctx.run.id, {
+      url: HELP_URL, finalUrl: null, httpStatus: 200, accessStatus: 'ok', accessDetail: null, title: 'Privacy', text: texts.join(' '),
+      accessibilitySnapshot: null, screenshotPath: null, contentHash: null,
+    })
+    const passages = await kit.repo.addPassages(page.id, texts.map((text, i) => ({ position: i + 1, kind: 'text' as const, text })))
+    const help: HelpPages = { sources: [{ runId: kit.ctx.run.id, pageIds: new Set([page.id]) }], urlOf: new Map([[page.id, HELP_URL]]) }
+    return { help, pageId: page.id, ids: passages.map((p) => p.id) }
+  }
+
+  function judgeWithHelp(kit: Kit, help: HelpPages | undefined) {
+    return judgeItem(kit.ctx, {
+      item: ITEM,
+      platform: 'TikTok',
+      steps: kit.steps,
+      evidenceSteps: [2],
+      stoppedBy: null,
+      meter: meterOf(),
+      highlighter: null,
+      ...(help === undefined ? {} : { helpPages: help }),
+    })
+  }
+
+  it('sends the matching help passages after the steps, labelled with their help page', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    const { help, ids: [match, cookie] } = await helpPages(kit, [DEFAULT_TEXT, COOKIE_TEXT])
+    await judgeWithHelp(kit, help)
+
+    const call = kit.calls[0]
+    const sent = call.passages.map((p) => p.id)
+    expect(sent).toContain(match)
+    expect(sent).not.toContain(cookie)
+    expect(sent.indexOf(match)).toBe(sent.length - 1)
+    expect(call.passageSources?.get(match)).toEqual({ helpPage: HELP_URL })
+    const { user } = buildPrompt(call.items, call.passages, call.platform, 'app', call.passageSources)
+    expect(user).toContain(`"helpPage":"${HELP_URL}"`)
+  })
+
+  it('a quote of a help passage is verified and tied to the help page', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    const { help, pageId, ids: [match] } = await helpPages(kit, [DEFAULT_TEXT])
+    kit.answer.current = (input) => ({
+      results: [result({ quotes: [quoting((p) => p.id === match, 'set to private by default')(input)] })],
+      missingItemIds: [],
+      tokensUsed: 50,
+    })
+    const s = await judgeWithHelp(kit, help)
+    expect(s?.quotes.map((q) => q.verified)).toEqual([true])
+    expect(s?.quotes[0].pageId).toBe(pageId)
+  })
+
+  it('sends exactly what it sends today when there are no help pages, or none match', async () => {
+    const without = await createKit()
+    await recordDefault(without)
+    await judgeWithHelp(without, undefined)
+    const unmatched = await createKit()
+    await recordDefault(unmatched)
+    await judgeWithHelp(unmatched, (await helpPages(unmatched, [COOKIE_TEXT])).help)
+
+    const texts = (k: Kit) => k.calls[0].passages.map((p) => p.text)
+    expect(texts(unmatched)).toEqual(texts(without))
+    expect([...(unmatched.calls[0].passageSources?.values() ?? [])]).toEqual([...(without.calls[0].passageSources?.values() ?? [])])
+  })
+})
+
+describe('withHelpPassages', () => {
+  const line = (id: string, chars: number): Passage => ({ id, pageId: 'pg', position: 1, kind: 'text', text: 'x'.repeat(chars) })
+  it('adds help passages that fit the budget and leaves out one that does not', () => {
+    const sent = [line('s1', 400)]
+    const out = withHelpPassages(sent, [line('h-big', 4_000), line('h-small', 40)], 200)
+    expect(out.map((p) => p.id)).toEqual(['s1', 'h-small'])
   })
 })

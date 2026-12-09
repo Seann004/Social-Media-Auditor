@@ -30,6 +30,7 @@ interface CaptureOverrides {
   signal?: AbortSignal
   guard?: UrlGuard
   browser?: Browser
+  followLink?: (url: string) => boolean
 }
 
 async function capture(startUrls: string[], overrides: CaptureOverrides = {}): Promise<CapturedPageData[]> {
@@ -41,6 +42,7 @@ async function capture(startUrls: string[], overrides: CaptureOverrides = {}): P
     respectRobots: overrides.respectRobots ?? false,
     signal: overrides.signal ?? never,
     limits: { pageTimeoutMs: TEST_PAGE_TIMEOUT_MS, ...overrides.limits },
+    ...(overrides.followLink === undefined ? {} : { followLink: overrides.followLink }),
     onPage: async (page) => {
       pages.push(page)
     },
@@ -154,6 +156,12 @@ describe('which pages capturePages visits', () => {
     const pages = await capture([`${site.url}/`])
     expect(pathsOf(pages)).toEqual(['/', '/privacy', '/help'])
     expect(requestedPaths()).not.toContain('/settings')
+  })
+
+  it('follows only the links a followLink filter accepts, and every link without one', async () => {
+    const pages = await capture([`${site.url}/`], { followLink: (url: string) => new URL(url).pathname === '/privacy' })
+    expect(pathsOf(pages)).toEqual(['/', '/privacy'])
+    expect(requestedPaths()).not.toContain('/help')
   })
 
   it('counts depth from the start url', async () => {

@@ -109,6 +109,47 @@ describe('pageDetail', () => {
     expect(pageDetail(view('Sign in'), view('Sign in'), 'http://app.test/login')).toBe('page unchanged')
   })
 
+  describe('a menu or panel that opened on the same page', () => {
+    const link = (name: string) => ({ ref: name, role: 'link', name, tag: 'a', inputType: null, href: null, groupId: null, state: {}, contextText: '' })
+    const withLinks = (names: string[]): AppView => ({ ...view('Feed'), elements: [link('More'), ...names.map(link)] })
+    const before = withLinks([])
+
+    it('names the new entries', () => {
+      const after = withLinks(['General', 'Dark mode', 'Help Center', 'TikTok Studio', 'Log out'])
+      expect(pageDetail(before, after, after.url)).toBe('page unchanged; a menu or panel opened with: "General", "Dark mode", "Help Center", "TikTok Studio", "Log out"')
+    })
+
+    it('names eight and counts the rest', () => {
+      const after = withLinks(['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10'])
+      expect(pageDetail(before, after, after.url)).toBe(
+        'page unchanged; a menu or panel opened with: "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8" (+2 more)',
+      )
+    })
+
+    it('is only unchanged with one or two new elements', () => {
+      const after = withLinks(['General', 'Help Center'])
+      expect(pageDetail(before, after, after.url)).toBe('page unchanged')
+    })
+
+    it('is not a menu when the page was replaced at the same address (a sign-in form gave way to home)', () => {
+      const signInForm: AppView = { ...view('Sign in'), elements: ['Username', 'Password', 'Sign in'].map(link) }
+      const home: AppView = { ...view('Feed'), elements: ['Settings', 'Messages', 'Profile', 'Help centre', 'Post'].map(link) }
+      expect(pageDetail(signInForm, home, home.url)).toBe('page unchanged')
+    })
+
+    it('a dialog that covers the page (only its own entries are read) is still a menu or panel', () => {
+      const page: AppView = { ...view('Feed'), elements: ['Home', 'Following', 'Profile', 'More', 'Share'].map(link) }
+      const inDialog = (name: string) => ({ ...link(name), role: 'menuitem', groupId: 'g1' })
+      const covered: AppView = { ...view('Feed'), elements: ['Report', 'Not interested', 'Copy link'].map(inDialog) }
+      expect(pageDetail(page, covered, covered.url)).toBe('page unchanged; a menu or panel opened with: "Report", "Not interested", "Copy link"')
+    })
+
+    it('lets a message the page now shows win', () => {
+      const after = { ...withLinks(['General', 'Dark mode', 'Help Center']), text: 'Feed Wrong password' }
+      expect(pageDetail(before, after, after.url)).toBe('page unchanged, now showing: "Wrong password"')
+    })
+  })
+
   it('a new page that says it was not found says so', () => {
     const after = view('Not found.', 'http://app.test/nope')
     expect(pageDetail(view('Home', 'http://app.test/home'), after, after.url)).toBe('page /nope opened, but it said "Not found"')

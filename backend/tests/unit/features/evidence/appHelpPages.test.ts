@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest'
+import { helpPassagesFor, loadHelpPages, type HelpPages } from '../../../../src/features/evidence/appHelpPages.js'
+import type { AppRepository } from '../../../../src/features/evidence/appRepository.js'
+import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
+import type { EvidenceRepository } from '../../../../src/features/evidence/repository.js'
+import type { AssessItem } from '../../../../src/features/evidence/assess.js'
+
+const item: AssessItem = {
+  id: 'item-1',
+  guidelineId: 'g-1',
+  category: 'Privacy',
+  name: 'Private by default',
+  text: 'Accounts of users under 16 are private by default',
+  helpText: null,
+}
+
+const PROJECT_ID = 'project-help'
+const pageOf = (url: string, accessStatus: 'ok' | 'blocked' = 'ok') => ({
+  url, finalUrl: null, httpStatus: 200, accessStatus, accessDetail: null, title: 'Help', text: 'x',
+  accessibilitySnapshot: null, screenshotPath: null, contentHash: null,
+})
+
+/** A fresh repository with one run holding one help page per text; every page is a help page. */
+async function helpWorld(texts: string[]): Promise<{ repo: EvidenceRepository; help: HelpPages; ids: string[] }> {
+  const repo = createMemoryRepository()
+  const run = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+  const ids: string[] = []
+  const urlOf = new Map<string, string>()
+  for (const [i, text] of texts.entries()) {
+    const page = await repo.addPage(run.id, pageOf(`https://help.app.test/${i}`))
+    const [passage] = await repo.addPassages(page.id, [{ position: 1, kind: 'text', text }])
+    ids.push(passage.id)
+    urlOf.set(page.id, page.url)
+  }
+  return { repo, help: { sources: [{ runId: run.id, pageIds: new Set(urlOf.keys()) }], urlOf }, ids }
+}
+
+/** An app repository whose steps point at these pages. */
+const stepsOn = (pageIds: string[]): AppRepository => ({ listSteps: async () => pageIds.map((pageId) => ({ pageId })) }) as unknown as AppRepository
+
+describe('helpPassagesFor', () => {
+  it('puts the passage that answers the item first', async () => {
+    const { repo, help, ids } = await helpWorld([
+      'Creators can earn rewards by default for private gifts.',
+      'New accounts of users under 16 are set to private by default.',
+    ])
+    const picked = await helpPassagesFor(repo, item, help)
+    expect(picked[0]?.id).toBe(ids[1])
+  })
+
+  it('leaves out passages that share no words with the item', async () => {
+    const { repo, help, ids } = await helpWorld(['Accounts under 16 are private by default.', 'Our cookie notice explains how we store browser data.'])
+    const picked = await helpPassagesFor(repo, item, help)
+    expect(picked.map((p) => p.id)).toEqual([ids[0]])
+  })
+
+  it('gives at most the number asked for, 6 by default', async () => {
+    const { repo, help } = await helpWorld(Array.from({ length: 10 }, (_, i) => `Section ${i}: private accounts by default for users under 16.`))
+    expect(await helpPassagesFor(repo, item, help)).toHaveLength(6)
+    expect(await helpPassagesFor(repo, item, help, 2)).toHaveLength(2)
+  })
+
+  it('gives nothing when there are no help passages', async () => {
+    const { repo, help } = await helpWorld([])
+    expect(await helpPassagesFor(repo, item, help)).toEqual([])
+  })
+
+  it('still finds the help passage when many step pages of the same run match the item better', async () => {
+    const { repo, help, ids } = await helpWorld(['Under 16 accounts are private.'])
+    const runId = help.sources[0].runId
+    for (let i = 0; i < 40; i++) {
+      const step = await repo.addPage(runId, pageOf(`https://app.test/step-${i}`))
+      await repo.addPassages(step.id, [{ position: 1, kind: 'text', text: `Accounts of users under 16 private by default: settings view ${i}.` }])
+    }
+    expect((await helpPassagesFor(repo, item, help)).map((p) => p.id)).toEqual([ids[0]])
+  })
+
+  it('never gives a passage of a page that is not a help page, even in the same run', async () => {
+    const { repo, help, ids } = await helpWorld(['Accounts under 16 are private by default.', 'Users under 16 have private accounts by default.'])
+    const [firstPage] = [...help.sources[0].pageIds]
+    const onlyFirst: HelpPages = { ...help, sources: [{ ...help.sources[0], pageIds: new Set([firstPage]) }] }
+    expect((await helpPassagesFor(repo, item, onlyFirst)).map((p) => p.id)).toEqual([ids[0]])
+  })
+})
+
+describe('loadHelpPages', () => {
+  it('reads the opened pages of the latest finished pages run, with their addresses', async () => {
+    const repo = createMemoryRepository()
+    const run = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+    const help = await repo.addPage(run.id, pageOf('https://help.app.test/privacy'))
+    const blocked = await repo.addPage(run.id, pageOf('https://help.app.test/blocked', 'blocked'))
+    await repo.updateRun(run.id, { status: 'completed' })
+    const appRun = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+
+    const loaded = await loadHelpPages(repo, stepsOn([]), PROJECT_ID, appRun.id)
+    expect(loaded?.sources).toEqual([{ runId: run.id, pageIds: new Set([help.id]) }])
+    expect(loaded?.urlOf.get(help.id)).toBe('https://help.app.test/privacy')
+    expect(loaded?.urlOf.has(blocked.id)).toBe(false)
+  })
+
+  it('takes the app run’s own pages that no step points to as help pages', async () => {
+    const repo = createMemoryRepository()
+    const appRun = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+    const step = await repo.addPage(appRun.id, pageOf('https://app.test/settings'))
+    const found = await repo.addPage(appRun.id, pageOf('https://help.app.test/teen-accounts'))
+
+    const loaded = await loadHelpPages(repo, stepsOn([step.id]), PROJECT_ID, appRun.id)
+    expect(loaded?.sources).toEqual([{ runId: appRun.id, pageIds: new Set([found.id]) }])
+    expect(loaded?.urlOf.get(found.id)).toBe('https://help.app.test/teen-accounts')
+  })
+
+  it('gives nothing when the app run found none and the project has no finished pages run', async () => {
+    const repo = createMemoryRepository()
+    const running = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+    await repo.addPage(running.id, pageOf('https://help.app.test/privacy'))
+    const appRun = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+    const step = await repo.addPage(appRun.id, pageOf('https://app.test/home'))
+    expect(await loadHelpPages(repo, stepsOn([step.id]), PROJECT_ID, appRun.id)).toBeUndefined()
+  })
+})

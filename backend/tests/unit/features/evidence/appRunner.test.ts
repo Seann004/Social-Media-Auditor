@@ -15,6 +15,7 @@ import { PROJECT_ID, startAppWorld, type AppWorld } from '../../../fixtures/appW
 import { on, openPath, signIn } from '../../../fixtures/checkWorld.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { page } from '../../../fixtures/runnerWorld.js'
+import { HELP_TEEN_TEXT, startHelpSite, type HelpSite } from '../../../fixtures/helpSite.js'
 
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS * 3 })
 
@@ -490,5 +491,103 @@ describe('run timeouts', () => {
     await kit.repo.updateRun(pages.id, { status: 'capturing', startedAt })
     expect(await sweepStaleRuns({ repo: kit.repo }, PROJECT_ID)).toBeNull()
     expect((await kit.repo.getRun(pages.id))?.status).toBe('failed')
+  })
+})
+
+describe('executeAppRun with help pages', () => {
+  const HELP = 'https://help.p.test/teen-privacy'
+  async function seedHelpPages(): Promise<void> {
+    const run = await kit.repo.createRun({ projectId: PROJECT_ID, startedBy: 'u1', scope: 'all' })
+    const help = await kit.repo.addPage(run.id, {
+      url: HELP, finalUrl: null, httpStatus: 200, accessStatus: 'ok', accessDetail: null, title: 'Teen privacy', text: null,
+      accessibilitySnapshot: null, screenshotPath: null, contentHash: null,
+    })
+    await kit.repo.addPassages(help.id, [{ position: 1, kind: 'text', text: 'New teen accounts are private by default.' }])
+    await kit.repo.updateRun(run.id, { status: 'completed' })
+  }
+  const helpSent = (j: (typeof kit.judged)[number]) =>
+    [...(j.passageSources?.values() ?? [])].some((s) => 'helpPage' in s && s.helpPage === HELP)
+
+  it('a check run sends the matching help passage to the judge', async () => {
+    await seedHelpPages()
+    kit.scripts.i1 = [OPEN_TEEN]
+    const run = await kit.run({ checkedItemIds: ['i1'] })
+    expect(run.status).toBe('completed')
+    expect(kit.judged.map(helpSent)).toEqual([true])
+    expect(kit.judged[0].passages.some((p) => p.text === 'New teen accounts are private by default.')).toBe(true)
+  })
+
+  it('a re-assess sends it too', async () => {
+    kit.scripts.i1 = [OPEN_TEEN]
+    const first = await kit.run({ checkedItemIds: ['i1'] })
+    await seedHelpPages()
+    await kit.run({ checkedItemIds: ['i1'], capturedInRunId: first.id })
+    expect(kit.judged.map(helpSent)).toEqual([false, true])
+  })
+
+  it('without a finished pages run, no help passage is sent', async () => {
+    kit.scripts.i1 = [OPEN_TEEN]
+    await kit.run({ checkedItemIds: ['i1'] })
+    expect(kit.judged.map(helpSent)).toEqual([false])
+  })
+})
+
+describe('executeAppRun with help pages the app links to', () => {
+  let help: HelpSite
+  beforeEach(async () => {
+    await world.close()
+    help = await startHelpSite()
+    world = await startAppWorld({ extraPrivateHosts: [help.host] })
+    world.social.setMode({ helpCentreUrl: `${help.url}/` })
+    kit = await createAppRunKit(world)
+  })
+  afterEach(async () => {
+    await help.close()
+  })
+
+  const helpAddresses = (j: (typeof kit.judged)[number]) =>
+    [...(j.passageSources?.values() ?? [])].flatMap((s) => ('helpPage' in s ? [new URL(s.helpPage).pathname] : []))
+
+  it('reads the help pages the app links to and sends the matching one to the judge, with no help page typed in', async () => {
+    kit.scripts.i1 = signIn('Teen 15')
+    const run = await kit.run({ checkedItemIds: ['i1'] })
+    expect(run.status).toBe('completed')
+    expect(helpAddresses(kit.judged[0])).toContain('/teen-accounts')
+    expect(kit.judged[0].passages.some((p) => p.text.includes(HELP_TEEN_TEXT))).toBe(true)
+    const steps = await kit.appRepo.listSteps(run.id, 'i1')
+    expect(steps.at(-1)?.line).toContain('read the help pages')
+    expect(steps.at(-1)?.line).toContain('/teen-accounts')
+  })
+
+  it('never sends a step page as a help passage', async () => {
+    kit.scripts.i1 = signIn('Teen 15')
+    const run = await kit.run({ checkedItemIds: ['i1'] })
+    const stepPages = new Set((await kit.appRepo.listSteps(run.id)).map((s) => s.pageId))
+    const helpIds = [...(kit.judged[0].passageSources?.entries() ?? [])].filter(([, s]) => 'helpPage' in s).map(([id]) => id)
+    const helpPassages = kit.judged[0].passages.filter((p) => helpIds.includes(p.id))
+    expect(helpPassages.length).toBeGreaterThan(0)
+    expect(helpPassages.some((p) => stepPages.has(p.pageId))).toBe(false)
+  })
+
+  it('a re-judge uses the run’s own help pages without reading any page again', async () => {
+    kit.scripts.i1 = signIn('Teen 15')
+    const first = await kit.run({ checkedItemIds: ['i1'] })
+    const requests = help.requests().length
+    await kit.run({ checkedItemIds: ['i1'], capturedInRunId: first.id })
+    expect(help.requests().length).toBe(requests)
+    expect(helpAddresses(kit.judged[1])).toContain('/teen-accounts')
+  })
+
+  it('found and typed-in help pages are both used', async () => {
+    const listed = await kit.repo.createRun({ projectId: PROJECT_ID, startedBy: 'u1', scope: 'all' })
+    const page = await kit.repo.addPage(listed.id, {
+      url: 'https://typed.example.test/teens', finalUrl: null, httpStatus: 200, accessStatus: 'ok', accessDetail: null, title: 'Teens', text: null,
+      accessibilitySnapshot: null, screenshotPath: null, contentHash: null,
+    })
+    await kit.repo.addPassages(page.id, [{ position: 1, kind: 'text', text: 'Teen accounts are private by default on every device.' }])
+    await kit.repo.updateRun(listed.id, { status: 'completed' })
+    kit.scripts.i1 = signIn('Teen 15')
+    await kit.run({ checkedItemIds: ['i1'] })
+    expect(helpAddresses(kit.judged[0])).toEqual(expect.arrayContaining(['/teen-accounts', '/teens']))
   })
 })

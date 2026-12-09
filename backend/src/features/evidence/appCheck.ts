@@ -7,7 +7,7 @@ import { wait } from '../../lib/groq.js'
 import { StepDecisionError, type AccountStatus, type DecideStep, type StepPrompt } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
 import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.js'
-import { isRepeat, labelOf, pageState, repeatRefusal, type DoneAction } from './appRepeat.js'
+import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, labelOf, pageState, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
 import { isSafetyPlaceLink, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry } from './appSafetyNav.js'
@@ -30,10 +30,12 @@ import {
 } from './appSteps.js'
 import type { AgentAccount, AppAction, AppChange, AppElement, AppSource, AppStep, AppView, StoppedBy } from './appTypes.js'
 import type { AssessItem } from './assess.js'
-import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_SIGN_IN_STEPS, APP_MAX_STEPS_PER_CHECK, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP } from './config.js'
+import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_SIGN_IN_STEPS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP } from './config.js'
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import type { TokenMeter } from './runnerAssess.js'
 import type { StopReason } from './runnerFinish.js'
+import { searchPlanFor } from './appSearchPlan.js'
+import { helpLinksOf, withHelpLinks, type HelpLink } from './appHelpLinks.js'
 import { isGroqLimit, safeMessage } from './runnerShared.js'
 
 export interface CheckInput {
@@ -88,6 +90,8 @@ export interface CheckOutcome {
   stoppedBy: StoppedBy | null
   /** 'error': the AI failed in a way other than a limit, which ends only this check. */
   stop: StopReason | 'error' | null
+  /** The help, safety and policy links the pages showed, for SafetyAudit to read after the check (never the AI). */
+  helpLinks: HelpLink[]
 }
 
 export { REPEATED_ACTION } from './appRepeat.js'
@@ -99,6 +103,7 @@ const UNREADABLE = "The AI's reply could not be read."
 const ASKED = 'asked the AI for the next step'
 const PAGE_UNREADABLE = 'The app page could not be read, so the check stopped.'
 const READ_PAGE = 'read the page'
+const PLANNED_SEARCH = 'planned the search'
 const SWEPT_SETTINGS = 'checked the settings sections'
 /** Failed reads of the session's page in a row that end the check: the AI is not asked about pages it cannot see. */
 const UNREADABLE_PAGES_BEFORE_STOP = 2
@@ -155,7 +160,8 @@ function doneDetail(change: DetectedChange | null, opts: PageDetailOptions, befo
 
 export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<CheckOutcome> {
   const { pool, meter, signal } = input
-  const maxSteps = deps.maxSteps ?? APP_MAX_STEPS_PER_CHECK
+  const plan = searchPlanFor(input.item, input.accounts)
+  const maxSteps = deps.maxSteps ?? plan.maxSteps
   const tokenCap = deps.tokenCap ?? APP_MAX_TOKENS_PER_RUN
   const stepCtx: StepContext = { run: input.run, itemId: input.item.id, repo: deps.repo, screenshots: deps.screenshots, appRepo: deps.appRepo }
 
@@ -189,6 +195,10 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** The settings pages the sweep tried to open: tried once, and counted as opened only when the page loaded. */
   let triedPaths: ReadonlySet<string> = new Set()
   let autoOpenSteps = 0
+  /** The step noting an account the item needs and the check lacks: not counted against the limit. */
+  let noteSteps = 0
+  /** The help links seen on the pages so far. */
+  let helpLinks: readonly HelpLink[] = []
   /** The settings links left out of the sweep (path to name), and whether the full-sweep record was made. */
   let skippedSettings: ReadonlyMap<string, string> = new Map()
   let sweepRecorded = false
@@ -198,6 +208,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let menuSightings: ReadonlyMap<string, ReadonlySet<string>> = new Map()
   /** The last step when it was a done action: an identical action next, on an unchanged page, is refused. */
   let lastDone: DoneAction | null = null
+  /** Done actions that changed nothing, with their page and account: the same action again by that account on that same page is refused. */
+  let deadEnds: ReadonlyArray<{ accountId: string | null; done: DoneAction }> = []
+  const deadEndsOf = (accountId: string | null): DoneAction[] => deadEnds.filter((d) => d.accountId === accountId).map((d) => d.done)
   /** Per account, the fields this check filled (a fill or a typed text), by path, form and label: for the repeat hint. */
   let filledFields: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 
@@ -210,6 +223,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     evidenceSteps: [],
     stoppedBy: null,
     stop: null,
+    helpLinks: [...helpLinks],
     ...extra,
   })
   const session = (): AppSession | null => (account === null ? null : pool.get(account.id))
@@ -312,6 +326,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   /** Notes the settings pages this page links to, and that this page has been seen, for the account in use. */
   function noteSettingsLinks(at: AppView): void {
+    helpLinks = withHelpLinks(helpLinks, helpLinksOf(at))
     seenPaths = new Set(seenPaths).add(accountKey(pathOf(at.url)))
     // Family and wellbeing places count wherever they are linked, as an app may keep its safety features outside settings.
     const inSettings = [...at.elements.filter((el) => isSettingsLink(el, at) || isSettingsEntryLink(el, at)), ...menuEntriesOf(at)]
@@ -427,7 +442,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   }
 
   /** Steps counted against the limit: all of them but the sign-in steps. */
-  const stepsUsed = (): number => steps.length - signInSteps - autoOpenSteps
+  const stepsUsed = (): number => steps.length - signInSteps - autoOpenSteps - noteSteps
 
   function isSignInStep(action: AppAction): boolean {
     if (action.type === 'switch_account' || action.type === 'fill_credential') return true
@@ -488,6 +503,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       history: steps.map((s) => s.line),
       leftChanged: input.leftChanged.map(leftChangedLine),
       stepsLeft: maxSteps - stepsUsed(),
+      lookFirst: plan.places,
     }
   }
 
@@ -548,7 +564,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (refusal !== null) return refuse(action, refusal)
     const verdict = checkAction(action, before, safety())
     if (!verdict.allowed) return refuse(action, verdict.reason)
-    if (isRepeat(lastDone, action, el)) {
+    if (isRepeat(lastDone, action, el) || (before !== null && returnsToDeadEnd(deadEndsOf(account?.id ?? null), action, el, pageState(before)))) {
       // Kept, so that the same action a third time is refused too.
       const kept = lastDone
       await refuse(action, repeatRefusal(action, el, before, { account: account?.label ?? null, filled: (field) => wasFilled(field, before) }))
@@ -597,8 +613,15 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     // A page still loading may yet change, so the same action again is not a repeat of this one.
     if (before !== null && after !== null && !wasStillLoading(result)) {
       lastDone = { action, label: labelOf(el), before: pageState(before), after: pageState(after) }
+      if (isDeadEnd(lastDone)) deadEnds = [...deadEnds, { accountId: account?.id ?? null, done: lastDone }].slice(-DEAD_ENDS_KEPT)
     }
     noteExplored(afterUrl, signedInNow ? 'sign-in' : 'other')
+  }
+
+  if (plan.missingAccount !== null) {
+    const detail = `This item ${plan.missingAccount}, and the project has none: the check goes on with the accounts it has.`
+    await record({ action: SYSTEM_STEP, outcome: 'done', detail, refusalReason: null, view: null, screenshot: null, description: PLANNED_SEARCH })
+    noteSteps = 1
   }
 
   while (stepsUsed() < maxSteps) {
