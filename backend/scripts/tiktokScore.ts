@@ -2,11 +2,11 @@
  * The scoring table of the TikTok known-answer run (scoreTikTok.ts), kept apart so it can be tested without running
  * anything: the expected answers, the go-ahead, the worst-case token use, and right / wrong / no answer per item.
  */
+import { runTokenCap } from '../src/features/evidence/appBudget.js'
 import { z } from 'zod'
 import {
   APP_MAX_SIGN_IN_STEPS,
   APP_MAX_STEPS_WIDE_CHECK,
-  APP_MAX_TOKENS_PER_RUN,
   APP_STEP_INPUT_TOKENS,
   APP_STEP_OUTPUT_TOKENS,
   MAX_INPUT_TOKENS_PER_CALL,
@@ -43,13 +43,14 @@ export const goAheadGiven = (args: readonly string[]): boolean => args.includes(
 
 /**
  * The most tokens the run can use: every item using the wide step budget plus every sign-in step (which still ask the AI),
- * a full judge call and its second check, within the run's cap.
+ * a full judge call and its second check; but never more than the run's cap for that many items plus the one AI call that
+ * may pass it.
  */
 export function worstCaseTokens(itemCount: number): number {
   const step = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
   const judgeCall = MAX_INPUT_TOKENS_PER_CALL + MAX_OUTPUT_TOKENS_PER_CALL
   const perItem = (APP_MAX_STEPS_WIDE_CHECK + APP_MAX_SIGN_IN_STEPS) * step + 2 * judgeCall
-  return Math.min(APP_MAX_TOKENS_PER_RUN, itemCount * perItem)
+  return Math.min(runTokenCap(itemCount) + judgeCall, itemCount * perItem)
 }
 
 export function planMessage(itemCount: number): string {

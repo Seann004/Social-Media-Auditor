@@ -19,7 +19,8 @@ import type { AgentAccount, AppChange, AppSource, AppStep, StoppedBy, TestAccoun
 import type { AssessItem } from './assess.js'
 import type { HelpLink } from './appHelpLinks.js'
 import { isOwnChrome } from './browser.js'
-import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_HELP_PAGES, APP_MAX_TOKENS_PER_RUN, APP_RESTORE_GRACE_MS } from './config.js'
+import { itemTokenLimit, runTokenCap } from './appBudget.js'
+import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_HELP_PAGES, APP_RESTORE_GRACE_MS } from './config.js'
 import { endItemRun, judgeOrStop, pickedItems, withResult, type ItemResult, type Progress } from './itemRun.js'
 import type { TokenMeter } from './runnerAssess.js'
 import {
@@ -58,6 +59,8 @@ interface CheckSetup {
   restoreGraceMs: number
   platform: string
   meter: TokenMeter
+  /** The run's token cap: it grows with the number of checked items (runTokenCap). */
+  runCap: number
   /** The run's checked items: a help page deeper than the one the app links is read when its address matches them. */
   items: AssessItem[]
 }
@@ -161,7 +164,15 @@ async function readHelpAfter(ctx: RunCtx, setup: CheckSetup, item: AssessItem, o
 }
 
 /** Checks and judges one item. A stop of 'error' leaves the item without a suggestion and lets the run go on. */
-async function checkOne(ctx: RunCtx, setup: CheckSetup, item: AssessItem, leftChanged: AppChange[], help: HelpState): Promise<{ result: ItemResult; help: HelpState }> {
+async function checkOne(
+  ctx: RunCtx,
+  setup: CheckSetup,
+  item: AssessItem,
+  leftChanged: AppChange[],
+  help: HelpState,
+  itemsLeft: number,
+): Promise<{ result: ItemResult; help: HelpState }> {
+  const itemLimit = itemTokenLimit({ used: setup.meter.used(), runCap: setup.runCap, itemsLeft })
   const outcome = await runCheck(
     {
       run: { id: ctx.run.id, projectId: ctx.run.projectId },
@@ -177,13 +188,13 @@ async function checkOne(ctx: RunCtx, setup: CheckSetup, item: AssessItem, leftCh
         await updateRun(ctx, { currentStep: position })
       },
     },
-    setup.checkDeps,
+    { ...setup.checkDeps, tokenCap: setup.runCap, itemTokenLimit: itemLimit },
   )
   if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help }
   const read = await readHelpAfter(ctx, setup, item, outcome, help)
   const pages = await pagesOf(ctx, ctx.run.id, outcome.steps)
   const helpPages = await helpPagesOf(ctx, setup.appRepo)
-  const result = await judgeOrStop(ctx, { meter: setup.meter, maxTokens: APP_MAX_TOKENS_PER_RUN }, () =>
+  const result = await judgeOrStop(ctx, { meter: setup.meter, maxTokens: setup.runCap }, () =>
     judgeItem(ctx, {
       item,
       platform: setup.platform,
@@ -202,12 +213,12 @@ async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): 
   let progress: Progress = { done: 0, stop: null, created: [] }
   let leftChanged: AppChange[] = []
   let help: HelpState = { read: new Set(), pagesLeft: APP_MAX_HELP_PAGES }
-  for (const item of items) {
+  for (const [at, item] of items.entries()) {
     if (progress.stop !== null) break
     await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
     let result: ItemResult
     try {
-      const checked = await checkOne(ctx, setup, item, leftChanged, help)
+      const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at)
       result = checked.result
       help = checked.help
     } finally {
@@ -265,6 +276,7 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
     restoreGraceMs: app.restoreGraceMs ?? APP_RESTORE_GRACE_MS,
     platform,
     meter,
+    runCap: runTokenCap(checked.length),
     items: checked,
   }
   let progress: Progress
@@ -316,13 +328,14 @@ async function reassess(ctx: RunCtx): Promise<void> {
 
   const pages = await pagesOf(ctx, ctx.run.capturedInRunId, steps.filter((s) => s.outcome === 'blocked'))
   const meter = createMeter()
+  const runCap = runTokenCap(targets.size)
   const helpPages = await helpPagesOf(ctx, appRepo)
   let progress: Progress = { done: 0, stop: null, created: [] }
   for (const item of checked.filter((i) => targets.has(i.id))) {
     if (progress.stop !== null) break
     await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
     const itemSteps = steps.filter((s) => s.itemId === item.id)
-    const result = await judgeOrStop(ctx, { meter, maxTokens: APP_MAX_TOKENS_PER_RUN }, () =>
+    const result = await judgeOrStop(ctx, { meter, maxTokens: runCap }, () =>
       judgeItem(ctx, {
         item,
         platform,

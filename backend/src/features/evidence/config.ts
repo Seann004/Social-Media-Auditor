@@ -126,8 +126,13 @@ export const APP_HELP_PASSAGES = 6
 export const APP_MAX_HELP_LINKS = 5
 /** How many help pages an app run reads in all, from the help links its checks found (no AI). */
 export const APP_MAX_HELP_PAGES = 15
-/** Its own cap: the Phase 1 cap of 80 000 covers only one or two checks. Counts step and judge calls. */
-export const APP_MAX_TOKENS_PER_RUN = 200_000
+/**
+ * What one checked item may use, step and judge calls together: a TikTok item used about 40 000 (2026-12-10). An app run's
+ * cap is this per item (see appBudget.ts), never more than APP_MAX_TOKENS_PER_RUN.
+ */
+export const APP_TOKENS_PER_ITEM = 50_000
+/** The most any one app run may use, however many items it checks. */
+export const APP_MAX_TOKENS_PER_RUN = 400_000
 export const APP_MAX_ITEMS_PER_RUN = 10
 
 // Step prompt budget

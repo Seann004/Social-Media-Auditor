@@ -5,6 +5,7 @@ import { leftChangedLine } from '../../../../src/features/evidence/appCheck.js'
 import { appPartialSummary, itemIdsOfLostCategories } from '../../../../src/features/evidence/appRunner.js'
 import type { AppAction } from '../../../../src/features/evidence/appTypes.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
+import { ONE_STEP_TOKENS, runTokenCap } from '../../../../src/features/evidence/appBudget.js'
 import { APP_MAX_TOKENS_PER_RUN, APP_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, STALE_RUN_MARGIN_MS } from '../../../../src/features/evidence/config.js'
 import type { RunPatch } from '../../../../src/features/evidence/repository.js'
 import { runEvidenceJob } from '../../../../src/features/evidence/runner.js'
@@ -151,6 +152,19 @@ describe('executeAppRun, a capture run', () => {
     expect(steps.map((s) => s.action.type)).not.toContain('fill_credential')
   })
 
+  it('one item that would use the whole budget is stopped at its share, so every item is checked and judged', async () => {
+    const wander = Array.from({ length: 30 }, (_, i): AppAction => ({ type: 'open_link', url: `/settings?visit=${i}` }))
+    kit.stepTokens.current = ONE_STEP_TOKENS
+    kit.judgeTokens.current = 1_000
+    kit.scripts.i1 = [OPEN_TEEN, ...wander]
+    kit.scripts.i2 = [OPEN_TEEN, ...wander]
+    kit.scripts.i3 = [OPEN_TEEN, ...wander]
+    const run = await kit.run({ checkedItemIds: ['i1', 'i2', 'i3'] })
+    expect(run.status).toBe('completed')
+    expect(kit.judged.map((j) => j.items[0].id)).toEqual(['i1', 'i2', 'i3'])
+    expect(run.tokensUsed).toBeLessThanOrEqual(runTokenCap(3) + 1_000)
+  })
+
   it('at the token cap ends partial: checked items keep suggestions, the rest are uncheckedItemIds', async () => {
     kit.scripts.i1 = [OPEN_TEEN]
     kit.judgeTokens.current = APP_MAX_TOKENS_PER_RUN
@@ -169,32 +183,33 @@ describe('executeAppRun, a capture run', () => {
     kit.scripts.i2 = [OPEN_TEEN]
     kit.scripts.i3 = [OPEN_ADULT]
     const run = await kit.run({ checkedItemIds: ['i1', 'i2', 'i3'] })
+    const cap = runTokenCap(3)
     let spent = 0
     for (const call of kit.aiCalls) {
-      expect(spent).toBeLessThan(APP_MAX_TOKENS_PER_RUN)
+      expect(spent).toBeLessThan(cap)
       spent += call.tokens
     }
-    // i1: step, a finish refused as too early, finish, judge: the cap is reached, so i2 gets no call.
+    // i1 passes its share in one step and is judged; i2 does the same, but the cap is reached before its judge call.
     expect(kit.aiCalls.map((c) => [c.kind, c.itemId])).toEqual([
       ['step', 'i1'],
-      ['step', 'i1'],
-      ['step', 'i1'],
       ['judge', 'i1'],
+      ['step', 'i2'],
     ])
-    expect(run.tokensUsed).toBe(200_000)
+    expect(run.tokensUsed).toBe(cap)
     expect(run.status).toBe('partial')
     expect(run.uncheckedItemIds).toEqual(['i2', 'i3'])
   })
 
   it('the cap reached before a judge call ends partial with that item unchecked and no judge call', async () => {
-    kit.stepTokens.current = APP_MAX_TOKENS_PER_RUN / 2
+    kit.stepTokens.current = runTokenCap(2)
     kit.scripts.i1 = [OPEN_TEEN]
     const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
     expect(kit.judged).toHaveLength(0)
     expect(run.status).toBe('partial')
     expect(run.uncheckedItemIds).toEqual(['i1', 'i3'])
     expect(run.error).toBe('The AI budget for one run was used up; 2 items not checked')
-    expect(await kit.appRepo.listSteps(run.id, 'i1')).toHaveLength(2)
+    // One step reaches the cap: it is kept, and the item is not judged.
+    expect(await kit.appRepo.listSteps(run.id, 'i1')).toHaveLength(1)
   })
 
   it('a Groq limit from the judge ends partial with that item unchecked', async () => {

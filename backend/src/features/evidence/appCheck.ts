@@ -62,6 +62,8 @@ export interface CheckDeps {
   model: string
   maxSteps?: number
   tokenCap?: number
+  /** This item's share of the run's tokens (see appBudget.ts): at this meter reading the check ends as when out of steps, and is judged. */
+  itemTokenLimit?: number
   /** Sign an account in by itself when its sign-in page shows after a switch, so the AI spends no steps on it. Off by default. */
   autoSignIn?: boolean
   /** When the AI is about to finish, open the settings pages it saw a link to but never opened. Off by default. */
@@ -627,6 +629,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   while (stepsUsed() < maxSteps) {
     if (signal.aborted) return outcome({ stop: 'timeout' })
     if (meter.used() >= tokenCap) return outcome({ stop: 'tokens' })
+    if (deps.itemTokenLimit !== undefined && meter.used() >= deps.itemTokenLimit) break
     if (view === null) view = await readView()
     if (view === null && unreadPagesInARow >= UNREADABLE_PAGES_BEFORE_STOP) {
       await record({ action: NO_ACTION, outcome: 'failed', detail: PAGE_UNREADABLE, refusalReason: null, view: null, screenshot: null, description: READ_PAGE })
@@ -692,7 +695,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     stalledInARow = steps.at(-1)?.outcome === 'refused' || steps.at(-1)?.outcome === 'failed' ? stalledInARow + 1 : 0
     if (stalledInARow >= APP_STALLED_STEPS_BEFORE_STOP) return outcome()
   }
-  // Out of steps: the settings pages the AI never opened are opened all the same, as at a finish.
+  // Out of steps (or of this item's token share): the settings pages the AI never opened are opened all the same, as at a finish.
   if (deps.autoOpenSettings && account !== null && hasUntriedSettings()) await openSettingsByItself()
   // As in the loop: in the user's own Chrome, a block the sweep met may be cleared by hand before the check stops on it.
   await waitOutBlock()
