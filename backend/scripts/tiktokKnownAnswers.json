@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "itemId": "765f447d-a06b-47cd-848c-574c0fca5645",
+    "expected": "yes"
+  },
+  {
+    "itemId": "7b8f600c-2a1d-4e11-bbb5-65672f49575d",
+    "expected": "yes"
+  },
+  {
+    "itemId": "a633ba40-b469-4489-b328-f0e703a3cfcf",
+    "expected": "yes"
+  },
+  {
+    "itemId": "ab11f928-b8cf-42e5-a19b-d42b0be3b945",
+    "expected": "yes"
+  },
+  {
+    "itemId": "d281e15e-fdf4-4539-afbf-a9e115c132b2",
+    "expected": "yes"
+  },
+  {
+    "itemId": "edf06bfa-9f4e-4832-ad40-cb3a1e3b1741",
+    "expected": "yes"
+  }
+]

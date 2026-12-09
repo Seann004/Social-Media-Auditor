@@ -66,6 +66,46 @@ describe('createRobotsChecker', () => {
     expect(unreachable.reason).toMatch(/robots\.txt/)
   })
 
+  /** A robots.txt server whose first `drops` connections are cut before any answer, as a network failure; then it serves `body`. */
+  async function flaky(drops: number, body: string) {
+    let requests = 0
+    const server = await stub((req, res) => {
+      requests += 1
+      if (requests <= drops) return req.socket.destroy()
+      res.writeHead(200, { 'content-type': 'text/plain' }).end(body)
+    })
+    return { ...server, requests: () => requests }
+  }
+
+  it('tries robots.txt once more when the connection fails, then applies its rules', async () => {
+    const site = await flaky(1, 'User-agent: *\nDisallow: /private')
+    const robots = createRobotsChecker(allowing(site.port))
+    expect(await robots.isAllowed(`${site.url}/support`)).toEqual({ allowed: true, reason: null })
+    expect((await robots.isAllowed(`${site.url}/private`)).allowed).toBe(false)
+    expect(site.requests()).toBe(2)
+  })
+
+  it('does not remember a network failure: the next page reads robots.txt again', async () => {
+    const site = await flaky(2, 'User-agent: *\nDisallow: /private')
+    const robots = createRobotsChecker(allowing(site.port))
+    const first = await robots.isAllowed(`${site.url}/support`)
+    expect(first.allowed).toBe(false)
+    expect(first.reason).toMatch(/robots\.txt could not be read/)
+    expect(await robots.isAllowed(`${site.url}/safety`)).toEqual({ allowed: true, reason: null })
+  })
+
+  it('remembers a robots.txt that answered with an error, and does not ask again', async () => {
+    let requests = 0
+    const broken = await stub((_req, res) => {
+      requests += 1
+      res.writeHead(500).end()
+    })
+    const robots = createRobotsChecker(allowing(broken.port))
+    await robots.isAllowed(`${broken.url}/a`)
+    expect((await robots.isAllowed(`${broken.url}/b`)).allowed).toBe(false)
+    expect(requests).toBe(1)
+  })
+
   it('treats any other refusal to serve robots.txt as disallowed', async () => {
     const forbidden = await stub((_req, res) => res.writeHead(403).end())
     const result = await createRobotsChecker(allowing(forbidden.port)).isAllowed(`${forbidden.url}/page`)

@@ -17,12 +17,16 @@ type ParseRobots = (url: string, contents: string) => { isAllowed(url: string, u
 /** The package is `module.exports = fn`, but its types declare an ES default export, which NodeNext resolves wrongly. */
 const parseRobots = robotsParserModule as unknown as ParseRobots
 
-type RuleSet = { kind: 'rules'; isAllowed(url: string): boolean } | { kind: 'fixed'; decision: RobotsDecision }
+/** `networkFailure`: robots.txt could not be reached at all, so the next page asks again instead of keeping the refusal. */
+type RuleSet = { kind: 'rules'; isAllowed(url: string): boolean } | { kind: 'fixed'; decision: RobotsDecision; networkFailure?: true }
+
+/** How many times robots.txt is asked for before a network failure counts for this page: once, and once more. */
+const ROBOTS_TRIES = 2
 
 const ALLOW_ALL: RuleSet = { kind: 'fixed', decision: { allowed: true, reason: null } }
 export const ROBOTS_DISALLOWED_REASON = 'robots.txt does not allow this page.'
 
-function unreadable(why: string): RuleSet {
+function unreadable(why: string): Extract<RuleSet, { kind: 'fixed' }> {
   return { kind: 'fixed', decision: { allowed: false, reason: `robots.txt could not be read (${why}), so the page was skipped.` } }
 }
 
@@ -65,6 +69,13 @@ async function fetchRobotsFile(robotsUrl: string, guard: UrlGuard): Promise<Resp
 }
 
 async function loadRules(origin: string, guard: UrlGuard): Promise<RuleSet> {
+  for (let attempt = 1; ; attempt++) {
+    const rules = await loadRulesOnce(origin, guard)
+    if (rules.kind === 'rules' || rules.networkFailure !== true || attempt >= ROBOTS_TRIES) return rules
+  }
+}
+
+async function loadRulesOnce(origin: string, guard: UrlGuard): Promise<RuleSet> {
   // Rules are matched against this url's origin, even when the file came from a redirect target.
   const robotsUrl = `${origin}/robots.txt`
   try {
@@ -83,14 +94,15 @@ async function loadRules(origin: string, guard: UrlGuard): Promise<RuleSet> {
     return { kind: 'rules', isAllowed: (url) => rules.isAllowed(url, USER_AGENT) === true }
   } catch (err) {
     logCaptureFailure('Could not read robots.txt', robotsUrl, err)
-    return unreadable('it could not be fetched')
+    return { ...unreadable('it could not be fetched'), networkFailure: true }
   }
 }
 
 /**
  * Reads a site's robots.txt once and applies it to each url. A missing file allows
  * everything. Any other failure disallows, so that a broken or unreachable robots.txt
- * can never be mistaken for permission. Keep one checker per run: rules are cached.
+ * can never be mistaken for permission. Keep one checker per run: rules are cached, except
+ * after a network failure (asked twice), which the next page of the site tries again.
  */
 export function createRobotsChecker(guard: UrlGuard): RobotsChecker {
   const rulesByOrigin = new Map<string, Promise<RuleSet>>()
@@ -100,6 +112,10 @@ export function createRobotsChecker(guard: UrlGuard): RobotsChecker {
     if (known) return known
     const pending = loadRules(origin, guard)
     rulesByOrigin.set(origin, pending)
+    // A network failure is not kept: the next page of this site reads robots.txt again.
+    void pending.then((rules) => {
+      if (rules.kind === 'fixed' && rules.networkFailure === true && rulesByOrigin.get(origin) === pending) rulesByOrigin.delete(origin)
+    })
     return pending
   }
 
