@@ -1,0 +1,198 @@
+[
+  {
+    "itemId": "210fe9b8-4ab0-4694-8b6a-193ce2c48204",
+    "expected": "yes",
+    "question": "Visible report option on posts, profiles or messages",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7636676986282449428",
+    "quote": "Go to the post and tap the Share button, or press and hold the post. Tap Report and select a reason."
+  },
+  {
+    "itemId": "eac175a5-3a23-4174-b138-743bbf30a208",
+    "expected": "yes",
+    "question": "Messaging has report/block controls in the chat",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7657658401224235540",
+    "quote": "Press and hold a message to report that specific message... Tap Report and block or Report"
+  },
+  {
+    "itemId": "60af49f2-2049-4e48-8e58-bdbdd829263b",
+    "expected": "yes",
+    "question": "LIVE has safety tools (moderation, reporting, blocking)",
+    "source": "https://www.tiktok.com/safety/en/live-safety-guide",
+    "quote": "Moderators can be given controls to mute and block users or user comments"
+  },
+  {
+    "itemId": "6eba8c30-d520-47ad-828d-915ef4c643d2",
+    "expected": "yes",
+    "question": "Age or date of birth asked at registration",
+    "source": "https://www.tiktok.com/safety/en/policies-and-engagement/protecting-teens",
+    "quote": "Our neutral, industry-standard age gate requires people to fill in their complete date of birth"
+  },
+  {
+    "itemId": "6b5ab1cf-eb0a-4df2-b6ba-800b4f9c6fbe",
+    "expected": "yes",
+    "question": "Child accounts default to the most restrictive privacy",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7611839632052853259",
+    "quote": "Ages 13 to 15: When you sign up for TikTok, your account is set to private by default."
+  },
+  {
+    "itemId": "8b968032-2a5d-4a99-891f-e488b3339ace",
+    "expected": "yes",
+    "question": "A setting can be changed for a single post",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7611839632052853259",
+    "quote": "You can always restrict the visibility of your posts individually by changing your privacy settings"
+  },
+  {
+    "itemId": "df698ca9-1664-4ba1-b122-9f1f8c5c01fd",
+    "expected": "yes",
+    "question": "Parental controls in the app",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7543604781667867142",
+    "quote": "You can link your TikTok account to your teen's account and set controls"
+  },
+  {
+    "itemId": "a4a6c5b9-e8fd-4785-b3ca-f2d8867e7dbd",
+    "expected": "yes",
+    "question": "Parental controls include screen time",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7543604781667867142",
+    "quote": "Daily screen time: Decide how long your teen can spend on TikTok each day."
+  },
+  {
+    "itemId": "d0353fe8-73eb-40c9-82d1-ef8c296564b2",
+    "expected": "yes",
+    "question": "Parents can filter content for a child's account",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7543604781667867142",
+    "quote": "Select keywords and their variations or hashtags to exclude from your teen's supported feeds"
+  },
+  {
+    "itemId": "80265092-1c6d-497b-84c4-0dc7ea2c7070",
+    "expected": "yes",
+    "question": "Content category filtering for feed or search",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7581820706028296760",
+    "quote": "Manage topics: You can tailor the content on your For You feed by adjusting your preferences for different topics."
+  },
+  {
+    "itemId": "bc21a3de-ffd3-4c02-8d6c-9d51e6b360a0",
+    "expected": "yes",
+    "question": "Keyword muting in settings",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7581820706028296760",
+    "quote": "Filter keywords: You can use filters to remove content containing specific words and their variations and hashtags"
+  },
+  {
+    "itemId": "34e9cb17-a990-42a6-9271-4fd2ef37386d",
+    "expected": "no",
+    "question": "Personalised recommendations are opt-in, not on by default",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7581820706028296760",
+    "quote": "For You is a personalised feed... The For You feed is the first feed you'll see when you open TikTok."
+  },
+  {
+    "itemId": "9d3131a7-b89f-4302-af84-6bf1909115a4",
+    "expected": "yes",
+    "question": "Block option on every profile",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7543897460691851781",
+    "quote": "In the TikTok app, go to the person's profile. Tap the Share button at the top. Tap Block"
+  },
+  {
+    "itemId": "fd9a2cbe-ef06-473c-aa0a-2a836e69cbad",
+    "expected": "yes",
+    "question": "What blocking does is explained, including notification",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7543897460691851781",
+    "quote": "People you've blocked won't be notified when you block them"
+  },
+  {
+    "itemId": "6295ae23-ce4b-459a-a46c-a74412838863",
+    "expected": "yes",
+    "question": "A setting restricts who can send direct messages",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7611839632052853259",
+    "quote": "You can manage who can send you direct messages from your privacy settings."
+  },
+  {
+    "itemId": "9aae9bff-f673-4327-84bd-cb681f91ebc0",
+    "expected": "yes",
+    "question": "Features like comments can be turned off in settings",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7636676985892739605",
+    "quote": "Turn the Allow comments setting on or off."
+  },
+  {
+    "itemId": "bb8c2ab8-b440-4b97-9e32-62b9ff3ab52d",
+    "expected": "yes",
+    "question": "A safety section for parents and carers",
+    "source": "https://tiktok.com/safety/resources/for-parents?appLaunch=web&lang=en",
+    "quote": "We know that keeping up with new technology can be tough for parents or guardians."
+  },
+  {
+    "itemId": "094ae196-c328-455b-b510-11c690203fdb",
+    "expected": "yes",
+    "question": "Safety centre links to external support services",
+    "source": "https://www.tiktok.com/safety/en/suicide-self-harm",
+    "quote": "Mental health crisis or suicide helpline"
+  },
+  {
+    "itemId": "ddc323ce-d9a8-4246-972a-c0a1a9f8e548",
+    "expected": "yes",
+    "question": "Harmful searches lead to safety resources",
+    "source": "https://newsroom.tiktok.com/new-resources-to-support-community-wellbeing?lang=en-AU",
+    "quote": "When someone searches for words or phrases such as #suicide, we direct them to local support resources"
+  },
+  {
+    "itemId": "5ba83e53-c172-41c8-aca4-6aa5d83cf539",
+    "expected": "yes",
+    "question": "Underage accounts kept from age-restricted content",
+    "source": "https://www.tiktok.com/safety/en/policies-and-engagement/sensitive-mature-themes",
+    "quote": "may be viewable only for users 18 and older or ineligible for the FYF"
+  },
+  {
+    "itemId": "a4646d84-fbbd-4f6a-973e-c9b33d99fe0f",
+    "expected": "yes",
+    "question": "Mature content kept from younger audiences",
+    "source": "https://www.tiktok.com/safety/en/policies-and-engagement/protecting-teens",
+    "quote": "designed to prevent certain content with more mature or complex themes from reaching younger audiences"
+  },
+  {
+    "itemId": "f026cc9e-75a2-4aae-bae8-28bd57aed472",
+    "expected": "yes",
+    "question": "Policy mentions proactive detection",
+    "source": "https://www.tiktok.com/safety/en/policies-and-engagement/content-moderation",
+    "quote": "Before content is posted to our platform, it's reviewed by automated moderation technologies."
+  },
+  {
+    "itemId": "84091629-5191-4a10-b7c9-c8314ad4f3ea",
+    "expected": "yes",
+    "question": "Policy states tools to detect CSAM",
+    "source": "https://www.tiktok.com/safety/en-GB/policies-and-engagement/combating-csea",
+    "quote": "to further support the identification of known, new, or suspected CSAM at the point of upload"
+  },
+  {
+    "itemId": "e6fc5dc8-d589-471f-9cc3-935444b540cc",
+    "expected": "yes",
+    "question": "Industry safety organisations it works with are named",
+    "source": "https://www.tiktok.com/safety/en-GB/policies-and-engagement/combating-csea",
+    "quote": "We work collaboratively with industry partners like the Tech Coalition"
+  },
+  {
+    "itemId": "11295e46-23c1-4261-a4c3-c732aaec17d7",
+    "expected": "yes",
+    "question": "Guidelines state actions taken against violating accounts",
+    "source": "https://www.tiktok.com/safety/en/policies-and-engagement/accounts-features",
+    "quote": "That can mean a warning, temporary feature or account restriction, or a full account ban"
+  },
+  {
+    "itemId": "276a2976-f29d-47c0-ae9e-e4324d2ba471",
+    "expected": "yes",
+    "question": "A public transparency report",
+    "source": "https://www.tiktok.com/safety/en/transparency/community-guidelines-enforcement",
+    "quote": "Community Guidelines Enforcement Report"
+  },
+  {
+    "itemId": "5e95a20c-dc62-463e-b0ef-c114b45279f2",
+    "expected": "yes",
+    "question": "Transparency report findable without login",
+    "source": "https://www.tiktok.com/safety/en/transparency/community-guidelines-enforcement",
+    "quote": "Community Guidelines Enforcement Report"
+  },
+  {
+    "itemId": "a54dca3c-0db6-4665-9f86-a3a31f1595f2",
+    "expected": "yes",
+    "question": "Enforcement statistics are published",
+    "source": "https://www.tiktok.com/safety/en/transparency/community-guidelines-enforcement",
+    "quote": "99.5% of violative videos removed before they were reported to us."
+  }
+]
