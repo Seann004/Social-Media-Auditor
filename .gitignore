@@ -17,3 +17,4 @@ frontend/.env.*
 *.pdf
 *.xlsx
 .playwright-mcp/
+backend/scripts/.tiktokScoreHistory.json

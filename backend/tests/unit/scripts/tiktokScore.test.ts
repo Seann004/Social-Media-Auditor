@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { runTokenCap } from '../../../src/features/evidence/appBudget.js'
-import { goAheadGiven, parseExpected, planMessage, scoreAnswers, worstCaseTokens } from '../../../scripts/tiktokScore.js'
+import {
+  goAheadGiven,
+  groupOf,
+  MIN_FAIR_POOL,
+  parseExpected,
+  parseHistory,
+  planMessage,
+  sampleItems,
+  sampleMessage,
+  scoreAnswers,
+  setOf,
+  withScored,
+  worstCaseTokens,
+  type ExpectedAnswer,
+} from '../../../scripts/tiktokScore.js'
 import { APP_MAX_SIGN_IN_STEPS, APP_MAX_STEPS_WIDE_CHECK, APP_MAX_TOKENS_PER_RUN, APP_STEP_INPUT_TOKENS, APP_STEP_OUTPUT_TOKENS, MAX_INPUT_TOKENS_PER_CALL, MAX_OUTPUT_TOKENS_PER_CALL } from '../../../src/features/evidence/config.js'
 
 /** The TikTok scoring table, without running anything. */
@@ -68,5 +82,106 @@ describe('parseExpected', () => {
   it('refuses an empty list or a wrong answer', () => {
     expect(() => parseExpected('[]')).toThrow(/expected answers/)
     expect(() => parseExpected('[{"itemId":"x","expected":"maybe"}]')).toThrow()
+  })
+
+  it('reads a set written by hand, and refuses one that is not tune or held', () => {
+    expect(parseExpected('[{"itemId":"x","expected":"yes","set":"tune"}]')).toEqual([{ itemId: 'x', expected: 'yes', set: 'tune' }])
+    expect(() => parseExpected('[{"itemId":"x","expected":"yes","set":"maybe"}]')).toThrow(/tune|held/)
+  })
+})
+
+const ids = (n: number, prefix = 'item') => Array.from({ length: n }, (_, i) => `${prefix}-${i}-${(i * 7919).toString(36)}`)
+const pool = (n: number, set?: 'tune' | 'held'): ExpectedAnswer[] =>
+  ids(n, set ?? 'item').map((itemId) => ({ itemId, expected: 'yes' as const, ...(set === undefined ? {} : { set }) }))
+
+describe('the tune and held-back groups', () => {
+  it('puts the same item id in the same group every time', () => {
+    for (const id of ids(20)) expect(setOf(id)).toBe(setOf(id))
+  })
+
+  it('holds back about half of the items', () => {
+    const held = ids(200).filter((id) => setOf(id) === 'held').length
+    expect(held).toBeGreaterThanOrEqual(70)
+    expect(held).toBeLessThanOrEqual(130)
+  })
+
+  it('a set written in the answers file wins over the rule', () => {
+    const id = ids(50).find((i) => setOf(i) === 'held') as string
+    expect(groupOf({ itemId: id, expected: 'yes', set: 'tune' })).toBe('tune')
+    expect(groupOf({ itemId: id, expected: 'yes' })).toBe('held')
+  })
+})
+
+describe('sampleItems', () => {
+  const both = [...pool(20, 'held'), ...pool(20, 'tune')]
+
+  it('gives the same items in the same order for the same seed', () => {
+    const a = sampleItems(both, { count: 6, seed: 42, from: 'held', history: {} })
+    const b = sampleItems(both, { count: 6, seed: 42, from: 'held', history: {} })
+    expect(a.map((e) => e.itemId)).toEqual(b.map((e) => e.itemId))
+  })
+
+  it('gives a different sample for a different seed', () => {
+    const a = sampleItems(both, { count: 6, seed: 1, from: 'held', history: {} })
+    const b = sampleItems(both, { count: 6, seed: 2, from: 'held', history: {} })
+    expect(a.map((e) => e.itemId)).not.toEqual(b.map((e) => e.itemId))
+  })
+
+  it('picks only from the group asked for: held by default, tune, or either', () => {
+    const held = sampleItems(both, { count: 20, seed: 3, from: 'held', history: {} })
+    expect(held.every((e) => groupOf(e) === 'held')).toBe(true)
+    const tune = sampleItems(both, { count: 20, seed: 3, from: 'tune', history: {} })
+    expect(tune.every((e) => groupOf(e) === 'tune')).toBe(true)
+    const all = sampleItems(both, { count: 40, seed: 3, from: 'all', history: {} })
+    expect(new Set(all.map(groupOf))).toEqual(new Set(['held', 'tune']))
+  })
+
+  it('never picks more than the group has, nor the same item twice', () => {
+    const picked = sampleItems(both, { count: 100, seed: 4, from: 'held', history: {} })
+    expect(picked).toHaveLength(20)
+    expect(new Set(picked.map((e) => e.itemId)).size).toBe(20)
+  })
+
+  it('picks the items scored least often first', () => {
+    const [a, b, c] = pool(3, 'held')
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const picked = sampleItems([a, b, c], { count: 1, seed, from: 'held', history: { [a.itemId]: 2, [b.itemId]: 1 } })
+      expect(picked.map((e) => e.itemId)).toEqual([c.itemId])
+    }
+  })
+
+  it('refuses a group with no items, with a clear message', () => {
+    expect(() => sampleItems(pool(5, 'tune'), { count: 3, seed: 1, from: 'held', history: {} })).toThrow(/no held-back items/i)
+  })
+})
+
+describe('sampleMessage', () => {
+  it('shows the seed, the group and the items picked', () => {
+    const picked = pool(2, 'held')
+    const message = sampleMessage({ seed: 77, from: 'held', picked, groupSize: 12 })
+    expect(message).toContain('77')
+    expect(message).toMatch(/held-back/)
+    for (const e of picked) expect(message).toContain(e.itemId)
+  })
+
+  it('warns when the group is too small for a fair score, and not otherwise', () => {
+    const warn = /too few held-back items for a fair score/
+    expect(sampleMessage({ seed: 1, from: 'held', picked: pool(3, 'held'), groupSize: MIN_FAIR_POOL - 1 })).toMatch(warn)
+    expect(sampleMessage({ seed: 1, from: 'held', picked: pool(3, 'held'), groupSize: MIN_FAIR_POOL })).not.toMatch(warn)
+  })
+
+  it('the cost before starting counts only the sampled items', () => {
+    expect(planMessage(3)).toContain(worstCaseTokens(3).toLocaleString('en-US'))
+  })
+})
+
+describe('the scoring history', () => {
+  it('adds one to each scored item and keeps the earlier entries', () => {
+    expect(withScored({ a: 1, b: 2 }, ['a', 'c'])).toEqual({ a: 2, b: 2, c: 1 })
+  })
+
+  it('a missing history file is an empty history', () => {
+    expect(parseHistory(null)).toEqual({})
+    expect(parseHistory('{"a":3}')).toEqual({ a: 3 })
   })
 })
