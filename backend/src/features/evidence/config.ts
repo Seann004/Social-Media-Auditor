@@ -107,7 +107,7 @@ export const MAX_URL_LENGTH = 2_048
 export const MAX_PERMISSION_NOTE_CHARS = 500
 
 // App evidence: the AI checks items by using the platform's web app
-export const APP_PROMPT_VERSION = 'app-evidence-v2'
+export const APP_PROMPT_VERSION = 'app-evidence-v4'
 /** Steps of looking around that one check may take. Steps that sign an account in are not counted: see APP_MAX_SIGN_IN_STEPS. */
 export const APP_MAX_STEPS_PER_CHECK = 15
 /** Steps for an item whose answer is spread over several places: an action on a post, comment or account, or one between two people. */

@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { AppSession, AppSessionPool } from './appSession.js'
-import type { AppStep, StoppedBy } from './appTypes.js'
+import type { AgentAccount, AppStep, StoppedBy } from './appTypes.js'
 import { withoutChrome } from './appChrome.js'
 import { helpPassagesFor, type HelpPages } from './appHelpPages.js'
 import { rankPages } from './appRelevance.js'
@@ -46,6 +46,8 @@ export interface JudgeInput {
   highlighter: Highlighter | null
   /** The project's help pages, when a pages run has read them: the passages that match the item go to the judge too. */
   helpPages?: HelpPages
+  /** The run's test accounts: the judge is told each one's age and whether it is untouched. */
+  accounts?: readonly AgentAccount[]
 }
 
 /**
@@ -282,6 +284,7 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
       model: ctx.deps.model,
       evidenceKind: 'app',
       passageSources,
+      accounts: (input.accounts ?? []).map(({ label, ageGroup, age, untouched }) => ({ label, ageGroup, age, untouched })),
     }),
     ctx.signal,
   )

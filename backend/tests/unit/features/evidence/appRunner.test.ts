@@ -74,6 +74,15 @@ describe('itemIdsOfLostCategories', () => {
 })
 
 describe('executeAppRun, a capture run', () => {
+  it('C4: the judge is told the run\'s test accounts, with their ages and untouched status', async () => {
+    kit.scripts.i1 = [OPEN_TEEN]
+    await kit.run({ checkedItemIds: ['i1'] })
+    expect(kit.judged[0].accounts).toEqual([
+      { label: world.adult.label, ageGroup: world.adult.ageGroup, age: world.adult.age, untouched: false },
+      { label: world.teen.label, ageGroup: world.teen.ageGroup, age: world.teen.age, untouched: false },
+    ].sort((a, b) => a.label.localeCompare(b.label)))
+  })
+
   it('checks only the picked items, in checklist order, and writes NO answers', async () => {
     kit.scripts.i1 = [OPEN_TEEN]
     kit.scripts.i3 = [OPEN_ADULT]

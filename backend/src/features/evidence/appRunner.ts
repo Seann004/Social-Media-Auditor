@@ -204,6 +204,7 @@ async function checkOne(
       meter: setup.meter,
       highlighter: liveHighlighter(ctx, setup.pool, outcome.steps, pages),
       helpPages,
+      accounts: setup.agents,
     }),
   )
   return { result, help: read.help }
@@ -330,6 +331,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
   const meter = createMeter()
   const runCap = runTokenCap(targets.size)
   const helpPages = await helpPagesOf(ctx, appRepo)
+  const accounts = (await appRepo.listTestAccounts(ctx.run.projectId)).map(agentAccountOf)
   let progress: Progress = { done: 0, stop: null, created: [] }
   for (const item of checked.filter((i) => targets.has(i.id))) {
     if (progress.stop !== null) break
@@ -345,6 +347,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
         meter,
         highlighter: null,
         helpPages,
+        accounts,
       }),
     )
     progress = withResult(progress, result)

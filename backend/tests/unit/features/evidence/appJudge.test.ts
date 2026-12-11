@@ -141,7 +141,7 @@ async function recordDefault(kit: Kit): Promise<void> {
   await kit.record({ action: { type: 'finish', observations: 'The account is private.', evidenceSteps: [2] } })
 }
 
-function judge(kit: Kit, over: { evidenceSteps?: number[]; stoppedBy?: StoppedBy | null; meter?: TokenMeter; highlighter?: Highlighter | null } = {}) {
+function judge(kit: Kit, over: { evidenceSteps?: number[]; stoppedBy?: StoppedBy | null; meter?: TokenMeter; highlighter?: Highlighter | null; accounts?: AgentAccount[] } = {}) {
   return judgeItem(kit.ctx, {
     item: ITEM,
     platform: 'TikTok',
@@ -150,6 +150,7 @@ function judge(kit: Kit, over: { evidenceSteps?: number[]; stoppedBy?: StoppedBy
     stoppedBy: over.stoppedBy ?? null,
     meter: over.meter ?? meterOf(),
     highlighter: over.highlighter === undefined ? null : over.highlighter,
+    accounts: over.accounts,
   })
 }
 
@@ -1063,5 +1064,22 @@ describe('withHelpPassages', () => {
     const sent = [line('s1', 400)]
     const out = withHelpPassages(sent, [line('h-big', 4_000), line('h-small', 40)], 200)
     expect(out.map((p) => p.id)).toEqual(['s1', 'h-small'])
+  })
+})
+
+describe('C4: the judge is told the run\'s accounts', () => {
+  it('passes each account\'s label, age group, age and untouched status, and nothing else', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    const kept: AgentAccount = { id: 'a-kept', label: 'Teen Kept', ageGroup: 'under_18', age: 14, handles: ['@kept'], loginKind: 'username', untouched: true }
+    await judge(kit, { accounts: [kept] })
+    expect(kit.calls[0].accounts).toEqual([{ label: 'Teen Kept', ageGroup: 'under_18', age: 14, untouched: true }])
+  })
+
+  it('sends no accounts when none are given', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    await judge(kit)
+    expect(kit.calls[0].accounts ?? []).toEqual([])
   })
 })
