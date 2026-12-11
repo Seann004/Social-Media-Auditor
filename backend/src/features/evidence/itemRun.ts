@@ -5,6 +5,7 @@
 import type { AssessItem } from './assess.js'
 import type { TokenMeter } from './runnerAssess.js'
 import { autoMatchAnswers, carryForward, type StopReason } from './runnerFinish.js'
+import { REPORT_FILED_SUMMARY } from './appReportFlow.js'
 import {
   categoryKey,
   isGroqLimit,
@@ -32,6 +33,7 @@ const plural = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`
 
 /** The sentence for the summary of a partial app or repo run. */
 export function appPartialSummary(stop: StopReason | null, unchecked: number): string {
+  if (stop === 'report_filed') return unchecked === 0 ? `${REPORT_FILED_SUMMARY}.` : `${REPORT_FILED_SUMMARY}; ${plural(unchecked)} not checked`
   if (stop === 'limit') return `AI limit reached (the daily limit, or the Claude credit is used up); ${plural(unchecked)} not checked`
   if (stop === 'tokens') return `The AI budget for one run was used up; ${plural(unchecked)} not checked`
   if (stop === 'timeout') return `The run ran out of time; ${plural(unchecked)} not checked`
@@ -93,13 +95,14 @@ export async function endItemRun(
   const unchecked = items.filter((i) => uncheckedSet.has(i.id))
   await autoMatchAnswers(ctx, progress.created)
   await updateRunReliably(ctx, {
-    status: unchecked.length === 0 ? 'completed' : 'partial',
+    status: unchecked.length === 0 && progress.stop !== 'report_filed' ? 'completed' : 'partial',
     uncheckedItemIds: unchecked.map((i) => i.id),
     unassessedCategories: [...new Set(unchecked.map(categoryKey))],
     categoriesDone: progress.done,
     tokensUsed: meter.used(),
     currentItemId: null,
-    error: unchecked.length === 0 ? null : appPartialSummary(progress.stop, unchecked.length),
+    // A sent report is always told, even when it came on the last item.
+    error: unchecked.length === 0 && progress.stop !== 'report_filed' ? null : appPartialSummary(progress.stop, unchecked.length),
     finishedAt: new Date().toISOString(),
   })
 }

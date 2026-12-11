@@ -18,5 +18,5 @@ export function loginKindOf(loginName: string): LoginKind {
 
 /** What the AI may know about a test account: its login name becomes only its kind. */
 export function agentAccountOf(account: TestAccount): AgentAccount {
-  return { id: account.id, label: account.label, ageGroup: account.ageGroup, age: account.age, handles: [...account.handles], loginKind: loginKindOf(account.loginName) }
+  return { id: account.id, label: account.label, ageGroup: account.ageGroup, age: account.age, handles: [...account.handles], loginKind: loginKindOf(account.loginName), untouched: account.untouched }
 }

@@ -21,6 +21,7 @@ export default function TestAccountForm({ initial, onSubmit, onCancel }: Props) 
   const [loginName, setLoginName] = useState(initial?.loginName ?? '')
   const [password, setPassword] = useState('')
   const [handles, setHandles] = useState((initial?.handles ?? []).join('\n'))
+  const [untouched, setUntouched] = useState(initial?.untouched ?? false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -40,6 +41,7 @@ export default function TestAccountForm({ initial, onSubmit, onCancel }: Props) 
       loginName: loginName.trim(),
       password,
       handles: lines(handles),
+      untouched,
     })
     setSaving(false)
     if (result === null) setPassword('')
@@ -64,6 +66,22 @@ export default function TestAccountForm({ initial, onSubmit, onCancel }: Props) 
         <div>
           <label htmlFor="acct-age" className={LABEL}>Age (optional)</label>
           <input id="acct-age" type="number" min={0} value={age} onChange={(e) => setAge(e.target.value)} className={FIELD} />
+        </div>
+        <div className="col-span-2 flex items-start gap-2">
+          <input
+            id="acct-untouched"
+            type="checkbox"
+            checked={untouched}
+            onChange={(e) => setUntouched(e.target.checked)}
+            aria-describedby="acct-untouched-hint"
+            className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <div className="min-w-0">
+            <label htmlFor="acct-untouched" className="block text-xs font-medium text-slate-700">Untouched account</label>
+            <p id="acct-untouched-hint" className="text-xs text-slate-500">
+              SafetyAudit never changes its settings, so it shows the app's defaults for its age. Use a brand-new account.
+            </p>
+          </div>
         </div>
         <div className="col-span-2">
           <label htmlFor="acct-login" className={LABEL}>Login name</label>

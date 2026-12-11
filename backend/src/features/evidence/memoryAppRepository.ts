@@ -104,6 +104,9 @@ export function createMemoryAppRepository(): AppRepository {
       changes[index] = { ...changes[index], ...copy(defined(patch)) }
       return copy(changes[index])
     },
+    async hasChangesForAccount(accountId) {
+      return changes.some((c) => c.accountId === accountId)
+    },
     async listChanges(runId, opts = {}) {
       return copy(
         changes.filter(

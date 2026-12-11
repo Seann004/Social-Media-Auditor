@@ -10,6 +10,7 @@ export interface TestAccountView {
   age: number | null
   loginName: string
   handles: string[]
+  untouched: boolean
   /** Always true: an account cannot be saved without one. The password itself is write-only. */
   hasPassword: true
   updatedAt: string
@@ -57,6 +58,7 @@ export function toTestAccountView(account: TestAccount): TestAccountView {
     age: account.age,
     loginName: account.loginName,
     handles: [...account.handles],
+    untouched: account.untouched,
     hasPassword: true,
     updatedAt: account.updatedAt,
   }

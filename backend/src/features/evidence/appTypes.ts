@@ -23,6 +23,8 @@ export interface TestAccount {
   loginName: string
   handles: string[]
   passwordCiphertext: string
+  /** Marked by an auditor: SafetyAudit never changes this account, so what it shows is the app's default. */
+  untouched: boolean
   createdBy: string | null
   createdAt: string
   updatedAt: string
@@ -32,7 +34,7 @@ export interface TestAccount {
 export type NewTestAccount = Omit<TestAccount, 'createdAt' | 'updatedAt'>
 
 export type TestAccountPatch = Partial<
-  Pick<TestAccount, 'label' | 'ageGroup' | 'age' | 'loginName' | 'handles' | 'passwordCiphertext'>
+  Pick<TestAccount, 'label' | 'ageGroup' | 'age' | 'loginName' | 'handles' | 'passwordCiphertext' | 'untouched'>
 >
 
 /** What the AI may know about an account. Deliberately no login name and no password: only the kind of login. */
@@ -43,6 +45,8 @@ export interface AgentAccount {
   age: number | null
   handles: string[]
   loginKind: LoginKind
+  /** Nothing on this account may be changed: its settings show the app's defaults. */
+  untouched: boolean
 }
 
 export interface AppElementState {

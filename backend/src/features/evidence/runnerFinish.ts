@@ -4,7 +4,8 @@ import { categoryKey, endIfRunGone, logRunProblem, type RunCtx } from './runnerS
 import { toAnswerStatus, type Suggestion } from './types.js'
 
 
-export type StopReason = 'limit' | 'tokens' | 'timeout'
+/** 'report_filed': an app run saw a report sent after one click, and stopped (app runs only). */
+export type StopReason = 'limit' | 'tokens' | 'timeout' | 'report_filed'
 
 const plural = (n: number): string => `${n} ${n === 1 ? 'category' : 'categories'}`
 

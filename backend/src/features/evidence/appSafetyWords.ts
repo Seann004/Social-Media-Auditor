@@ -122,3 +122,11 @@ export const PUBLIC_REPLY = /\b(?:repl(?:y|ies|ying)|comment(?:ing)?)\b/i
 export const DIRECT_THREAD = /^(?:messages?|dms?|chats?|direct|inbox|conversations?|t)$/i
 /** Buttons that leave a form without sending it: they are its submit button only when they are type=submit. */
 export const LEAVE_FORM = /^\s*(?:cancel|close|back)\s*$/i
+
+/** A control that saves or applies a change made on the page. */
+export const SAVE_CONTROL = /\b(save|apply|update|done|confirm)\b/i
+
+/** A label that opens a report flow ("Report", "Report video"). */
+export const REPORT_OPEN = /^\s*report\w*\b/i
+/** The last button of a report flow: it would send the report. Always refused inside one. */
+export const REPORT_FINAL = /^\s*(?:submit|send|report|confirm|done)\b/i

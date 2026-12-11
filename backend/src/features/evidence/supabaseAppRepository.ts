@@ -49,6 +49,7 @@ const toAccount = (row: Row): TestAccount => ({
   age: row.age ?? null,
   handles: row.handles ?? [],
   createdBy: row.createdBy ?? null,
+  untouched: row.untouched === true,
 })
 
 const toStep = (row: Row): AppStep => ({
@@ -168,6 +169,13 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
         await dbCall('updateChange', () => admin.from('Evidence_App_Change').update(patch).eq('id', id).select('*').single()),
       )
       return toChange(row)
+    },
+    async hasChangesForAccount(accountId) {
+      const rows = unwrap(
+        'hasChangesForAccount',
+        await admin.from('Evidence_App_Change').select('id').eq('accountId', accountId).limit(1),
+      )
+      return (rows ?? []).length > 0
     },
     async listChanges(runId, opts = {}) {
       let q = admin.from('Evidence_App_Change').select('*').eq('runId', runId)

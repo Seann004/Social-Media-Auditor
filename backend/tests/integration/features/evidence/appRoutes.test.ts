@@ -208,7 +208,7 @@ describe('secrets stay secret', () => {
     const { world } = await setup()
     const res = await addAccount(world)
     expect(Object.keys(res.body.account).sort()).toEqual(
-      ['age', 'ageGroup', 'handles', 'hasPassword', 'id', 'label', 'loginName', 'updatedAt'].sort(),
+      ['age', 'ageGroup', 'handles', 'hasPassword', 'id', 'label', 'loginName', 'untouched', 'updatedAt'].sort(),
     )
   })
 })

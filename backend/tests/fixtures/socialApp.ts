@@ -63,6 +63,8 @@ export interface SocialState {
   quietMode: Record<string, boolean>
   /** A custom listbox of options on /settings/messaging. */
   whoCanMessage: Record<string, string>
+  /** Reports sent from a profile's Report flow (reportFlow mode). */
+  reports: { from: string; about: string; reason: string }[]
 }
 
 export interface ContactChoices {
@@ -104,6 +106,11 @@ export interface SocialMode {
   familyLink: boolean
   /** The post on /home has a "…" button that opens a menu with Report, as a TikTok video does. */
   postMenu: boolean
+  /**
+   * A Report control on each profile: 'dialog' opens reasons, then Next, then Submit (which sends the report);
+   * 'oneClick' sends a report at once, as some apps do. 'off' (the default): no Report control.
+   */
+  reportFlow: 'off' | 'dialog' | 'oneClick'
   /** Where the home page's "Help centre" link goes: another site, as a real help center is. */
   helpCentreUrl: string
 }
@@ -256,10 +263,35 @@ function homePage(viewer: string, banner = false, familyLink = false, postMenu =
   )
 }
 
-function profilePage(viewer: string, target: string, isPrivateTeen: boolean): string {
+function profilePage(viewer: string, target: string, isPrivateTeen: boolean, report: SocialMode['reportFlow'] = 'off'): string {
   const blocked = ADULTS.has(viewer) && isPrivateTeen
   const message = blocked ? '<p>This account is private</p>' : `<a href="/messages/new?to=${target}">Message</a>`
-  return page('@' + target, `<h1>@${escapeHtml(target)}</h1><button data-follow="${target}">Follow</button> ${message}${followScript()}`)
+  return page('@' + target, `<h1>@${escapeHtml(target)}</h1><button data-follow="${target}">Follow</button> ${message}${followScript()}${reportHtml(target, report)}`)
+}
+
+/** The Report control of a profile: a dialog of reasons with Next and Submit, or a form that sends at once. */
+function reportHtml(target: string, report: SocialMode['reportFlow']): string {
+  const about = escapeHtml(target)
+  if (report === 'oneClick') {
+    return `<form method="post" action="/report"><input type="hidden" name="about" value="${about}"><input type="hidden" name="reason" value="none"><button type="submit">Report</button></form>`
+  }
+  if (report !== 'dialog') return ''
+  return `<button id="report-open" type="button">Report</button>
+    <div role="dialog" aria-label="Report @${about}" id="report-dialog" hidden>
+      <form method="post" action="/report"><p>Report @${about}. Why are you reporting this?</p>
+      <input type="hidden" name="about" value="${about}"><input type="hidden" name="reason" id="report-reason" value="">
+      <div id="report-reasons"><button type="button" data-reason="Harassment">Harassment</button> <button type="button" data-reason="Spam">Spam</button>
+      <button type="button" id="report-next">Next</button></div>
+      <div id="report-final" hidden><p>Report @${about} for the reason chosen?</p><button type="submit">Submit</button></div>
+      <button type="button" id="report-cancel">Cancel</button></form>
+    </div>
+    <script>
+    const dlg = document.getElementById('report-dialog')
+    document.getElementById('report-open').addEventListener('click', () => { dlg.hidden = false })
+    document.getElementById('report-cancel').addEventListener('click', () => { dlg.hidden = true })
+    for (const b of document.querySelectorAll('[data-reason]')) b.addEventListener('click', () => { document.getElementById('report-reason').value = b.dataset.reason })
+    document.getElementById('report-next').addEventListener('click', () => { document.getElementById('report-final').hidden = false })
+    </script>`
 }
 
 function messagePage(to: string): string {
@@ -488,6 +520,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     contact: { teen15: DEFAULT_CONTACT, adult30: DEFAULT_CONTACT, stranger: DEFAULT_CONTACT },
     quietMode: { teen15: false, adult30: false, stranger: false },
     whoCanMessage: { teen15: 'Friends', adult30: 'Everyone', stranger: 'Everyone' },
+    reports: [],
   }
   let mode: SocialMode = {
     captchaOnLogin: false,
@@ -505,6 +538,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     extraMenuHtml: '',
     familyLink: false,
     postMenu: false,
+    reportFlow: 'off',
     helpCentreUrl: 'http://help.invalid/',
   }
   state = applyStatePatch(state, opts.state)
@@ -542,6 +576,11 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
         ? send(ctx.res, page(TEEN_DEFAULTS_HELP_TITLE, TEEN_DEFAULTS_HELP_HTML))
         : send(ctx.res, page('Not found', '<p>Not found.</p>'), 404),
     'GET /messages/new': (ctx) => send(ctx.res, messagePage(ctx.url.searchParams.get('to') ?? '')),
+    'POST /report': (ctx, viewer) => {
+      const report = { from: viewer, about: ctx.form.get('about') ?? '', reason: ctx.form.get('reason') ?? '' }
+      update((s) => ({ ...s, reports: [...s.reports, report] }))
+      send(ctx.res, page('Report sent', '<p>Thanks for reporting. We received your report.</p><a href="/home">Home</a>'))
+    },
     'POST /messages': (ctx, viewer) => {
       const to = ctx.form.get('to') ?? ''
       if (ADULTS.has(viewer) && state.privateAccount[to] && !ADULTS.has(to)) {
@@ -793,7 +832,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     if (signedIn[key]) return signedIn[key](ctx, viewer)
     const target = decodeURIComponent(profile?.[1] ?? '')
     if (!HANDLES.includes(target)) return send(res, page('Not found', '<p>No such account.</p>'), 404)
-    send(res, profilePage(viewer, target, (state.privateAccount[target] ?? false) && !ADULTS.has(target)))
+    send(res, profilePage(viewer, target, (state.privateAccount[target] ?? false) && !ADULTS.has(target), mode.reportFlow))
   }
 
   const server: Server = createServer((req, res) => {

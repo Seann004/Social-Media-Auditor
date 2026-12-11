@@ -35,11 +35,12 @@ export interface AppWorldOptions {
 }
 
 export function makeAccount(
-  fields: Pick<TestAccount, 'id' | 'label' | 'ageGroup' | 'age' | 'loginName' | 'handles'>,
+  fields: Pick<TestAccount, 'id' | 'label' | 'ageGroup' | 'age' | 'loginName' | 'handles'> & { untouched?: boolean },
   password: string,
   key: Buffer,
 ): TestAccount {
   return {
+    untouched: false,
     ...fields,
     projectId: PROJECT_ID,
     passwordCiphertext: encryptSecret(password, key, secretAad(PROJECT_ID, fields.id)),

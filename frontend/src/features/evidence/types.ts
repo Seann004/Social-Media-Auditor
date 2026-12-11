@@ -186,6 +186,8 @@ export interface TestAccountView {
   age: number | null
   loginName: string
   handles: string[]
+  /** SafetyAudit never changes this account's settings, so they show the app's defaults. */
+  untouched: boolean
   hasPassword: true
   updatedAt: string
 }
@@ -232,6 +234,7 @@ export interface TestAccountInput {
   loginName: string
   password?: string
   handles: string[]
+  untouched: boolean
 }
 export interface StepsResponse {
   steps: AppStepView[]

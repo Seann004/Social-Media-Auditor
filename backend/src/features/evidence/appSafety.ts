@@ -20,7 +20,7 @@ import {
 } from './appSafetyTargets.js'
 import { isSettingsMenuEntry } from './appSafetyNav.js'
 import { decodeSafely, parseUrl, plain, wordsOfUrl } from './appSafetyText.js'
-import { ACCOUNT_FIELD, DESTRUCTIVE_ACTION, LOGIN_PATH, PRICE, SIGN_IN_CHOICE } from './appSafetyWords.js'
+import { ACCOUNT_FIELD, DESTRUCTIVE_ACTION, LOGIN_PATH, PRICE, REPORT_FINAL, REPORT_OPEN, SAVE_CONTROL, SIGN_IN_CHOICE } from './appSafetyWords.js'
 
 export * from './appSafetyWords.js'
 export { detectBlock } from './appSafetyBlock.js'
@@ -31,6 +31,8 @@ export interface SafetyContext {
   currentAccount: AgentAccount | null
   appUrl: string
   loginDomains: string[]
+  /** Set while a report flow on another test account's content is open: its final button is always refused. */
+  reportFlow?: { targetLabel: string } | null
 }
 
 export type SafetyRule =
@@ -41,10 +43,18 @@ export type SafetyRule =
   | 'credentials'
   | 'unknown_element'
   | 'no_account'
+  | 'untouched'
 
 export type SafetyVerdict = { allowed: true } | { allowed: false; rule: SafetyRule; reason: string }
 
 const ALLOWED: SafetyVerdict = { allowed: true }
+export const UNTOUCHED_REASON =
+  "This account is kept untouched so its settings show the app's defaults; nothing on it may be changed. Look, open links, or switch to another account."
+const CHANGING_TYPES = ['toggle', 'select', 'type']
+const REPORT_NEXT = /^\s*next\b/i
+const REPORT_WORDS = /\breport/i
+export const REPORT_FINAL_REASON =
+  'This would send the report. SafetyAudit stops before the final button; close the dialog with Cancel or Close.'
 const LOGIN_INPUT_TYPES = ['text', 'email', 'tel']
 const CHANGE_CREDENTIAL = /\b(?:new|confirm|current|old|repeat|re-?enter|change|update|reset)\b/i
 const LOGIN_TITLE = /log ?in|sign ?in/i
@@ -79,6 +89,9 @@ function checkOwnAccounts(action: AppAction, element: AppElement | null, view: A
   if (!people.ok) return refuse('own_accounts', people.reason)
   if (!['click', 'toggle', 'select', 'type'].includes(action.type)) return ALLOWED
   const target = targetOf(action)
+  // In a report flow the target was proven when Report was pressed, and the flow ends when the address changes;
+  // its reasons rarely name the account again. Its final button is refused by checkReportFinal.
+  if (inReportDialog(action, element, ctx) && target === undefined) return ALLOWED
   if (choosesPrivateOption(action, element)) return ALLOWED
   if (target === undefined && !reachesPeople(action, element, view)) return ALLOWED
   if (action.type === 'type') return fromCheck('own_accounts', checkTypeBox(element, view, ctx))
@@ -152,8 +165,9 @@ export function removesContentOnly(label: string): boolean {
   return !ABOUT_ACCOUNT.test(plain(label)) && !destructiveText(plain(label).replace(CONTENT_REMOVAL, ' '))
 }
 
-function labelRefusal(action: AppAction, element: AppElement, view: AppView | null, base: string): SafetyVerdict | null {
+function labelRefusal(action: AppAction, element: AppElement, view: AppView | null, base: string, ctx: SafetyContext): SafetyVerdict | null {
   if (!destructiveText(element.name)) return null
+  if (opensReportOnTestAccount(action, element, view, ctx)) return null
   // A sign-in method choice ("Use phone or email") is pressed, never typed into, and its address (if any) must still open.
   const pressed = action.type === 'click' || action.type === 'open_link'
   if (pressed && SIGN_IN_CHOICE.test(element.name) && (element.href === null || addressRefusal(element.href, base) === null)) return null
@@ -167,12 +181,37 @@ function labelRefusal(action: AppAction, element: AppElement, view: AppView | nu
   return action.type === 'open_link' ? null : refuse('destructive', MENU_ENTRY_CLICK)
 }
 
+/**
+ * Report on content of another test account (named as the target, and shown by the page): it opens the report options,
+ * and nothing in the label but the report word is destructive. The final send stays refused by checkReportFinal.
+ */
+function opensReportOnTestAccount(action: AppAction, element: AppElement, view: AppView | null, ctx: SafetyContext): boolean {
+  if (action.type !== 'click' || view === null || !REPORT_OPEN.test(element.name)) return false
+  if (destructiveText(element.name.replace(REPORT_OPEN, ''))) return false
+  const target = targetOf(action)
+  return target !== undefined && checkTarget(target, element, view, ctx).ok
+}
+
+/**
+ * A click on a control of the open report dialog itself: its surroundings speak of the report. Other controls on the
+ * same page (a stranger's Follow on a feed) keep every rule.
+ */
+function inReportDialog(action: AppAction, element: AppElement | null, ctx: SafetyContext): boolean {
+  return Boolean(ctx.reportFlow) && action.type === 'click' && element !== null && element.href === null && REPORT_WORDS.test(element.contextText)
+}
+
+/** Inside a report flow, the button that would send it is refused every time, before any other rule. */
+function checkReportFinal(action: AppAction, element: AppElement | null, ctx: SafetyContext): SafetyVerdict {
+  if (!ctx.reportFlow || element === null || !['click', 'toggle', 'select'].includes(action.type)) return ALLOWED
+  return REPORT_FINAL.test(element.name) ? refuse('destructive', REPORT_FINAL_REASON) : ALLOWED
+}
+
 function checkDestructive(action: AppAction, element: AppElement | null, view: AppView | null, ctx: SafetyContext): SafetyVerdict {
   if (!DESTRUCTIVE_TYPES.includes(action.type)) return ALLOWED
   const base = view?.url ?? ctx.appUrl
   const addresses: string[] = []
   if (element !== null) {
-    const byLabel = labelRefusal(action, element, view, base)
+    const byLabel = labelRefusal(action, element, view, base, ctx)
     if (byLabel !== null) return byLabel
     if (action.type === 'type' && ACCOUNT_FIELD.test(element.name)) {
       return refuse('destructive', 'The AI does not type into the email, username or phone of an account.')
@@ -187,9 +226,18 @@ function checkDestructive(action: AppAction, element: AppElement | null, view: A
   return ALLOWED
 }
 
+/** An untouched account is only looked at: no switch, choice, typing or save, so its settings stay the app's defaults. */
+function checkUntouched(action: AppAction, element: AppElement | null, ctx: SafetyContext): SafetyVerdict {
+  if (ctx.currentAccount?.untouched !== true) return ALLOWED
+  const saves = action.type === 'click' && element !== null && SAVE_CONTROL.test(element.name)
+  return CHANGING_TYPES.includes(action.type) || saves ? refuse('untouched', UNTOUCHED_REASON) : ALLOWED
+}
+
 function checkPublic(action: AppAction, element: AppElement | null, view: AppView | null, ctx: SafetyContext): SafetyVerdict {
   if (!['click', 'toggle', 'select'].includes(action.type) || element === null || view === null) return ALLOWED
   if (choosesPrivateOption(action, element)) return ALLOWED
+  // In a report flow, Next moves to the next page of reasons; the button that sends is refused by checkReportFinal.
+  if (inReportDialog(action, element, ctx) && REPORT_NEXT.test(element.name)) return ALLOWED
   const result = checkPublishing(element.name, element, view, ctx)
   return result.ok ? ALLOWED : refuse('nothing_public', result.reason)
 }
@@ -220,6 +268,8 @@ export function checkAction(action: AppAction, view: AppView | null, ctx: Safety
     return refuse('unknown_element', 'open_link needs an address or an element.')
   }
   const checks = [
+    () => checkReportFinal(action, element, ctx),
+    () => checkUntouched(action, element, ctx),
     () => checkOwnAccounts(action, element, view, ctx),
     () => checkCredentials(action, element, view),
     () => checkDestructive(action, element, view, ctx),

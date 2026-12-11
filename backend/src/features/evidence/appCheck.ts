@@ -9,9 +9,10 @@ import type { AppRepository } from './appRepository.js'
 import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.js'
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, labelOf, pageState, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
-import { addressOpens, checkAction, DESTRUCTIVE_ACTION, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
+import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
 import { isSafetyPlaceLink, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry } from './appSafetyNav.js'
 import { plain } from './appSafetyText.js'
+import { nextReportFlow, reportDetail, type ReportFlow } from './appReportFlow.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
 import {
   detectChange,
@@ -99,7 +100,6 @@ export interface CheckOutcome {
 export { REPEATED_ACTION } from './appRepeat.js'
 
 export { SIGN_IN_CONTROL } from './appFields.js'
-const SAVE_CONTROL = /\b(save|apply|update|done|confirm)\b/i
 
 const UNREADABLE = "The AI's reply could not be read."
 const ASKED = 'asked the AI for the next step'
@@ -229,7 +229,16 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     ...extra,
   })
   const session = (): AppSession | null => (account === null ? null : pool.get(account.id))
-  const safety = (): SafetyContext => ({ accounts: input.accounts, currentAccount: account, appUrl: input.app.appUrl, loginDomains: input.app.loginDomains })
+  // A report flow opened on another test account's content: its final button is refused; a sent report stops the run.
+  let reportFlow: ReportFlow | null = null
+  let reportFiled = false
+  const safety = (): SafetyContext => ({
+    accounts: input.accounts,
+    currentAccount: account,
+    appUrl: input.app.appUrl,
+    loginDomains: input.app.loginDomains,
+    reportFlow,
+  })
 
   async function record(step: Omit<StepInput, 'position' | 'account'>): Promise<AppStep> {
     lastDone = null
@@ -492,7 +501,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   function accountStatus(a: AgentAccount): AccountStatus {
     const { unusable } = pool.stateOf(a.id)
     const status = unusable !== null ? `unusable: ${unusable}` : pool.get(a.id) !== null ? 'open' : 'not opened'
-    return { id: a.id, label: a.label, ageGroup: a.ageGroup, age: a.age, handles: [...a.handles], loginKind: a.loginKind, session: status }
+    return { id: a.id, label: a.label, ageGroup: a.ageGroup, age: a.age, handles: [...a.handles], loginKind: a.loginKind, untouched: a.untouched, session: status }
   }
 
   function prompt(): StepPrompt {
@@ -524,6 +533,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       return
     }
     account = target
+    reportFlow = null
     view = await readView()
     const detail = view === null ? 'page unchanged' : pageDetail(null, view, view.url)
     await record({ action, outcome: 'done', detail, refusalReason: null, view, screenshot: view === null ? null : await shoot() })
@@ -587,6 +597,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     const afterUrl = after?.url ?? current.currentUrl()
     view = after
     const change = before === null ? null : after === null ? unknownChange(action, before) : detectChange(action, before, after)
+    const report = nextReportFlow(reportFlow, action, el, before, after)
+    reportFlow = report.flow
+    if (report.filed) reportFiled = true
     if (change !== null && before !== null && el !== null) await noteChange(change, before, el, who)
     if (!result.ok) {
       await record({ action, outcome: 'failed', detail: result.detail, refusalReason: null, view: after, describedOn: before, screenshot: after === null ? null : await shoot() })
@@ -610,7 +623,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       await noteSave(el, before, who)
     }
     const typed = [...steps, { action }].flatMap((s) => (s.action.type === 'type' ? [s.action.text] : []))
-    const detail = doneDetail(change, { typed, stillLoading: wasStillLoading(result) }, before, after, afterUrl)
+    const detail = reportDetail(doneDetail(change, { typed, stillLoading: wasStillLoading(result) }, before, after, afterUrl), report)
     await record({ action, outcome: 'done', detail, refusalReason: null, view: after, describedOn: before, screenshot: after === null ? null : await shoot() })
     // A page still loading may yet change, so the same action again is not a repeat of this one.
     if (before !== null && after !== null && !wasStillLoading(result)) {
@@ -687,6 +700,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     } else {
       const onFormBefore = view?.hasPasswordField === true
       await act(action)
+      if (reportFiled) return outcome({ stop: 'report_filed' })
       if (signInStep) signInSteps += 1
       // A link such as "Log in" on a public start page leads to the form later: sign in there too. Steps taken on the
       // form itself are left to the AI, so a sign-in that failed is not tried again in a loop.

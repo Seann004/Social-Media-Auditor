@@ -56,6 +56,8 @@ const SHARED_APP_ADDRESS = "Use the app's own address, not a shared ending such 
 const APP_ADDRESS_USERINFO = 'Leave the user name and password out of the app address.'
 const AGE_MISMATCH = 'The age does not match the age group: under 18 needs an age below 18, and adult an age of 18 or more.'
 const ADULT_AGE = 18
+export const TOUCHED_ACCOUNT =
+  "SafetyAudit has changed this account's settings before (even if it put them back), so it can't be marked untouched. Add a new account instead."
 const TOO_MANY_ACCOUNTS = `This project already has ${APP_MAX_TEST_ACCOUNTS} test accounts.`
 const LABEL_TAKEN = 'A test account with this label already exists.'
 const RUN_IN_PROGRESS = "Test accounts can't be removed while a run is in progress."
@@ -74,11 +76,13 @@ const accountFields = {
   // Not trimmed: a password is exactly what was typed.
   password: z.string().min(1).max(200),
   handles: z.array(z.string().trim().min(1).max(60)).max(APP_MAX_HANDLES),
+  untouched: z.boolean(),
 }
 const createAccountBody = z.object({
   ...accountFields,
   age: accountFields.age.optional(),
   handles: accountFields.handles.optional(),
+  untouched: accountFields.untouched.optional(),
 })
 const patchAccountBody = z.object(accountFields).partial()
 const appSourceBody = z.object({
@@ -242,6 +246,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
             age: fields.age ?? null,
             // Never the login name: with no handle, actions toward this account are refused.
             handles: fields.handles ?? [],
+            untouched: fields.untouched ?? false,
             passwordCiphertext,
             createdBy: sessionOf(res).userId,
           }),
@@ -268,6 +273,10 @@ export function createAppRouter(deps: AppRouterDeps): Router {
         if (!current) return
         if (!ageFitsGroup(fields.ageGroup ?? current.ageGroup, fields.age === undefined ? current.age : fields.age)) {
           return fail(res, 400, AGE_MISMATCH)
+        }
+        // Untouched means SafetyAudit never changed it: one recorded change, even put back, rules it out.
+        if (fields.untouched === true && !current.untouched && (await appRepo.hasChangesForAccount(current.id))) {
+          return fail(res, 409, TOUCHED_ACCOUNT)
         }
         if (fields.label !== undefined && labelTaken(await appRepo.listTestAccounts(projectId), fields.label, current.id)) {
           return fail(res, 409, LABEL_TAKEN)

@@ -31,6 +31,9 @@ export default function AccountRow({ account, disabled, canEdit, onEdit, onRemov
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="min-w-0 truncate text-sm font-medium text-slate-900">{account.label}</span>
           <span className={`shrink-0 rounded-full px-2 py-px text-2xs font-medium tabular-nums ring-1 ${TONE[account.ageGroup]}`}>{age}</span>
+          {account.untouched ? (
+            <span className="shrink-0 rounded-full bg-slate-100 px-2 py-px text-2xs font-medium text-slate-600 ring-1 ring-slate-200">Untouched</span>
+          ) : null}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="min-w-0 truncate text-xs text-slate-500">{account.loginName}</span>
