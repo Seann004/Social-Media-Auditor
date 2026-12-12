@@ -3,8 +3,9 @@
  * It makes a new run in the same project (the earlier run is not changed) and prints the new suggestion per item.
  *
  * Run from backend/:  npx tsx scripts/reassessApp.ts --project <projectId> --from <earlierRunId> --items <itemId-prefix,...>
- *   --key-env NAME   the environment variable holding the Groq key (default GROQ_API_KEY2, then GROQ_API_KEY)
+ *   The judge is the one app runs use: Claude when CLAUDE_API_KEY is set, otherwise Groq (--key-env NAME picks the Groq key).
  */
+import { aiKeyAndModel } from './runAppAudit.js'
 import 'dotenv/config'
 import { getSupabaseAdmin } from '../src/config/supabaseAdmin.js'
 import { createAuditData } from '../src/features/evidence/auditData.js'
@@ -17,20 +18,10 @@ import { createSupabaseRepository, createSupabaseScreenshotStore } from '../src/
 import { createUrlGuard } from '../src/features/evidence/urlGuard.js'
 import * as db from '../src/services/dbService.js'
 
-const MODEL = process.env.EVIDENCE_GROQ_MODEL || 'openai/gpt-oss-120b'
 const args = process.argv.slice(2)
 const flag = (name: string): string | null => {
   const at = args.indexOf(`--${name}`)
   return at >= 0 ? (args[at + 1] ?? '') : null
-}
-
-function groqKey(): string {
-  const given = flag('key-env')
-  for (const name of given ? [given] : ['GROQ_API_KEY2', 'GROQ_API_KEY']) {
-    const value = process.env[name]?.trim()
-    if (value) return value
-  }
-  throw new Error('No Groq key found.')
 }
 
 async function main(): Promise<void> {
@@ -50,6 +41,7 @@ async function main(): Promise<void> {
   const picked = checklist.filter((c) => prefixes.some((prefix) => c.itemId.startsWith(prefix)))
   if (picked.length === 0) throw new Error('No checklist items match.')
 
+  const { apiKey, model } = aiKeyAndModel()
   const run = await repo.createRun({
     projectId,
     startedBy: project.headAuditorId,
@@ -59,14 +51,14 @@ async function main(): Promise<void> {
     checkedItemIds: picked.map((c) => c.itemId),
     promptVersion: APP_PROMPT_VERSION,
   })
-  console.log(`Re-judging ${picked.length} item(s) from run ${from} as run ${run.id}, model ${MODEL}.`)
+  console.log(`Re-judging ${picked.length} item(s) from run ${from} as run ${run.id}, model ${model}.`)
   await runEvidenceJob(run.id, {
     repo,
     screenshots: createSupabaseScreenshotStore(admin),
     audit: createAuditData({ client: () => admin }),
     guard: createUrlGuard({}),
-    apiKey: groqKey(),
-    model: MODEL,
+    apiKey,
+    model,
     app: { appRepo, secretKey, verifyClaim },
     embedder: null,
   })

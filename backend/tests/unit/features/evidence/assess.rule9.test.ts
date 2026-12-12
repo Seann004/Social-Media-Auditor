@@ -14,8 +14,17 @@ describe('app judge rule 9: a shown control counts', () => {
     expect(rule9()).toMatch(/step page \(not a help page\) that shows the control by name is enough for "yes"/)
   })
 
-  it('keeps partially for multi-part items with an unseen part', () => {
-    expect(rule9()).toMatch(/"partially" only when the item has several parts and a part was not shown/)
+  it('keeps partially for an item naming a separate feature that was not seen at all', () => {
+    expect(rule9()).toMatch(/"Partially" is for an item naming a separate feature that was not seen at all/)
+  })
+
+  it("lets a shown control with the app's own words for it prove the whole feature those words describe", () => {
+    expect(rule9()).toMatch(/with the app's own words for what it does, proves the whole feature those words describe/)
+  })
+
+  it('never answers partially because a flow was not walked through, since SafetyAudit stops before such steps', () => {
+    expect(rule9()).toMatch(/Not walking through its flow \(pairing, sending a report\) never makes it "partially"/)
+    expect(rule9()).toMatch(/SafetyAudit stops before such steps on purpose/)
   })
 
   it('says a seen control never proves a default', () => {

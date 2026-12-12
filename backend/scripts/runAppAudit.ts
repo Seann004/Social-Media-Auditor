@@ -29,7 +29,8 @@ const flag = (name: string): string | null => {
 }
 
 /** Claude when CLAUDE_API_KEY is set and no Groq key is asked for with --key-env; otherwise a Groq key, as before. */
-function aiKeyAndModel(): { apiKey: string; model: string } {
+/** The Claude key and model when CLAUDE_API_KEY is set (and --key-env is not given); otherwise a Groq key and model. */
+export function aiKeyAndModel(): { apiKey: string; model: string } {
   const claudeKey = process.env.CLAUDE_API_KEY?.trim()
   if (claudeKey && !flag('key-env')) return { apiKey: claudeKey, model: process.env.EVIDENCE_CLAUDE_MODEL || DEFAULT_CLAUDE_MODEL }
   const names = flag('key-env') ? [flag('key-env') as string] : ['GROQ_API_KEY2', 'GROQ_API_KEY']
