@@ -29,14 +29,45 @@ export interface ExpectedAnswer {
 
 export type Verdict = 'right' | 'wrong' | 'no answer' | 'not run'
 
+/** Whether an answer rests on a page the check opened in the app ("in app") or only on other pages, such as help pages. */
+export type Proof = 'in app' | 'not in app'
+
 export interface ScoreRow extends ExpectedAnswer {
   got: string | null
   verdict: Verdict
+  /** Null for an item with no answer or not run. */
+  proof: Proof | null
 }
 
 export interface ScoreTable {
   rows: ScoreRow[]
-  score: { right: number; wrong: number; noAnswer: number; notRun: number; total: number; percent: number }
+  score: {
+    right: number
+    rightInApp: number
+    rightNotInApp: number
+    wrong: number
+    noAnswer: number
+    notRun: number
+    total: number
+    percent: number
+  }
+}
+
+/** A gate run's score, saved so a later run can be compared with it. */
+export interface ScoreResult {
+  answersFile: string
+  projectId: string
+  runId: string
+  at: string
+  tokensUsed: number
+  itemIds: string[]
+  score: ScoreTable['score']
+}
+
+export interface ScoredSuggestion {
+  itemId: string
+  suggestedResult: string | null
+  quotes: ReadonlyArray<{ pageId: string | null; verified: boolean }>
 }
 
 const expectedSchema = z.array(
@@ -190,23 +221,61 @@ function verdictOf(expected: ExpectedAnswer['expected'], got: string | null | un
   return got === expected ? 'right' : 'wrong'
 }
 
-export function scoreAnswers(expected: readonly ExpectedAnswer[], suggestions: ReadonlyArray<{ itemId: string; suggestedResult: string | null }>): ScoreTable {
-  const gotOf = new Map(suggestions.map((s) => [s.itemId, s.suggestedResult]))
-  const rows = expected.map((e) => {
-    const got = gotOf.get(e.itemId)
-    return { ...e, got: got ?? null, verdict: verdictOf(e.expected, got) }
+const proofOf = (quotes: ScoredSuggestion['quotes'], stepPageIds: ReadonlySet<string>): Proof =>
+  quotes.some((q) => q.verified && q.pageId !== null && stepPageIds.has(q.pageId)) ? 'in app' : 'not in app'
+
+/** Right, wrong, no answer or not run per item, and whether each answer rests on a page the check opened in the app. */
+export function scoreAnswers(expected: readonly ExpectedAnswer[], suggestions: readonly ScoredSuggestion[], stepPageIds: ReadonlySet<string>): ScoreTable {
+  const byItem = new Map(suggestions.map((s) => [s.itemId, s]))
+  const rows = expected.map((e): ScoreRow => {
+    const suggestion = byItem.get(e.itemId)
+    const verdict = verdictOf(e.expected, suggestion?.suggestedResult)
+    const answered = verdict === 'right' || verdict === 'wrong'
+    return { ...e, got: suggestion?.suggestedResult ?? null, verdict, proof: answered && suggestion ? proofOf(suggestion.quotes, stepPageIds) : null }
   })
-  const count = (verdict: Verdict): number => rows.filter((r) => r.verdict === verdict).length
-  const right = count('right')
+  const count = (keep: (r: ScoreRow) => boolean): number => rows.filter(keep).length
+  const right = count((r) => r.verdict === 'right')
   return {
     rows,
     score: {
       right,
-      wrong: count('wrong'),
-      noAnswer: count('no answer'),
-      notRun: count('not run'),
+      rightInApp: count((r) => r.verdict === 'right' && r.proof === 'in app'),
+      rightNotInApp: count((r) => r.verdict === 'right' && r.proof === 'not in app'),
+      wrong: count((r) => r.verdict === 'wrong'),
+      noAnswer: count((r) => r.verdict === 'no answer'),
+      notRun: count((r) => r.verdict === 'not run'),
       total: rows.length,
       percent: rows.length === 0 ? 0 : Math.round((right / rows.length) * 100),
     },
   }
+}
+
+/** A blended price of the app check's model, from the measured runs ($0.69 for about 310 000 tokens): an estimate. */
+export const DOLLARS_PER_MILLION_TOKENS = 2.25
+
+export function costLine(tokensUsed: number): string {
+  const dollars = ((tokensUsed / 1_000_000) * DOLLARS_PER_MILLION_TOKENS).toFixed(2)
+  return `${tokensUsed.toLocaleString('en-US')} tokens, about $` + dollars
+}
+
+const scoreLine = (label: string, s: ScoreTable['score']): string =>
+  `  ${label}: ${s.rightInApp} right in the app, ${s.rightNotInApp} right from other pages only, ${s.wrong} wrong, ${s.noAnswer} no answer, ${s.notRun} not run`
+
+/**
+ * Whether a change is kept, by the agreed rule: on the same answers file and the same held-back items, right answers proven
+ * in the app rise and wrong answers do not rise. Items left not run on either side mean no verdict can be given.
+ */
+export function compareResults(before: ScoreResult, after: ScoreResult): { kept: boolean; lines: string[] } {
+  if (before.answersFile !== after.answersFile) throw new Error('Compare runs of the same answers file.')
+  const same = before.itemIds.length === after.itemIds.length && before.itemIds.every((id, i) => after.itemIds[i] === id)
+  if (!same) throw new Error('Compare runs that scored the same items (two gate runs of the same held-back set).')
+  const lines = [`${after.answersFile}: before ${before.runId}, after ${after.runId}`, scoreLine('before', before.score), scoreLine('after ', after.score)]
+  const reason = (() => {
+    if (before.score.notRun > 0 || after.score.notRun > 0) return 'some items were not run, so the runs cannot be compared'
+    if (after.score.wrong > before.score.wrong) return 'wrong answers rose'
+    if (after.score.rightInApp <= before.score.rightInApp) return 'right answers proven in the app did not rise'
+    return null
+  })()
+  lines.push(reason === null ? 'Verdict: kept (more right in the app, no more wrong).' : `Verdict: not kept: ${reason}.`)
+  return { kept: reason === null, lines }
 }

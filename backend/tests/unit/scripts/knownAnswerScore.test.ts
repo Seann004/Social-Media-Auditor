@@ -12,6 +12,9 @@ import {
   sampleMessage,
   scoreAnswers,
   gateItems,
+  compareResults,
+  costLine,
+  type ScoreResult,
   drawHeldSet,
   withScored,
   worstCaseTokens,
@@ -31,21 +34,21 @@ describe('scoreAnswers', () => {
 
   it('marks each item right, wrong, no answer or not run, and works out the score', () => {
     const table = scoreAnswers(expected, [
-      { itemId: 'a', suggestedResult: 'yes' },
-      { itemId: 'b', suggestedResult: 'yes' },
-      { itemId: 'c', suggestedResult: null },
-    ])
+      { itemId: 'a', suggestedResult: 'yes', quotes: [] },
+      { itemId: 'b', suggestedResult: 'yes', quotes: [] },
+      { itemId: 'c', suggestedResult: null, quotes: [] },
+    ], new Set())
     expect(table.rows.map((r) => [r.itemId, r.verdict])).toEqual([
       ['a', 'right'],
       ['b', 'wrong'],
       ['c', 'no answer'],
       ['d', 'not run'],
     ])
-    expect(table.score).toEqual({ right: 1, wrong: 1, noAnswer: 1, notRun: 1, total: 4, percent: 25 })
+    expect(table.score).toEqual({ right: 1, rightInApp: 0, rightNotInApp: 1, wrong: 1, noAnswer: 1, notRun: 1, total: 4, percent: 25 })
   })
 
   it('counts "partially" as wrong for a yes or no item', () => {
-    const table = scoreAnswers([{ itemId: 'a', expected: 'yes', set: 'held' }], [{ itemId: 'a', suggestedResult: 'partially' }])
+    const table = scoreAnswers([{ itemId: 'a', expected: 'yes', set: 'held' }], [{ itemId: 'a', suggestedResult: 'partially', quotes: [] }], new Set())
     expect(table.rows[0]?.verdict).toBe('wrong')
   })
 })
@@ -219,5 +222,61 @@ describe('app-neutral scoring files', () => {
   it('refuses an answers file that lists an item twice', () => {
     const twice = JSON.stringify([{ itemId: 'a', expected: 'yes', set: 'tune' }, { itemId: 'a', expected: 'no', set: 'held' }])
     expect(() => parseExpected(twice)).toThrow(/a.*twice/)
+  })
+})
+
+describe('in-app proof and the before/after verdict', () => {
+  const ea3 = (id: string): ExpectedAnswer => ({ itemId: id, expected: 'yes', set: 'held' })
+
+  it('labels a right answer in app only from a verified quote on a step page', () => {
+    const t = scoreAnswers([ea3('a'), ea3('b'), ea3('c')], [
+      { itemId: 'a', suggestedResult: 'yes', quotes: [{ pageId: 'p-step', verified: true }] },
+      { itemId: 'b', suggestedResult: 'yes', quotes: [{ pageId: 'p-help', verified: true }, { pageId: 'p-step', verified: false }] },
+      { itemId: 'c', suggestedResult: 'yes', quotes: [{ pageId: null, verified: true }] },
+    ], new Set(['p-step']))
+    expect(t.rows.map((r) => r.proof)).toEqual(['in app', 'not in app', 'not in app'])
+    expect(t.score).toMatchObject({ right: 3, rightInApp: 1, rightNotInApp: 2 })
+  })
+
+  it('gives no proof label to an item with no answer or not run', () => {
+    const t = scoreAnswers([ea3('a'), ea3('b')], [{ itemId: 'a', suggestedResult: null, quotes: [] }], new Set())
+    expect(t.rows.map((r) => r.proof)).toEqual([null, null])
+  })
+
+  const result = (over: Partial<ScoreResult> & Partial<ScoreResult['score']>): ScoreResult => {
+    const score = { right: 0, rightInApp: 0, rightNotInApp: 0, wrong: 0, noAnswer: 0, notRun: 0, total: 2, percent: 0 }
+    const scoreKeys = Object.keys(score) as Array<keyof typeof score>
+    const scorePart = Object.fromEntries(scoreKeys.filter((k) => over[k] !== undefined).map((k) => [k, over[k]]))
+    return {
+      answersFile: over.answersFile ?? 'tiktok.json',
+      projectId: 'p',
+      runId: 'r',
+      at: '2026-12-14T00:00:00.000Z',
+      tokensUsed: 0,
+      itemIds: over.itemIds ?? ['a', 'b'],
+      score: { ...score, ...scorePart },
+    }
+  }
+
+  it('keeps a change only when in-app right answers rise and wrong answers do not', () => {
+    const before = result({ rightInApp: 2, wrong: 1 })
+    expect(compareResults(before, result({ rightInApp: 3, wrong: 1 })).kept).toBe(true)
+    expect(compareResults(before, result({ rightInApp: 3, wrong: 2 })).kept).toBe(false)
+    expect(compareResults(before, result({ rightInApp: 2, wrong: 0 })).kept).toBe(false)
+  })
+
+  it('refuses to compare results of different answers files or items', () => {
+    expect(() => compareResults(result({}), result({ answersFile: 'other.json' }))).toThrow(/same answers file/)
+    expect(() => compareResults(result({}), result({ itemIds: ['x'] }))).toThrow(/same items/)
+  })
+
+  it('does not keep a change when either run left items not run', () => {
+    const out = compareResults(result({ rightInApp: 1 }), result({ rightInApp: 3, notRun: 1 }))
+    expect(out.kept).toBe(false)
+    expect(out.lines.join('\n')).toMatch(/not run/)
+  })
+
+  it('gives the cost of a run', () => {
+    expect(costLine(310_609)).toBe('310,609 tokens, about $0.70')
   })
 })
