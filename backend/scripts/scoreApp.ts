@@ -1,25 +1,25 @@
 /**
- * Scores the app check on the real TikTok project against answers the auditor already knows (accuracy, part 4b).
+ * Scores the app check on a real app's project against answers the auditor already knows (accuracy, part 4b).
  *
- * Run from backend/:  npx tsx scripts/scoreTikTok.ts --project <projectId> [--answers <file>] [--sample <n>] [--seed <n>] [--from held|tune|all] [--yes]
+ * Run from backend/:  npx tsx scripts/scoreApp.ts --project <projectId> --answers <file> [--sample <n>] [--seed <n>] [--from held|tune|all] [--yes]
  *   --answers  the expected answers, a list of {"itemId": "...", "expected": "yes" | "no", "set"?: "tune" | "held"}
- *              (default scripts/tiktokKnownAnswers.json)
+ *              (one file per app in scripts/knownAnswers/)
  *   --sample   how many items to score (default 6), picked from the group, least often scored first
  *   --seed     repeat an earlier sample; random when not given, and always printed
  *   --from     the group to pick from: held (default: the honest score), tune (items fixes may look at), or all
  *   --yes      start the paid run. Without it, the script only shows the sample and the most tokens it could use.
  *
  * With --yes it runs the app audit on the sampled items only (as runAppAudit.ts does), prints right / wrong / no answer per
- * item and the score, and adds the sampled items to scripts/.tiktokScoreHistory.json (not in git) so later runs pick others.
+ * item and the score, and adds the sampled items to that answers file's history (knownAnswers/.history/, not in git) so later runs pick others.
  */
 import 'dotenv/config'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { getSupabaseAdmin } from '../src/config/supabaseAdmin.js'
 import { createSupabaseRepository } from '../src/features/evidence/supabaseRepository.js'
 import { runAppAuditOn } from './runAppAudit.js'
-import { goAheadGiven, groupOf, parseExpected, parseHistory, planMessage, sampleItems, sampleMessage, scoreAnswers, withScored, type SampleOptions } from './tiktokScore.js'
+import { goAheadGiven, historyPathOf, groupOf, parseExpected, parseHistory, planMessage, sampleItems, sampleMessage, scoreAnswers, withScored, type SampleOptions } from './knownAnswerScore.js'
 
-const HISTORY_FILE = new URL('./.tiktokScoreHistory.json', import.meta.url)
 const DEFAULT_SAMPLE = 6
 
 const args = process.argv.slice(2)
@@ -31,7 +31,10 @@ const flag = (name: string): string | null => {
 async function main(): Promise<void> {
   const projectId = flag('project')
   if (!projectId) throw new Error('Give the project with --project <projectId>.')
-  const pool = parseExpected(readFileSync(flag('answers') || new URL('./tiktokKnownAnswers.json', import.meta.url), 'utf8'))
+  const answersFile = flag('answers')
+  if (!answersFile) throw new Error('Give the answers file with --answers <file>.')
+  const pool = parseExpected(readFileSync(answersFile, 'utf8'))
+  const historyFile = historyPathOf(answersFile)
   const from = flag('from') ?? 'held'
   if (from !== 'held' && from !== 'tune' && from !== 'all') throw new Error('--from must be held, tune or all.')
   const count = Number(flag('sample') ?? DEFAULT_SAMPLE)
@@ -39,7 +42,7 @@ async function main(): Promise<void> {
   const seedFlag = flag('seed')
   const seed = seedFlag === null ? Math.floor(Math.random() * 1_000_000) : Number(seedFlag)
   if (!Number.isInteger(seed)) throw new Error('--seed must be a whole number.')
-  const history = parseHistory(existsSync(HISTORY_FILE) ? readFileSync(HISTORY_FILE, 'utf8') : null)
+  const history = parseHistory(existsSync(historyFile) ? readFileSync(historyFile, 'utf8') : null)
   const opts: SampleOptions = { count, seed, from, history }
   const expected = sampleItems(pool, opts)
   const groupSize = pool.filter((e) => from === 'all' || groupOf(e) === from).length
@@ -48,7 +51,8 @@ async function main(): Promise<void> {
   if (!goAheadGiven(args)) return
 
   const { runId } = await runAppAuditOn(projectId, expected.map((e) => e.itemId))
-  writeFileSync(HISTORY_FILE, `${JSON.stringify(withScored(history, expected.map((e) => e.itemId)), null, 2)}\n`)
+  mkdirSync(dirname(historyFile), { recursive: true })
+  writeFileSync(historyFile, `${JSON.stringify(withScored(history, expected.map((e) => e.itemId)), null, 2)}\n`)
   const admin = getSupabaseAdmin()
   if (!admin) throw new Error('SUPABASE_SERVICE_ROLE_KEY is not set.')
   const suggestions = await createSupabaseRepository(admin).listSuggestions(runId)

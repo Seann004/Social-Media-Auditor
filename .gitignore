@@ -17,4 +17,5 @@ frontend/.env.*
 *.pdf
 *.xlsx
 .playwright-mcp/
-backend/scripts/.tiktokScoreHistory.json
+backend/scripts/knownAnswers/.history/
+backend/scripts/knownAnswers/.results/

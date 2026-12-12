@@ -1,11 +1,12 @@
 /**
- * The scoring table of the TikTok known-answer run (scoreTikTok.ts), kept apart so it can be tested without running
+ * The scoring table of a known-answer run (scoreApp.ts), for any app, kept apart so it can be tested without running
  * anything: the expected answers, the go-ahead, the worst-case token use, and right / wrong / no answer per item.
  *
  * To keep the score honest, each run scores a sample, not the whole answers file: every known answer is either "tune"
  * (may be looked at while fixing the check) or "held" (never looked at while fixing). The score that counts is on held
  * items. The group comes from the item id by a fixed rule, so nobody picks it, unless the answers file sets it by hand.
  */
+import { basename, dirname, join } from 'node:path'
 import { runTokenCap } from '../src/features/evidence/appBudget.js'
 import { z } from 'zod'
 import {
@@ -50,7 +51,22 @@ const expectedSchema = z.array(
 export function parseExpected(json: string): ExpectedAnswer[] {
   const list = expectedSchema.parse(JSON.parse(json))
   if (list.length === 0) throw new Error('Add the expected answers first: a list of {"itemId": "...", "expected": "yes" | "no"}.')
+  const seen = new Set<string>()
+  for (const { itemId } of list) {
+    if (seen.has(itemId)) throw new Error(`Item ${itemId} is listed twice in the answers file.`)
+    seen.add(itemId)
+  }
   return list
+}
+
+/** Where the history of an answers file is kept: one per file, in a hidden folder beside it (not in git). */
+export function historyPathOf(answersPath: string): string {
+  return join(dirname(answersPath), '.history', basename(answersPath))
+}
+
+/** Where gate results of an answers file are saved (not in git). */
+export function resultsDirOf(answersPath: string): string {
+  return join(dirname(answersPath), '.results')
 }
 
 /** The group an item id belongs to, by a fixed rule (FNV-1a hash of the id): about half are held back. */

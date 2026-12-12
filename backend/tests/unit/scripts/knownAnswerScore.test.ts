@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runTokenCap } from '../../../src/features/evidence/appBudget.js'
 import {
@@ -14,10 +15,11 @@ import {
   withScored,
   worstCaseTokens,
   type ExpectedAnswer,
-} from '../../../scripts/tiktokScore.js'
+  historyPathOf,
+} from '../../../scripts/knownAnswerScore.js'
 import { APP_MAX_SIGN_IN_STEPS, APP_MAX_STEPS_WIDE_CHECK, APP_MAX_TOKENS_PER_RUN, APP_STEP_INPUT_TOKENS, APP_STEP_OUTPUT_TOKENS, MAX_INPUT_TOKENS_PER_CALL, MAX_OUTPUT_TOKENS_PER_CALL } from '../../../src/features/evidence/config.js'
 
-/** The TikTok scoring table, without running anything. */
+/** The known-answer scoring table, without running anything. */
 describe('scoreAnswers', () => {
   const expected = [
     { itemId: 'a', expected: 'yes' as const },
@@ -183,5 +185,17 @@ describe('the scoring history', () => {
   it('a missing history file is an empty history', () => {
     expect(parseHistory(null)).toEqual({})
     expect(parseHistory('{"a":3}')).toEqual({ a: 3 })
+  })
+})
+
+describe('app-neutral scoring files', () => {
+  it('keeps one history per answers file', () => {
+    expect(historyPathOf('scripts/knownAnswers/tiktok.json')).toBe(join('scripts/knownAnswers', '.history', 'tiktok.json'))
+    expect(historyPathOf('scripts/knownAnswers/instagram.json')).not.toBe(historyPathOf('scripts/knownAnswers/tiktok.json'))
+  })
+
+  it('refuses an answers file that lists an item twice', () => {
+    const twice = JSON.stringify([{ itemId: 'a', expected: 'yes', set: 'tune' }, { itemId: 'a', expected: 'no', set: 'held' }])
+    expect(() => parseExpected(twice)).toThrow(/a.*twice/)
   })
 })
