@@ -26,7 +26,7 @@ describe('app judge rule 10: not available at all counts as off by default', () 
     expect(buildPrompt([item], [passage], 'TikTok', 'pages').system).not.toMatch(/not available at all to an age group/)
   })
 
-  it('is in prompt version v6', () => {
-    expect(APP_PROMPT_VERSION).toBe('app-evidence-v6')
+  it('is in prompt version v7', () => {
+    expect(APP_PROMPT_VERSION).toBe('app-evidence-v7')
   })
 })

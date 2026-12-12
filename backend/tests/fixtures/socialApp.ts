@@ -375,6 +375,24 @@ function shiftingPage(reshuffle: boolean, as: SocialMode['reshuffleAs'] = 'same'
   )
 }
 
+function oneSettingsPage(): string {
+  const tabs = ['Account', 'Privacy', 'Safety', 'Log out']
+    .map((name, i) => `<button type="button" role="tab" aria-selected="${i === 0}" data-to="${name.toLowerCase().replace(' ', '-')}">${name}</button>`)
+    .join(' ')
+  const pick = `document.querySelectorAll('[role=tab]').forEach((t) => t.addEventListener('click', () => {
+    document.querySelectorAll('[role=tab]').forEach((o) => o.setAttribute('aria-selected', String(o === t)))
+    document.getElementById(t.dataset.to)?.scrollIntoView()
+  }))`
+  return page(
+    'Privacy and Settings',
+    `<nav role="tablist">${tabs}</nav>
+    <main><section id="account"><h2>Account</h2><p>Your account details and language.</p></section>
+    <section id="privacy" style="margin-top:900px"><h2>Privacy</h2><label><input type="checkbox" role="switch"> Private account</label><p>Comments: Everyone.</p></section>
+    <section id="safety" style="margin-top:900px"><h2>Safety</h2><p>Screen time and Family Pairing.</p></section></main>
+    <script>${pick}</script>`,
+  )
+}
+
 function coveredPage(): string {
   return page(
     'Covered',
@@ -754,6 +772,8 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
           <button type="button" onclick="document.querySelector('main').insertAdjacentHTML('beforeend', '<p>An older post.</p>')">Load more</button></main>`,
         ),
       ),
+    // TikTok's settings: every section on one page at /setting, reached by tabs that only scroll to it and mark it selected.
+    'GET /setting': (ctx) => send(ctx.res, oneSettingsPage()),
     'GET /deadend-profile': (ctx) => send(ctx.res, page('Profile', '<nav><a href="/deadend">Home</a></nav><p>Your profile.</p>')),
     // A "More" button that opens and closes a menu of links, as TikTok's does.
     'GET /menu-page': (ctx) =>

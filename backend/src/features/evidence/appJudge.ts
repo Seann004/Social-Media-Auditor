@@ -191,14 +191,15 @@ function groupByPage(passages: Passage[]): Map<string, Passage[]> {
 }
 
 /**
- * A "no" that rests on a search (no page states the feature is missing) stands only when SafetyAudit
+ * A "no" (or, under rule 11, a "yes, not offered") that rests on a search (no page states it) stands only when SafetyAudit
  * recorded that it opened every settings section it found, nothing stopped the check, and it quotes
  * where it looked. It is never "high": an inference from a search is weaker than a quoted statement.
  * The field means nothing on other answers.
  */
 function honestNotFound(results: AssessedItem[], check: { swept: boolean; stopped: boolean }): AssessedItem[] {
   return results.map((r) => {
-    if (!r.notFoundAfterSearch || r.suggestedResult !== 'no') return { ...r, notFoundAfterSearch: false }
+    // A "no" (rule 8: the feature does not exist) or a "yes" (rule 11: it is not offered to an untouched account's age group).
+    if (!r.notFoundAfterSearch || (r.suggestedResult !== 'no' && r.suggestedResult !== 'yes')) return { ...r, notFoundAfterSearch: false }
     if (!check.swept || check.stopped || r.quotes.length === 0) {
       return { ...r, suggestedResult: null, evidenceSufficient: false, notFoundAfterSearch: false, confidence: 'low', reason: `${SEARCH_INCOMPLETE} ${r.reason}` }
     }

@@ -118,6 +118,32 @@ export function returnsToDeadEnd(deadEnds: readonly DoneAction[], action: ActAct
   )
 }
 
+/** Roles whose second click can mean something (a switch turned back, a box ticked again): never refused as showing nothing new. */
+const STATEFUL_ROLE = /^(?:switch|checkbox|radio|textbox|combobox|searchbox|slider|spinbutton|option)$/
+
+export function isStatefulRole(role: string): boolean {
+  return STATEFUL_ROLE.test(role)
+}
+
+/** The step detail of a click that showed nothing new: no new text, no menu, no new address (pageDetail's wording). */
+export const NOTHING_NEW_DETAIL = 'page unchanged'
+
+/**
+ * The page as read, leaving out the controls' on/off and selected marks: a tab that only scrolls changes nothing here. A field's
+ * kind is kept: "Show password" changes only that, and its next click shows something again.
+ */
+export function readingOf(view: AppView): string {
+  return `${view.url}\n${view.hasPasswordField}\n${view.text}\n${view.elements.map((el) => `${el.role}|${el.name}|${el.inputType}`).join('\n')}`
+}
+
+/**
+ * The refusal of a click asked again after it showed nothing new on the same page, at any earlier step. The live TikTok run
+ * clicked its "Privacy" tab five times: the tab only scrolls a page that already holds every section, and it changes the tab's
+ * selected state, so the dead-end rule (an identical page) never saw it.
+ */
+export const nothingNewRefusal = (step: number): string =>
+  `Clicked at step ${step} already, and nothing new appeared on this page: its text is already in your view. Choose another control, or finish.`
+
 /** What the repeat hint knows: the account in use, and whether this check filled a field for it. */
 export interface RepeatHintContext {
   account: string | null

@@ -4,13 +4,18 @@ import { parseUrl, pathSegments } from './appSafetyText.js'
 import { SAFETY_PLACE } from './appSafetyWords.js'
 
 /** Path parts that mark the settings area of an app. */
-const SETTINGS_SEGMENT = /^(?:settings|preferences|privacy|account|accounts)$/
+const SETTINGS_SEGMENT = /^(?:settings?|preferences|privacy|account|accounts)$/
 
 /** An address that does something when it is opened, instead of showing a page. */
 const ACTING_ADDRESS = /(?:^|\/)(?:api|graphql|intent|follow|unfollow|send|share|publish|compose|tweet|repost|retweet|poke|wave|invite|connect|add-?friend|friend-?request|block|report)(?:[/_-]|$)|[?&](?:action|text|status|message|follow)=/i
 
 function inSettings(address: string): boolean {
   return pathSegments(address).some((segment) => SETTINGS_SEGMENT.test(segment))
+}
+
+/** A page in the app's settings area, such as /settings/privacy or TikTok's /setting. */
+export function isSettingsPage(view: AppView): boolean {
+  return inSettings(view.url)
 }
 
 /**

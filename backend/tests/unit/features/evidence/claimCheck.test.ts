@@ -72,6 +72,12 @@ describe('verifyClaim: reading "no" as the answer to the item', () => {
     expect(system).toMatch(/notFound/)
   })
 
+  it('describes notFound as the answer resting on the feature not being found, for a "no" or a "yes, it is off"', async () => {
+    const { system } = await sent({ notFound: true })
+    expect(system).toMatch(/the claim rests on the feature not being found/)
+    expect(system).toMatch(/"no" for an item asking whether it exists, or "yes" for an item asking whether it is off or not offered/)
+  })
+
   it('leaves notFound out otherwise', async () => {
     const { user } = await sent()
     expect(user).not.toHaveProperty('notFound')

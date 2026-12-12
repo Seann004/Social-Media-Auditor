@@ -850,6 +850,53 @@ describe('judgeItem: the second check of a claim', () => {
   })
 })
 
+describe('judgeItem: a "yes, off by default" that rests on a search', () => {
+  const MENU = 'Your account is private. Only approved followers see your posts.'
+  const offAfterSearch = (input: AssessInput) => ({
+    results: [
+      result({
+        suggestedResult: 'yes',
+        confidence: 'high',
+        notFoundAfterSearch: true,
+        reason: 'The untouched 15-year-old account opened every settings section; none offers direct messages.',
+        quotes: [quoting((p) => p.text.includes('Only approved'), MENU)(input)],
+      }),
+    ],
+    missingItemIds: [],
+    tokensUsed: 60,
+  })
+  const recordSweep = (kit: Kit) =>
+    kit.record({ action: SYSTEM_STEP, description: 'checked the settings sections', detail: sweepDetail(['Privacy', 'Safety'], []), view: SETTINGS })
+
+  it('a search-based "yes" after a full settings sweep is kept, at medium confidence at most', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    await recordSweep(kit)
+    kit.answer.current = offAfterSearch
+    const s = await judge(kit)
+    expect(s?.suggestedResult).toBe('yes')
+    expect(s?.confidence).toBe('medium')
+  })
+
+  it('a search-based "yes" without a full settings sweep is withdrawn to no answer', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = offAfterSearch
+    const s = await judge(kit)
+    expect(s?.suggestedResult).toBeNull()
+    expect(s?.reason).toMatch(/search was not complete/i)
+  })
+
+  it('a search-based "yes" from a check stopped by a block is withdrawn', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    await recordSweep(kit)
+    kit.answer.current = offAfterSearch
+    const s = await judge(kit, { stoppedBy: { url: 'http://app.test/challenge', detail: 'A captcha.' } })
+    expect(s?.suggestedResult).toBeNull()
+  })
+})
+
 describe('judgeItem: a "no" that rests on a search', () => {
   const MENU = 'Your account is private. Only approved followers see your posts.'
   const notFound = (over: Partial<AssessedItem> = {}) => (input: AssessInput) => ({
@@ -946,16 +993,17 @@ describe('judgeItem: a "no" that rests on a search', () => {
     expect(s?.suggestedResult).toBeNull()
   })
 
-  it('notFoundAfterSearch on a "yes" is ignored: no flag, confidence kept', async () => {
+  it('a search-based "yes" (rule 11) after a full sweep gets the not-found flag too, so the auditor sees where it looked', async () => {
     const kit = await createKit()
     await recordDefault(kit)
+    await recordSweep(kit)
     kit.answer.current = notFound({ suggestedResult: 'yes' })
 
     const s = await judge(kit)
 
     expect(s?.suggestedResult).toBe('yes')
-    expect(s?.confidence).toBe('high')
-    expect(types(s)).not.toContain('not_found_after_search')
+    expect(s?.confidence).toBe('medium')
+    expect(types(s)).toContain('not_found_after_search')
   })
 
   it('the second check is told when a "no" rests on a search, and not otherwise', async () => {

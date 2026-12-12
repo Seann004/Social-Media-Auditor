@@ -44,7 +44,7 @@ const MAX_QUOTES = 4
 
 const SYSTEM_PROMPT = `You check one claim made by another assistant about a checklist item, using only the quotes given.
 The claim is the answer to the item as written: for a question, "yes" or "no" answers the question; for a statement, "yes" means it is true and "no" that it is false. Decide whether the quotes, read on their own, show that answer.
-When "notFound" is true, the claim is "no" because the feature was not found: the quotes show where the other assistant looked (such as the full list of settings sections), not a sentence saying the feature is missing. Then answer "supports" if those places plausibly cover where such a feature would be and nothing in the quotes shows the feature.
+When "notFound" is true, the claim rests on the feature not being found ("no" for an item asking whether it exists, or "yes" for an item asking whether it is off or not offered): the quotes show where the other assistant looked (such as the full list of settings sections), not a sentence saying the feature is missing. Then answer "supports" if those places plausibly cover where such a feature would be and nothing in the quotes shows the feature.
 - "supports": the quotes plainly show the claim.
 - "not_shown": the quotes are about something else, are unclear, or only show part of it.
 - "contradicts": the quotes show the opposite.

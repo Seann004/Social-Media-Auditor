@@ -126,8 +126,8 @@ export function computeFlags(input: FlagInput): ReviewFlag[] {
     flags.push({ type: 'default_unverified', reason: DEFAULT_UNVERIFIED_REASON })
   }
 
-  // No page states the feature is missing: the auditor sees where the AI looked before trusting the "no".
-  if (input.source === 'app' && input.notFoundAfterSearch === true && input.suggestedResult === 'no') {
+  // No page states the feature is missing (or that it is not offered): the auditor sees where the AI looked before trusting the answer.
+  if (input.source === 'app' && input.notFoundAfterSearch === true && (input.suggestedResult === 'no' || input.suggestedResult === 'yes')) {
     flags.push({ type: 'not_found_after_search', reason: reasonFromAi(input.aiReason, NOT_FOUND_REASON) })
   }
 

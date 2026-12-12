@@ -7,10 +7,10 @@ import { wait } from '../../lib/groq.js'
 import { StepDecisionError, type AccountStatus, type DecideStep, type StepPrompt } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
 import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.js'
-import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, labelOf, pageState, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
+import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
-import { isSafetyPlaceLink, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry } from './appSafetyNav.js'
+import { isSafetyPlaceLink, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry, isSettingsPage } from './appSafetyNav.js'
 import { plain } from './appSafetyText.js'
 import { nextReportFlow, reportDetail, type ReportFlow } from './appReportFlow.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
@@ -191,8 +191,11 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let doneSinceLanding = 0
   let pathsSinceLanding: ReadonlySet<string> = new Set()
   let earlyFinishRefused = false
-  /** The settings pages linked from pages seen (path to the link), the paths opened, and the free steps spent opening the rest. */
-  let settingsLinks: ReadonlyMap<string, { name: string; url: string }> = new Map()
+  /**
+   * The settings sections seen (key to the section), the keys opened, and the free steps spent opening the rest. A section is a
+   * linked settings page, or a tab of a settings page that holds every section on one page (TikTok's /setting), clicked on that page.
+   */
+  let settingsLinks: ReadonlyMap<string, { name: string; url: string; tab?: boolean }> = new Map()
   let seenPaths: ReadonlySet<string> = new Set()
   /** The settings pages the sweep tried to open: tried once, and counted as opened only when the page loaded. */
   let triedPaths: ReadonlySet<string> = new Set()
@@ -213,6 +216,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** Done actions that changed nothing, with their page and account: the same action again by that account on that same page is refused. */
   let deadEnds: ReadonlyArray<{ accountId: string | null; done: DoneAction }> = []
   const deadEndsOf = (accountId: string | null): DoneAction[] => deadEnds.filter((d) => d.accountId === accountId).map((d) => d.done)
+  /** Clicks that showed nothing new (account, page address, control), with their step: the same click there again is refused. */
+  let nothingNew: ReadonlyMap<string, { step: number; reading: string }> = new Map()
+  const nothingNewKey = (url: string, el: AppElement): string => `${account?.id ?? ''}|${url}|${labelOf(el)}`
   /** Per account, the fields this check filled (a fill or a typed text), by path, form and label: for the repeat hint. */
   let filledFields: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 
@@ -315,6 +321,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   /** Per account: what one account has seen or opened says nothing about what another one would show. */
   const accountKey = (path: string): string => `${account?.id ?? ''}|${path}`
+  /** The key of a settings tab: its page's path and its name. */
+  const tabKey = (pageUrl: string, name: string): string => accountKey(`${pathOf(pageUrl)}#tab:${name.trim().toLowerCase()}`)
 
   /**
    * The links of a settings page's own menu that lead outside the settings area, such as Mastodon's "Filters" at /filters:
@@ -345,6 +353,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     // A link whose name sounds destructive is never opened by the sweep, but it is named as skipped. A settings section that only
     // speaks of removing content ("Automated post deletion") is opened to be read, when its address opens: the rules refuse any click
     // on it. A family or wellbeing link outside settings gets no such exception.
+    noteSettingsTabs(at)
     const found = [...inSettings.map((el) => ({ el, section: true })), ...places.map((el) => ({ el, section: false }))].filter(({ el }) => el.href !== null)
     if (found.length === 0) return
     const next = new Map(settingsLinks)
@@ -359,6 +368,43 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     }
     settingsLinks = next
     skippedSettings = skipped
+  }
+
+  /**
+   * Notes the tabs of a settings page as sections, as links to settings pages are: the tab shown (selected) counts as seen. A tab
+   * whose name sounds destructive, or that the sweep skips, is named as skipped and never clicked.
+   */
+  function noteSettingsTabs(at: AppView): void {
+    if (!isSettingsPage(at)) return
+    const tabs = at.elements.filter((el) => el.role === 'tab' && el.name.trim() !== '')
+    if (tabs.length === 0) return
+    const next = new Map(settingsLinks)
+    const skipped = new Map(skippedSettings)
+    let seen = seenPaths
+    for (const el of tabs) {
+      const key = tabKey(at.url, el.name)
+      if (SWEEP_SKIP.test(el.name) || DESTRUCTIVE_ACTION.test(plain(el.name))) skipped.set(key, el.name)
+      else if (!next.has(key)) next.set(key, { name: el.name, url: at.url, tab: true })
+      if (el.state.selected === true) seen = new Set(seen).add(key)
+    }
+    settingsLinks = next
+    skippedSettings = skipped
+    seenPaths = seen
+  }
+
+  /** Clicks a settings tab, on its page (opened first when the page in view is another one). True when the click was done. */
+  async function openTab(tab: { name: string; url: string }): Promise<boolean> {
+    if (view === null || pathOf(view.url) !== pathOf(tab.url)) {
+      await act({ type: 'open_link', url: tab.url })
+      autoOpenSteps += 1
+      if (steps.at(-1)?.outcome !== 'done' || autoOpenSteps >= APP_MAX_AUTO_OPEN_STEPS) return false
+    }
+    const wanted = tab.name.trim().toLowerCase()
+    const el = view?.elements.find((e) => e.role === 'tab' && e.name.trim().toLowerCase() === wanted)
+    if (el === undefined) return false
+    await act({ type: 'click', ref: el.ref })
+    autoOpenSteps += 1
+    return steps.at(-1)?.outcome === 'done'
   }
 
   const unopenedKeys = (): string[] => [...settingsLinks.keys()].filter((key) => key.startsWith(accountKey('')) && !seenPaths.has(key))
@@ -378,10 +424,14 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       const link = settingsLinks.get(next)
       triedPaths = new Set(triedPaths).add(next)
       if (link === undefined) continue
-      await act({ type: 'open_link', url: link.url })
-      autoOpenSteps += 1
-      // Opened only when its page loaded (it may have moved to another address); a refused or failed opening stays uncovered.
-      if (steps.at(-1)?.outcome === 'done') seenPaths = new Set(seenPaths).add(next)
+      if (link.tab === true) {
+        if (await openTab(link)) seenPaths = new Set(seenPaths).add(next)
+      } else {
+        await act({ type: 'open_link', url: link.url })
+        autoOpenSteps += 1
+        // Opened only when its page loaded (it may have moved to another address); a refused or failed opening stays uncovered.
+        if (steps.at(-1)?.outcome === 'done') seenPaths = new Set(seenPaths).add(next)
+      }
       if (view !== null) noteSettingsLinks(view)
       // A block page ends the sweep: the check stops there, as it does for the AI's own steps.
       if (view !== null && detectBlock(view) !== null) return
@@ -583,6 +633,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       lastDone = kept
       return
     }
+    // Refused only while the page still reads as it did then: once anything on it changed, the click may show something new.
+    const shownNothing = action.type === 'click' && el !== null && before !== null ? nothingNew.get(nothingNewKey(before.url, el)) : undefined
+    if (shownNothing !== undefined && before !== null && shownNothing.reading === readingOf(before)) return refuse(action, nothingNewRefusal(shownNothing.step))
     const current = session()
     const who = account
     if (current === null || who === null) {
@@ -630,6 +683,13 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       lastDone = { action, label: labelOf(el), before: pageState(before), after: pageState(after) }
       if (isDeadEnd(lastDone)) deadEnds = [...deadEnds, { accountId: account?.id ?? null, done: lastDone }].slice(-DEAD_ENDS_KEPT)
     }
+    // Only a click that left the page reading exactly as before: closing a menu also says "page unchanged", but its text went.
+    const readsSame = before !== null && after !== null && readingOf(before) === readingOf(after)
+    if (action.type === 'click' && el !== null && before !== null && after !== null && readsSame && !isStatefulRole(el.role) && detail === NOTHING_NEW_DETAIL) {
+      nothingNew = new Map(nothingNew).set(nothingNewKey(before.url, el), { step: steps.at(-1)?.position ?? steps.length, reading: readingOf(after) })
+    }
+    // A settings tab clicked counts as opened, whether or not the app marks it selected.
+    if (action.type === 'click' && el?.role === 'tab' && before !== null && isSettingsPage(before)) seenPaths = new Set(seenPaths).add(tabKey(before.url, el.name))
     noteExplored(afterUrl, signedInNow ? 'sign-in' : 'other')
   }
 

@@ -231,3 +231,33 @@ describe('runCheck: going back to a dead end', () => {
     expect(outcome.steps.slice(1, 4).map((s) => s.outcome)).toEqual(['done', 'done', 'done'])
   })
 })
+
+describe('runCheck: a click that showed nothing new is not asked again', () => {
+  const kitAt = (path: string) => createCheckKit(world, [world.teen, world.adult], { ...world.app, appUrl: `${world.social.url}${path}` })
+  const SWITCH = { type: 'switch_account', account: 'Teen 15' } as const
+
+  it('refuses a click that showed nothing new when it is asked again later on the same page, naming its step', async () => {
+    await kit.pool.closeAll()
+    kit = kitAt('/setting')
+    const { outcome } = await kit.check([SWITCH, on('tab', 'Privacy'), on('tab', 'Account'), on('tab', 'Privacy'), FINISH, FINISH, FINISH])
+    expect(outcome.steps[1].line).toMatch(/clicked tab "Privacy" → page unchanged$/)
+    expect(outcome.steps[3].outcome).toBe('refused')
+    expect(outcome.steps[3].refusalReason).toMatch(/^Clicked at step 2 already, and nothing new appeared/)
+  })
+
+  it('never refuses a switch clicked again', async () => {
+    await kit.pool.closeAll()
+    kit = kitAt('/setting')
+    const flip = on('switch', 'Private account')
+    const { outcome } = await kit.check([SWITCH, flip, on('tab', 'Account'), flip, FINISH, FINISH, FINISH])
+    expect(outcome.steps.slice(1, 4).map((s) => s.outcome)).toEqual(['done', 'done', 'done'])
+  })
+
+  it('does not refuse the same click on another page', async () => {
+    await kit.pool.closeAll()
+    kit = kitAt('/deadend')
+    const more = on('button', 'More')
+    const { outcome } = await kit.check([SWITCH, more, openPath('/deadend?view=2'), more, FINISH, FINISH, FINISH])
+    expect(outcome.steps.slice(1, 4).map((s) => s.outcome)).toEqual(['done', 'done', 'done'])
+  })
+})

@@ -1,0 +1,76 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { closeBrowser } from '../../../../src/features/evidence/browser.js'
+import { isSettingsPage } from '../../../../src/features/evidence/appSafetyNav.js'
+import { isAiFinish, isFullSweep } from '../../../../src/features/evidence/appSteps.js'
+import type { AppView } from '../../../../src/features/evidence/appTypes.js'
+import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
+import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
+import { createCheckKit, on, openPath, type CheckKit } from '../../../fixtures/checkWorld.js'
+
+vi.setConfig({ testTimeout: TEST_TIMEOUT_MS * 3 })
+
+let world: AppWorld
+let kit: CheckKit
+
+beforeEach(async () => {
+  world = await startAppWorld()
+  kit = createCheckKit(world, [world.teen, world.adult], { ...world.app, appUrl: `${world.social.url}/setting` })
+})
+
+afterEach(async () => {
+  await kit.pool.closeAll()
+  await world.close()
+  vi.restoreAllMocks()
+})
+
+afterAll(async () => {
+  await closeBrowser()
+})
+
+const FINISH = { type: 'finish', observations: 'Seen.', evidenceSteps: [] } as const
+const SWITCH = { type: 'switch_account', account: 'Teen 15' } as const
+const lineText = (steps: { line: string }[]) => steps.map((s) => s.line).join('\n')
+const count = (steps: { line: string }[], pattern: RegExp) => steps.filter((s) => pattern.test(s.line)).length
+
+describe('runCheck: settings sections that are tabs on one page', () => {
+  it('opens the unopened tabs of a one-page settings area by itself, and records the full sweep naming them', async () => {
+    const { outcome } = await kit.check([SWITCH, openPath('/setting'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+    const all = lineText(outcome.steps)
+    expect(all).toMatch(/clicked tab "Privacy"/)
+    expect(all).toMatch(/clicked tab "Safety"/)
+    // Account is selected when the page opens: it was seen, so it is not clicked.
+    expect(all).not.toMatch(/clicked tab "Account"/)
+    expect(all).not.toMatch(/clicked tab "Log out"/)
+    const sweep = outcome.steps.filter(isFullSweep)
+    expect(sweep).toHaveLength(1)
+    expect(sweep[0].line).toMatch(/Opened:[^.]*Account/)
+    expect(sweep[0].line).toMatch(/Opened:[^.]*Privacy/)
+    expect(sweep[0].line).toMatch(/Opened:[^.]*Safety/)
+    expect(sweep[0].line).toMatch(/Skipped[^]*Log out/)
+    expect(isAiFinish(outcome.steps.at(-1)!)).toBe(true)
+  })
+
+  it('does not click again a tab the AI already clicked', async () => {
+    const { outcome } = await kit.check([SWITCH, openPath('/setting'), on('tab', 'Privacy'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+    expect(count(outcome.steps, /clicked tab "Privacy"/)).toBe(1)
+    expect(outcome.steps.filter(isFullSweep)).toHaveLength(1)
+  })
+
+  it('opens the tabs when the AI runs out of steps, then records the full sweep', async () => {
+    const { outcome } = await kit.check([SWITCH, openPath('/setting'), openPath('/deadend'), FINISH], {}, { autoOpenSettings: true, maxSteps: 2 })
+    const all = lineText(outcome.steps)
+    expect(all).toMatch(/clicked tab "Privacy"/)
+    expect(all).toMatch(/clicked tab "Safety"/)
+    expect(outcome.steps.filter(isFullSweep)).toHaveLength(1)
+    expect(outcome.finished).toBe(false)
+  })
+})
+
+describe('isSettingsPage', () => {
+  const at = (path: string) => ({ url: `https://app.test${path}`, title: '', text: '', elements: [], frameUrls: [], hasPasswordField: false }) as AppView
+  it('counts /setting as the settings area, and not a look-alike word', () => {
+    expect(isSettingsPage(at('/setting'))).toBe(true)
+    expect(isSettingsPage(at('/settings/privacy'))).toBe(true)
+    expect(isSettingsPage(at('/settlement'))).toBe(false)
+  })
+})

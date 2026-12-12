@@ -224,9 +224,13 @@ describe('computeFlags: a "no" that rests on a search', () => {
     expect(flag?.reason).toBe('Opened every Settings section and searched "parental".')
   })
 
-  it('no such flag for a page check, or for a "yes"', () => {
+  it('no such flag for a page check, nor for an answer other than yes or no', () => {
     expect(types(searched({ source: 'pages' }))).not.toContain('not_found_after_search')
-    expect(types(searched({ suggestedResult: 'yes' }))).not.toContain('not_found_after_search')
+    expect(types(searched({ suggestedResult: 'partially' }))).not.toContain('not_found_after_search')
+  })
+
+  it('a search-based "yes" (rule 11: not offered to an age group) gets the flag too', () => {
+    expect(types(searched({ suggestedResult: 'yes' }))).toContain('not_found_after_search')
   })
 
   it('no missing_evidence on a not-found "no" that has a quote', () => {
