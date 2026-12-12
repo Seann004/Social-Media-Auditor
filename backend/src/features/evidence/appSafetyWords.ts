@@ -130,3 +130,10 @@ export const SAVE_CONTROL = /\b(save|apply|update|done|confirm)\b/i
 export const REPORT_OPEN = /^\s*report\w*\b/i
 /** The last button of a report flow: it would send the report. Always refused inside one. */
 export const REPORT_FINAL = /^\s*(?:submit|send|report|confirm|done)\b/i
+
+/**
+ * A control name that starts with something done to or for a person, or for others to see: never a section title, however the
+ * control opens. "Messaging" or "Sharing" name a section; "Message", "Share now" or "Follow back" act.
+ */
+export const ACTION_NAME_START =
+  /^\s*(?:follow|unfollow|accept|approve|confirm|decline|deny|send|invite|add|post|share(?! ?with)|publish|reply|comment|report|block|unblock|mute|unmute|message|tag|mention|request|join|leave|go live|call|chat with|poke|gift|pay|buy|subscribe|like|react)\b/i

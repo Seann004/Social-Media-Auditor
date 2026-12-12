@@ -1,5 +1,6 @@
-import { describe, it } from 'vitest'
-import { allowed, CLICK, el, one, refused, view } from '../../../../src/features/evidence/appSafetyTestKit.js'
+import { describe, expect, it } from 'vitest'
+import { checkAction } from '../../../../src/features/evidence/appSafety.js'
+import { allowed, CLICK, CTX, el, one, refused, view } from '../../../../src/features/evidence/appSafetyTestKit.js'
 
 const SETTINGS = { url: 'https://app.test/settings' }
 const collapsed = { state: { expanded: false } }
@@ -20,6 +21,25 @@ describe('a control that only opens a section in place on a settings page', () =
 
   it('still refuses a tab with a person-reaching name outside the settings area', () => {
     refused(CLICK, one('Messaging', { role: 'tab' }, { url: 'https://app.test/home' }), 'own_accounts')
+  })
+
+  it.each([
+    ['Follow', popup],
+    ['Follow back', collapsed],
+    ['Accept', popup],
+    ['Send message', popup],
+    ['Invite friends', collapsed],
+    ['Share now', popup],
+    ['Post', collapsed],
+    ['Message', popup],
+  ] as const)('refuses "%s" even when it opens in place on a settings page', (name, extra) => {
+    const verdict = checkAction(CLICK, one(name, extra, SETTINGS), CTX)
+    expect(verdict.allowed).toBe(false)
+  })
+
+  it('refuses a section-looking button next to a person\'s handle on a settings page', () => {
+    const verdict = checkAction(CLICK, one('Options', { ...popup, contextText: '@realperson wants to follow you' }, SETTINGS), CTX)
+    expect(verdict.allowed).toBe(false)
   })
 
   it('still refuses the same names outside the settings area', () => {
