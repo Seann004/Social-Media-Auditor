@@ -115,6 +115,11 @@ export async function elementPoint(world: IsolatedWorld, ref: string): Promise<P
   return pointSchema.parse(await world.evaluate(call('point', ref)))
 }
 
+/** Where to rest the mouse over the element (or its nearest shown container), whatever is on top of it. Null when the ref is stale or nothing has a box. */
+export async function hoverPoint(world: IsolatedWorld, ref: string): Promise<Point | null> {
+  return pointSchema.parse(await world.evaluate(call('hoverPoint', ref)))
+}
+
 /** False when the ref is stale or the element would not take the focus. */
 export async function focusElement(world: IsolatedWorld, ref: string): Promise<boolean> {
   return z.boolean().parse(await world.evaluate(call('focus', ref)))

@@ -1,8 +1,8 @@
 import type { Page } from 'playwright'
-import { chooseOption, DEAD_WORLD_ERROR, elementPoint, focusElement, followLink, markSecretField, opensNewTab } from './appRead.js'
+import { chooseOption, DEAD_WORLD_ERROR, elementPoint, focusElement, followLink, hoverPoint, markSecretField, opensNewTab, type Point } from './appRead.js'
 import type { AppAction, AppSource, TestAccount } from './appTypes.js'
 import { gotoGuarded } from './browser.js'
-import { APP_ACTION_TIMEOUT_MS, APP_MIN_SECRET_CHARS } from './config.js'
+import { APP_ACTION_TIMEOUT_MS, APP_HOVER_SETTLE_MS, APP_MIN_SECRET_CHARS } from './config.js'
 import type { IsolatedWorld } from './pageRead.js'
 import { decryptSecret, secretAad, SecretUnreadableError } from './secrets.js'
 import type { UrlGuard } from './urlGuard.js'
@@ -49,10 +49,19 @@ function requireWorld(env: ActionEnv): IsolatedWorld {
 }
 
 async function clickElement(env: ActionEnv, ref: string, done: string): Promise<ActionResult> {
-  const point = await elementPoint(requireWorld(env), ref)
+  const point = (await elementPoint(requireWorld(env), ref)) ?? (await pointAfterHover(env, ref))
   if (point === null) return fail(COVERED)
   await env.page.mouse.click(point.x, point.y)
   return ok(done)
+}
+
+/** Rests the mouse over the element once, as a person would, for pages that show a control only on hover; then checks again. */
+async function pointAfterHover(env: ActionEnv, ref: string): Promise<Point | null> {
+  const over = await hoverPoint(requireWorld(env), ref)
+  if (over === null) return null
+  await env.page.mouse.move(over.x, over.y)
+  await new Promise((resolve) => setTimeout(resolve, APP_HOVER_SETTLE_MS))
+  return elementPoint(requireWorld(env), ref)
 }
 
 async function typeText(env: ActionEnv, ref: string, text: string): Promise<ActionResult> {

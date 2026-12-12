@@ -240,3 +240,6 @@ export const REPO_LOCK_FILES: readonly string[] = [
 ]
 /** The only hosts a repo run talks to. */
 export const REPO_GITHUB_HOSTS: readonly string[] = ['api.github.com', 'codeload.github.com']
+
+/** How long a click on a covered element rests the mouse over it before checking again: pages that show controls on hover (TikTok's "more" on a video). */
+export const APP_HOVER_SETTLE_MS = 300

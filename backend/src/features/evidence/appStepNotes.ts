@@ -102,7 +102,7 @@ const MENU_NAMED_ENTRIES = 8
  * The names of the elements a click added to the same page, when there are enough of them to be a menu or panel: the address
  * stays the same, so without them the step would read "page unchanged" and the AI would take a working menu for a dead button.
  */
-function openedEntriesOf(before: AppView, after: AppView): { text: string; words: ReadonlySet<string> } | null {
+function openedEntriesOf(before: AppView, after: AppView): { text: string; words: ReadonlySet<string>; swapped: boolean } | null {
   const had = new Set(before.elements.map((el) => `${el.role}|${el.name}`))
   // A menu opens over a page that stays: when most of the page's own controls are gone, the page was replaced instead.
   // Except a dialog that covers the page: then only the dialog is read, so all that is new sits in one group.
@@ -110,12 +110,13 @@ function openedEntriesOf(before: AppView, after: AppView): { text: string; words
   const named = [...had].filter((key) => !key.endsWith('|'))
   const added = after.elements.filter((el) => el.name.trim() !== '' && !had.has(`${el.role}|${el.name}`))
   const oneGroup = added.length > 0 && added[0]?.groupId != null && added.every((el) => el.groupId === added[0]?.groupId)
-  if (!oneGroup && named.length >= MENU_MIN_ENTRIES && named.filter((key) => kept.has(key)).length * 2 < named.length) return null
+  // Most of the page's own controls gone at the same address: a tab or panel swap (or a page drawn anew), told apart from a menu.
+  const swapped = !oneGroup && named.length >= MENU_MIN_ENTRIES && named.filter((key) => kept.has(key)).length * 2 < named.length
   const names =[...new Set(after.elements.filter((el) => el.name.trim() !== '' && !had.has(`${el.role}|${el.name}`)).map((el) => shorten(el.name)))]
   if (names.length < MENU_MIN_ENTRIES) return null
   const shown = names.slice(0, MENU_NAMED_ENTRIES).map((name) => `"${name}"`).join(', ')
   const text = names.length > MENU_NAMED_ENTRIES ? `${shown} (+${names.length - MENU_NAMED_ENTRIES} more)` : shown
-  return { text, words: new Set(names.flatMap((name) => wordsOf(comparable(name)))) }
+  return { text, words: new Set(names.flatMap((name) => wordsOf(comparable(name)))), swapped }
 }
 
 const onlyEntryWords = (message: string, words: ReadonlySet<string>): boolean => wordsOf(comparable(message)).every((word) => words.has(word))
@@ -137,7 +138,8 @@ export function pageDetail(before: AppView | null, after: AppView | null, afterU
     const opened = after === null || opts.stillLoading ? null : openedEntriesOf(before, after)
     // A short menu's text reads as a message too: when the message holds only the entries' words, it is the menu.
     if (message !== null && (opened === null || !onlyEntryWords(message, opened.words))) return `page unchanged, now showing: "${message}"`
-    return opened === null ? 'page unchanged' : `page unchanged; a menu or panel opened with: ${opened.text}`
+    if (opened === null) return 'page unchanged'
+    return opened.swapped ? `page unchanged in address; it now shows: ${opened.text}` : `page unchanged; a menu or panel opened with: ${opened.text}`
   }
   const opened = `page ${pathOf(afterUrl)} opened`
   const error = after === null ? null : errorPageNote(after)

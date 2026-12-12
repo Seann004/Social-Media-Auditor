@@ -243,6 +243,24 @@ describe('actions', () => {
     expect(world.social.state().follows).toEqual([])
   })
 
+  it('a click on a button that works only while its post is hovered hovers first, then clicks it', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/hover-post`)
+
+    expectOk(await onControl(session, 'button', 'more', 'click'))
+
+    await vi.waitFor(async () => expect(await session.page.textContent('#status')).toBe('More pressed'))
+  })
+
+  it('a toggle under a cover that goes on hover is toggled after the hover', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/hover-post`)
+
+    expectOk(await onControl(session, 'switch', 'Autoplay', 'toggle'))
+
+    await vi.waitFor(async () => expect(await session.page.textContent('#status')).toBe('Autoplay true'))
+  })
+
   it('after the buttons are redrawn, a click finds the one button with the same role and name again, and never presses the other', async () => {
     world.social.setMode({ reshuffleButtons: true, reshuffleAs: 'redrawn' })
     const session = await teenSignedIn()

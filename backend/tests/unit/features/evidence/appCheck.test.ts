@@ -639,7 +639,10 @@ describe('runCheck: sign-in rules (fix round 1)', () => {
       ...signIn('Teen 15').slice(1),
       FINISH,
     ])
-    expect(lines(outcome.steps)[3]).toBe('Step 4 · Teen 15 · clicked button "Sign in" → page unchanged')
+    // The sign-in form gave way to home at the same address: the step says what the page now shows.
+    expect(lines(outcome.steps)[3]).toBe(
+      'Step 4 · Teen 15 · clicked button "Sign in" → page unchanged in address; it now shows: "Settings", "Messages", "Profile", "Help centre", "Follow", "What\'s on your mind?", "Audience", "Post"',
+    )
     expect(world.social.state().loginAttempts.map((a) => a.ok)).toEqual([true, true])
     expect(kit.pool.stateOf('acc-teen')).toEqual({ loginFailures: 0, unusable: null })
   })

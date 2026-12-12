@@ -134,7 +134,34 @@ describe('pageDetail', () => {
     it('is not a menu when the page was replaced at the same address (a sign-in form gave way to home)', () => {
       const signInForm: AppView = { ...view('Sign in'), elements: ['Username', 'Password', 'Sign in'].map(link) }
       const home: AppView = { ...view('Feed'), elements: ['Settings', 'Messages', 'Profile', 'Help centre', 'Post'].map(link) }
-      expect(pageDetail(signInForm, home, home.url)).toBe('page unchanged')
+      expect(pageDetail(signInForm, home, home.url)).toBe(
+        'page unchanged in address; it now shows: "Settings", "Messages", "Profile", "Help centre", "Post"',
+      )
+    })
+
+    it('a tab that swaps its panel says what the page now shows', () => {
+      const tabs = ['Account', 'Privacy', 'Family Pairing'].map((name) => ({ ...link(name), role: 'tab' }))
+      const accountPanel: AppView = { ...view('Settings'), elements: [...tabs, ...['Manage account', 'Password', 'Delete account', 'Log out', 'Language'].map(link)] }
+      const privacyPanel: AppView = {
+        ...view('Settings'),
+        elements: [...tabs, ...['Private account', 'Direct messages', 'Comments', 'Mentions', 'Download your data', 'Blocked accounts'].map(link)],
+      }
+      expect(pageDetail(accountPanel, privacyPanel, privacyPanel.url)).toBe(
+        'page unchanged in address; it now shows: "Private account", "Direct messages", "Comments", "Mentions", "Download your data", "Blocked accounts"',
+      )
+    })
+
+    it('is only unchanged when the same entries came back in another order', () => {
+      const names = ['Settings', 'Messages', 'Profile', 'Help centre', 'Post']
+      const first: AppView = { ...view('Feed'), elements: names.map(link) }
+      const reordered: AppView = { ...view('Feed'), elements: [...names].reverse().map(link) }
+      expect(pageDetail(first, reordered, reordered.url)).toBe('page unchanged')
+    })
+
+    it('is only unchanged when a swap brings fewer than three new entries', () => {
+      const before: AppView = { ...view('Feed'), elements: ['A', 'B', 'C', 'D', 'E'].map(link) }
+      const after: AppView = { ...view('Feed'), elements: ['A', 'X', 'Y'].map(link) }
+      expect(pageDetail(before, after, after.url)).toBe('page unchanged')
     })
 
     it('a dialog that covers the page (only its own entries are read) is still a menu or panel', () => {

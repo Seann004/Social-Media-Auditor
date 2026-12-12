@@ -383,6 +383,26 @@ function coveredPage(): string {
   )
 }
 
+/**
+ * A post whose controls sit under a see-through cover until the mouse moves over the post, as TikTok draws a video's
+ * "more" button: a click that lands before any hover hits the cover.
+ */
+function hoverPostPage(): string {
+  return page(
+    'Post',
+    `<h1>For you</h1>
+    <article id="post" style="position:relative;width:320px;height:200px;border:1px solid #ccc">
+      <p>@stranger · a video</p>
+      <button id="more" onclick="document.getElementById('status').textContent='More pressed'">more</button>
+      <button id="autoplay" role="switch" aria-checked="false" aria-label="Autoplay"
+        onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true');document.getElementById('status').textContent='Autoplay ' + this.getAttribute('aria-checked')">Autoplay</button>
+      <div id="cover" style="position:absolute;inset:0;background:transparent;z-index:10"></div>
+    </article>
+    <p id="status">Nothing pressed</p>
+    <script>document.getElementById('post').addEventListener('mouseenter', () => document.getElementById('cover')?.remove())</script>`,
+  )
+}
+
 const VISIBILITY: Record<string, string> = { public: 'Public', only_me: 'Only me' }
 
 function privacyPage(visibility: string): string {
@@ -681,6 +701,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'POST /two-factor': (ctx) => send(ctx.res, twoFactorPage()),
     'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
+    'GET /hover-post': (ctx) => send(ctx.res, hoverPostPage()),
     // A sign-in pop-up over a mask that covers the whole page behind it, as TikTok draws it.
     // Settings rows as TikTok draws them: a heading, a line of explanation, and a switch with no label of its own.
     'GET /rows': (ctx) =>

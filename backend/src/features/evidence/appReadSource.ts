@@ -23,7 +23,7 @@ const INTERACTIVE_SELECTOR = [
 
 /**
  * Source for the app's isolated world, run once per world. It installs
- * `globalThis.__evidenceApp = { read, point, focus, choose, follow, markSecret, mask, unmask }`.
+ * `globalThis.__evidenceApp = { read, point, hoverPoint, focus, choose, follow, markSecret, mask, unmask }`.
  *
  * `read` must run in the same evaluate as DECIDE_HIDDEN_SOURCE and HIGHLIGHT_SOURCE, just before
  * it, so that what is hidden and the page text are decided at the very moment of the read. One
@@ -559,6 +559,21 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return pointOf(again)
   }
 
+  // Where to rest the mouse so a page that shows controls on hover shows them: the centre of the element, or of its nearest
+  // ancestor with a box when it has none. What sits on top is not checked: a hover never clicks.
+  const hoverPoint = (ref) => {
+    const entry = entries.get(ref)
+    if (!entry) return null
+    let target = dom.isConnected(entry.el) ? entry.el : findAgain(entry)
+    while (target && !hasBox(target)) target = dom.parentElement(target)
+    if (!target) return null
+    if (!isInView(dom.rect(target))) dom.scrollIntoView(target, { block: 'center', inline: 'center', behavior: 'instant' })
+    const r = dom.rect(target)
+    const x = (r.left + r.right) / 2
+    const y = (r.top + r.bottom) / 2
+    return r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? { x, y } : null
+  }
+
   const focus = (ref) => {
     const entry = live(ref)
     if (!entry) return false
@@ -663,5 +678,5 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return painted.length
   }
 
-  globalThis.__evidenceApp = { read, point, focus, choose, follow, opensNewTab, markSecret, mask, unmask }
+  globalThis.__evidenceApp = { read, point, hoverPoint, focus, choose, follow, opensNewTab, markSecret, mask, unmask }
 })()`
