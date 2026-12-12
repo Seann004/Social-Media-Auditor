@@ -22,6 +22,7 @@ import { basename, dirname, join } from 'node:path'
 import { getSupabaseAdmin } from '../src/config/supabaseAdmin.js'
 import { createSupabaseAppRepository } from '../src/features/evidence/supabaseAppRepository.js'
 import { createSupabaseRepository } from '../src/features/evidence/supabaseRepository.js'
+import { setupWarnings } from '../src/features/evidence/appSetupCheck.js'
 import { runAppAuditOn } from './runAppAudit.js'
 import {
   compareResults,
@@ -92,6 +93,10 @@ async function main(): Promise<void> {
   const { items: expected, message } = pickItems(pool, historyFile)
   console.log(message)
   console.log(planMessage(expected.length))
+  const setupAdmin = getSupabaseAdmin()
+  if (setupAdmin) {
+    for (const warning of setupWarnings(await createSupabaseAppRepository(setupAdmin).listTestAccounts(projectId))) console.log(`Setup: ${warning}`)
+  }
   if (!goAheadGiven(args)) return
 
   const { runId } = await runAppAuditOn(projectId, expected.map((e) => e.itemId))
