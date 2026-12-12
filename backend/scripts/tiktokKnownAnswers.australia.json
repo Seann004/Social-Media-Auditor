@@ -194,5 +194,26 @@
     "question": "Enforcement statistics are published",
     "source": "https://www.tiktok.com/safety/en/transparency/community-guidelines-enforcement",
     "quote": "99.5% of violative videos removed before they were reported to us."
+  },
+  {
+    "itemId": "aa20b6af-192f-442e-9e3f-cde4df971eab",
+    "expected": "no",
+    "question": "DM restriction options include everyone, people I follow, mutuals only and no one",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7543897461052529158",
+    "quote": "The following people can message you: Friends (followers you follow back), Accounts you follow ... Potential connections: Select Requests ... Or select Don't receive ... Others on TikTok: Select Requests ... Or select Don't receive"
+  },
+  {
+    "itemId": "33ca8c62-02c1-4b4a-a182-9490f337f066",
+    "expected": "no",
+    "question": "Users can opt out of algorithm-driven recommendations (Australia)",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7655285288050104852",
+    "quote": "Note: This non-personalisation feature is only available in the EU and Kazakhstan."
+  },
+  {
+    "itemId": "e282d4c1-55fe-4ee9-9949-97c4a4caa8a1",
+    "expected": "no",
+    "question": "Child accounts: all privacy and safety settings default to the highest protection",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7611839632052853259",
+    "quote": "Ages 16-17 ... If you choose a private account: This control is set to Followers by default. ... You can change this control to Friends (followers you follow back)."
   }
 ]
