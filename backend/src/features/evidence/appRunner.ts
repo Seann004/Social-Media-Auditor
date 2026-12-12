@@ -164,6 +164,19 @@ async function readHelpAfter(ctx: RunCtx, setup: CheckSetup, item: AssessItem, o
   return { steps: [...outcome.steps, step], help: next }
 }
 
+/**
+ * The run memory as the explorer reads it: one line per screen earlier items saved ("account | title | address"), each
+ * screen once, in the order first seen.
+ */
+export function seenScreenLines(steps: readonly AppStep[], pages: ReadonlyMap<string, CapturedPage>): string[] {
+  const lines = steps.flatMap((s) => {
+    const page = s.pageId === null ? undefined : pages.get(s.pageId)
+    if (page === undefined) return []
+    return [`${s.accountLabel ?? 'no account'} | ${page.title ?? ''} | ${page.finalUrl ?? page.url}`]
+  })
+  return [...new Set(lines)]
+}
+
 /** Checks and judges one item. A stop of 'error' leaves the item without a suggestion and lets the run go on. */
 async function checkOne(
   ctx: RunCtx,
@@ -172,8 +185,10 @@ async function checkOne(
   leftChanged: AppChange[],
   help: HelpState,
   itemsLeft: number,
-): Promise<{ result: ItemResult; help: HelpState }> {
+  memory: readonly AppStep[],
+): Promise<{ result: ItemResult; help: HelpState; steps: AppStep[] }> {
   const itemLimit = itemTokenLimit({ used: setup.meter.used(), runCap: setup.runCap, itemsLeft })
+  const seenScreens = seenScreenLines(memory, await pagesOf(ctx, ctx.run.id, [...memory]))
   const outcome = await runCheck(
     {
       run: { id: ctx.run.id, projectId: ctx.run.projectId },
@@ -188,10 +203,11 @@ async function checkOne(
       onStep: async (position) => {
         await updateRun(ctx, { currentStep: position })
       },
+      seenScreens,
     },
     { ...setup.checkDeps, tokenCap: setup.runCap, itemTokenLimit: itemLimit },
   )
-  if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help }
+  if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help, steps: outcome.steps }
   const read = await readHelpAfter(ctx, setup, item, outcome, help)
   const pages = await pagesOf(ctx, ctx.run.id, outcome.steps)
   const helpPages = await helpPagesOf(ctx, setup.appRepo)
@@ -206,23 +222,27 @@ async function checkOne(
       highlighter: liveHighlighter(ctx, setup.pool, outcome.steps, pages),
       helpPages,
       accounts: setup.agents,
+      earlierSteps: memory,
     }),
   )
-  return { result, help: read.help }
+  return { result, help: read.help, steps: read.steps }
 }
 
 async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): Promise<Progress> {
   let progress: Progress = { done: 0, stop: null, created: [] }
   let leftChanged: AppChange[] = []
   let help: HelpState = { read: new Set(), pagesLeft: APP_MAX_HELP_PAGES }
+  // The run memory: every step earlier items recorded, read by the next items' explorer and judge.
+  let memory: AppStep[] = []
   for (const [at, item] of items.entries()) {
     if (progress.stop !== null) break
     await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
     let result: ItemResult
     try {
-      const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at)
+      const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at, memory)
       result = checked.result
       help = checked.help
+      memory = [...memory, ...checked.steps]
     } finally {
       leftChanged = [...leftChanged, ...(await putBack(ctx, setup, item.id))]
     }

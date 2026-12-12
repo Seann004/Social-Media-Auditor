@@ -1200,3 +1200,82 @@ describe('judgeItem: the second check is told which test account a quote came fr
     expect(sent.quotes).toEqual(['Your account is private.'])
   })
 })
+
+describe('judgeItem: the run memory (pages earlier items opened)', () => {
+  const EARLIER_TEXT = 'Direct messages: only people you follow can message you.'
+  const MESSAGES = view('/settings/messages', EARLIER_TEXT, [el('e9', 'switch', 'Message requests', { state: { checked: false } })])
+
+  /** Records steps of an earlier item of the same run, as the runner does. */
+  async function recordEarlier(kit: Kit, views: AppView[]): Promise<AppStep[]> {
+    const earlier: AppStep[] = []
+    for (const [i, v] of views.entries()) {
+      earlier.push(
+        await recordStep(
+          { ...kit.stepCtx, itemId: 'i0' },
+          { position: i + 1, account: TEEN, outcome: 'done', detail: `page ${v.url} opened`, refusalReason: null, view: v, screenshot: null, action: { type: 'open_link', url: v.url } },
+        ),
+      )
+    }
+    return earlier
+  }
+
+  function judgeWith(kit: Kit, earlierSteps: AppStep[], over: { evidenceSteps?: number[] } = {}) {
+    return judgeItem(kit.ctx, {
+      item: ITEM,
+      platform: 'TikTok',
+      steps: kit.steps,
+      earlierSteps,
+      evidenceSteps: over.evidenceSteps ?? [],
+      stoppedBy: null,
+      meter: meterOf(),
+      highlighter: null,
+      accounts: [TEEN],
+    })
+  }
+
+  it('sends the pages earlier items opened, marked as seen while checking an earlier item', async () => {
+    const kit = await createKit()
+    const earlier = await recordEarlier(kit, [MESSAGES])
+    await kit.record({ action: { type: 'open_link', url: '/home' }, detail: 'page /home opened', view: HOME })
+    await kit.record({ action: { type: 'finish', observations: 'Seen before.', evidenceSteps: [] } })
+    await judgeWith(kit, earlier)
+    const sent = kit.calls[0]?.passages ?? []
+    const fromEarlier = sent.find((p) => p.text.includes('only people you follow'))
+    expect(fromEarlier).toBeDefined()
+    expect(kit.calls[0]?.passageSources?.get(fromEarlier?.id ?? '')).toMatchObject({ account: TEEN.label, fromEarlierItem: true })
+  })
+
+  it('judges an item whose own check opened no page when earlier items did', async () => {
+    const kit = await createKit()
+    const earlier = await recordEarlier(kit, [SETTINGS])
+    await kit.record({ action: { type: 'finish', observations: 'The run memory already answers this.', evidenceSteps: [] } })
+    const s = await judgeWith(kit, earlier)
+    expect(kit.calls).toHaveLength(1)
+    expect(s?.reason).not.toBe(APP_NO_STEPS_REASON)
+  })
+
+  it('sends a page seen again with the same content only once', async () => {
+    const kit = await createKit()
+    const earlier = await recordEarlier(kit, [SETTINGS])
+    await recordDefault(kit)
+    await judgeWith(kit, earlier, { evidenceSteps: [2] })
+    const sent = (kit.calls[0]?.passages ?? []).filter((p) => p.position !== 0 && p.text.includes('Only approved followers'))
+    expect(sent).toHaveLength(1)
+  })
+
+  it('counts a full settings sweep an earlier item recorded for the run', async () => {
+    const kit = await createKit()
+    const sweep = await recordStep(
+      { ...kit.stepCtx, itemId: 'i0' },
+      { position: 1, account: TEEN, outcome: 'done', detail: sweepDetail(['Privacy', 'Safety'], []), refusalReason: null, view: SETTINGS, screenshot: null, action: SYSTEM_STEP, description: 'checked the settings sections' },
+    )
+    await recordDefault(kit)
+    kit.answer.current = (input) => ({
+      results: [result({ suggestedResult: 'no', notFoundAfterSearch: true, confidence: 'medium', quotes: [quoting((p) => p.text.includes('Only approved'), SETTINGS_TEXT)(input)] })],
+      missingItemIds: [],
+      tokensUsed: 60,
+    })
+    const s = await judgeWith(kit, [sweep], { evidenceSteps: [2] })
+    expect(s?.suggestedResult).toBe('no')
+  })
+})

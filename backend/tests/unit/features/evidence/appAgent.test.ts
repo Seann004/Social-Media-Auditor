@@ -360,3 +360,22 @@ describe('buildStepPrompt: searching for a feature that has not turned up', () =
     expect(system).toMatch(/which sections and searches you covered and which sections you skipped/)
   })
 })
+
+describe('buildStepPrompt: the run memory', () => {
+  it('lists the screens earlier items saw as alreadySeen, newest kept when there are many', () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `Teen 15 | Screen ${i} | http://app.test/s${i}`)
+    const user = parsedUser(promptWith({ seenScreens: lines }))
+    expect(user.alreadySeen).toHaveLength(30)
+    expect(user.alreadySeen.at(-1)).toBe('Teen 15 | Screen 39 | http://app.test/s39')
+  })
+
+  it('leaves alreadySeen out when nothing was seen yet', () => {
+    expect(parsedUser(promptWith({ seenScreens: [] }))).not.toHaveProperty('alreadySeen')
+  })
+
+  it('tells the explorer not to reopen seen screens just to read them, and to finish when they answer', () => {
+    const { system } = buildStepPrompt(promptWith())
+    expect(system).toMatch(/alreadySeen/)
+    expect(system).toMatch(/finish at once/i)
+  })
+})

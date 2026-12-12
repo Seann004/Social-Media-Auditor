@@ -52,6 +52,8 @@ export interface CheckInput {
   signal: AbortSignal
   /** Called after each recorded step, with its position. */
   onStep?: (position: number) => Promise<void>
+  /** The run memory: screens earlier items of this run saved, one line each, for the explorer. */
+  seenScreens?: string[]
 }
 
 export interface CheckDeps {
@@ -565,6 +567,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       leftChanged: input.leftChanged.map(leftChangedLine),
       stepsLeft: maxSteps - stepsUsed(),
       lookFirst: plan.places,
+      seenScreens: input.seenScreens ?? [],
     }
   }
 

@@ -48,6 +48,8 @@ export interface JudgeInput {
   helpPages?: HelpPages
   /** The run's test accounts: the judge is told each one's age and whether it is untouched. */
   accounts?: readonly AgentAccount[]
+  /** Steps earlier items of this run recorded (the run memory): their pages are judged with the item's own. */
+  earlierSteps?: readonly AppStep[]
 }
 
 /**
@@ -174,14 +176,29 @@ function namedPages(stepPages: AppStep[], evidenceSteps: number[]): string[] {
 }
 
 /** Per passage id, the account and step whose page it came from, for the judge to attribute each page (fix A2). */
-function sourcesOf(passages: Passage[], stepPages: AppStep[]): Map<string, PassageSource> {
+function sourcesOf(passages: Passage[], stepPages: AppStep[], earlierPageIds: ReadonlySet<string>): Map<string, PassageSource> {
   const stepOfPage = new Map(stepPages.map((s) => [s.pageId as string, s]))
   return new Map(
     passages.flatMap((p) => {
       const step = stepOfPage.get(p.pageId)
-      return step === undefined ? [] : [[p.id, { account: step.accountLabel, step: step.position }] as const]
+      if (step === undefined) return []
+      const source: PassageSource = earlierPageIds.has(p.pageId)
+        ? { account: step.accountLabel, step: step.position, fromEarlierItem: true }
+        : { account: step.accountLabel, step: step.position }
+      return [[p.id, source] as const]
     }),
   )
+}
+
+/** A page's content as compared for "seen again": its account and the text of its passages, step line left out. */
+function contentKey(accountKey: string, passages: readonly Passage[]): string {
+  return `${accountKey}\u0000${passages.map((p) => p.text).join('\u0000')}`
+}
+
+/** The pages to rank with one copy of each content kept: the newest, which comes last, wins. */
+function withoutRepeats<T extends { pageId: string; accountKey: string; passages: Passage[] }>(pages: T[]): T[] {
+  const newestOf = new Map(pages.map((page) => [contentKey(page.accountKey, page.passages), page.pageId]))
+  return pages.filter((page) => page.passages.length === 0 || newestOf.get(contentKey(page.accountKey, page.passages)) === page.pageId)
 }
 
 function groupByPage(passages: Passage[]): Map<string, Passage[]> {
@@ -265,27 +282,33 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
     source: 'app',
     stoppedBy: input.stoppedBy === null ? undefined : new Map([[item.id, input.stoppedBy]]),
   }
-  const stepPages = [...input.steps].filter((s) => s.pageId !== null).sort((a, b) => a.position - b.position)
+  const ownPages = [...input.steps].filter((s) => s.pageId !== null).sort((a, b) => a.position - b.position)
+  const earlier = (input.earlierSteps ?? []).filter((s) => s.pageId !== null)
+  const earlierPageIds = new Set(earlier.map((s) => s.pageId as string))
+  // The run memory first, then the item's own pages: of two pages with the same content the item's own is kept.
+  const stepPages = [...earlier, ...ownPages]
+  const allSteps = [...(input.earlierSteps ?? []), ...input.steps]
   if (stepPages.length === 0) return storeSuggestion(ctx, withoutEvidence(ctx, item, batch, APP_NO_STEPS_REASON))
 
   const passages = await ctx.deps.repo.listPassagesOfPages(stepPages.map((s) => s.pageId as string))
-  const byPage = groupByPage(passages.map((p) => withoutTypedText(p, input.steps)))
-  const stepLines = stepPages.flatMap((s) => (byPage.get(s.pageId as string) ?? []).filter((p) => p.position === STEP_LINE_POSITION))
+  const byPage = groupByPage(passages.map((p) => withoutTypedText(p, allSteps)))
+  // Step lines are the item's own actions; earlier items' lines say what another check did, not what this one found.
+  const stepLines = ownPages.flatMap((s) => (byPage.get(s.pageId as string) ?? []).filter((p) => p.position === STEP_LINE_POSITION))
   // The pages that hold the item's own words come first, after the ones the AI named; repeated pages are read once.
   // The site's menu, repeated on every page, is taken out first: it would make every page look relevant and use the budget.
-  const rankable = withoutChrome(
+  const rankable = withoutRepeats(withoutChrome(
     stepPages.map((s) => ({
       pageId: s.pageId as string,
       accountKey: s.accountLabel ?? '',
       passages: (byPage.get(s.pageId as string) ?? []).filter((p) => p.position !== STEP_LINE_POSITION),
     })),
-  )
-  const ranked = rankPages(queryOf(item), rankable, namedPages(stepPages, input.evidenceSteps))
+  ))
+  const ranked = rankPages(queryOf(item), rankable, namedPages(ownPages, input.evidenceSteps))
   // The most relevant pages are read whole (their text and their controls, where the chosen option shows) before the others.
   const pagePassages = ranked.flatMap((page, rank) => (rank < FULL_PAGES && page.score > 0 ? page.passages.map((p) => [p]) : [page.passages]))
   const help = input.helpPages === undefined ? [] : await helpPassagesFor(ctx.deps.repo, item, input.helpPages)
   const selected = withHelpPassages(selectStepPassages(stepLines, pagePassages), help)
-  const passageSources = new Map([...sourcesOf(selected, stepPages), ...helpSourcesOf(help.filter((p) => selected.includes(p)), input.helpPages)])
+  const passageSources = new Map([...sourcesOf(selected, stepPages, earlierPageIds), ...helpSourcesOf(help.filter((p) => selected.includes(p)), input.helpPages)])
 
   const output = await abortable(
     ctx.deps.assessBatch({
@@ -301,7 +324,8 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
     ctx.signal,
   )
   input.meter.add(output.tokensUsed)
-  const check = { swept: input.steps.some(isFullSweep), stopped: input.stoppedBy !== null }
+  // A full settings sweep is a fact of the run: any item's sweep counts.
+  const check = { swept: allSteps.some(isFullSweep), stopped: input.stoppedBy !== null }
   const accountOf = quoteAccountsOf(selected, stepPages, input.accounts ?? [])
   const results = await confirmClaims(ctx, item, honestNotFound(output.results.filter((r) => r.itemId === item.id), check), input.meter, accountOf)
 
@@ -309,7 +333,7 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
     selected,
     found: new Map([[item.id, selected.length]]),
     results,
-    isUnproven: unprovenRule(input.steps),
+    isUnproven: unprovenRule(allSteps),
     // A step line is SafetyAudit's own words, never on the page: close-ups are for page text.
     takesCloseUp: (p) => p.position !== STEP_LINE_POSITION,
     defaultItem: (itemId) => itemId === item.id && isAboutDefault(`${item.name ?? ''} ${item.text}`),

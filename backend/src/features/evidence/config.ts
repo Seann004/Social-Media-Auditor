@@ -107,7 +107,7 @@ export const MAX_URL_LENGTH = 2_048
 export const MAX_PERMISSION_NOTE_CHARS = 500
 
 // App evidence: the AI checks items by using the platform's web app
-export const APP_PROMPT_VERSION = 'app-evidence-v7'
+export const APP_PROMPT_VERSION = 'app-evidence-v8'
 /** Steps of looking around that one check may take. Steps that sign an account in are not counted: see APP_MAX_SIGN_IN_STEPS. */
 export const APP_MAX_STEPS_PER_CHECK = 15
 /** Steps for an item whose answer is spread over several places: an action on a post, comment or account, or one between two people. */
@@ -142,6 +142,9 @@ export const APP_PAGE_TEXT_CHARS = 4_800
 export const APP_MAX_ELEMENTS = 120
 export const APP_ELEMENT_LINE_CHARS = 160
 export const APP_HISTORY_LINES = 12
+/** The run memory in the step prompt: at most this many seen screens (the newest), each cut to this many characters. */
+export const APP_SEEN_SCREENS_LINES = 30
+export const APP_SEEN_SCREEN_CHARS = 140
 export const APP_HISTORY_LINE_CHARS = 300
 // Fixed caps on the other step-prompt fields, so the whole prompt stays within APP_STEP_INPUT_TOKENS
 export const APP_PROMPT_ITEM_TEXT_CHARS = 500

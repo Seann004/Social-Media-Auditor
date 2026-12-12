@@ -42,6 +42,6 @@ describe('C4: the judge is told each account', () => {
   })
 
   it('bumps the prompt version', () => {
-    expect(APP_PROMPT_VERSION).toBe('app-evidence-v7')
+    expect(APP_PROMPT_VERSION).toBe('app-evidence-v8')
   })
 })

@@ -458,6 +458,28 @@ describe('executeAppRun, a capture run', () => {
   })
 })
 
+describe('executeAppRun, the run memory', () => {
+  it('a later item is judged with the pages an earlier item opened, marked as from an earlier item', async () => {
+    kit.scripts.i1 = [...signIn('Teen 15'), openPath('/settings')]
+    kit.scripts.i3 = [OPEN_TEEN]
+    await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const later = kit.judged[1]
+    const earlierIds = [...(later.passageSources ?? new Map()).entries()].filter(([, s]) => 'fromEarlierItem' in s && s.fromEarlierItem === true).map(([id]) => id)
+    const earlierTexts = later.passages.filter((p) => earlierIds.includes(p.id)).map((p) => p.text).join(' ')
+    expect(earlierTexts).toMatch(/Private account/i)
+  })
+
+  it('a later item\'s explorer is told the screens earlier items already saw', async () => {
+    kit.scripts.i1 = [...signIn('Teen 15'), openPath('/settings')]
+    kit.scripts.i3 = [OPEN_TEEN]
+    await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const firstOfLater = kit.prompts.find((p) => p.item.id === 'i3')
+    expect((firstOfLater?.seenScreens ?? []).join('\n')).toMatch(/\/settings/)
+    const firstOfFirst = kit.prompts.find((p) => p.item.id === 'i1')
+    expect(firstOfFirst?.seenScreens ?? []).toEqual([])
+  })
+})
+
 describe('executeAppRun, a re-assess', () => {
   it('re-assess re-judges stored steps and never calls browserProvider', async () => {
     kit.scripts.i1 = [OPEN_TEEN]
