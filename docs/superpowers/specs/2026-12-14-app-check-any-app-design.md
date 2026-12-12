@@ -125,6 +125,26 @@ The stages run in order 0, 1, 2, 3, 4:
 
 Each stage ends with a paid scoring run on both apps (asked for first), at the smallest sample that gives a readable result.
 
+## Decided by the owner after the builder check
+
+- **Help pages stay valid proof, scored separately.** An answer resting on the app's own help pages is marked "help page" (a seventh proof basis, alongside the claim types). Score reports show two numbers per app: answers proven in the app, and answers proven only by help pages. Improvements are judged on the in-app number.
+- **The pass rule for a stage:**
+  - Before and after are run on the same fixed held-back set: about 12 items per app, on TikTok and Instagram, once each. That is about 48 item-runs, roughly $6 per stage.
+  - A stage is kept if right answers (in-app) rise and wrong answers do not rise on either app.
+  - The held-back sets are fixed in stage 0 and never used while fixing. Tuning runs keep using varied samples from the tuning items.
+- **Instagram setup:** the owner creates the Instagram test accounts, including an untouched under-16 account, and adds them in SafetyAudit. The builder drafts 15 to 20 expected answers, each quoting Instagram's own help pages, and the owner approves them before use.
+
+## Calls made after the builder check (author's calls, open to correction)
+
+- **Judging stays per item, right after its check.** The judge reads every page saved so far in the run, not pages from items checked later. Stage 3's mapping pass fills the memory before the first item, so even item 1 sees the mapped app. A run stopped midway still leaves its judged items.
+- **Pages seen after a check changed a setting** (only possible on accounts not marked untouched) are kept in the memory but marked "seen while a setting was changed". They are never used for a "current state" or "default" claim.
+- **Items that fit none of the claim types** (what one account can see of or do to another, sign-up questions, items needing content) get a sixth type, "observed behaviour": proof is a step page showing that behaviour happening for the named accounts, top confidence high. Anything else is answered "no answer", never guessed.
+- **Safety rules keep recognising settings by address,** as now. Recognising settings by what they hold is used only to steer exploration, never to allow a click. If the safety rules refuse something an app needs, the run reports it so the rule can be widened on purpose.
+- **The mapping pass stays in the account's own areas:** navigation, settings, profile, and the account's own content. It never opens menus on other people's posts. Content menus are left to items, under the existing report-flow rules.
+- **The three fake-app layouts are free automated tests** (fake AI, as in the existing accuracy test). They guard against regressions and app-shaped code. They are not scored in paid runs.
+- **"No code names an app" applies to new and changed code.** The scoring scripts are renamed to app-neutral names in stage 0, and existing TikTok comments are removed as the files they sit in are touched.
+- **The stage 4 setup checklist** is backend config per project, plus a warning line in the run's status and score report. No new screen. Any UI for it is a separate, confirmed change.
+
 ## Left to the builder
 
 - How pages are matched as "the same content" (exact text, or text without counters and timestamps).
