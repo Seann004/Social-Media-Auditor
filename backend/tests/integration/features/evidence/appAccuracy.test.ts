@@ -34,8 +34,8 @@ type Layout = (typeof LAYOUTS)[number]
 const FLOORS: Record<Layout, { withHelp: number; withoutHelp: number }> = {
   linked: { withHelp: 10, withoutHelp: 8 },
   // First measured 2026-12-13 (stage 0). Stages 1 and 3 must raise these, never lower them.
-  tabs: { withHelp: 9, withoutHelp: 7 },
-  collapsible: { withHelp: 6, withoutHelp: 4 },
+  tabs: { withHelp: 10, withoutHelp: 8 }, // raised 2026-12-13: settings tabs are section openers to the safety rules
+  collapsible: { withHelp: 10, withoutHelp: 8 }, // raised 2026-12-13: the sweep opens collapsed sections and pop-ups
 }
 type HelpMode = 'found' | 'typed' | 'none'
 const FINISH: AppAction = { type: 'finish', observations: 'Nothing more to look at.', evidenceSteps: [] }

@@ -14,6 +14,14 @@ describe('a control that only opens a section in place on a settings page', () =
     allowed(CLICK, one(name, popup, SETTINGS))
   })
 
+  it.each(['Messaging', 'Contact and birthday', 'Sharing'])('allows clicking the settings tab "%s"', (name) => {
+    allowed(CLICK, one(name, { role: 'tab' }, SETTINGS))
+  })
+
+  it('still refuses a tab with a person-reaching name outside the settings area', () => {
+    refused(CLICK, one('Messaging', { role: 'tab' }, { url: 'https://app.test/home' }), 'own_accounts')
+  })
+
   it('still refuses the same names outside the settings area', () => {
     refused(CLICK, one('Messaging', collapsed, { url: 'https://app.test/home' }), 'own_accounts')
   })
