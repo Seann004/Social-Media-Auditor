@@ -16,9 +16,10 @@ describe('the judge prompt and the run memory', () => {
     const { system } = buildPrompt([ITEM], [PASSAGE], 'Social', 'app')
     expect(system).toMatch(/fromEarlierItem/)
     expect(system).toMatch(/another item of this run/i)
+    expect(system).toMatch(/may differ from the one this item is about/)
   })
 
   it('has a new prompt version', () => {
-    expect(APP_PROMPT_VERSION).toBe('app-evidence-v9')
+    expect(APP_PROMPT_VERSION).toBe('app-evidence-v10')
   })
 })

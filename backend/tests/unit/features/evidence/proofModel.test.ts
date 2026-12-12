@@ -42,3 +42,10 @@ describe('the proof model, one definition of proof per kind of claim', () => {
     expect(buildPrompt([ITEM], [PASSAGE], 'Social', 'pages').system).not.toContain(PROOF_MODEL)
   })
 })
+
+describe('the proof model: a "no" stated on a page', () => {
+  it('lets a page stating the feature is not there prove "does not exist"', () => {
+    const doesNotExist = CLAIM_TYPES.find((c) => c.name === 'does not exist')
+    expect(doesNotExist?.proof).toMatch(/page of the app stating that the feature is not there/)
+  })
+})

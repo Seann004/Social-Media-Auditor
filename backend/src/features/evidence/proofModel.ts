@@ -37,8 +37,8 @@ export const CLAIM_TYPES: readonly ClaimType[] = [
   {
     name: 'does not exist',
     proof:
-      'SafetyAudit\'s step line "Every settings section found was opened." with no page opened showing the feature or anything related. The places listed must plausibly cover where such a feature would be.',
-    topConfidence: 'medium',
+      'a page of the app stating that the feature is not there or not available (high), or SafetyAudit\'s step line "Every settings section found was opened." with no page opened showing the feature or anything related, the places listed plausibly covering where such a feature would be (medium).',
+    topConfidence: 'high',
   },
   {
     name: 'observed behaviour',
