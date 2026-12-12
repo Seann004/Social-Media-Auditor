@@ -27,6 +27,6 @@ describe('app judge rule 10: not available at all counts as off by default', () 
   })
 
   it('is in prompt version v7', () => {
-    expect(APP_PROMPT_VERSION).toBe('app-evidence-v8')
+    expect(APP_PROMPT_VERSION).toBe('app-evidence-v9')
   })
 })
