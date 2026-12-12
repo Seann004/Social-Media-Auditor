@@ -66,6 +66,15 @@ describe('runCheck: settings sections that are tabs on one page', () => {
   })
 })
 
+describe('runCheck: the sweep record when the run runs out of tokens', () => {
+  it('still records the full sweep SafetyAudit made before the token cap stopped the check (the live DM item)', async () => {
+    const { outcome } = await kit.check([SWITCH, openPath('/setting'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true, tokenCap: 400 }, { tokensPerStep: 100 })
+    expect(outcome.stop).toBe('tokens')
+    expect(lineText(outcome.steps)).toMatch(/clicked tab "Safety"/)
+    expect(outcome.steps.filter(isFullSweep)).toHaveLength(1)
+  })
+})
+
 describe('isSettingsPage', () => {
   const at = (path: string) => ({ url: `https://app.test${path}`, title: '', text: '', elements: [], frameUrls: [], hasPasswordField: false }) as AppView
   it('counts /setting as the settings area, and not a look-alike word', () => {

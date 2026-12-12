@@ -701,7 +701,11 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   while (stepsUsed() < maxSteps) {
     if (signal.aborted) return outcome({ stop: 'timeout' })
-    if (meter.used() >= tokenCap) return outcome({ stop: 'tokens' })
+    if (meter.used() >= tokenCap) {
+      // The sweep's own record uses no AI tokens: a sweep made before the cap (at the AI's finish) is still written down.
+      await recordFullSweep()
+      return outcome({ stop: 'tokens' })
+    }
     if (deps.itemTokenLimit !== undefined && meter.used() >= deps.itemTokenLimit) break
     if (view === null) view = await readView()
     if (view === null && unreadPagesInARow >= UNREADABLE_PAGES_BEFORE_STOP) {
