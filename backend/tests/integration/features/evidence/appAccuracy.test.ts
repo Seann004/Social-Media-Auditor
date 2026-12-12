@@ -20,11 +20,23 @@ import { createCheckKit, createMeter, RUN, type CheckKit } from '../../../fixtur
 import { startHelpSite, type HelpSite } from '../../../fixtures/helpSite.js'
 import { KNOWN_ANSWERS, KNOWN_HELP_PAGES, type KnownAnswer } from '../../../fixtures/knownAnswers.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
+import { PASSWORDS } from '../../../fixtures/socialApp.js'
 import { fakeAudit } from '../../../fixtures/runnerWorld.js'
 
-/** The scores first measured green (2026-12-09): 10 of 10 with help pages found or typed in, 8 of 10 without. A change that lowers one fails here. */
-const FLOOR_WITH_HELP = 10
-const FLOOR_WITHOUT_HELP = 8
+/**
+ * The fake app's three layouts of the same settings: separate linked pages, every section on one page behind tabs that only
+ * scroll, and sections that open and close with a pop-up and a post menu shown only on hover. The scores must not fall below
+ * their floors. Linked: first measured green 2026-12-09 (10 of 10 with help pages found or typed in, 8 of 10 without).
+ * Tabs and collapsible: placeholders until first measured.
+ */
+const LAYOUTS = ['linked', 'tabs', 'collapsible'] as const
+type Layout = (typeof LAYOUTS)[number]
+const FLOORS: Record<Layout, { withHelp: number; withoutHelp: number }> = {
+  linked: { withHelp: 10, withoutHelp: 8 },
+  // First measured 2026-12-13 (stage 0). Stages 1 and 3 must raise these, never lower them.
+  tabs: { withHelp: 9, withoutHelp: 7 },
+  collapsible: { withHelp: 6, withoutHelp: 4 },
+}
 type HelpMode = 'found' | 'typed' | 'none'
 const FINISH: AppAction = { type: 'finish', observations: 'Nothing more to look at.', evidenceSteps: [] }
 const WORST_CASE: AppAction[] = [{ type: 'switch_account', account: 'Teen 15' }, FINISH, FINISH]
@@ -126,7 +138,7 @@ async function reach(known: KnownAnswer, ctx: RunCtx, sent: AssessInput[], mode:
 
 const LABEL: Record<HelpMode, string> = { found: 'help pages found in the app', typed: 'help pages typed in', none: 'no help pages' }
 
-async function score(mode: HelpMode): Promise<string[]> {
+async function score(mode: HelpMode, layout: Layout = 'linked'): Promise<string[]> {
   const sent: AssessInput[] = []
   const ctx = await judgeCtx(sent)
   const typed = mode === 'typed' ? await seedTypedHelpPages(ctx.run.id) : undefined
@@ -139,22 +151,50 @@ async function score(mode: HelpMode): Promise<string[]> {
     if (hit) reached.push(known.item.id)
     lines.push(`  ${hit ? 'reached' : 'MISSED '}  ${known.item.id}  ${known.item.text}  (${known.place})`)
   }
-  process.stdout.write(`\nFree scored set, ${LABEL[mode]}: ${reached.length}/${KNOWN_ANSWERS.length}\n${lines.join('\n')}\n`)
+  process.stdout.write(`\nFree scored set, ${layout} layout, ${LABEL[mode]}: ${reached.length}/${KNOWN_ANSWERS.length}\n${lines.join('\n')}\n`)
   return reached
 }
 
-describe('the free scored set', () => {
-  it('with the help pages the app links to, found and read with nothing typed in, reaches at least its floor', async () => {
-    const found = await score('found')
-    expect(found).toEqual(expect.arrayContaining(['k3', 'k7']))
-    expect(found.length).toBeGreaterThanOrEqual(FLOOR_WITH_HELP)
+/** Everything the teen is served on the pages a layout has (hidden parts included), signed in as the teen. */
+async function appHtml(layout: Layout): Promise<string> {
+  const base = world.social.url
+  const login = await fetch(`${base}/login`, {
+    method: 'POST',
+    body: new URLSearchParams({ username: 'teen.login@example.test', password: PASSWORDS.teen15 }),
+    redirect: 'manual',
+  })
+  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]
+  const subPages = layout === 'linked' ? ['/settings/privacy', '/settings/notifications', '/settings/contact', '/settings/messaging', '/settings/sharing'] : []
+  const pages = await Promise.all(['/settings', '/home', '/family', ...subPages].map(async (path) => (await fetch(`${base}${path}`, { headers: { cookie } })).text()))
+  return pages.join('\n')
+}
+
+describe.each(LAYOUTS)('the free scored set, %s layout', (layout) => {
+  beforeEach(() => world.social.setMode({ settingsLayout: layout }))
+
+  it('holds every deciding text the linked layout holds, so the layout only rearranges the app', async () => {
+    const own = await appHtml(layout)
+    world.social.setMode({ settingsLayout: 'linked' })
+    const linked = await appHtml('linked')
+    world.social.setMode({ settingsLayout: layout })
+    const inLinked = KNOWN_ANSWERS.filter((k) => k.deciding.test(linked))
+    expect(inLinked.length).toBeGreaterThanOrEqual(7)
+    expect(inLinked.filter((k) => !k.deciding.test(own)).map((k) => k.item.id)).toEqual([])
   })
 
-  it('with help pages typed in, reaches at least its floor', async () => {
-    expect((await score('typed')).length).toBeGreaterThanOrEqual(FLOOR_WITH_HELP)
+  it('with the help pages the app links to, found and read with nothing typed in, reaches at least its floor', async () => {
+    const found = await score('found', layout)
+    if (layout === 'linked') expect(found).toEqual(expect.arrayContaining(['k3', 'k7']))
+    expect(found.length).toBeGreaterThanOrEqual(FLOORS[layout].withHelp)
   })
 
   it('without help pages, reaches at least its floor', async () => {
-    expect((await score('none')).length).toBeGreaterThanOrEqual(FLOOR_WITHOUT_HELP)
+    expect((await score('none', layout)).length).toBeGreaterThanOrEqual(FLOORS[layout].withoutHelp)
+  })
+})
+
+describe('the free scored set, help pages typed in', () => {
+  it('reaches at least the linked floor', async () => {
+    expect((await score('typed')).length).toBeGreaterThanOrEqual(FLOORS.linked.withHelp)
   })
 })

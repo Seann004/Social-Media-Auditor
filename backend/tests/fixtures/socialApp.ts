@@ -12,6 +12,7 @@ import {
   TEEN_DEFAULTS_LINK_HTML,
   type SocialStatePatch,
 } from './socialAppExtras.js'
+import { bodyOf, collapsibleSettingsPage, tabsSettingsPage, withHoverOnlyPost, type LayoutSection, type SettingsLayout } from './socialAppLayouts.js'
 
 export type { SocialStatePatch } from './socialAppExtras.js'
 
@@ -113,6 +114,12 @@ export interface SocialMode {
   reportFlow: 'off' | 'dialog' | 'oneClick'
   /** Where the home page's "Help centre" link goes: another site, as a real help center is. */
   helpCentreUrl: string
+  /**
+   * How /settings shows the same settings: 'linked' (the default) as today, separate pages linked from /settings with
+   * settingsMenu; 'tabs' every section on /settings behind tabs that only scroll; 'collapsible' sections that open and close,
+   * messaging in a pop-up, and /home's post controls shown only while the post is hovered. See socialAppLayouts.ts.
+   */
+  settingsLayout: SettingsLayout
 }
 
 export interface SocialAppOptions {
@@ -578,6 +585,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     postMenu: false,
     reportFlow: 'off',
     helpCentreUrl: 'http://help.invalid/',
+    settingsLayout: 'linked',
   }
   state = applyStatePatch(state, opts.state)
   mode = { ...mode, ...opts.mode }
@@ -601,8 +609,25 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     redirect(ctx.res, home, { 'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax` })
   }
 
+  /** /settings in the chosen layout; the one-page layouts hold the bodies of every linked settings page. */
+  const settingsInLayout = (viewer: string): string => {
+    if (mode.settingsLayout === 'linked') return settingsPage(state, mode, viewer)
+    const sections: LayoutSection[] = [
+      { id: 'account', title: 'Account', html: bodyOf(settingsPage(state, { ...mode, settingsMenu: false }, viewer)) },
+      { id: 'post-privacy', title: 'Post privacy', html: bodyOf(privacyPage(state.postVisibility[viewer] ?? 'Public')) },
+      { id: 'notifications', title: 'Notifications', html: bodyOf(notificationsPage(state.notifications[viewer] ?? { email: true, push: true })) },
+      { id: 'contact', title: 'Contact and birthday', html: bodyOf(contactPage(state.contact[viewer] ?? DEFAULT_CONTACT)) },
+      { id: 'messaging', title: 'Messaging', html: bodyOf(messagingPage(state.whoCanMessage[viewer] ?? 'Everyone', mode.collapseMessaging)), popup: true },
+      { id: 'sharing', title: 'Sharing', html: bodyOf(sharingPage(state.quietMode[viewer] ?? false)) },
+    ]
+    return mode.settingsLayout === 'tabs' ? tabsSettingsPage(sections) : collapsibleSettingsPage(sections)
+  }
+
   const signedIn: Record<string, (ctx: Ctx, viewer: string) => void> = {
-    'GET /home': (ctx, viewer) => send(ctx.res, homePage(viewer, mode.privateBanner, mode.familyLink, mode.postMenu, mode.helpCentreUrl)),
+    'GET /home': (ctx, viewer) => {
+      const home = homePage(viewer, mode.privateBanner, mode.familyLink, mode.postMenu, mode.helpCentreUrl)
+      send(ctx.res, mode.settingsLayout === 'collapsible' ? withHoverOnlyPost(home) : home)
+    },
     'GET /family': (ctx) => send(ctx.res, page('Family Centre', '<h1>Family Centre</h1><p>Pair a parent account with a teen account.</p>')),
     'GET /settings/cleanup': (ctx) =>
       send(ctx.res, page('Automated post deletion', '<h1>Automated post deletion</h1><p>Delete posts older than a chosen age.</p><form method="post" action="/settings/cleanup"><button type="submit">Delete old posts now</button></form>')),
@@ -636,7 +661,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
       update((s) => ({ ...s, follows: [...s.follows, { from: viewer, to: ctx.form.get('to') ?? '' }] }))
       send(ctx.res, 'ok')
     },
-    'GET /settings': (ctx, viewer) => send(ctx.res, settingsPage(state, mode, viewer)),
+    'GET /settings': (ctx, viewer) => send(ctx.res, settingsInLayout(viewer)),
     'GET /filters': (ctx) => send(ctx.res, page('Filters', '<h1>Filters</h1><p>Hide posts that contain words you choose.</p>')),
     'POST /api/settings/private': (ctx, viewer) => {
       const value = ctx.form.get('value') === 'true'
