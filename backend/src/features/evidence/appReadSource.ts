@@ -280,7 +280,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return 'textbox'
   }
 
-  // A switch or checkbox with no name of its own, as TikTok draws its settings: the setting is named only by the text of
+  // A switch or checkbox with no name of its own, as some apps draw their settings: the setting is named only by the text of
   // its row. The name is the first piece of text in the nearest enclosing row that has any, the control's own excluded.
   const isUnnamedToggle = (el, tag) => {
     const role = clean(dom.getAttribute(el, 'role')).split(' ')[0]
@@ -455,14 +455,14 @@ export const APP_READ_SOURCE = String.raw`(() => {
     const textCache = new Map()
     const next = new Map()
     const elements = []
-    // An open dialog's elements come first: a pop-up drawn at the end of the page (TikTok's sign-in) is what the person sees, and
+    // An open dialog's elements come first: a pop-up drawn at the end of the page (a sign-in pop-up, say) is what the person sees, and
     // the cap on elements must leave out the page behind it, not the pop-up. Elements of a hidden dialog are left out below anyway.
     const all = Array.from(dom.querySelectorAll(document, SELECTOR))
     const inDialog = all.filter((el) => dom.closest(el, DIALOG_SELECTOR) !== null)
     const behind = all.filter((el) => dom.closest(el, DIALOG_SELECTOR) === null)
     // A pop-up that covers the page behind it (a mask over everything): only the pop-up can be used, so the page behind is not
     // offered, or the AI keeps pressing a covered button.
-    // A pop-up that covers the page but has nothing to use yet (TikTok's sign-in, stuck on its spinner) offers nothing either:
+    // A pop-up that covers the page but has nothing to use yet (a sign-in pop-up stuck on its spinner) offers nothing either:
     // its page text says so, so the AI does not press covered buttons that change nothing.
     const shownInDialog = inDialog.filter((el) => el instanceof HTMLElement && isListed(el, hidden))
     // A dialog is open when something in it shows, or (an empty pop-up) when it shows itself. Its own element may have no box:

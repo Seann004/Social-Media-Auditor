@@ -127,7 +127,7 @@ export const APP_MAX_HELP_LINKS = 5
 /** How many help pages an app run reads in all, from the help links its checks found (no AI). */
 export const APP_MAX_HELP_PAGES = 15
 /**
- * What one checked item may use, step and judge calls together: a TikTok item used about 40 000 (2026-12-10). An app run's
+ * What one checked item may use, step and judge calls together: a real-app item used about 40 000 (2026-12-10). An app run's
  * cap is this per item (see appBudget.ts), never more than APP_MAX_TOKENS_PER_RUN.
  */
 export const APP_TOKENS_PER_ITEM = 50_000
@@ -241,5 +241,5 @@ export const REPO_LOCK_FILES: readonly string[] = [
 /** The only hosts a repo run talks to. */
 export const REPO_GITHUB_HOSTS: readonly string[] = ['api.github.com', 'codeload.github.com']
 
-/** How long a click on a covered element rests the mouse over it before checking again: pages that show controls on hover (TikTok's "more" on a video). */
+/** How long a click on a covered element rests the mouse over it before checking again: pages that show controls on hover (a "more" button on a video, say). */
 export const APP_HOVER_SETTLE_MS = 300

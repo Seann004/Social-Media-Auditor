@@ -41,7 +41,7 @@ const REAL_LOOKUP: HostLookupParts = {
 
 /**
  * Every address of a host. On Windows the system lookup of a host with no IPv6 address waits about 11 seconds, longer
- * than an app such as TikTok waits for its own request, so its sign-in never loads. The DNS servers are asked directly
+ * than some apps wait for its own request, so its sign-in never loads. The DNS servers are asked directly
  * instead, for IPv4 and IPv6 at once. The system lookup is used only when they find nothing (a hosts-file name,
  * localhost) or one of them cannot answer. It fails closed: when nothing finds an address it rejects, and the guard blocks.
  */

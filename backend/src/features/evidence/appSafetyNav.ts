@@ -13,7 +13,7 @@ function inSettings(address: string): boolean {
   return pathSegments(address).some((segment) => SETTINGS_SEGMENT.test(segment))
 }
 
-/** A page in the app's settings area, such as /settings/privacy or TikTok's /setting. */
+/** A page in the app's settings area, such as /settings/privacy or a single /setting page. */
 export function isSettingsPage(view: AppView): boolean {
   return inSettings(view.url)
 }
@@ -33,7 +33,7 @@ export function isSettingsLink(element: AppElement, view: AppView): boolean {
 }
 
 /**
- * A link on a settings page to a page of the same site: a menu entry of the settings area, such as Mastodon's
+ * A link on a settings page to a page of the same site: a menu entry of the settings area, such as
  * "Automated post deletion". Its address still has to pass the usual address checks before it is opened.
  */
 export function isSettingsMenuEntry(element: AppElement, view: AppView): boolean {

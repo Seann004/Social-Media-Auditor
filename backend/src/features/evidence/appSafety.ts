@@ -151,7 +151,7 @@ const MENU_ENTRY_CLICK =
   'This could delete, pay for, log out of or change an account, so it is not clicked. It is a settings menu entry: its page can be opened with open_link and this ref, which only loads the page.'
 
 /**
- * A destructive word in a label refuses the action, except for a settings menu entry with a safe address (Mastodon's
+ * A destructive word in a label refuses the action, except for a settings menu entry with a safe address (for example
  * "Automated post deletion"): open_link by its ref loads that address and runs none of the app's script, so it only shows
  * the page. A click on it stays refused, and its reason says how the page can be opened.
  */

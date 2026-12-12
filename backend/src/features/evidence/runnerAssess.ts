@@ -55,7 +55,7 @@ export function draftQuotes(result: AssessedItem, sent: ReadonlyMap<string, Pass
   const holds = (p: Passage, text: string): boolean => isQuoteVerified(text, p.text) && !(round.isUnproven?.(text, p) ?? false)
   return result.quotes.map((q) => {
     // A quote counts against the passage it names, if that passage was sent. A long page is cut into slices, and the AI may name
-    // the wrong slice of the right page (the live TikTok Family Pairing quote): then the first other sent slice of that same page
+    // the wrong slice of the right page (as a live run's quote did): then the first other sent slice of that same page
     // that holds it. Never a slice of another page.
     const named = q.passageId === null ? undefined : sent.get(q.passageId)
     if (named === undefined || holds(named, q.text)) return { text: q.text, passage: named, verified: named !== undefined }

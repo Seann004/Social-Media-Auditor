@@ -465,7 +465,7 @@ export interface BorrowedGuardedContext extends GuardedContext {
 
 /**
  * Own-Chrome mode only: guards the auditor's Chrome's own profile instead of opening a fresh context, so a sign-in the
- * auditor made there once (with any emailed code an app such as TikTok asks a new device for) is used by every check. The
+ * auditor made there once (with any emailed code some apps ask a new device for) is used by every check. The
  * same guard as createGuardedContext covers every request of the profile, all its tabs included, until release(). The
  * caller opens its own pages and closes them; the profile itself is never closed. Its service workers cannot be blocked
  * as a fresh context's are.

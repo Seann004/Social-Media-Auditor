@@ -45,7 +45,7 @@ export function detectBlock(view: AppView): string | null {
   if (BLOCK_TITLE_PATTERN.test(title) || BLOCK_TITLE_EXTRA.test(title)) return 'The page is a bot check or an access block.'
   const text = normalised(view.text)
   if (STRONG_BLOCK.test(text)) return 'The page asks to prove the visitor is human.'
-  // A verification step inside a full page (TikTok's): its button to send the code tells it from settings that only describe one.
+  // A verification step inside a full page (as some apps show): its button to send the code tells it from settings that only describe one.
   if (IDENTITY_CHECK.test(text) && view.elements.some(isCodeButton)) return IDENTITY_REASON
   for (const dialog of view.elements.filter((el) => el.role === 'dialog' || el.role === 'alertdialog')) {
     const reason = softReason(normalised(`${dialog.name} ${dialog.contextText}`))

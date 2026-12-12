@@ -91,7 +91,7 @@ async function openLink(env: ActionEnv, action: { ref?: string; url?: string }):
   try {
     navigation = await gotoGuarded(env.page, target, env.guard, APP_ACTION_TIMEOUT_MS)
   } catch (err) {
-    // The server would not give the page for its address (TikTok answers some of its own pages only to a click). A name
+    // The server would not give the page for its address (some apps answer some of their own pages only to a click). A name
     // that does not resolve, a lost connection or a redirect that cut the load short is another failure, left as it is.
     if (err instanceof Error && REFUSED_BY_SERVER.test(err.message)) return fail(REFUSED_ADDRESS)
     throw err

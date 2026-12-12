@@ -1,6 +1,6 @@
 /**
  * A test account's saved sign-in: the app's cookies at the end of a run, sealed with the same key as the account's
- * password, so the next run's fresh session for that account starts signed in. An app such as TikTok asks a new
+ * password, so the next run's fresh session for that account starts signed in. Some apps ask a new
  * device to prove who it is; with the sign-in kept, that is asked once per account instead of every run. Accounts
  * never share cookies: each one has its own. Saving and loading never stop a run.
  */

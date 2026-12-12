@@ -107,7 +107,7 @@ export const isDeadEnd = (done: DoneAction): boolean =>
 
 /**
  * Whether `action` goes back to a dead end: an earlier action of this check, the same type, element and payload, that changed
- * nothing on a page that looked exactly as the page does now. The live TikTok run clicked a dead "More", went to the profile and
+ * nothing on a page that looked exactly as the page does now. A live run clicked a dead "More", went to the profile and
  * back, and clicked it again: isRepeat only sees the step just before. A click that opened a menu changed the page, so it is
  * never a dead end.
  */
@@ -137,7 +137,7 @@ export function readingOf(view: AppView): string {
 }
 
 /**
- * The refusal of a click asked again after it showed nothing new on the same page, at any earlier step. The live TikTok run
+ * The refusal of a click asked again after it showed nothing new on the same page, at any earlier step. A live run
  * clicked its "Privacy" tab five times: the tab only scrolls a page that already holds every section, and it changes the tab's
  * selected state, so the dead-end rule (an identical page) never saw it.
  */

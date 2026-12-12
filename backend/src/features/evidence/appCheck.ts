@@ -193,7 +193,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let earlyFinishRefused = false
   /**
    * The settings sections seen (key to the section), the keys opened, and the free steps spent opening the rest. A section is a
-   * linked settings page, or a tab of a settings page that holds every section on one page (TikTok's /setting), clicked on that page.
+   * linked settings page, or a tab of a settings page that holds every section on one page (a single /setting page, say), clicked on that page.
    */
   let settingsLinks: ReadonlyMap<string, { name: string; url: string; tab?: boolean }> = new Map()
   let seenPaths: ReadonlySet<string> = new Set()
@@ -325,7 +325,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const tabKey = (pageUrl: string, name: string): string => accountKey(`${pathOf(pageUrl)}#tab:${name.trim().toLowerCase()}`)
 
   /**
-   * The links of a settings page's own menu that lead outside the settings area, such as Mastodon's "Filters" at /filters:
+   * The links of a settings page's own menu that lead outside the settings area, such as a "Filters" entry at /filters:
    * a same-site link counts once two settings pages have shown it, as a sidebar does. The app's start page never counts.
    */
   function menuEntriesOf(at: AppView): AppElement[] {

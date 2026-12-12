@@ -1,5 +1,5 @@
 /**
- * Waits for a page drawn by script to be steady before it is read. A web app such as Mastodon's loads
+ * Waits for a page drawn by script to be steady before it is read. A web app such as a social app's loads
  * a blank document, then draws its menu, then fetches and draws the page itself; reading as soon as
  * the document has loaded gives the blank or half-drawn page. The page is steady once it has loaded,
  * shows some text, has not changed and has had no request in flight for a short quiet time. Never

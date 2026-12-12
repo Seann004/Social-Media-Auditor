@@ -94,7 +94,7 @@ export function errorPageNote(after: AppView): string | null {
   return null
 }
 
-/** How many new named elements make a click count as having opened a menu or panel (TikTok's "More" adds 20). */
+/** How many new named elements make a click count as having opened a menu or panel (a real "More" menu added 20). */
 const MENU_MIN_ENTRIES = 3
 const MENU_NAMED_ENTRIES = 8
 
