@@ -36,9 +36,9 @@ describe('fetchProjectComplianceSummary', () => {
     expect(await db.fetchProjectComplianceSummary([P])).toEqual({ [P]: { percentage: 50, answered: 2, total: 2 } })
   })
 
-  it('does not count an item the auditors disagree on until it is resolved', async () => {
+  it('scores an unresolved disagreement at the mean of the answers, without counting it as answered', async () => {
     tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant'), answer(P, PI1, U.aud2, 'non_compliant'), answer(P, PI2, U.aud, 'compliant'))
-    expect((await db.fetchProjectComplianceSummary([P]))[P]).toEqual({ percentage: 100, answered: 1, total: 2 })
+    expect((await db.fetchProjectComplianceSummary([P]))[P]).toEqual({ percentage: 75, answered: 1, total: 2 })
 
     tables.Checklist_Resolution.push({ resolutionId: 'x', projectId: P, itemId: PI1, resolvedStatus: 'non_compliant' })
     expect((await db.fetchProjectComplianceSummary([P]))[P]).toEqual({ percentage: 50, answered: 2, total: 2 })
@@ -75,8 +75,17 @@ describe('fetchComplianceScores', () => {
     const scores = await db.fetchComplianceScores(P)
     expect(scores).toHaveLength(2)
     expect(scores[0]).toMatchObject({ guidelineId: PG, guidelineName: 'Online Safety Code', totalItems: 2, answeredItems: 2, compliantItems: 1, notApplicableItems: 1, scorePercentage: 100 })
+    expect(scores[0]).toMatchObject({ disputedItems: 0, kappa: 0, kappaSharedItems: 1 })
     expect(scores[1]).toMatchObject({ guidelineId: 'pg2', guidelineName: 'Guideline', shortName: 'Guideline', totalItems: 0, answeredItems: 0, scorePercentage: 0 })
     expect(Number.isNaN(Date.parse(scores[0].timeCalculated))).toBe(false)
+  })
+
+  it('lowers the score when a second auditor disagrees', async () => {
+    tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant'), answer(P, PI2, U.aud, 'compliant'))
+    expect((await db.fetchComplianceScores(P))[0].scorePercentage).toBe(100)
+
+    tables.Audit_Result.push(answer(P, PI1, U.aud2, 'partially'), answer(P, PI2, U.aud2, 'compliant'))
+    expect((await db.fetchComplianceScores(P))[0]).toMatchObject({ answeredItems: 1, disputedItems: 1, scorePercentage: 87.5 })
   })
 
   it('throws when a query fails', async () => {
@@ -90,12 +99,12 @@ describe('fetchComplianceScores', () => {
 describe('computeInterRaterReliability', () => {
   it('answers null without two auditors on the same item', async () => {
     tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant'), answer(P, PI2, U.aud2, 'compliant'), answer(P, PI1, U.aud2, 'not_applicable'))
-    expect(await db.computeInterRaterReliability(P)).toEqual({ kappa: null, sharedItems: 0, raterPair: null })
+    expect(await db.computeInterRaterReliability(P)).toEqual({ kappa: null, sharedItems: 0, raterCount: 2, byGuideline: { [PG]: { kappa: null, sharedItems: 0 } } })
   })
 
   it('answers 1 for perfect agreement and -1 for opposite answers', async () => {
     tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant'), answer(P, PI1, U.aud2, 'compliant'))
-    expect(await db.computeInterRaterReliability(P)).toEqual({ kappa: 1, sharedItems: 1, raterPair: [U.aud, U.aud2] })
+    expect(await db.computeInterRaterReliability(P)).toMatchObject({ kappa: 1, sharedItems: 1, raterCount: 2 })
 
     resetTables(coreWorld())
     tables.Audit_Result.push(
@@ -105,16 +114,25 @@ describe('computeInterRaterReliability', () => {
     expect((await db.computeInterRaterReliability(P)).kappa).toBe(-1)
   })
 
-  it('uses the pair of auditors that share the most items', async () => {
+  it('averages kappa over every pair of auditors and reports it per guideline', async () => {
     tables.Audit_Result.push(
       answer(P, PI1, U.aud, 'compliant'), answer(P, PI1, U.aud2, 'partially'), answer(P, PI1, U.head, 'compliant'),
       answer(P, PI2, U.aud, 'non_compliant'), answer(P, PI2, U.aud2, 'non_compliant'),
+      answer(P, 'g2-item', U.aud, 'compliant', 'pg2'), answer(P, 'g2-item', U.aud2, 'compliant', 'pg2'),
     )
     const r = await db.computeInterRaterReliability(P)
-    expect(r.raterPair).toEqual([U.aud, U.aud2])
-    expect(r.sharedItems).toBe(2)
+    expect(r.raterCount).toBe(3)
+    expect(r.sharedItems).toBe(3)
     expect(r.kappa).toBeGreaterThan(0)
     expect(r.kappa).toBeLessThan(1)
+    expect(r.byGuideline[PG].sharedItems).toBe(2)
+    expect(r.byGuideline.pg2).toEqual({ kappa: 1, sharedItems: 1 })
+  })
+
+  it('weights a partial-versus-compliant split less than a compliant-versus-non-compliant one', () => {
+    const near = db.weightedKappa([[2, 1], [0, 0], [2, 2]])!
+    const far = db.weightedKappa([[2, 0], [0, 0], [2, 2]])!
+    expect(near).toBeGreaterThan(far)
   })
 
   it('throws when the query fails', async () => {

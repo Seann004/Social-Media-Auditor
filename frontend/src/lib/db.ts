@@ -80,6 +80,9 @@ export interface DbComplianceScore {
   compliantItems: number
   nonCompliantItems: number
   notApplicableItems: number
+  disputedItems: number
+  kappa: number | null
+  kappaSharedItems: number
   weightedCompliant: number
   scorePercentage: number
   timeCalculated: string
@@ -204,10 +207,14 @@ export async function fetchProjectComplianceSummary(
   return request<Record<string, ProjectComplianceSummary>>(`/projects/compliance-summary?ids=${projectIds.join(',')}`)
 }
 
-export interface ProjectReliability {
+export interface KappaResult {
   kappa: number | null
   sharedItems: number
-  raterPair: [string, string] | null
+}
+
+export interface ProjectReliability extends KappaResult {
+  raterCount: number
+  byGuideline: Record<string, KappaResult>
 }
 
 export async function fetchProjectReliability(projectId: string): Promise<ProjectReliability> {
@@ -313,6 +320,10 @@ export async function deleteGuideline(guidelineId: string): Promise<void> {
   await request(`/guidelines/${guidelineId}`, {
     method: 'DELETE',
   })
+}
+
+export async function fetchLibraryItems(): Promise<DbChecklistItem[]> {
+  return request<DbChecklistItem[]>('/guidelines/items')
 }
 
 export async function fetchGuidelineItems(guidelineId: string): Promise<DbChecklistItem[]> {

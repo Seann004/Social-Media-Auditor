@@ -50,23 +50,34 @@ let initFromDbGen = 0
 
 const guidelineItemsCache = new Map<string, ChecklistItem[]>()
 
+const STATUS_RATING: Partial<Record<ChecklistItemStatus, number>> = { compliant: 1, partially: 0.5, non_compliant: 0 }
+
 export function reconcileResponse(rows: AuditResponse[], resolvedStatus?: ChecklistItemStatus): AuditResponse | undefined {
   if (rows.length === 0) return undefined
   const distinctStatuses = new Set(rows.map((r) => r.status))
   const status = resolvedStatus ?? (distinctStatuses.size === 1 ? rows[0].status : 'needs_review')
   const latest = rows.reduce((a, b) => (a.updatedAt >= b.updatedAt ? a : b))
-  return { ...latest, status }
+  const ratings = rows.map((r) => STATUS_RATING[r.status]).filter((v): v is number => v !== undefined)
+  const disputedRating = status === 'needs_review' && ratings.length > 0
+    ? ratings.reduce((a, b) => a + b, 0) / ratings.length
+    : undefined
+  return { ...latest, status, disputedRating }
 }
 
 function emptyScore(): ProjectScore {
-  return { total: 0, compliant: 0, nonCompliant: 0, notApplicable: 0, answered: 0, applicable: 0, percentage: 0, progress: 0 }
+  return { total: 0, compliant: 0, nonCompliant: 0, notApplicable: 0, answered: 0, disputed: 0, applicable: 0, percentage: 0, progress: 0 }
 }
 
 export function calcScore(items: ChecklistItem[], responses: ResponseMap, projectId: string): ProjectScore {
   const total = items.length
-  let compliant = 0, nonCompliant = 0, notApplicable = 0, answered = 0, weightedCompliant = 0
+  let compliant = 0, nonCompliant = 0, notApplicable = 0, answered = 0, disputed = 0, weightedCompliant = 0
   for (const item of items) {
     const resp = responses[rkey(projectId, item.id)]
+    if (resp?.status === 'needs_review' && resp.disputedRating !== undefined) {
+      disputed++
+      weightedCompliant += resp.disputedRating
+      continue
+    }
     if (!resp || resp.status === 'not_started' || resp.status === 'needs_review') continue
     answered++
     if (resp.status === 'compliant') { compliant++; weightedCompliant += 1 }
@@ -74,10 +85,10 @@ export function calcScore(items: ChecklistItem[], responses: ResponseMap, projec
     else if (resp.status === 'non_compliant') nonCompliant++
     else if (resp.status === 'not_applicable') notApplicable++
   }
-  const applicable = answered - notApplicable
+  const applicable = answered - notApplicable + disputed
   const percentage = applicable > 0 ? Math.round((weightedCompliant / applicable) * 1000) / 10 : 0
   const progress = total > 0 ? Math.round((answered / total) * 100) : 0
-  return { total, compliant, nonCompliant, notApplicable, answered, applicable, percentage, progress }
+  return { total, compliant, nonCompliant, notApplicable, answered, disputed, applicable, percentage, progress }
 }
 
 function mapDbProject(p: db.DbProject): AuditProject {
@@ -318,13 +329,17 @@ export const useStore = create<StoreState>()(
     const isStale = () => myGen !== initFromDbGen || get().currentUserId !== currentUserId
     set({ loading: true, dbError: null })
     try {
+      const earlyLibraryItems = guidelineItemsCache.size === 0 ? db.fetchLibraryItems().catch(() => null) : Promise.resolve(null)
       const [dbUsers, dbGuidelines, dbProjects] = await Promise.all([
         db.fetchAllUsers(),
         db.fetchGuidelines(),
         db.fetchUserProjects(currentUserId),
       ])
       const projectIds = (dbProjects ?? []).map((p) => p.projectId)
-      const complianceSummary = await db.fetchProjectComplianceSummary(projectIds)
+      const [complianceSummary, loadedLibraryItems] = await Promise.all([
+        db.fetchProjectComplianceSummary(projectIds),
+        earlyLibraryItems,
+      ])
       const complianceMap: Record<string, number> = {}
       const projectItemCounts: Record<string, { answered: number; total: number }> = {}
       for (const [pid, s] of Object.entries(complianceSummary)) {
@@ -348,13 +363,12 @@ export const useStore = create<StoreState>()(
         users.push(currentUser)
       }
 
-      const guidelinesNeedingFetch = dbGuidelines.filter((g) => !guidelineItemsCache.has(g.guidelineId))
-      await Promise.all(
-        guidelinesNeedingFetch.map(async (g) => {
-          const items = await db.fetchGuidelineItems(g.guidelineId).catch(() => [])
-          guidelineItemsCache.set(g.guidelineId, items.map(mapDbItem))
-        })
-      )
+      if (dbGuidelines.some((g) => !guidelineItemsCache.has(g.guidelineId))) {
+        const libraryItems = loadedLibraryItems ?? await db.fetchLibraryItems().catch(() => null)
+        if (libraryItems) for (const g of dbGuidelines) {
+          guidelineItemsCache.set(g.guidelineId, libraryItems.filter((i) => i.guidelineId === g.guidelineId).map(mapDbItem))
+        }
+      }
       const globalChecklistItems = dbGuidelines.flatMap((g) => guidelineItemsCache.get(g.guidelineId) ?? [])
 
       if (isStale()) { if (myGen === initFromDbGen) set({ loading: false }); return }
