@@ -4,6 +4,7 @@
  * back. A re-assess judges the recorded steps again without a browser. Like a pages run, it never
  * changes an answer or the score.
  */
+import { createSignInStore } from './appSignIn.js'
 import { decideStep as groqDecideStep } from './appAgent.js'
 import { runCheck, type CheckDeps } from './appCheck.js'
 import { agentAccountOf } from './loginKind.js'
@@ -264,7 +265,9 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   // The sessions outlive the run's timeout, so that its changes can still be put back (ruling A22).
   // They end when a restore's grace runs out, and in any case when the pool is closed.
   const sessions = new AbortController()
-  const pool = createSessionPool({ browser, baseGuard: ctx.deps.guard, app: source, accounts, secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal) })
+  // Each account keeps its own sealed sign-in between runs, so an app that asks a new device for a code asks once.
+  const signIns = createSignInStore({ repo: app.appRepo, key: secretKey, projectId: ctx.run.projectId, app: source })
+  const pool = createSessionPool({ browser, baseGuard: ctx.deps.guard, app: source, accounts, secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), signIns })
   const meter = createMeter()
   const { repo, screenshots, apiKey, model } = ctx.deps
   const setup: CheckSetup = {

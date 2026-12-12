@@ -15,6 +15,8 @@ export function createMemoryAppRepository(): AppRepository {
   const accounts: TestAccount[] = []
   const steps: AppStep[] = []
   const changes: AppChange[] = []
+  // Sealed sign-ins by account id, apart from the accounts, as the column is apart from TestAccount.
+  let signIns: ReadonlyMap<string, string> = new Map()
 
   const labelTaken = (projectId: string, label: string, exceptId?: string): boolean =>
     accounts.some((a) => a.projectId === projectId && a.label === label && a.id !== exceptId)
@@ -69,9 +71,17 @@ export function createMemoryAppRepository(): AppRepository {
       const index = accounts.findIndex((a) => a.id === id)
       if (index < 0) return
       accounts.splice(index, 1)
+      signIns = new Map([...signIns].filter(([accountId]) => accountId !== id))
       // As the foreign keys of migration 002 do: on delete set null.
       steps.forEach((s, i) => { if (s.accountId === id) steps[i] = { ...s, accountId: null } })
       changes.forEach((c, i) => { if (c.accountId === id) changes[i] = { ...c, accountId: null } })
+    },
+
+    async getSavedSignIn(accountId) {
+      return signIns.get(accountId) ?? null
+    },
+    async setSavedSignIn(accountId, blob) {
+      signIns = blob === null ? new Map([...signIns].filter(([id]) => id !== accountId)) : new Map(signIns).set(accountId, blob)
     },
 
     async addStep(input) {

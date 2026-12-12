@@ -41,6 +41,10 @@ export interface AppRepository {
   /** Throws TestAccountLabelTakenError when the new label is taken. */
   updateTestAccount(id: string, patch: TestAccountPatch): Promise<TestAccount>
   deleteTestAccount(id: string): Promise<void>
+  /** The account's sealed sign-in (see appSignIn.ts), or null. Kept apart from TestAccount so no view can show it. */
+  getSavedSignIn(accountId: string): Promise<string | null>
+  /** Stores or (null) clears the account's sealed sign-in. */
+  setSavedSignIn(accountId: string, blob: string | null): Promise<void>
 
   addStep(input: NewAppStep): Promise<AppStep>
   /** One run's steps in position order, for one item or (without `itemId`) for all. */

@@ -1,4 +1,5 @@
 import type { Browser, Page, Request } from 'playwright'
+import type { SavedSignInStore } from './appSignIn.js'
 import { createAppGuard, isInAppScope } from './appGuard.js'
 import { isWorldAlive, readAppView, screenshotMasked, withMasks } from './appRead.js'
 import {
@@ -51,6 +52,8 @@ export interface SessionPoolOptions {
   secretKey: Buffer
   signal: AbortSignal
   aborted: Promise<null>
+  /** Each account's own saved sign-in: loaded into its fresh session, saved when the sessions close. Not used with a borrowed profile. */
+  signIns?: SavedSignInStore
 }
 
 export interface AppSession {
@@ -90,6 +93,8 @@ const UNUSABLE_REASON = 'signing in failed twice'
 interface OpenSession {
   session: AppSession
   context: RunContext
+  /** Whether the session uses the auditor's own Chrome profile, which keeps its own sign-in. */
+  borrowed: boolean
   /** Takes the session back to the app address. */
   reset(): Promise<void>
 }
@@ -102,8 +107,33 @@ function describeFailure(err: unknown, address: string): ActionResult {
   return { ok: false, detail: FAILED }
 }
 
+/** Puts the account's saved sign-in into its fresh context. A store that fails leaves the session signed out. */
+async function loadSignIn(opts: SessionPoolOptions, context: RunContext, account: TestAccount): Promise<void> {
+  if (opts.signIns === undefined) return
+  try {
+    const cookies = await opts.signIns.load(account.id)
+    if (cookies !== null && cookies.length > 0) await context.context.addCookies(cookies)
+  } catch (err) {
+    logCaptureFailure('Could not load a saved sign-in', redactUrl(opts.app.appUrl), err instanceof Error ? err.name : 'error')
+  }
+}
+
+/** Keeps the account's sign-in for its next run. Never rejects. */
+async function saveSignIn(opts: SessionPoolOptions, opened: OpenSession): Promise<void> {
+  if (opts.signIns === undefined || opened.borrowed) return
+  try {
+    await opts.signIns.save(opened.session.account.id, await opened.context.context.cookies())
+  } catch (err) {
+    logCaptureFailure('Could not save a sign-in', redactUrl(opts.app.appUrl), err instanceof Error ? err.name : 'error')
+  }
+}
+
 async function createSession(opts: SessionPoolOptions, guard: UrlGuard, account: TestAccount): Promise<OpenSession> {
   const { app, signal } = opts
+  // In the auditor's own Chrome, a single test account uses that Chrome's own profile, so a sign-in the auditor made
+  // there once (with any emailed code an app asks a new device for) carries over. Two or more accounts keep fresh
+  // contexts, never sharing cookies; each gets its own saved sign-in instead.
+  const borrowed = isOwnChrome() && opts.accounts.length === 1
   // Files may come from any host the base guard allows; documents only from the app's scope (ruling A28).
   const context = await openRunContext({
     browser: opts.browser,
@@ -115,13 +145,11 @@ async function createSession(opts: SessionPoolOptions, guard: UrlGuard, account:
     logUrl: redactUrl(app.appUrl),
     followPageRedirects: true,
     ownBrowser: isOwnChrome(),
-    // In the auditor's own Chrome, a single test account uses that Chrome's own profile, so a sign-in the auditor made
-    // there once (with any emailed code an app asks a new device for) carries over. Two or more accounts keep fresh
-    // contexts, never sharing cookies.
-    borrowProfile: isOwnChrome() && opts.accounts.length === 1,
+    borrowProfile: borrowed,
   })
   if (context === null) throw new Error(`Could not open a browser session for ${account.label}.`)
   try {
+    if (!borrowed) await loadSignIn(opts, context, account)
     const page = await context.newPage()
     page.setDefaultTimeout(APP_ACTION_TIMEOUT_MS)
     page.on('popup', (popup) => void popup.close().catch(() => undefined))
@@ -129,7 +157,7 @@ async function createSession(opts: SessionPoolOptions, guard: UrlGuard, account:
     const landed = await gotoGuarded(page, app.appUrl, guard, APP_ACTION_TIMEOUT_MS)
     if (landed.blockedReason !== null) throw new Error(`The app address could not be opened: ${landed.blockedReason}`)
     await waitForSteadyPage(page, inFlight)
-    return { ...buildSession(opts, guard, account, page, inFlight), context }
+    return { ...buildSession(opts, guard, account, page, inFlight), context, borrowed }
   } catch (err) {
     await context.end()
     throw err
@@ -142,7 +170,7 @@ function buildSession(
   account: TestAccount,
   page: Page,
   inFlight: () => number,
-): Omit<OpenSession, 'context'> {
+): Omit<OpenSession, 'context' | 'borrowed'> {
   const { app } = opts
   // Private to the session: the last read's world, and the credentials typed so far.
   let world: IsolatedWorld | null = null
@@ -362,7 +390,7 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
       const all = [...open.values()]
       open = new Map()
       opening = new Map()
-      await Promise.all(all.map((opened) => opened.context.end()))
+      await Promise.all(all.map((opened) => saveSignIn(opts, opened).then(() => opened.context.end())))
     },
   }
 }

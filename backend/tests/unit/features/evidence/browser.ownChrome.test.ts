@@ -132,6 +132,46 @@ describe('the app audit session', () => {
   })
 })
 
+describe("a single account's own-Chrome run and saved sign-ins", () => {
+  it("neither loads nor saves a saved sign-in: the Chrome's own profile keeps it", async () => {
+    const saved = { endpoint: process.env.BROWSER_WS_ENDPOINT, own: process.env.BROWSER_OWN_CHROME }
+    const world = await startAppWorld()
+    process.env.BROWSER_WS_ENDPOINT = 'http://127.0.0.1:1'
+    process.env.BROWSER_OWN_CHROME = 'on'
+    const calls: string[] = []
+    const pool = createSessionPool({
+      browser: connected,
+      baseGuard: world.baseGuard,
+      app: world.app,
+      accounts: [world.teen],
+      secretKey: world.secretKey,
+      signal: world.abort.signal,
+      aborted: world.aborted,
+      signIns: {
+        load: async (id) => {
+          calls.push(`load ${id}`)
+          return null
+        },
+        save: async (id) => {
+          calls.push(`save ${id}`)
+        },
+      },
+    })
+    try {
+      await pool.open(world.teen.id)
+      await pool.closeAll()
+      expect(calls).toEqual([])
+    } finally {
+      await pool.closeAll()
+      await world.close()
+      if (saved.endpoint === undefined) delete process.env.BROWSER_WS_ENDPOINT
+      else process.env.BROWSER_WS_ENDPOINT = saved.endpoint
+      if (saved.own === undefined) delete process.env.BROWSER_OWN_CHROME
+      else process.env.BROWSER_OWN_CHROME = saved.own
+    }
+  })
+})
+
 describe("borrowing the Chrome's own profile", () => {
   const openRun = (abort = new AbortController()) =>
     openRunContext({

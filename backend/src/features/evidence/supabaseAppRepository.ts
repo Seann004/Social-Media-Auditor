@@ -44,7 +44,8 @@ const toSource = (row: Row): AppSource => ({
   updatedBy: row.updatedBy ?? null,
 })
 
-const toAccount = (row: Row): TestAccount => ({
+// The sealed sign-in column is dropped here: it is read only through getSavedSignIn, never as part of an account.
+const toAccount = ({ signInCiphertext: _signIn, ...row }: Row): TestAccount => ({
   ...(row as TestAccount),
   age: row.age ?? null,
   handles: row.handles ?? [],
@@ -130,6 +131,15 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
     },
     async deleteTestAccount(id) {
       unwrap('deleteTestAccount', await admin.from('Evidence_Test_Account').delete().eq('id', id))
+    },
+    async getSavedSignIn(accountId) {
+      const res = await admin.from('Evidence_Test_Account').select('signInCiphertext').eq('id', accountId).maybeSingle()
+      if (res.error?.code === INVALID_TEXT_REPRESENTATION) return null
+      const row = unwrap('getSavedSignIn', res)
+      return typeof row?.signInCiphertext === 'string' ? row.signInCiphertext : null
+    },
+    async setSavedSignIn(accountId, blob) {
+      unwrap('setSavedSignIn', await admin.from('Evidence_Test_Account').update({ signInCiphertext: blob }).eq('id', accountId), blob ? [blob] : [])
     },
 
     async addStep(input) {

@@ -284,6 +284,10 @@ export function createAppRouter(deps: AppRouterDeps): Router {
         // Without a new password the stored ciphertext is left as it is.
         const passwordCiphertext = password === undefined ? undefined : encryptSecret(password, keyOf(), secretAad(projectId, current.id))
         const patch: TestAccountPatch = { ...fields, ...(passwordCiphertext ? { passwordCiphertext } : {}) }
+        // A saved sign-in belongs to the login it was made with: a new password or login name makes it stale. It is
+        // cleared first, so a store that fails leaves the account unchanged rather than holding the old login's sign-in.
+        const loginChanged = fields.loginName !== undefined && fields.loginName !== current.loginName
+        if (password !== undefined || loginChanged) await appRepo.setSavedSignIn(current.id, null)
         const account = await saveOrLabelTaken(res, [password ?? '', passwordCiphertext ?? ''], () =>
           appRepo.updateTestAccount(current.id, patch),
         )

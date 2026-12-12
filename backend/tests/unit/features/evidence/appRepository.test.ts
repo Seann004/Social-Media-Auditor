@@ -139,6 +139,24 @@ describe.each(variants)('app evidence repository (%s)', (_variant, factory) => {
     expect(await h.app.getTestAccount(b.id)).toBeNull()
   })
 
+  it('saved sign-in: set, read, clear; nothing saved reads as null', async () => {
+    const a = await h.app.addTestAccount(account('Teen S'))
+    expect(await h.app.getSavedSignIn(a.id)).toBeNull()
+    await h.app.setSavedSignIn(a.id, 'v1.sealed.sign.in')
+    expect(await h.app.getSavedSignIn(a.id)).toBe('v1.sealed.sign.in')
+    await h.app.setSavedSignIn(a.id, null)
+    expect(await h.app.getSavedSignIn(a.id)).toBeNull()
+    expect(await h.app.getSavedSignIn(randomUUID())).toBeNull()
+  })
+
+  it('a saved sign-in is never part of the account itself', async () => {
+    const a = await h.app.addTestAccount(account('Teen T'))
+    await h.app.setSavedSignIn(a.id, 'v1.sealed.sign.in')
+    const read = await h.app.getTestAccount(a.id)
+    expect(JSON.stringify(read)).not.toContain('sealed.sign.in')
+    expect(JSON.stringify(await h.app.listTestAccounts(h.projectId))).not.toContain('sealed.sign.in')
+  })
+
   it('a second account with the same label in the project is rejected', async () => {
     await h.app.addTestAccount(account('Teen 15'))
     await expect(h.app.addTestAccount(account('Teen 15'))).rejects.toThrow()
