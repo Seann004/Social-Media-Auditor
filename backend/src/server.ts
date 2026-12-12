@@ -21,6 +21,10 @@ if (!process.env.JWT_SECRET) {
 export const app = express()
 const port = process.env.PORT || 3000
 
+// Behind a hosting proxy (Railway), TRUST_PROXY=1 makes req.ip the visitor's address, so rate limits apply per visitor.
+const trustProxyHops = Number(process.env.TRUST_PROXY ?? 0)
+if (Number.isInteger(trustProxyHops) && trustProxyHops > 0) app.set('trust proxy', trustProxyHops)
+
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173')
   .split(',')
   .map((o) => o.trim())
