@@ -102,6 +102,12 @@ describe('runCheck: settings sections behind collapsed sections and pop-ups', ()
     expect(sweep[0].line).toMatch(/Opened:[^.]*Sharing/)
   })
 
+  it('opens the section after a pop-up even though the pop-up covered the page', async () => {
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+    const sharing = outcome.steps.find((s) => /clicked button "Sharing"/.test(s.line))
+    expect(sharing?.outcome).toBe('done')
+  })
+
   it('records the text a pop-up section shows once it is open', async () => {
     const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
     const afterPopup = outcome.steps.find((s) => /clicked button "Messaging"/.test(s.line))

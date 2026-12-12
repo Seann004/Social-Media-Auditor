@@ -221,6 +221,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** The settings links left out of the sweep (path to name), and whether the full-sweep record was made. */
   let skippedSettings: ReadonlyMap<string, string> = new Map()
   let sweepRecorded = false
+  /** The sweep's last click opened a pop-up section, which may still cover the page. */
+  let sweptPopup = false
   /** The block page that stopped the check, once one did. */
   let blockedAt: { url: string; detail: string } | null = null
   /** Per link outside the settings area, the settings pages (paths) that showed it: on two, it is a menu entry. */
@@ -412,7 +414,10 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   /** Clicks a settings tab, on its page (opened first when the page in view is another one). True when the click was done. */
   async function openTab(tab: { name: string; url: string; tab?: SectionKind }): Promise<boolean> {
-    if (view === null || pathOf(view.url) !== pathOf(tab.url)) {
+    // A pop-up the sweep opened may cover the page: the page is opened again to close it before the next section.
+    const popupOpen = sweptPopup
+    sweptPopup = false
+    if (view === null || popupOpen || pathOf(view.url) !== pathOf(tab.url)) {
       await act({ type: 'open_link', url: tab.url })
       autoOpenSteps += 1
       if (steps.at(-1)?.outcome !== 'done' || autoOpenSteps >= APP_MAX_AUTO_OPEN_STEPS) return false
@@ -422,6 +427,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (el === undefined) return false
     await act({ type: 'click', ref: el.ref })
     autoOpenSteps += 1
+    sweptPopup = (tab.tab ?? 'tab') === 'popup'
     return steps.at(-1)?.outcome === 'done'
   }
 
@@ -479,9 +485,11 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     await record({ action: SYSTEM_STEP, outcome: 'done', detail: sweepDetail([...new Set(opened)], [...new Set(skipped)]), refusalReason: null, view, screenshot: null, description: SWEPT_SETTINGS })
   }
 
-  /** Why a finish is refused, or null when it may go through: once when it comes before the check has explored. Never on the last step allowed. */
+  /** Why a finish is refused, or null when it may go through: once when it comes before the check has explored. Never on the last step allowed, nor when earlier items saw screens. */
   function finishRefusal(): string | null {
     if (earlyFinishRefused || stepsUsed() + 1 >= maxSteps) return null
+    // Earlier items of the run saved screens the judge reads too: the AI may finish at once when they answer the item.
+    if ((input.seenScreens ?? []).length > 0) return null
     if (doneSinceLanding < DONE_STEPS_BEFORE_FINISH || !leftLanding()) {
       earlyFinishRefused = true
       return FINISHED_TOO_EARLY

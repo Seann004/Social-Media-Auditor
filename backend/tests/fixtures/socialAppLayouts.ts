@@ -42,7 +42,7 @@ export function tabsSettingsPage(sections: readonly LayoutSection[]): string {
   return wrap('Settings', `<nav role="tablist" aria-label="Settings">${tabs}</nav><main>${body}</main><script>${pick}</script>`)
 }
 
-/** The first section open; every other one behind a button that opens it in place, or in a pop-up for a popup section. */
+/** The first section open; every other one behind a button that opens it in place, or in a pop-up for a popup section (covering the page, as modal pop-ups do). */
 export function collapsibleSettingsPage(sections: readonly LayoutSection[]): string {
   const [first, ...rest] = sections
   const opened = first ? `<section id="${first.id}"><h2>${first.title}</h2>${scoped(first.html)}</section>` : ''
@@ -50,7 +50,7 @@ export function collapsibleSettingsPage(sections: readonly LayoutSection[]): str
     .map((s) =>
       s.popup
         ? `<section><h2><button type="button" data-dialog="dlg-${s.id}" aria-haspopup="dialog">${s.title}</button></h2>
-          <div role="dialog" aria-label="${s.title}" id="dlg-${s.id}" hidden>${scoped(s.html)}<button type="button" data-close="dlg-${s.id}">Close</button></div></section>`
+          <div role="dialog" aria-modal="true" aria-label="${s.title}" id="dlg-${s.id}" style="position:fixed;inset:0;background:#fff;z-index:50" hidden>${scoped(s.html)}<button type="button" data-close="dlg-${s.id}">Close</button></div></section>`
         : `<section><h2><button type="button" aria-expanded="false" aria-controls="sec-${s.id}">${s.title}</button></h2>
           <div id="sec-${s.id}" hidden>${scoped(s.html)}</div></section>`,
     )

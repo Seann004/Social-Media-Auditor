@@ -283,7 +283,11 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
     stoppedBy: input.stoppedBy === null ? undefined : new Map([[item.id, input.stoppedBy]]),
   }
   const ownPages = [...input.steps].filter((s) => s.pageId !== null).sort((a, b) => a.position - b.position)
-  const earlier = (input.earlierSteps ?? []).filter((s) => s.pageId !== null).slice(-APP_RUN_MEMORY_PAGES)
+  const withPage = (input.earlierSteps ?? []).filter((s) => s.pageId !== null)
+  const newest = withPage.slice(-APP_RUN_MEMORY_PAGES)
+  // An earlier item's full settings sweep is a fact of the run: its step line is always sent, however old.
+  const earlierSweeps = withPage.filter((s) => isFullSweep(s) && !newest.includes(s))
+  const earlier = [...earlierSweeps, ...newest]
   const earlierPageIds = new Set(earlier.map((s) => s.pageId as string))
   // The run memory first, then the item's own pages: of two pages with the same content the item's own is kept.
   const stepPages = [...earlier, ...ownPages]
@@ -292,8 +296,9 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
 
   const passages = await ctx.deps.repo.listPassagesOfPages(stepPages.map((s) => s.pageId as string))
   const byPage = groupByPage(passages.map((p) => withoutTypedText(p, allSteps)))
-  // Step lines are the item's own actions; earlier items' lines say what another check did, not what this one found.
-  const stepLines = ownPages.flatMap((s) => (byPage.get(s.pageId as string) ?? []).filter((p) => p.position === STEP_LINE_POSITION))
+  // Step lines are the item's own actions, plus any earlier full settings sweep; other earlier lines say what another check did.
+  const lineSteps = [...earlier.filter(isFullSweep), ...ownPages]
+  const stepLines = lineSteps.flatMap((s) => (byPage.get(s.pageId as string) ?? []).filter((p) => p.position === STEP_LINE_POSITION))
   // The pages that hold the item's own words come first, after the ones the AI named; repeated pages are read once.
   // The site's menu, repeated on every page, is taken out first: it would make every page look relevant and use the budget.
   const rankable = withoutRepeats(withoutChrome(

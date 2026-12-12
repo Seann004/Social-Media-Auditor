@@ -819,3 +819,17 @@ describe('runCheck: signing in by itself', () => {
     expect(agent.prompts.length).toBeGreaterThanOrEqual(2)
   })
 })
+
+describe('runCheck: an early finish when earlier items already saw screens', () => {
+  it('lets the AI finish at once when the run memory lists screens it says answer the item', async () => {
+    const seen = ['Teen 15 | Settings | /settings']
+    const { outcome } = await kit.check([...signIn('Teen 15'), FINISH], { seenScreens: seen })
+    expect(outcome.finished).toBe(true)
+    expect(outcome.steps.some((s) => s.refusalReason === TOO_EARLY)).toBe(false)
+  })
+
+  it('still refuses an early finish once when no screens were seen before', async () => {
+    const { outcome } = await kit.check([...signIn('Teen 15'), FINISH, FINISH], { seenScreens: [] })
+    expect(outcome.steps.some((s) => s.refusalReason === TOO_EARLY)).toBe(true)
+  })
+})

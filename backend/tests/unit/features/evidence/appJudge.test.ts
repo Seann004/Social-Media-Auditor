@@ -1292,4 +1292,19 @@ describe('judgeItem: the run memory (pages earlier items opened)', () => {
     const s = await judgeWith(kit, [sweep], { evidenceSteps: [2] })
     expect(s?.suggestedResult).toBe('no')
   })
+
+  it("sends an earlier item's full settings sweep line to the judge, marked as seen while checking an earlier item", async () => {
+    const kit = await createKit()
+    const many = await recordEarlier(kit, Array.from({ length: APP_RUN_MEMORY_PAGES + 2 }, (_, i) => view(`/p${i}`, `Page ${i} text.`)))
+    const sweep = await recordStep(
+      { ...kit.stepCtx, itemId: 'i0' },
+      { position: 1, account: TEEN, outcome: 'done', detail: sweepDetail(['Privacy', 'Safety'], []), refusalReason: null, view: SETTINGS, screenshot: null, action: SYSTEM_STEP, description: 'checked the settings sections' },
+    )
+    await recordDefault(kit)
+    await judgeWith(kit, [sweep, ...many], { evidenceSteps: [2] })
+    const sent = kit.calls[0]?.passages ?? []
+    const line = sent.find((p) => p.position === 0 && p.text.includes('Every settings section found was opened'))
+    expect(line).toBeDefined()
+    expect(kit.calls[0]?.passageSources?.get(line?.id ?? '')).toMatchObject({ fromEarlierItem: true })
+  })
 })
