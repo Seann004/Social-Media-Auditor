@@ -107,10 +107,10 @@ describe('an app run against the social app', () => {
       [true, 'Teen 15'],
     ])
 
-    // Every step that recorded a page has its screenshot, for the replay. Only the two finishes of each check
-    // (the refused early one and the accepted one) record no page.
+    // Every step that recorded a page has its screenshot, for the replay. Only the finishes record no page: two in the first
+    // check (the refused early one and the accepted one), one in the second, which may finish at once as the run memory holds screens.
     const withPage = [...privateSteps, ...messagingSteps].filter((s) => s.pageId !== null)
-    expect(withPage.length).toBe(privateSteps.length - 2 + messagingSteps.length - 2)
+    expect(withPage.length).toBe(privateSteps.length - 2 + messagingSteps.length - 1)
     for (const step of withPage) {
       const stored = await kit.repo.getPage(step.pageId as string)
       expect(stored?.screenshotPath, step.line).toEqual(expect.any(String))

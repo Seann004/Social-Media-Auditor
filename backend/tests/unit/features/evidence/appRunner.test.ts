@@ -128,7 +128,8 @@ describe('executeAppRun, a capture run', () => {
     const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
     const progress = patches.filter((p) => 'currentItemId' in p || 'currentStep' in p)
     expect(progress).toEqual([
-      // Each check's first finish is refused as too early (step 2) and the second is accepted (step 3).
+      // The first check's first finish is refused as too early (step 2) and the second is accepted (step 3). The second check
+      // may finish at once (step 2): the first check's screens are in the run memory.
       { currentItemId: 'i1', currentStep: 0 },
       { currentStep: 1 },
       { currentStep: 2 },
@@ -136,7 +137,6 @@ describe('executeAppRun, a capture run', () => {
       { currentItemId: 'i3', currentStep: 0 },
       { currentStep: 1 },
       { currentStep: 2 },
-      { currentStep: 3 },
       expect.objectContaining({ currentItemId: null }),
     ])
     expect(run.currentItemId).toBeNull()
