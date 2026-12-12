@@ -469,6 +469,15 @@ describe('executeAppRun, the run memory', () => {
     expect(earlierTexts).toMatch(/Private account/i)
   })
 
+  it('leaves out of the run memory the pages of an account an earlier item changed a setting on', async () => {
+    kit.scripts.i1 = [...TOGGLE_PRIVATE]
+    kit.scripts.i3 = [OPEN_ADULT]
+    await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const later = kit.judged[1]
+    const fromEarlier = [...(later.passageSources ?? new Map()).values()].filter((s) => 'fromEarlierItem' in s && s.fromEarlierItem === true)
+    expect(fromEarlier.filter((s) => 'account' in s && s.account === 'Teen 15')).toEqual([])
+  })
+
   it('a later item\'s explorer is told the screens earlier items already saw', async () => {
     kit.scripts.i1 = [...signIn('Teen 15'), openPath('/settings')]
     kit.scripts.i3 = [OPEN_TEEN]

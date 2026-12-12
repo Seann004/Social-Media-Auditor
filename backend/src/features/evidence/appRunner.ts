@@ -177,6 +177,25 @@ export function seenScreenLines(steps: readonly AppStep[], pages: ReadonlyMap<st
   return [...new Set(lines)]
 }
 
+/**
+ * The steps of one item that go into the run memory: none of an account the item changed a setting on, since its pages may
+ * show a state that was put back afterwards. Untouched accounts are never changed, so their pages always stay.
+ */
+export function memoryStepsOf(steps: readonly AppStep[], changedAccountIds: ReadonlySet<string>): AppStep[] {
+  return steps.filter((s) => s.accountId === null || !changedAccountIds.has(s.accountId))
+}
+
+/** The accounts an item changed anything on. A failure to read the changes keeps none of the item's account pages. */
+async function changedAccountsOf(ctx: RunCtx, setup: CheckSetup, itemId: string, steps: readonly AppStep[]): Promise<Set<string>> {
+  try {
+    const changes = await setup.appRepo.listChanges(ctx.run.id, { itemId })
+    return new Set(changes.flatMap((c) => (c.accountId === null ? [] : [c.accountId])))
+  } catch (err) {
+    logRunProblem(ctx, `Could not read the changes of item ${itemId}, so its pages are left out of the run memory`, err)
+    return new Set(steps.flatMap((s) => (s.accountId === null ? [] : [s.accountId])))
+  }
+}
+
 /** Checks and judges one item. A stop of 'error' leaves the item without a suggestion and lets the run go on. */
 async function checkOne(
   ctx: RunCtx,
@@ -242,7 +261,7 @@ async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): 
       const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at, memory)
       result = checked.result
       help = checked.help
-      memory = [...memory, ...checked.steps]
+      memory = [...memory, ...memoryStepsOf(checked.steps, await changedAccountsOf(ctx, setup, item.id, checked.steps))]
     } finally {
       leftChanged = [...leftChanged, ...(await putBack(ctx, setup, item.id))]
     }
