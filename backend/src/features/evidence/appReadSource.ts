@@ -382,6 +382,8 @@ export const APP_READ_SOURCE = String.raw`(() => {
     if (dom.matches(el, ':disabled') || aria('aria-disabled') === 'true') state.disabled = true
     const expanded = aria('aria-expanded')
     if (expanded === 'true' || expanded === 'false') state.expanded = expanded === 'true'
+    const popup = aria('aria-haspopup')
+    if (popup === 'dialog' || popup === 'true') state.opensPopup = true
     const value = valueOf(el, tag)
     if (value) state.value = cap(value, VALUE_CHARS)
     if (tag === 'SELECT') {

@@ -39,6 +39,18 @@ import { searchPlanFor } from './appSearchPlan.js'
 import { helpLinksOf, withHelpLinks, type HelpLink } from './appHelpLinks.js'
 import { isGroqLimit, safeMessage } from './runnerShared.js'
 
+/** How a settings section opens in place on its page: a tab, a collapsed section that expands, or a button that opens a pop-up. */
+type SectionKind = 'tab' | 'expand' | 'popup'
+
+/** The kind of in-place section a control of a settings page opens, from signals every web page uses; null for anything else. */
+function sectionKindOf(el: AppElement): SectionKind | null {
+  if (el.role === 'tab') return 'tab'
+  if (el.role !== 'button') return null
+  if (el.state.expanded === false) return 'expand'
+  if (el.state.opensPopup === true) return 'popup'
+  return null
+}
+
 export interface CheckInput {
   run: { id: string; projectId: string }
   item: AssessItem
@@ -197,7 +209,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
    * The settings sections seen (key to the section), the keys opened, and the free steps spent opening the rest. A section is a
    * linked settings page, or a tab of a settings page that holds every section on one page (a single /setting page, say), clicked on that page.
    */
-  let settingsLinks: ReadonlyMap<string, { name: string; url: string; tab?: boolean }> = new Map()
+  let settingsLinks: ReadonlyMap<string, { name: string; url: string; tab?: SectionKind }> = new Map()
   let seenPaths: ReadonlySet<string> = new Set()
   /** The settings pages the sweep tried to open: tried once, and counted as opened only when the page loaded. */
   let triedPaths: ReadonlySet<string> = new Set()
@@ -323,7 +335,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   /** Per account: what one account has seen or opened says nothing about what another one would show. */
   const accountKey = (path: string): string => `${account?.id ?? ''}|${path}`
-  /** The key of a settings tab: its page's path and its name. */
+  /** The key of a section opened in place on a settings page (a tab, a collapsed section, a pop-up): its page's path and its name. */
   const tabKey = (pageUrl: string, name: string): string => accountKey(`${pathOf(pageUrl)}#tab:${name.trim().toLowerCase()}`)
 
   /**
@@ -378,16 +390,20 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
    */
   function noteSettingsTabs(at: AppView): void {
     if (!isSettingsPage(at)) return
-    const tabs = at.elements.filter((el) => el.role === 'tab' && el.name.trim() !== '')
-    if (tabs.length === 0) return
+    const sections = at.elements.flatMap((el) => {
+      const kind = sectionKindOf(el)
+      return kind === null || el.name.trim() === '' ? [] : [{ el, kind }]
+    })
+    if (sections.length === 0) return
     const next = new Map(settingsLinks)
     const skipped = new Map(skippedSettings)
     let seen = seenPaths
-    for (const el of tabs) {
+    for (const { el, kind } of sections) {
       const key = tabKey(at.url, el.name)
       if (SWEEP_SKIP.test(el.name) || DESTRUCTIVE_ACTION.test(plain(el.name))) skipped.set(key, el.name)
-      else if (!next.has(key)) next.set(key, { name: el.name, url: at.url, tab: true })
-      if (el.state.selected === true) seen = new Set(seen).add(key)
+      else if (!next.has(key)) next.set(key, { name: el.name, url: at.url, tab: kind })
+      // A tab shown, or a section already open, counts as seen.
+      if (el.state.selected === true || el.state.expanded === true) seen = new Set(seen).add(key)
     }
     settingsLinks = next
     skippedSettings = skipped
@@ -395,14 +411,14 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   }
 
   /** Clicks a settings tab, on its page (opened first when the page in view is another one). True when the click was done. */
-  async function openTab(tab: { name: string; url: string }): Promise<boolean> {
+  async function openTab(tab: { name: string; url: string; tab?: SectionKind }): Promise<boolean> {
     if (view === null || pathOf(view.url) !== pathOf(tab.url)) {
       await act({ type: 'open_link', url: tab.url })
       autoOpenSteps += 1
       if (steps.at(-1)?.outcome !== 'done' || autoOpenSteps >= APP_MAX_AUTO_OPEN_STEPS) return false
     }
     const wanted = tab.name.trim().toLowerCase()
-    const el = view?.elements.find((e) => e.role === 'tab' && e.name.trim().toLowerCase() === wanted)
+    const el = view?.elements.find((e) => sectionKindOf(e) === (tab.tab ?? 'tab') && e.name.trim().toLowerCase() === wanted)
     if (el === undefined) return false
     await act({ type: 'click', ref: el.ref })
     autoOpenSteps += 1
@@ -426,7 +442,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       const link = settingsLinks.get(next)
       triedPaths = new Set(triedPaths).add(next)
       if (link === undefined) continue
-      if (link.tab === true) {
+      if (link.tab !== undefined) {
         if (await openTab(link)) seenPaths = new Set(seenPaths).add(next)
       } else {
         await act({ type: 'open_link', url: link.url })

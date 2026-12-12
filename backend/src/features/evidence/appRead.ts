@@ -33,6 +33,7 @@ const stateSchema = z.object({
   selected: z.boolean().optional(),
   disabled: z.boolean().optional(),
   expanded: z.boolean().optional(),
+  opensPopup: z.boolean().optional(),
   value: z.string().optional(),
   options: z.array(z.string()).optional(),
 })
@@ -200,7 +201,8 @@ function stateText(state: AppElementState): string {
     state.checked === undefined ? null : state.checked ? '[on]' : '[off]',
     state.selected ? '[selected]' : null,
     state.disabled ? '[disabled]' : null,
-    state.expanded ? '[expanded]' : null,
+    state.expanded ? '[expanded]' : state.expanded === false ? '[collapsed]' : null,
+    state.opensPopup ? '[opens pop-up]' : null,
     state.value === undefined ? null : `[value: ${state.value}]`,
   ]
   return parts

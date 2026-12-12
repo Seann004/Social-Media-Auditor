@@ -54,6 +54,8 @@ export interface AppElementState {
   selected?: boolean
   disabled?: boolean
   expanded?: boolean
+  /** The control opens a pop-up (aria-haspopup "dialog" or "true"). */
+  opensPopup?: boolean
   value?: string
   options?: string[]
 }

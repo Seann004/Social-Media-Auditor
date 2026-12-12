@@ -23,6 +23,16 @@ export function isSettingsPage(view: AppView): boolean {
  * "Messaging", "Sharing" or "Post privacy" are menu entries there, not a message or a post.
  * The address must be on the same site as the page, must not be an acting address, and the page itself must be in settings.
  */
+/**
+ * A button on a settings page that only opens a section in place: a collapsed section (aria-expanded false) or a pop-up
+ * (aria-haspopup). Opening it sends and publishes nothing; any control inside the section is checked on its own when clicked.
+ * A button inside a form is never one: it may be what submits the form.
+ */
+export function isSectionOpener(element: AppElement, view: AppView): boolean {
+  if (element.role !== 'button' || element.groupId !== null || !isSettingsPage(view)) return false
+  return element.state.expanded === false || element.state.opensPopup === true
+}
+
 export function isSettingsLink(element: AppElement, view: AppView): boolean {
   if (element.role !== 'link' || element.href === null) return false
   const target = parseUrl(element.href, view.url)

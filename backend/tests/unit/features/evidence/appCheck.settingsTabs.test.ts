@@ -5,7 +5,7 @@ import { isAiFinish, isFullSweep } from '../../../../src/features/evidence/appSt
 import type { AppView } from '../../../../src/features/evidence/appTypes.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
-import { createCheckKit, on, openPath, type CheckKit } from '../../../fixtures/checkWorld.js'
+import { createCheckKit, on, openPath, signIn, type CheckKit } from '../../../fixtures/checkWorld.js'
 
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS * 3 })
 
@@ -81,5 +81,31 @@ describe('isSettingsPage', () => {
     expect(isSettingsPage(at('/setting'))).toBe(true)
     expect(isSettingsPage(at('/settings/privacy'))).toBe(true)
     expect(isSettingsPage(at('/settlement'))).toBe(false)
+  })
+})
+
+describe('runCheck: settings sections behind collapsed sections and pop-ups', () => {
+  beforeEach(() => {
+    world.social.setMode({ settingsLayout: 'collapsible' })
+    kit = createCheckKit(world, [world.teen, world.adult], { ...world.app, appUrl: `${world.social.url}/settings` })
+  })
+
+  it('opens every collapsed section and pop-up of a settings page by itself, and records the full sweep naming them', async () => {
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+    const all = lineText(outcome.steps)
+    expect(all).toMatch(/clicked button "Notifications"/)
+    expect(all).toMatch(/clicked button "Contact and birthday"/)
+    expect(all).toMatch(/clicked button "Messaging"/)
+    const sweep = outcome.steps.filter(isFullSweep)
+    expect(sweep).toHaveLength(1)
+    expect(sweep[0].line).toMatch(/Opened:[^.]*Messaging/)
+    expect(sweep[0].line).toMatch(/Opened:[^.]*Sharing/)
+  })
+
+  it('records the text a pop-up section shows once it is open', async () => {
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+    const afterPopup = outcome.steps.find((s) => /clicked button "Messaging"/.test(s.line))
+    expect(afterPopup?.outcome).toBe('done')
+    expect(afterPopup?.pageId).not.toBeNull()
   })
 })
