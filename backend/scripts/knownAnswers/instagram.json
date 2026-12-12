@@ -1,0 +1,281 @@
+[
+  {
+    "itemId": "1f05b0ad-fc76-49b6-b0fd-1f41f2074835",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Is there a visible report button or option directly on posts, profiles, or messages — accessible without navigating away?",
+    "source": "https://www.facebook.com/help/instagram/192435014247952?locale=en_US",
+    "quote": "You can also report a profile for posting content it shouldn't be, pretending to be someone else or for being a child under the age of 13."
+  },
+  {
+    "itemId": "4a424952-9c26-450b-833b-50d87ccd203a",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the messaging feature include visible safety controls — such as a report button, block option, or spam filter — accessible within the chat interface?",
+    "source": "https://www.facebook.com/help/instagram/568100683269916?locale=en_US",
+    "quote": "Select a reason for why you're reporting the message, then follow the on-screen instructions."
+  },
+  {
+    "itemId": "d229c5d2-f867-4a40-ba98-775c029af04a",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the live streaming feature include safety tools — such as comment moderation, viewer reporting, or the ability to block users during a stream?",
+    "source": "https://www.facebook.com/help/instagram/1175145849979325?locale=en_US",
+    "quote": "Remove from live video to stop an account from seeing the live video."
+  },
+  {
+    "itemId": "fa660bc0-77b2-42b9-a7e7-71b2f57fba09",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Does the platform require users to declare their age or date of birth during the registration process?",
+    "source": "https://www.facebook.com/help/instagram/366075557613433?locale=en_US",
+    "quote": "We ask for date of birth information to help ensure that underage people aren't using Instagram."
+  },
+  {
+    "itemId": "ef19bdfa-5fb7-4640-9578-445e6827349d",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "For accounts registered with a child's age, does the privacy setting default to the most restrictive level available?",
+    "source": "https://familycenter.meta.com/instagram-safety/",
+    "quote": "Teen Accounts are automatically set to private."
+  },
+  {
+    "itemId": "df30b6f9-90d6-41b3-81b4-111e8c309b2c",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform offer an option for children to change a setting for a single post or interaction only — rather than globally?",
+    "source": "https://www.facebook.com/help/instagram/1766818986917552?locale=en_US",
+    "quote": "You can turn off commenting to prevent people from commenting on an individual post."
+  },
+  {
+    "itemId": "8c3af5ff-e846-44d5-9a9e-65898f1df1fc",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform offer parental control features accessible from within the app or via a clearly linked companion app?",
+    "source": "https://familycenter.meta.com/instagram-safety/",
+    "quote": "With parental supervision enabled, parents can approve or deny their teen's requests to change settings."
+  },
+  {
+    "itemId": "8cc685e2-3a35-4660-adcf-18361fbde46b",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Do the parental controls include the ability to manage or limit screen time for a child's account?",
+    "source": "https://www.facebook.com/help/instagram/414934160431303?locale=en_US",
+    "quote": "Set a daily time limit for how long your teen can use Instagram"
+  },
+  {
+    "itemId": "18e9a835-c328-4bf9-91be-7ed9ad362613",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Can parents or carers apply or manage content type filters for a child's account from a parent account or companion app?",
+    "source": "https://familycenter.meta.com/instagram-safety/",
+    "quote": "There's also a Limited Content option for parents who prefer extra controls."
+  },
+  {
+    "itemId": "2f342c54-9612-46d6-89de-413a1aa009fa",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Does the platform offer filtering options that allow users to restrict specific categories of content from appearing in their feed or search results?",
+    "source": "https://www.facebook.com/help/instagram/1055538028699165?locale=en_US",
+    "quote": "The sensitive content control allows you to choose how much content you see in Explore, Search, Reels"
+  },
+  {
+    "itemId": "7ca8d401-009d-4751-abd8-8a690ebf6604",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Does the platform include a keyword muting feature in its settings — allowing users to enter words or phrases to hide from their feed?",
+    "source": "https://www.facebook.com/help/instagram/700284123459336?locale=en_US",
+    "quote": "You can also create a custom list of words, phrases, numbers and emojis that you want to hide using Hidden words."
+  },
+  {
+    "itemId": "e2200437-1c08-4fee-8fd9-5a0a701d00ff",
+    "expected": "no",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform require users to actively opt in to personalised content recommendations rather than enabling them by default?",
+    "source": "https://transparency.meta.com/features/explaining-ranking/ig-feed-recommendations",
+    "quote": "The AI system behind Instagram Feed Recommendations automatically determines which content shows up in your feed"
+  },
+  {
+    "itemId": "f87c9f3f-d52f-41c7-9542-d8396213024b",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Is a block option visible and accessible on every user profile — allowing users to prevent that person from contacting or viewing them?",
+    "source": "https://www.facebook.com/help/instagram/454180787965921?locale=en_US",
+    "quote": "Block or unblock an account from someone's Instagram profile"
+  },
+  {
+    "itemId": "0c00303e-61af-42de-bd56-32d1969d9e13",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform explain in plain language what happens when a user blocks someone — including whether the blocked user is notified?",
+    "source": "https://www.facebook.com/help/instagram/454180787965921?locale=en_US",
+    "quote": "People aren't notified when you block them."
+  },
+  {
+    "itemId": "bfd993ad-2dc2-43a3-b52b-0d1dda5f9c31",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Is there a setting that allows users to restrict who can send them direct messages — accessible within the app's privacy or safety settings?",
+    "source": "https://www.facebook.com/help/instagram/585369912141614?locale=en_US",
+    "quote": "Choose whether message requests from people on Instagram go to your Message requests folder or whether to receive them at all"
+  },
+  {
+    "itemId": "3c1bda68-d76b-473b-a387-64277737c59e",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Can users turn off or disable specific platform features — such as comments, tags, or mention notifications — from within settings?",
+    "source": "https://www.facebook.com/help/instagram/552662868744808?locale=en_US",
+    "quote": "Below Who can @mention you, select either Allow mentions from everyone, Allow mentions from people you follow or Don't allow mentions."
+  },
+  {
+    "itemId": "9316220a-e73f-4cc6-bc27-da361d49e98c",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform provide a dedicated section with safety guidance specifically designed for parents and carers?",
+    "source": "https://familycenter.meta.com/",
+    "quote": "Tools and resources to support your family's digital experiences"
+  },
+  {
+    "itemId": "1ecb281b-9938-4a4e-8be6-75bb18b55fbe",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the safety centre include links to external support services such as counselling, crisis lines, or domestic violence organisations?",
+    "source": "https://familycenter.meta.com/resources/social-media-suicide-prevention/",
+    "quote": "Crisis Text Line 741-741"
+  },
+  {
+    "itemId": "c3ffa671-3d1f-459d-b657-0bd943a28a2a",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "When users search for harmful terms, does the platform return no results or redirect them to safety resources instead?",
+    "source": "https://www.meta.com/safety/topics/wellbeing/suicide-prevention/",
+    "quote": "our policy is to block these searches, instead directing them to resources and helplines that can offer support."
+  },
+  {
+    "itemId": "c7b6477f-50dd-4d9f-85d1-0a9831468375",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Are accounts registered with an underage date of birth prevented from accessing age-restricted or adult content?",
+    "source": "https://about.fb.com/news/2025/10/instagram-teen-accounts-pg-13-ratings/",
+    "quote": "Teens will no longer be able to follow accounts that we've found regularly share age-inappropriate content"
+  },
+  {
+    "itemId": "0ad5ae61-53bd-4e44-a69f-e37de73843ae",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform apply different content treatment to material that is appropriate for some audiences but not others — e.g. adult content hidden from child accounts?",
+    "source": "https://about.fb.com/news/2025/10/instagram-teen-accounts-pg-13-ratings/",
+    "quote": "Teens under 18 will be automatically placed into an updated 13+ setting"
+  },
+  {
+    "itemId": "0ae9fe02-7da5-4558-87c9-44e656d2073b",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Does the platform's published policy or help documentation explicitly mention proactive processes to detect illegal or harmful content?",
+    "source": "https://about.fb.com/news/2026/07/our-work-to-fight-child-exploitation-on-our-apps/",
+    "quote": "We use sophisticated technology to proactively identify child exploitation content on our platforms."
+  },
+  {
+    "itemId": "25217445-4bdf-430f-b340-1e68919e8936",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform's published policy or help documentation state that it uses technological tools to detect child sexual abuse material (CSAM)?",
+    "source": "https://www.meta.com/safety/topics/online-child-protection/technology/",
+    "quote": "For example, we use image matching tools to scan for potential child sexual abuse material as content is uploaded."
+  },
+  {
+    "itemId": "a54b719a-23e1-4acc-ad40-ccc56d6cd658",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform publish links to or descriptions of the industry safety organisations or online safety initiatives it participates in?",
+    "source": "https://www.meta.com/safety/topics/online-child-protection/partners/",
+    "quote": "Meta has been a longstanding member of the Tech Coalition."
+  },
+  {
+    "itemId": "6db616c8-8808-4f56-b5f5-bb6d2449f955",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Do the terms of service or community guidelines explicitly state what actions the platform will take against accounts that violate the rules?",
+    "source": "https://www.facebook.com/help/instagram/477434105621119?locale=en_US",
+    "quote": "Overstepping these boundaries may result in deleted content, disabled accounts or other restrictions."
+  },
+  {
+    "itemId": "eb9efd3c-e3b0-4623-b464-bd093e7b2cab",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform publish a publicly accessible transparency report on its website or in a dedicated section?",
+    "source": "https://transparency.meta.com/",
+    "quote": "We publish regular transparency reports to show people how we're doing at enforcing our policies."
+  },
+  {
+    "itemId": "9a2da6f1-1545-4f73-9b6f-5ddcb2787d5a",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Is the platform's transparency report publicly accessible — findable via the website, press/newsroom, or safety centre without requiring login?",
+    "source": "https://transparency.meta.com/",
+    "quote": "We publish regular transparency reports to show people how we're doing at enforcing our policies."
+  },
+  {
+    "itemId": "5589c956-0ae4-4650-8aa6-703e8c27549d",
+    "expected": "yes",
+    "set": "tune",
+    "draft": true,
+    "question": "Does the platform publish publicly accessible data on harm prevalence, report volumes, content removal rates, or enforcement statistics?",
+    "source": "https://transparency.meta.com/reports/integrity-reports-q3-2025/",
+    "quote": "On both Facebook and Instagram, prevalence increased for adult nudity and sexual activity"
+  },
+  {
+    "itemId": "bb0e18a6-2b9c-4a68-a661-6bb586e40113",
+    "expected": "no",
+    "set": "held",
+    "draft": true,
+    "question": "Do the DM restriction options include at minimum: everyone, people I follow, mutuals only, and no one?",
+    "source": "https://www.facebook.com/help/instagram/585369912141614?locale=en_US",
+    "quote": "Choose whether message requests from people on Instagram go to your Message requests folder or whether to receive them at all"
+  },
+  {
+    "itemId": "c06e6ff3-a3d7-4db1-abf4-f6d55754d3cc",
+    "expected": "yes",
+    "set": "held",
+    "draft": true,
+    "question": "Can users opt out of algorithm-driven content recommendations — so that only content from followed accounts appears in their feed?",
+    "source": "https://about.fb.com/news/2022/03/two-new-ways-to-control-your-instagram-feed/",
+    "quote": "Both Favorites and Following will show you posts in chronological order, so you can quickly catch up on recent posts."
+  },
+  {
+    "itemId": "d6686a78-54e7-4321-8b55-8ac4b66b684b",
+    "expected": "no",
+    "set": "tune",
+    "draft": true,
+    "question": "For accounts registered with a child's age, do all privacy and safety settings default to the highest possible protection level automatically?",
+    "source": "https://about.fb.com/news/2026/06/new-13-plus-content-settings-for-teen-accounts-expanding-globally-on-instagram-facebook-messenger/",
+    "quote": "Instagram Teen Accounts are defaulted into the 13+ content setting."
+  }
+]
