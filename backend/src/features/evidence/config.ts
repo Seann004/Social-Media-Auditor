@@ -144,6 +144,8 @@ export const APP_ELEMENT_LINE_CHARS = 160
 export const APP_HISTORY_LINES = 12
 /** The run memory in the step prompt: at most this many seen screens (the newest), each cut to this many characters. */
 export const APP_SEEN_SCREENS_LINES = 30
+/** The run memory the judge reads: the newest this many pages earlier items saved (a cap on one database read and on ranking work). */
+export const APP_RUN_MEMORY_PAGES = 60
 export const APP_SEEN_SCREEN_CHARS = 140
 export const APP_HISTORY_LINE_CHARS = 300
 // Fixed caps on the other step-prompt fields, so the whole prompt stays within APP_STEP_INPUT_TOKENS

@@ -4,6 +4,7 @@ import { APP_NO_STEPS_REASON, judgeItem, liveHighlighter, selectStepPassages, wi
 import type { AppSession, AppSessionPool } from '../../../../src/features/evidence/appSession.js'
 import { recordStep, sweepDetail, SYSTEM_STEP, type StepContext, type StepInput } from '../../../../src/features/evidence/appSteps.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppView, StoppedBy } from '../../../../src/features/evidence/appTypes.js'
+import { APP_RUN_MEMORY_PAGES } from '../../../../src/features/evidence/config.js'
 import { buildPrompt, type AssessedItem, type AssessInput, type AssessItem, type AssessOutput } from '../../../../src/features/evidence/assess.js'
 import { fakeAudit, PROJECT } from '../../../fixtures/runnerWorld.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
@@ -1261,6 +1262,19 @@ describe('judgeItem: the run memory (pages earlier items opened)', () => {
     await judgeWith(kit, earlier, { evidenceSteps: [2] })
     const sent = (kit.calls[0]?.passages ?? []).filter((p) => p.position !== 0 && p.text.includes('Only approved followers'))
     expect(sent).toHaveLength(1)
+  })
+
+  it('reads at most the newest APP_RUN_MEMORY_PAGES pages of the run memory', async () => {
+    const kit = await createKit()
+    const many = await recordEarlier(kit, Array.from({ length: APP_RUN_MEMORY_PAGES + 5 }, (_, i) => view(`/p${i}`, `Page ${i} text.`)))
+    await recordDefault(kit)
+    const spy = vi.spyOn(kit.repo, 'listPassagesOfPages')
+    await judgeWith(kit, many, { evidenceSteps: [2] })
+    const asked = spy.mock.calls[0]?.[0] ?? []
+    const ownPages = kit.steps.filter((s) => s.pageId !== null).length
+    expect(asked.length).toBe(APP_RUN_MEMORY_PAGES + ownPages)
+    expect(asked).toContain(many.at(-1)?.pageId)
+    expect(asked).not.toContain(many[0]?.pageId)
   })
 
   it('counts a full settings sweep an earlier item recorded for the run', async () => {

@@ -10,7 +10,7 @@ import { withoutChrome } from './appChrome.js'
 import { helpPassagesFor, type HelpPages } from './appHelpPages.js'
 import { rankPages } from './appRelevance.js'
 import { estimateTokens, type AssessedItem, type AssessItem, type PassageSource } from './assess.js'
-import { MAX_INPUT_TOKENS_PER_CALL } from './config.js'
+import { APP_RUN_MEMORY_PAGES, MAX_INPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
 import { normaliseForMatch } from './quotes.js'
 import { queryOf, storeRound, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
@@ -283,7 +283,7 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
     stoppedBy: input.stoppedBy === null ? undefined : new Map([[item.id, input.stoppedBy]]),
   }
   const ownPages = [...input.steps].filter((s) => s.pageId !== null).sort((a, b) => a.position - b.position)
-  const earlier = (input.earlierSteps ?? []).filter((s) => s.pageId !== null)
+  const earlier = (input.earlierSteps ?? []).filter((s) => s.pageId !== null).slice(-APP_RUN_MEMORY_PAGES)
   const earlierPageIds = new Set(earlier.map((s) => s.pageId as string))
   // The run memory first, then the item's own pages: of two pages with the same content the item's own is kept.
   const stepPages = [...earlier, ...ownPages]
