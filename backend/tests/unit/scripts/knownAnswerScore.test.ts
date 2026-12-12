@@ -280,3 +280,24 @@ describe('in-app proof and the before/after verdict', () => {
     expect(costLine(310_609)).toBe('310,609 tokens, about $0.70')
   })
 })
+
+describe('draft answers files', () => {
+  const draft = JSON.stringify([
+    { itemId: 'd1', expected: 'yes', set: 'held', draft: true, question: 'Are teen accounts private by default?', source: 'https://help.example.test/teens', quote: 'Teen accounts are private by default.' },
+    { itemId: 'd2', expected: 'no', set: 'tune', draft: true, question: 'Can anyone message a teen?', source: 'https://help.example.test/dm', quote: 'Only followers can message teens.' },
+  ])
+
+  it('reads a draft answer and keeps its question, source and quote', () => {
+    const [first] = parseExpected(draft)
+    expect(first).toMatchObject({ itemId: 'd1', draft: true, question: 'Are teen accounts private by default?', source: 'https://help.example.test/teens', quote: 'Teen accounts are private by default.' })
+  })
+
+  it('refuses a gate run on a file that still has draft answers', () => {
+    expect(() => gateItems(parseExpected(draft))).toThrow('The answers file is still a draft: approve its answers first.')
+  })
+
+  it('marks draft items in a sample message', () => {
+    const picked = parseExpected(draft).filter((e) => e.set === 'tune')
+    expect(sampleMessage({ seed: 3, picked, groupSize: 1 })).toContain('d2  expected no  (draft)')
+  })
+})

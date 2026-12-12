@@ -25,6 +25,12 @@ export interface ExpectedAnswer {
   expected: 'yes' | 'no'
   /** Written in the answers file (see drawHeldSet). */
   set: ScoreSet
+  /** A drafted answer the owner has not approved yet: tune runs may use it, gate runs refuse the file. */
+  draft?: boolean
+  /** For drafted answers: the question in short, the page the answer comes from and the quote that gives it. */
+  question?: string
+  source?: string
+  quote?: string
 }
 
 export type Verdict = 'right' | 'wrong' | 'no answer' | 'not run'
@@ -75,6 +81,10 @@ const expectedSchema = z.array(
     itemId: z.string().min(1),
     expected: z.enum(['yes', 'no']),
     set: z.enum(['tune', 'held'], { message: 'set must be "tune" or "held"' }),
+    draft: z.boolean().optional(),
+    question: z.string().optional(),
+    source: z.string().optional(),
+    quote: z.string().optional(),
   }),
 )
 
@@ -143,6 +153,7 @@ export function sampleItems(pool: readonly ExpectedAnswer[], opts: SampleOptions
 
 /** Every held-back item, in file order: what a gate run scores, the same items each time. */
 export function gateItems(pool: readonly ExpectedAnswer[]): ExpectedAnswer[] {
+  if (pool.some((e) => e.draft === true)) throw new Error('The answers file is still a draft: approve its answers first.')
   const held = pool.filter((e) => groupOf(e) === 'held')
   if (held.length === 0) throw new Error('There are no held-back items in the answers file.')
   return held
@@ -177,7 +188,7 @@ export function sampleMessage({ seed, picked, groupSize }: SampleMessageInput): 
       ? `Gate run: scoring every held-back item (${picked.length}), the same ones each time:`
       : `Scoring ${picked.length} of ${groupSize} tune items (seed ${seed}, give --seed ${seed} to pick the same again):`,
   ]
-  lines.push(...picked.map((e) => `  ${e.itemId}  expected ${e.expected}`))
+  lines.push(...picked.map((e) => `  ${e.itemId}  expected ${e.expected}${e.draft === true ? '  (draft)' : ''}`))
   if (groupSize < MIN_FAIR_POOL) lines.push(`Warning: too few ${group} for a fair score (${groupSize}, want ${MIN_FAIR_POOL} or more); add more answers.`)
   return lines.join('\n')
 }
