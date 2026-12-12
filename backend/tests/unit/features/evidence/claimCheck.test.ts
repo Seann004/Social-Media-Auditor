@@ -77,3 +77,32 @@ describe('verifyClaim: reading "no" as the answer to the item', () => {
     expect(user).not.toHaveProperty('notFound')
   })
 })
+
+describe('verifyClaim: the test account a quote came from', () => {
+  const TEEN = { label: 'Teen 15', ageGroup: 'under_18' as const, age: 15, untouched: true }
+  const sent = async (quotes: Parameters<typeof verifyClaim>[0]['quotes']) => {
+    fetchMock.mockResolvedValueOnce(reply({ verdict: 'supports' }))
+    await verifyClaim({ item: ITEM, claim: 'yes', quotes, apiKey: 'k', model: 'openai/gpt-oss-120b' })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    return { system: body.messages[0].content as string, user: JSON.parse(body.messages[1].content) }
+  }
+
+  it("sends a quote's account with it, and plain text for a quote without one", async () => {
+    const { user } = await sent([{ text: 'Private account [on]', account: TEEN }, 'Help text'])
+    expect(user.quotes).toEqual([{ text: 'Private account [on]', account: TEEN }, 'Help text'])
+  })
+
+  it("cuts an account quote's text to 600 characters like any other, keeping the account whole", async () => {
+    const { user } = await sent([{ text: 'x'.repeat(700), account: TEEN }])
+    expect(user.quotes[0].text).toHaveLength(600)
+    expect(user.quotes[0].account).toEqual(TEEN)
+  })
+
+  it('the instructions say an untouched account shows the default for its own age group only', async () => {
+    const { system } = await sent(['Help text'])
+    expect(system).toMatch(/untouched/)
+    expect(system).toMatch(/default for that account's age group/)
+    expect(system).toMatch(/nothing about other age groups/)
+    expect(system).toMatch(/not marked untouched never shows a default/)
+  })
+})

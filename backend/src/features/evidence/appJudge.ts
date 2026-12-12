@@ -16,7 +16,7 @@ import { normaliseForMatch } from './quotes.js'
 import { queryOf, storeRound, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
 import { isFullSweep } from './appSteps.js'
-import { withdrawnClaim } from './claimCheck.js'
+import { withdrawnClaim, type AccountQuote, type QuoteAccount } from './claimCheck.js'
 import { abortable, isGroqLimit, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { CapturedPage, Passage, Suggestion } from './types.js'
 
@@ -211,13 +211,24 @@ function honestNotFound(results: AssessedItem[], check: { swept: boolean; stoppe
  * do not show becomes "no answer". Errors of the second call never lose the first answer, except an abort
  * and a Groq limit, which end the check as they would anywhere else.
  */
-async function confirmClaims(ctx: RunCtx, item: AssessItem, results: AssessedItem[], meter: TokenMeter): Promise<AssessedItem[]> {
+async function confirmClaims(
+  ctx: RunCtx,
+  item: AssessItem,
+  results: AssessedItem[],
+  meter: TokenMeter,
+  accountOf: (passageId: string | null) => QuoteAccount | undefined,
+): Promise<AssessedItem[]> {
   const verify = ctx.deps.app?.verifyClaim
   if (!verify) return results
   const checked: AssessedItem[] = []
   for (const r of results) {
     const claim = r.suggestedResult
-    const quotes = r.quotes.map((q) => q.text).filter((t) => t.trim() !== '')
+    const quotes = r.quotes
+      .filter((q) => q.text.trim() !== '')
+      .map((q): string | AccountQuote => {
+        const account = accountOf(q.passageId)
+        return account === undefined ? q.text : { text: q.text, account }
+      })
     if ((claim !== 'yes' && claim !== 'no') || quotes.length === 0) {
       checked.push(r)
       continue
@@ -290,7 +301,8 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
   )
   input.meter.add(output.tokensUsed)
   const check = { swept: input.steps.some(isFullSweep), stopped: input.stoppedBy !== null }
-  const results = await confirmClaims(ctx, item, honestNotFound(output.results.filter((r) => r.itemId === item.id), check), input.meter)
+  const accountOf = quoteAccountsOf(selected, stepPages, input.accounts ?? [])
+  const results = await confirmClaims(ctx, item, honestNotFound(output.results.filter((r) => r.itemId === item.id), check), input.meter, accountOf)
 
   const round: Round = {
     selected,
@@ -303,6 +315,23 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
   }
   const [stored] = await storeRound(ctx, round, batch, input.highlighter)
   return stored ?? null
+}
+
+/**
+ * The test account whose step page a sent passage came from: passage, its page, the step that
+ * recorded that page, that step's account. Step lines, help pages, unknown passages and accounts no
+ * longer in the run have none.
+ */
+function quoteAccountsOf(selected: Passage[], stepPages: AppStep[], accounts: readonly AgentAccount[]): (passageId: string | null) => QuoteAccount | undefined {
+  // A step line is SafetyAudit's own words, not the app's page: it shows no account's settings.
+  const pageOf = new Map(selected.filter((p) => p.position !== STEP_LINE_POSITION).map((p) => [p.id, p.pageId]))
+  const labelOf = new Map(stepPages.map((s) => [s.pageId as string, s.accountLabel]))
+  const byLabel = new Map(accounts.map(({ label, ageGroup, age, untouched }) => [label, { label, ageGroup, age, untouched: untouched === true }]))
+  return (passageId) => {
+    const pageId = passageId === null ? undefined : pageOf.get(passageId)
+    const label = pageId === undefined ? undefined : labelOf.get(pageId)
+    return label === undefined || label === null ? undefined : byLabel.get(label)
+  }
 }
 
 /** Whether the session is still on the page: its redacted live address against the page's stored (redacted) address. */

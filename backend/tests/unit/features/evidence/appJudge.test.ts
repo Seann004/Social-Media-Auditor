@@ -1083,3 +1083,72 @@ describe('C4: the judge is told the run\'s accounts', () => {
     expect(kit.calls[0].accounts ?? []).toEqual([])
   })
 })
+
+describe('judgeItem: the second check is told which test account a quote came from', () => {
+  const UNTOUCHED_TEEN: AgentAccount = { ...TEEN, untouched: true }
+  const ADULT_PLAIN: AgentAccount = { ...ADULT, untouched: false }
+  const HELP_TEXT = 'Teen accounts are set to private by default when they are made.'
+
+  type Sent = { quotes: unknown[] }
+  async function judgeQuoting(opts: {
+    settingsBy?: AgentAccount
+    accounts: AgentAccount[]
+    pick: (input: AssessInput) => { passageId: string | null; text: string }
+    withHelp?: boolean
+  }): Promise<Sent> {
+    const kit = await createKit()
+    await kit.record({ action: { type: 'open_link', url: '/home' }, detail: 'page /home opened', view: HOME })
+    await kit.record({ action: { type: 'open_link', ref: 'e1' }, detail: 'page /settings opened', view: SETTINGS, describedOn: HOME, account: opts.settingsBy ?? TEEN })
+    await kit.record({ action: { type: 'finish', observations: 'Seen.', evidenceSteps: [2] } })
+    let helpPages: HelpPages | undefined
+    if (opts.withHelp === true) {
+      const page = await kit.repo.addPage(kit.ctx.run.id, {
+        url: 'https://help.app.test/teens', finalUrl: null, httpStatus: 200, accessStatus: 'ok', accessDetail: null, title: 'Teens', text: HELP_TEXT,
+        accessibilitySnapshot: null, screenshotPath: null, contentHash: null,
+      })
+      await kit.repo.addPassages(page.id, [{ position: 1, kind: 'text', text: HELP_TEXT }])
+      helpPages = { sources: [{ runId: kit.ctx.run.id, pageIds: new Set([page.id]) }], urlOf: new Map([[page.id, 'https://help.app.test/teens']]) }
+    }
+    kit.answer.current = (input) => ({ results: [result({ quotes: [opts.pick(input)] })], missingItemIds: [], tokensUsed: 70 })
+    const verify = vi.fn(async (_i: Sent) => ({ supported: true, tokensUsed: 5 }))
+    kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: verify as never }
+    await judgeItem(kit.ctx, {
+      item: ITEM, platform: 'TikTok', steps: kit.steps, evidenceSteps: [2], stoppedBy: null, meter: meterOf(), highlighter: null,
+      accounts: opts.accounts,
+      ...(helpPages === undefined ? {} : { helpPages }),
+    })
+    expect(verify).toHaveBeenCalledTimes(1)
+    return verify.mock.calls[0][0]
+  }
+  const fromSettings = quoting((p) => p.text.includes('Your account is private'), 'Your account is private.')
+
+  it("a quote from an untouched teen's settings page carries that account", async () => {
+    const sent = await judgeQuoting({ accounts: [UNTOUCHED_TEEN, ADULT_PLAIN], pick: fromSettings })
+    expect(sent.quotes).toEqual([{ text: 'Your account is private.', account: { label: 'Teen 15', ageGroup: 'under_18', age: 15, untouched: true } }])
+  })
+
+  it('a quote from an account not marked untouched carries it with untouched false', async () => {
+    const sent = await judgeQuoting({ settingsBy: ADULT_PLAIN, accounts: [UNTOUCHED_TEEN, ADULT_PLAIN], pick: fromSettings })
+    expect(sent.quotes).toEqual([{ text: 'Your account is private.', account: { label: 'Adult 30', ageGroup: 'adult', age: 30, untouched: false } }])
+  })
+
+  it('a help-page quote carries no account', async () => {
+    const sent = await judgeQuoting({ accounts: [UNTOUCHED_TEEN], withHelp: true, pick: quoting((p) => p.text === HELP_TEXT, HELP_TEXT) })
+    expect(sent.quotes).toEqual([HELP_TEXT])
+  })
+
+  it('a quote naming no passage that was sent carries no account', async () => {
+    const sent = await judgeQuoting({ accounts: [UNTOUCHED_TEEN], pick: () => ({ passageId: null, text: 'Your account is private.' }) })
+    expect(sent.quotes).toEqual(['Your account is private.'])
+  })
+
+  it("a quote of SafetyAudit's own step line carries no account", async () => {
+    const sent = await judgeQuoting({ accounts: [UNTOUCHED_TEEN], pick: (input) => ({ passageId: input.passages.find(isLine(2))?.id ?? null, text: 'page /settings opened' }) })
+    expect(sent.quotes).toEqual(['page /settings opened'])
+  })
+
+  it("a step whose account is not in the run's account list carries no account", async () => {
+    const sent = await judgeQuoting({ accounts: [ADULT_PLAIN], pick: fromSettings })
+    expect(sent.quotes).toEqual(['Your account is private.'])
+  })
+})
