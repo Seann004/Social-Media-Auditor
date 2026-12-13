@@ -23,6 +23,7 @@ import type {
   SuggestionQuote,
 } from './types.js'
 import { dbCall, dbInsert } from './supabaseRetry.js'
+import { dbSafe } from './dbText.js'
 
 const BUCKET = 'evidence-screenshots'
 const ACTIVE = ['queued', 'capturing', 'assessing']
@@ -265,7 +266,7 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
         'addPage',
         await dbInsert(
           'addPage',
-          () => admin.from('Evidence_Page').insert({ ...page, id, runId }).select('*').single(),
+          () => admin.from('Evidence_Page').insert(dbSafe({ ...page, id, runId })).select('*').single(),
           () => admin.from('Evidence_Page').select('*').eq('id', id).single(),
         ),
       )
@@ -306,7 +307,7 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
         'addPassages',
         await dbInsert(
           'addPassages',
-          () => admin.from('Evidence_Passage').insert(toInsert).select('id, pageId, position, kind, text'),
+          () => admin.from('Evidence_Passage').insert(dbSafe(toInsert)).select('id, pageId, position, kind, text'),
           () => admin.from('Evidence_Passage').select('id, pageId, position, kind, text').in('id', ids),
         ),
       )
@@ -367,7 +368,7 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
         'addSuggestion',
         await dbInsert(
           'addSuggestion',
-          () => admin.from('AI_Suggestion').insert(suggestion).select('*').single(),
+          () => admin.from('AI_Suggestion').insert(dbSafe(suggestion)).select('*').single(),
           () => admin.from('AI_Suggestion').select('*').eq('id', id).single(),
         ),
       )
@@ -377,7 +378,7 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
       const quoteIds = quotes.map((q) => q.id)
       const quoteRes = await dbInsert(
         'addSuggestion quotes',
-        () => admin.from('AI_Suggestion_Quote').insert(quotes).select('*'),
+        () => admin.from('AI_Suggestion_Quote').insert(dbSafe(quotes)).select('*'),
         () => admin.from('AI_Suggestion_Quote').select('*').in('id', quoteIds),
       )
       if (quoteRes.error || !quoteRes.data) {

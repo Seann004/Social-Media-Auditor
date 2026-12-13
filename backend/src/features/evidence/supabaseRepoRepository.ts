@@ -4,6 +4,7 @@ import { SUPABASE_READ_PAGE_SIZE } from './config.js'
 import type { RepoRepository } from './repoRepository.js'
 import type { RepoPiece, RepoSnapshot, RepoSource } from './repoTypes.js'
 import { dbCall, dbInsert } from './supabaseRetry.js'
+import { dbSafe } from './dbText.js'
 
 interface DbResult<T> {
   data: T | null
@@ -112,7 +113,7 @@ export function createSupabaseRepoRepository(admin: SupabaseClient): RepoReposit
           'addPieces',
           await dbInsert(
             'addPieces',
-            () => admin.from('Evidence_Repo_Piece').insert(rows).select('*'),
+            () => admin.from('Evidence_Repo_Piece').insert(dbSafe(rows)).select('*'),
             () => admin.from('Evidence_Repo_Piece').select('*').in('id', ids),
           ),
         ) ?? []

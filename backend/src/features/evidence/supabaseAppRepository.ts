@@ -4,6 +4,7 @@ import { byLabel } from './accountOrder.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
 import type { AppChange, AppSource, AppStep, TestAccount } from './appTypes.js'
 import { dbCall, dbInsert } from './supabaseRetry.js'
+import { dbSafe } from './dbText.js'
 
 interface DbResult<T> {
   data: T | null
@@ -148,7 +149,7 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
         'addStep',
         await dbInsert(
           'addStep',
-          () => admin.from('Evidence_App_Step').insert({ ...input, id }).select('*').single(),
+          () => admin.from('Evidence_App_Step').insert(dbSafe({ ...input, id })).select('*').single(),
           () => admin.from('Evidence_App_Step').select('*').eq('id', id).single(),
         ),
       )
@@ -167,7 +168,7 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
         'addChange',
         await dbInsert(
           'addChange',
-          () => admin.from('Evidence_App_Change').insert({ ...input, id }).select('*').single(),
+          () => admin.from('Evidence_App_Change').insert(dbSafe({ ...input, id })).select('*').single(),
           () => admin.from('Evidence_App_Change').select('*').eq('id', id).single(),
         ),
       )
@@ -176,7 +177,7 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
     async updateChange(id, patch) {
       const row = required(
         'updateChange',
-        await dbCall('updateChange', () => admin.from('Evidence_App_Change').update(patch).eq('id', id).select('*').single()),
+        await dbCall('updateChange', () => admin.from('Evidence_App_Change').update(dbSafe(patch)).eq('id', id).select('*').single()),
       )
       return toChange(row)
     },
