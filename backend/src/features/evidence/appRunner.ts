@@ -154,7 +154,7 @@ async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string): Promise<
  */
 async function readHelpAfter(ctx: RunCtx, setup: CheckSetup, item: AssessItem, outcome: { steps: AppStep[]; helpLinks: HelpLink[] }, help: HelpState) {
   const reading = await readHelpPages(ctx, { links: outcome.helpLinks, appUrl: setup.source.appUrl, items: setup.items, alreadyRead: help.read, pagesLeft: help.pagesLeft })
-  const next: HelpState = { read: new Set([...help.read, ...reading.started]), pagesLeft: help.pagesLeft - reading.visited }
+  const next: HelpState = { read: new Set([...help.read, ...reading.started, ...reading.read]), pagesLeft: help.pagesLeft - reading.visited }
   if (reading.pages.length === 0) return { steps: outcome.steps, help: next }
   const detail = reading.pages.map((p) => (p.title ? `"${p.title}" (${p.url})` : p.url)).join(', ')
   const step = await recordStep(

@@ -21,6 +21,8 @@ export interface HelpSiteOptions {
    * page on blocking by its title only, next to unrelated pages; links carry tracking parameters.
    */
   numeric?: boolean
+  /** The front page also links posts, as an app's start page does: long captions, words like "family" only in the address. */
+  startPosts?: boolean
   /** An address on another site that the front page links as the company's "Transparency Center". */
   transparencyUrl?: string
 }
@@ -45,7 +47,8 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
       <a href="http://elsewhere.invalid/teen-accounts">Teen accounts elsewhere</a>
       ${topics.map((path) => `<a href="${path}">${path}</a>`).join(' ')}
       ${opts.numeric ? '<a href="/topic/7731?helpref=hc_fnav">Staying safe</a> <a href="/topic/9001?helpref=hc_fnav">Business tools</a>' : ''}
-      ${opts.transparencyUrl ? `<a href="${opts.transparencyUrl}">Transparency Center</a>` : ''}`,
+      ${opts.transparencyUrl ? `<a href="${opts.transparencyUrl}">Transparency Center</a>` : ''}
+      ${opts.startPosts ? '<a href="/post/@safefamily/1">Our trip to the beach this weekend with everyone, so much fun and sun</a> <a href="/post/@blockparty/2">x</a>' : ''}`,
     ),
     '/topic/7731': html(
       'Staying safe',
@@ -59,6 +62,8 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
     '/teen-accounts': html('Accounts for teens', `<h1>Accounts for teens</h1><p>${HELP_TEEN_TEXT}</p>`),
     '/reporting': html('Report a post', `<h1>Reporting</h1><p>${HELP_REPORT_TEXT}</p>`),
     '/careers': html('Careers', '<h1>Careers</h1><p>We are hiring engineers.</p>'),
+    '/post/@safefamily/1': html('A post', '<p>Beach day.</p>'),
+    '/post/@blockparty/2': html('A post', '<p>Party.</p>'),
     ...Object.fromEntries(topics.map((path) => [path, html('Topic', `<p>Teen privacy topic ${path}: accounts for teens are private.</p>`)])),
   }
   const robots = `User-agent: *\n${(opts.disallow ?? []).map((p) => `Disallow: ${p}`).join('\n')}\n`

@@ -86,6 +86,8 @@ export interface HelpReadInput {
 export interface HelpReadResult {
   /** The help addresses read from this time. */
   started: string[]
+  /** Every address read this time, start pages and the pages its links led to: none needs reading again in the run. */
+  read: string[]
   /** The pages read that could be used, in the order read. */
   pages: Array<{ url: string; title: string | null }>
   /** Every page visited, usable or not: what counts against the run's help page limit. */
@@ -177,14 +179,18 @@ function roundPicks(candidates: Array<{ url: string; score: number; perItem: num
 export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<HelpReadResult> {
   const appStart = startPageOf(input.appUrl)
   const started = [...new Set([...input.links.map((l) => l.url), ...(appStart === null ? [] : [appStart])])].filter((url) => !input.alreadyRead.has(url))
-  if (started.length === 0 || input.pagesLeft <= 0) return { started: [], pages: [], visited: 0 }
+  if (started.length === 0 || input.pagesLeft <= 0) return { started: [], read: [], pages: [], visited: 0 }
+  // The app's own start page is not a help page: from it only short links that read like help are followed, not posts.
+  const startKey = appStart !== null && !input.links.some((l) => helpPageKey(l.url) === helpPageKey(appStart)) ? helpPageKey(appStart) : null
   const itemWords = input.items.map((item) => contentWords(queryOf(item)))
   const pages: HelpReadResult['pages'] = []
   let visited = 0
   let read: ReadonlySet<string> = new Set([...input.alreadyRead].map(helpPageKey))
+  let readNow: string[] = []
   let candidates = new Map<string, { url: string; score: number; perItem: number[] }>()
   const readRound = async (urls: string[]): Promise<void> => {
     read = new Set([...read, ...urls.map(helpPageKey)])
+    readNow = [...readNow, ...urls]
     await capturePages({
       browser: await ctx.browser(),
       guard: ctx.deps.guard,
@@ -197,11 +203,13 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
         const stored = await storePage(ctx, data)
         if (stored && data.accessStatus === 'ok') pages.push({ url: data.finalUrl ?? data.url, title: data.title })
         const from = data.finalUrl ?? data.url
+        const fromStart = startKey !== null && (helpPageKey(data.url) === startKey || helpPageKey(from) === startKey)
         const next = new Map(candidates)
         for (const anchor of data.anchors ?? []) {
           // Another site only for the company's own official pages ("Transparency Center"), named as such.
           const official = isHelpName(anchor.text)
           if (!/^https?:/i.test(anchor.url) || (!sameHelpSite(anchor.url, from) && !official)) continue
+          if (fromStart && !official && !isShortHelpLike(itemWords, anchor)) continue
           const key = helpPageKey(anchor.url)
           if (read.has(key)) continue
           const perItem = itemWords.map((w) => Math.max(helpLinkScore([w], anchor), official ? 1 : 0))
@@ -224,5 +232,15 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
     if (ctx.signal.aborted) throw err
     logRunProblem(ctx, 'Could not read the help pages the app links to', err)
   }
-  return { started, pages, visited }
+  return { started, read: readNow, pages, visited }
+}
+
+/** Words at most in a link from the start page that is followed for its words: help links are short, post captions long. */
+const START_LINK_WORDS = 6
+
+/** A start-page link that reads like help by the words it shows (its address is not counted: a post's address names its author). */
+function isShortHelpLike(itemWords: readonly ReadonlySet<string>[], anchor: { url: string; text: string }): boolean {
+  const words = anchor.text.trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0 || words.length > START_LINK_WORDS) return false
+  return helpLinkScore(itemWords, { url: new URL(anchor.url).origin, text: anchor.text }) > 0
 }

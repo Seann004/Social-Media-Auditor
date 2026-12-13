@@ -145,6 +145,23 @@ describe('readHelpPages, a help center with numeric addresses', () => {
     expect(pages.some((p) => p.text.includes(HELP_BLOCK_TEXT))).toBe(true)
   })
 
+  it("from the app's start page follows only short help-like links, not long post links or words found only in an address", async () => {
+    const ctx = await setUp({ numeric: true, startPosts: true })
+    await readHelpPages(ctx, { links: [], appUrl: `${help.url}/`, items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
+    const paths = await okPaths(ctx)
+    expect(paths.some((p) => p.startsWith('/post/'))).toBe(false)
+    expect(paths).toContain('/answer/48213')
+  })
+
+  it('gives back every page it read, so a later item in the run reads none of them again', async () => {
+    const ctx = await setUp({ numeric: true })
+    const first = await readHelpPages(ctx, { links: front(), items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
+    expect(first.read).toEqual(expect.arrayContaining([`${help.url}/`, `${help.url}/answer/48213`]))
+    const before = (await repo.listPages(ctx.run.id)).length
+    await readHelpPages(ctx, { links: [...front(), { name: 'Staying safe', url: `${help.url}/topic/7731` }], items: [BLOCK_ITEM], alreadyRead: new Set(first.read), pagesLeft: 15 })
+    expect((await repo.listPages(ctx.run.id)).length).toBe(before)
+  })
+
   it('reads a page once when its links differ only in tracking parameters', async () => {
     const ctx = await setUp({ numeric: true })
     await readHelpPages(ctx, { links: front(), items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
