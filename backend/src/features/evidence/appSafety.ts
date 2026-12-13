@@ -257,7 +257,7 @@ function checkScope(action: AppAction, element: AppElement | null, view: AppView
     const parsed = parseUrl(address, base)
     const web = parsed !== null && (parsed.protocol === 'http:' || parsed.protocol === 'https:')
     if (!web || !isInAppScope(parsed.href, ctx.appUrl, ctx.loginDomains)) {
-      return refuse('stay_on_platform', 'This address is outside the app and its login domains.')
+      return refuse('stay_on_platform', 'This address is outside the app and its login domains. Help, safety, policy and transparency pages it links to are read by SafetyAudit itself after this check.')
     }
   }
   return ALLOWED
