@@ -163,8 +163,16 @@ async function setScriptsOff(world: IsolatedWorld, off: boolean): Promise<void> 
  * smallest elements whose text holds one, are painted black too, matched as secretPatterns does.
  * The patterns go to the isolated world only, and are never written to the page or a log.
  */
-export async function withMasks<T>(page: Page, world: IsolatedWorld, work: () => Promise<T>, secrets: readonly string[] = []): Promise<T> {
-  await setScriptsOff(world, true)
+export async function withMasks<T>(
+  page: Page,
+  world: IsolatedWorld,
+  work: () => Promise<T>,
+  secrets: readonly string[] = [],
+  options: { keepScripts?: boolean } = {},
+): Promise<T> {
+  // The live view keeps the page's scripts running, so a puzzle a person is clearing keeps working.
+  const scriptsOff = options.keepScripts !== true
+  if (scriptsOff) await setScriptsOff(world, true)
   try {
     try {
       await world.evaluate(call('mask', secretPatterns(secrets)))
@@ -173,9 +181,33 @@ export async function withMasks<T>(page: Page, world: IsolatedWorld, work: () =>
       await world.evaluate(call('unmask')).catch((err: unknown) => logCaptureFailure('Could not remove the masks', redactUrl(page.url()), err))
     }
   } finally {
-    await setScriptsOff(world, false).catch((err: unknown) =>
-      logCaptureFailure('Could not switch the page scripts back on', redactUrl(page.url()), err),
+    if (scriptsOff) {
+      await setScriptsOff(world, false).catch((err: unknown) =>
+        logCaptureFailure('Could not switch the page scripts back on', redactUrl(page.url()), err),
+      )
+    }
+  }
+}
+
+/**
+ * A JPEG of the viewport for the live view, never stored. Password and secret fields are painted black with the
+ * page's scripts left running; when a password field is on screen, the scripts are paused for the moment of the
+ * shot, as for step screenshots, so no page script can lift the paint.
+ */
+export async function livePictureMasked(page: Page, world: IsolatedWorld, secrets: readonly string[] = []): Promise<Buffer | null> {
+  try {
+    const passwordShown = (await page.locator('input[type=password]:visible').count()) > 0
+    const shot = await withMasks(
+      page,
+      world,
+      () => withinTimeout(world.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: JPEG_QUALITY }), APP_ACTION_TIMEOUT_MS, 'Taking the live picture'),
+      secrets,
+      { keepScripts: !passwordShown },
     )
+    return Buffer.from(screenshotSchema.parse(shot).data, 'base64')
+  } catch (err) {
+    logCaptureFailure('Could not take the live picture', redactUrl(page.url()), err)
+    return null
   }
 }
 

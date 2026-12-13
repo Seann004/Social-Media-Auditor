@@ -10,6 +10,8 @@ import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
+import { isClearableBlock } from './appSafetyBlock.js'
+import { endWait, mayWait, startWait } from './liveRun.js'
 import { isSafetyPlaceLink, isSectionTitle, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry, isSettingsPage } from './appSafetyNav.js'
 import { plain } from './appSafetyText.js'
 import { nextReportFlow, reportDetail, type ReportFlow } from './appReportFlow.js'
@@ -86,20 +88,24 @@ export interface CheckDeps {
   /** When the AI is about to finish, open the settings pages it saw a link to but never opened. Off by default. */
   autoOpenSettings?: boolean
   /**
-   * Own-Chrome mode: wait this long for a bot check or captcha to clear before stopping. It may clear by itself,
-   * or the auditor may solve it in the window; the AI never does. Off by default: the check stops at once.
+   * Wait this long for a bot check or captcha to clear before stopping. It may clear by itself, or a person may
+   * clear it: in the auditor's own Chrome window ('own_chrome', the default) or in the live view of a website run
+   * ('live_view'); the AI never does. Off when not given: the check stops at once.
    */
-  blockWait?: { maxMs: number; pollMs: number }
+  blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' }
 }
 
 const BLOCK_CLEARED = 'A bot check showed; it cleared (a person may have solved it) and the check carried on.'
+const BLOCK_CLEARED_BY_PERSON = 'A bot check showed; a person on the project cleared it in the live view, and the check carried on.'
 
 /** How long the wait is, in words. */
 const waitWords = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minute(s)` : `${Math.round(ms / 1000)} seconds`)
 
 /** The waiting step's text: what the page asks, and where the person finishes it. SafetyAudit never does it, and never types a code. */
-const waitingDetail = (block: string, maxMs: number): string =>
-  `Waiting for you: ${block} Finish it in the audit Chrome window (read any code on your phone or in another browser: other tabs of that window only open the app during a run); the check waits up to ${waitWords(maxMs)}, then carries on or stops.`
+const waitingDetail = (block: string, maxMs: number, where: 'own_chrome' | 'live_view'): string =>
+  where === 'live_view'
+    ? `Waiting for you: ${block} Clear it in the live view in SafetyAudit's run panel; the check waits up to ${waitWords(maxMs)}, then carries on or stops.`
+    : `Waiting for you: ${block} Finish it in the audit Chrome window (read any code on your phone or in another browser: other tabs of that window only open the app during a run); the check waits up to ${waitWords(maxMs)}, then carries on or stops.`
 
 export interface CheckOutcome {
   steps: AppStep[]
@@ -510,11 +516,22 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     const block = view === null ? null : detectBlock(view)
     const limits = deps.blockWait
     if (block === null || limits === undefined) return
-    const detail = waitingDetail(block, limits.maxMs)
+    // A locked account cannot be cleared on the page; after a wait nobody watched, nobody is there to clear the next one.
+    if (!isClearableBlock(block) || !mayWait(input.run.id)) return
+    const detail = waitingDetail(block, limits.maxMs, limits.where ?? 'own_chrome')
     console.warn(`[appCheck] run ${input.run.id}: ${detail}`)
     await record({ action: SYSTEM_STEP, outcome: 'done', detail, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
-    if (!(await waitForBlockToClear(limits))) return
-    await record({ action: SYSTEM_STEP, outcome: 'done', detail: BLOCK_CLEARED, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
+    startWait(input.run.id, block, limits.maxMs)
+    let cleared = false
+    let present: { touched: boolean } | null = null
+    try {
+      cleared = await waitForBlockToClear(limits)
+    } finally {
+      present = endWait(input.run.id)
+    }
+    if (!cleared) return
+    const clearedDetail = present?.touched === true ? BLOCK_CLEARED_BY_PERSON : BLOCK_CLEARED
+    await record({ action: SYSTEM_STEP, outcome: 'done', detail: clearedDetail, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
   }
 
   /** Waits for a block page to clear, re-reading the page. True when it cleared; view is then the page behind it. */

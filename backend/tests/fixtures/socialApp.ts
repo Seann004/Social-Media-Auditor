@@ -159,6 +159,34 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 }
 
+const FEED_HTML = '<h1>Feed</h1><p>Posts from friends.</p><a href="/settings">Settings</a>'
+const PUZZLE_BODY = `<main><p>Drag the slider to fit the puzzle</p>
+  <div id="track" style="position:relative;width:300px;height:40px;margin:40px;background:#ddd">
+    <div id="knob" style="position:absolute;left:0;top:0;width:40px;height:40px;background:#333"></div>
+  </div></main>`
+const PUZZLE_SCRIPT = `<script>document.addEventListener('DOMContentLoaded', () => {
+  const knob = document.getElementById('knob'), track = document.getElementById('track')
+  let from = null
+  knob.addEventListener('mousedown', (e) => { from = e.clientX })
+  document.addEventListener('mousemove', (e) => { if (from !== null) knob.style.left = Math.max(0, Math.min(260, e.clientX - from)) + 'px' })
+  document.addEventListener('mouseup', () => {
+    if (from === null) return
+    from = null
+    if (parseFloat(knob.style.left) > 250) { document.title = 'Feed'; document.body.innerHTML = '${FEED_HTML}' }
+    else knob.style.left = '0px'
+  })
+})</script>`
+const CODE_CHECK_BODY = `<main><h1>Verify it’s you</h1><p>Enter the code we sent to your email.</p>
+  <form id="code-form"><label>Code <input id="code" name="code" autocomplete="one-time-code"></label><button>Submit</button></form></main>`
+const CODE_CHECK_SCRIPT = `<script>document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('code-form').addEventListener('submit', (e) => {
+    e.preventDefault()
+    if (document.getElementById('code').value === '123456') { document.title = 'Feed'; document.body.innerHTML = '${FEED_HTML}' }
+  })
+})</script>`
+
+const escapeAttr = (value: string): string => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
 function page(title: string, body: string, head = ''): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`
 }
@@ -879,6 +907,15 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
         ),
       ),
     'GET /verify-forever': (ctx) => send(ctx.res, page('FixtureSocial', VERIFY_STEP)),
+    // A slider puzzle the app draws itself: dragging the knob along the track past 250 px clears it (a person's job, never the AI's).
+    'GET /puzzle': (ctx) => send(ctx.res, page('Security check', PUZZLE_BODY, PUZZLE_SCRIPT)),
+    // "Verify it's you" with a code: the right code (123456) and Enter clear it.
+    'GET /code-check': (ctx) => send(ctx.res, page('Verify it’s you', CODE_CHECK_BODY, CODE_CHECK_SCRIPT)),
+    // A check whose puzzle loads in a frame from another site (a bot-check provider), as many real checks do.
+    'GET /framed-check': (ctx) =>
+      send(ctx.res, page('Security check', `<p>Drag the slider to fit the puzzle</p><iframe id="puzzle" src="${escapeAttr(ctx.url.searchParams.get('src') ?? '')}"></iframe>`)),
+    // A locked account, which no person can clear on the page: the check stops at once, even with waiting on.
+    'GET /locked': (ctx) => send(ctx.res, page('Account locked', '<main><h1>Account locked</h1><p>We have locked your account.</p></main>')),
   }
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {

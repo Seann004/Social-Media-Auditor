@@ -215,6 +215,13 @@ export const CLAUDE_TIMEOUT_MS = 120_000
 /** How long a bot check or captcha is waited out, so the auditor can solve it in the window. */
 export const APP_BLOCK_WAIT_MS = 300_000
 export const APP_BLOCK_POLL_MS = 2_000
+/** Live view: the most points one recorded drag may have, and its longest duration from press to release. */
+export const LIVE_DRAG_MAX_POINTS = 400
+export const LIVE_DRAG_MAX_MS = 10_000
+/** Live view: the most characters one typing request may carry (a code, a short answer). */
+export const LIVE_TEXT_MAX = 64
+/** Live view: requests a user may make a minute to the live routes. The picture alone is asked for twice a second. */
+export const LIVE_REQUESTS_PER_MINUTE = 600
 /** The audit Chrome's own profile folder, under backend/: never the auditor's everyday profile. */
 export const AUDIT_CHROME_PROFILE_DIR = '.audit-chrome-profile'
 export const AUDIT_CHROME_DEBUG_PORT = 9222

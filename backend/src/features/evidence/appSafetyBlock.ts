@@ -16,6 +16,13 @@ import { normalised } from './appSafetyText.js'
 
 /** The reason for a verification step: the person can finish it in the audit Chrome window. */
 export const IDENTITY_REASON = 'The app asks to verify it is you.'
+/** The reason for a locked account or "suspicious activity": nothing a person can clear on the page. */
+export const LOCKED_REASON = 'The page reports suspicious activity or a locked account.'
+
+/** Whether a person can clear this block on the page (a code, a puzzle, a human check), so the check may wait for them. */
+export function isClearableBlock(reason: string): boolean {
+  return reason !== LOCKED_REASON
+}
 
 const CODE_INPUT_TYPES = [null, 'text', 'tel', 'number', 'password', 'search']
 
@@ -34,7 +41,7 @@ function softReason(text: string): string | null {
   if (IDENTITY_CHECK.test(text)) return IDENTITY_REASON
   if (BLOCK_TEXT_PATTERN.test(text)) return 'The page asks to prove the visitor is human.'
   if (TWO_FACTOR.test(text)) return 'The page asks for a 2-factor or login code.'
-  if (SUSPICIOUS.test(text)) return 'The page reports suspicious activity or a locked account.'
+  if (SUSPICIOUS.test(text)) return LOCKED_REASON
   return null
 }
 

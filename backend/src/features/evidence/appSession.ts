@@ -1,7 +1,8 @@
 import type { Browser, Page, Request } from 'playwright'
 import type { SavedSignInStore } from './appSignIn.js'
-import { createAppGuard, isInAppScope } from './appGuard.js'
-import { isWorldAlive, readAppView, screenshotMasked, withMasks } from './appRead.js'
+import { createAppGuard, createWaitingGuard, isInAppScope } from './appGuard.js'
+import { isWorldAlive, livePictureMasked, readAppView, screenshotMasked, withMasks } from './appRead.js'
+import type { LivePicture } from './liveRun.js'
 import {
   isPageChanged,
   PAGE_CHANGED,
@@ -54,6 +55,8 @@ export interface SessionPoolOptions {
   aborted: Promise<null>
   /** Each account's own saved sign-in: loaded into its fresh session, saved when the sessions close. Not used with a borrowed profile. */
   signIns?: SavedSignInStore
+  /** Which addresses count as a bot-check provider's, allowed only while the run waits at a check. Default: isCaptchaProviderUrl. */
+  captchaProvider?: (url: string) => boolean
 }
 
 export interface AppSession {
@@ -66,6 +69,8 @@ export interface AppSession {
   photographQuote(quote: string): Promise<Buffer | null>
   /** The live address with typed credentials and secret parameters hidden: the only form of the live address that leaves the session. */
   currentUrl(): string
+  /** A masked picture of the page for the live view, never stored. */
+  livePicture(): Promise<LivePicture | null>
 }
 
 export interface AppSessionPool {
@@ -75,6 +80,8 @@ export interface AppSessionPool {
   noteLoginFailure(accountId: string): AccountRunState
   resetAll(): Promise<void>
   closeAll(): Promise<void>
+  /** While the run waits at a check: let every session of the run load bot-check providers' pages, or stop it. */
+  allowCaptchaProviders(on: boolean): void
 }
 
 const OUTSIDE_APP = 'The app moved to an address outside it, so the page was left.'
@@ -292,6 +299,11 @@ function buildSession(
         return read.view
       },
       execute,
+      async livePicture() {
+        const jpeg = await withWorld((current) => livePictureMasked(page, current, typed)).catch(() => null)
+        const size = page.viewportSize()
+        return jpeg === null || size === null ? null : { jpeg, width: size.width, height: size.height }
+      },
       screenshot: () =>
         withinTimeout(
           withWorld((current) => screenshotMasked(page, current, typed)),
@@ -337,7 +349,8 @@ const NEW_STATE: AccountRunState = Object.freeze({ loginFailures: 0, unusable: n
 
 /** One guarded browser context per test account, each signed in once per run. */
 export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
-  const guard = createAppGuard(opts.baseGuard, opts.app.appUrl, opts.app.loginDomains)
+  // One guard for every session of the run, so one switch opens and closes bot-check providers for all of them.
+  const guard = createWaitingGuard(createAppGuard(opts.baseGuard, opts.app.appUrl, opts.app.loginDomains), opts.baseGuard, opts.captchaProvider)
   // Both maps are replaced, never changed in place.
   let opening: ReadonlyMap<string, Promise<OpenSession>> = new Map()
   let open: ReadonlyMap<string, OpenSession> = new Map()
@@ -384,6 +397,7 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
         ),
       )
     },
+    allowCaptchaProviders: (on) => guard.setProvidersAllowed(on),
     async closeAll() {
       // An open still under way finishes first, so that its context is closed too.
       await Promise.allSettled([...opening.values()])

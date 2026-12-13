@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { detectBlock } from '../../../../src/features/evidence/appSafety.js'
+import { IDENTITY_REASON, isClearableBlock } from '../../../../src/features/evidence/appSafetyBlock.js'
 import { el, LONG_TEXT, view } from '../../../../src/features/evidence/appSafetyTestKit.js'
 
 const stops = (v: ReturnType<typeof view>) => {
@@ -150,5 +151,21 @@ describe('detectBlock: puzzle and slider checks', () => {
     ]) {
       expect(detectBlock(view([], { title: 'Settings', text: `${LONG_TEXT} ${words}` }))).toBeNull()
     }
+  })
+})
+
+describe('isClearableBlock: which checks a person can clear on the page', () => {
+  it.each([
+    'The page asks to prove the visitor is human.',
+    'The page asks for a captcha.',
+    'The page is a bot check or an access block.',
+    'The page asks for a 2-factor or login code.',
+    IDENTITY_REASON,
+  ])('"%s" can be cleared', (reason) => {
+    expect(isClearableBlock(reason)).toBe(true)
+  })
+
+  it('a locked account or suspicious activity cannot', () => {
+    expect(isClearableBlock('The page reports suspicious activity or a locked account.')).toBe(false)
   })
 })

@@ -1,5 +1,6 @@
 import ipaddr from 'ipaddr.js'
 import type { UrlGuard } from './urlGuard.js'
+import { CAPTCHA_PROVIDERS } from './appSafetyWords.js'
 
 const OUTSIDE_SCOPE = 'This address is outside the app and its login domains.'
 const DEFAULT_PORTS: Record<string, string> = { 'http:': '80', 'https:': '443' }
@@ -66,3 +67,39 @@ export function createAppGuard(base: UrlGuard, appUrl: string, loginDomains: str
     },
   }
 }
+
+/** Whether the address is a known bot-check provider's (CAPTCHA_PROVIDERS), matched on host and path, never on text. */
+export function isCaptchaProviderUrl(url: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:') return false
+  const host = parsed.hostname.toLowerCase()
+  return CAPTCHA_PROVIDERS.some((provider) =>
+    provider.pathPrefix === undefined
+      ? host === provider.host || host.endsWith(`.${provider.host}`)
+      : host === provider.host && parsed.pathname.startsWith(provider.pathPrefix),
+  )
+}
+
+export type WaitingGuard = UrlGuard & { setProvidersAllowed(on: boolean): void }
+
+/**
+ * The app guard, plus bot-check providers while a run waits at a check (switched on and off by the run). A
+ * provider address still answers to the base guard, so private and internal addresses stay refused.
+ */
+export function createWaitingGuard(appGuard: UrlGuard, base: UrlGuard, isProvider: (url: string) => boolean = isCaptchaProviderUrl): WaitingGuard {
+  let providersAllowed = false
+  return {
+    check(url) {
+      return providersAllowed && isProvider(url) ? base.check(url) : appGuard.check(url)
+    },
+    setProvidersAllowed(on) {
+      providersAllowed = on
+    },
+  }
+}
+

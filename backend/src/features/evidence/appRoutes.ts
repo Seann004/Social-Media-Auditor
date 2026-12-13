@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { requireSession, type Sessions } from '../auth/session.js'
 import { checkLoginDomains, isPublicSuffix } from './appLoginDomains.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
+import { LIVE_KEYS, liveClick, liveDrag, liveKeys } from './appLiveInput.js'
 import { startAppRun } from './appRunStart.js'
 import type { AgeGroup, TestAccount, TestAccountPatch } from './appTypes.js'
 import { toAppChangeView, toAppSourceView, toAppStepView, toTestAccountView } from './appViews.js'
@@ -17,6 +18,10 @@ import {
   API_REQUESTS_PER_MINUTE,
   APP_MAX_HANDLES,
   APP_MAX_TEST_ACCOUNTS,
+  LIVE_DRAG_MAX_MS,
+  LIVE_DRAG_MAX_POINTS,
+  LIVE_REQUESTS_PER_MINUTE,
+  LIVE_TEXT_MAX,
   MAX_BODY_SIZE,
   MAX_ROUTE_PARAM_LENGTH,
   MAX_URL_LENGTH,
@@ -27,6 +32,7 @@ import type { EvidenceRepository } from './repository.js'
 import { createProjectQueue, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
 import { sweepStaleRuns, type RunStartDeps, type StartOutcome } from './runStart.js'
 import { encryptSecret, secretAad } from './secrets.js'
+import { liveRunOf, liveState, noteInput, noteWatched, type LiveRun } from './liveRun.js'
 import type { PageSummary } from './types.js'
 import type { UrlGuard } from './urlGuard.js'
 import { toRunView } from './views.js'
@@ -62,6 +68,8 @@ const TOO_MANY_ACCOUNTS = `This project already has ${APP_MAX_TEST_ACCOUNTS} tes
 const LABEL_TAKEN = 'A test account with this label already exists.'
 const RUN_IN_PROGRESS = "Test accounts can't be removed while a run is in progress."
 const NO_STEPS = 'This suggestion has no recorded steps.'
+export const NOT_WAITING = 'The run is not waiting at a check.'
+const INPUT_FAILED = 'The page could not take that input. Try again.'
 /** Far above the per-run item limit, which startAppRun answers with its own sentence. */
 const MAX_ITEM_IDS_IN_BODY = 100
 
@@ -147,6 +155,25 @@ async function appUrlRefusal(guard: UrlGuard, url: string): Promise<string | nul
   if (isPublicSuffix(parsed.hostname)) return SHARED_APP_ADDRESS
   // One sentence for every guard refusal: the reason would tell whether an internal name exists.
   return (await guard.check(url)).allowed ? null : PUBLIC_APP_ADDRESS
+}
+
+const finite = z.number().finite().min(0)
+const liveClickBody = z.object({ x: finite, y: finite }).strict()
+const liveKeysBody = z
+  .object({ text: z.string().min(1).max(LIVE_TEXT_MAX).optional(), key: z.enum(LIVE_KEYS as [string, ...string[]]).optional() })
+  .strict()
+  .refine((b) => (b.text === undefined) !== (b.key === undefined))
+const liveDragBody = z
+  .object({ path: z.array(z.object({ x: finite, y: finite, t: finite.max(LIVE_DRAG_MAX_MS) }).strict()).min(2).max(LIVE_DRAG_MAX_POINTS) })
+  .strict()
+  .refine((b) => b.path.every((p, i) => i === 0 || p.t >= b.path[i - 1].t))
+
+type LiveInput = { kind: 'click'; x: number; y: number } | { kind: 'keys'; text?: string; key?: string } | { kind: 'drag'; path: { x: number; y: number; t: number }[] }
+
+/** Every point of the input lies on the page as the live picture shows it. */
+function insidePage(input: LiveInput, size: { width: number; height: number }): boolean {
+  const points = input.kind === 'click' ? [input] : input.kind === 'drag' ? input.path : []
+  return points.every((p) => p.x <= size.width && p.y <= size.height)
 }
 
 export function createAppRouter(deps: AppRouterDeps): Router {
@@ -329,6 +356,109 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       const body = appRunBody.safeParse(req.body)
       if (!body.success) return invalid(res)
       answerStart(res, await startAppRun(runDeps, req.params.id, sessionOf(res).userId, body.data.itemIds))
+    }),
+  )
+
+  // The live view of a running website check: anyone on the project may watch, and clear a bot check while the
+  // run waits at one. Its own limit: the picture is asked for up to twice a second.
+  const live = [requireSession(deps.sessions), userLimiter(LIVE_REQUESTS_PER_MINUTE), validParams]
+  /** Inputs of one run reach its page one at a time. */
+  const inputQueues = new Map<string, Promise<void>>()
+
+  const liveRunIn = (res: Response, projectId: string, runId: string): LiveRun | null => {
+    const run = liveRunOf(runId)
+    if (run && run.projectId === projectId) return run
+    notFound(res)
+    return null
+  }
+
+  router.get(
+    '/projects/:id/app-runs/:runId/live',
+    ...live,
+    onProject(BOTH),
+    route(async (req, res) => {
+      if (!liveRunIn(res, req.params.id, req.params.runId)) return
+      noteWatched(req.params.runId)
+      res.json(liveState(req.params.runId))
+    }),
+  )
+
+  router.get(
+    '/projects/:id/app-runs/:runId/live/picture',
+    ...live,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const run = liveRunIn(res, req.params.id, req.params.runId)
+      if (!run) return
+      const picture = await run.session()?.livePicture()
+      if (!picture) {
+        res.status(204).end()
+        return
+      }
+      res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Page-Width': String(picture.width), 'X-Page-Height': String(picture.height) })
+      res.send(picture.jpeg)
+    }),
+  )
+
+  /** Replays one checked input on the run's page, while the run waits at a check. Typed text is never logged. */
+  async function replay(res: Response, projectId: string, runId: string, input: LiveInput): Promise<void> {
+    const run = liveRunIn(res, projectId, runId)
+    if (!run) return
+    const page = run.session()?.page() ?? null
+    if (run.wait === null || page === null) return fail(res, 409, NOT_WAITING)
+    const size = page.viewportSize()
+    if (size === null || !insidePage(input, size)) return invalid(res)
+    const previous = inputQueues.get(runId) ?? Promise.resolve()
+    const turn = previous.then(async () => {
+      if (input.kind === 'click') await liveClick(page, input.x, input.y)
+      else if (input.kind === 'drag') await liveDrag(page, input.path)
+      else await liveKeys(page, { text: input.text, key: input.key as (typeof LIVE_KEYS)[number] | undefined })
+    })
+    inputQueues.set(runId, turn.catch(() => undefined))
+    try {
+      await turn
+    } catch (err) {
+      // The error's own text could echo what was typed: only its kind is logged.
+      console.error('Live view input failed', { runId, kind: input.kind, error: err instanceof Error ? err.name : 'unknown' })
+      return fail(res, 409, INPUT_FAILED)
+    }
+    noteInput(runId)
+    res.status(204).end()
+  }
+
+  router.post(
+    '/projects/:id/app-runs/:runId/live/click',
+    ...live,
+    json,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const body = liveClickBody.safeParse(req.body)
+      if (!body.success) return invalid(res)
+      await replay(res, req.params.id, req.params.runId, { kind: 'click', ...body.data })
+    }),
+  )
+
+  router.post(
+    '/projects/:id/app-runs/:runId/live/keys',
+    ...live,
+    json,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const body = liveKeysBody.safeParse(req.body)
+      if (!body.success) return invalid(res)
+      await replay(res, req.params.id, req.params.runId, { kind: 'keys', ...body.data })
+    }),
+  )
+
+  router.post(
+    '/projects/:id/app-runs/:runId/live/drag',
+    ...live,
+    json,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const body = liveDragBody.safeParse(req.body)
+      if (!body.success) return invalid(res)
+      await replay(res, req.params.id, req.params.runId, { kind: 'drag', path: body.data.path })
     }),
   )
 

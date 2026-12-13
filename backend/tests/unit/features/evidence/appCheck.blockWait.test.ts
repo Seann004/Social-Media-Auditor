@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
-import { createCheckKit, type CheckKit } from '../../../fixtures/checkWorld.js'
+import { createCheckKit, RUN, type CheckKit } from '../../../fixtures/checkWorld.js'
+import { endWait, liveRunOf, noteInput, registerLiveRun, resetLiveRuns } from '../../../../src/features/evidence/liveRun.js'
 
 /**
  * In own-Chrome mode a bot check ("Just a moment...") is waited out: it may clear by itself, or the
@@ -20,6 +21,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  resetLiveRuns()
   await kit.pool.closeAll()
   await world.close()
 })
@@ -105,5 +107,69 @@ describe('runCheck: waiting at a bot check', () => {
 
     expect(outcome.stop).toBe('timeout')
     expect(Date.now() - started).toBeLessThan(15_000)
+  })
+})
+
+const LIVE = { blockWait: { maxMs: 8_000, pollMs: 100, where: 'live_view' as const } }
+
+describe('runCheck: waiting at a bot check in website runs', () => {
+  it('stops at once on a locked-account page, without waiting', async () => {
+    kit = kitAt('/locked')
+    const started = Date.now()
+    const { outcome } = await kit.check([SWITCH, FINISH, FINISH], {}, LIVE)
+
+    expect(outcome.steps.at(-1)?.outcome).toBe('blocked')
+    expect(outcome.steps.some((s) => /waiting for you/i.test(s.line))).toBe(false)
+    expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  it('tells the person to clear it in the live view, not in the audit Chrome window', async () => {
+    kit = kitAt('/checking')
+    const { outcome } = await kit.check([SWITCH, FINISH, FINISH, FINISH], {}, LIVE)
+
+    const waiting = outcome.steps.map((s) => s.line).find((l) => /waiting for you/i.test(l)) ?? ''
+    expect(waiting).toMatch(/Clear it in the live view in SafetyAudit's run panel/)
+    expect(waiting).not.toMatch(/audit Chrome window/i)
+  })
+
+  it('says a person on the project cleared it when someone sent input during the wait', async () => {
+    kit = kitAt('/checking')
+    registerLiveRun({ runId: RUN.id, projectId: RUN.projectId, session: () => null, allowProviders: () => undefined })
+    const touch = setInterval(() => noteInput(RUN.id), 100)
+    try {
+      const { outcome } = await kit.check([SWITCH, FINISH, FINISH, FINISH], {}, LIVE)
+      expect(outcome.steps.map((s) => s.line).join('\n')).toContain('a person on the project cleared it in the live view')
+    } finally {
+      clearInterval(touch)
+    }
+  })
+
+  it('keeps the plain wording when the check cleared with no input', async () => {
+    kit = kitAt('/checking')
+    registerLiveRun({ runId: RUN.id, projectId: RUN.projectId, session: () => null, allowProviders: () => undefined })
+    const { outcome } = await kit.check([SWITCH, FINISH, FINISH, FINISH], {}, LIVE)
+    const lines = outcome.steps.map((s) => s.line).join('\n')
+    expect(lines).toContain('A bot check showed; it cleared')
+    expect(lines).not.toContain('a person on the project')
+  })
+
+  it('after a wait nobody watched, a later check in the same run stops at once', async () => {
+    kit = kitAt('/checking-forever')
+    registerLiveRun({ runId: RUN.id, projectId: RUN.projectId, session: () => null, allowProviders: () => undefined })
+    const short = { blockWait: { maxMs: 500, pollMs: 100, where: 'live_view' as const } }
+    const first = await kit.check([SWITCH, FINISH, FINISH], {}, short)
+    expect(first.outcome.steps.some((s) => /waiting for you/i.test(s.line))).toBe(true)
+
+    const second = await kit.check([SWITCH, FINISH, FINISH], {}, short)
+    expect(second.outcome.steps.at(-1)?.outcome).toBe('blocked')
+    expect(second.outcome.steps.some((s) => /waiting for you/i.test(s.line))).toBe(false)
+  })
+
+  it('closes the wait in the register when it ends', async () => {
+    kit = kitAt('/checking')
+    registerLiveRun({ runId: RUN.id, projectId: RUN.projectId, session: () => null, allowProviders: () => undefined })
+    await kit.check([SWITCH, FINISH, FINISH, FINISH], {}, LIVE)
+    expect(liveRunOf(RUN.id)?.wait).toBeNull()
+    expect(endWait(RUN.id)).toBeNull()
   })
 })

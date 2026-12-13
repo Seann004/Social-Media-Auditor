@@ -37,9 +37,12 @@ import {
 } from './runnerShared.js'
 import type { CapturedPage } from './types.js'
 
-/** In the auditor's own Chrome a bot check is waited out, so the auditor can solve it; elsewhere a check stops at once. */
+/**
+ * A bot check is waited out so a person can clear it: in the auditor's own Chrome window, or in website runs through
+ * the live view in the run panel. SafetyAudit never clears it itself.
+ */
 export function blockWaitSetting(): CheckDeps['blockWait'] {
-  return isOwnChrome() ? { maxMs: APP_BLOCK_WAIT_MS, pollMs: APP_BLOCK_POLL_MS } : undefined
+  return { maxMs: APP_BLOCK_WAIT_MS, pollMs: APP_BLOCK_POLL_MS, where: isOwnChrome() ? 'own_chrome' : 'live_view' }
 }
 
 export { appPartialSummary, itemIdsOfLostCategories } from './itemRun.js'
@@ -316,7 +319,7 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   const { repo, screenshots, apiKey, model } = ctx.deps
   const setup: CheckSetup = {
     appRepo: app.appRepo,
-    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: blockWaitSetting() },
+    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: app.blockWait ?? blockWaitSetting() },
     source,
     agents: accounts.map(agentAccountOf),
     pool,

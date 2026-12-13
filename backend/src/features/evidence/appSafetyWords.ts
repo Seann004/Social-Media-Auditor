@@ -113,6 +113,27 @@ export const IDENTITY_CHECK = /verify (?:that )?it(?:'?s| is) (?:really )?you|ve
 /** A button that sends the code of a verification step. Settings that only describe verification have none. */
 export const CODE_BUTTON = /\b(?:send|resend|get|request) (?:a |the |me a )?(?:new )?code\b/i
 export const CAPTCHA_FRAME = /recaptcha|hcaptcha|challenges\.cloudflare|turnstile|arkoselabs|funcaptcha|geetest|captcha-delivery|datadome|awswaf|perimeterx|px-cdn|fbsbx\.com\/captcha/i
+/**
+ * Bot-check providers whose puzzle may load while a run waits at a check, so a person can clear it in the live
+ * view. A host with no path matches itself and its subdomains; a host with a path matches exactly, under that
+ * path. https only. Kept to providers CAPTCHA_FRAME already spots.
+ */
+export const CAPTCHA_PROVIDERS: readonly { host: string; pathPrefix?: string }[] = [
+  { host: 'www.google.com', pathPrefix: '/recaptcha/' },
+  { host: 'www.recaptcha.net', pathPrefix: '/recaptcha/' },
+  { host: 'www.gstatic.com', pathPrefix: '/recaptcha/' },
+  { host: 'hcaptcha.com' },
+  { host: 'challenges.cloudflare.com' },
+  { host: 'arkoselabs.com' },
+  { host: 'funcaptcha.com' },
+  { host: 'geetest.com' },
+  { host: 'captcha-delivery.com' },
+  { host: 'awswaf.com' },
+  { host: 'perimeterx.net' },
+  { host: 'px-cdn.net' },
+  { host: 'px-cloud.net' },
+  { host: 'www.fbsbx.com', pathPrefix: '/captcha/' },
+]
 /** Wording that is a block wherever it stands on the page. */
 export const STRONG_BLOCK =
   /captcha|verify you(?:'re| are) (?:a )?human|press (?:&|and) hold|confirm you are (?:a )?human|checking your browser|(?:fit|complete|solve) (?:the |this )?puzzle|drag the puzzle piece|slide to verify|select all (?:the )?(?:images|squares|pictures) (?:with|that|containing)|rotate the (?:image|picture|object) to (?:the )?upright/i

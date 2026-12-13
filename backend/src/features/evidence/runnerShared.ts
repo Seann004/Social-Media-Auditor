@@ -32,6 +32,8 @@ export interface AppRunnerDeps {
   autoOpenSettings?: boolean
   /** A second look at each yes/no claim an app check makes. Without it, claims are stored as the first answer gave them. */
   verifyClaim?: VerifyClaim | null
+  /** For tests. Defaults to the 5-minute wait at a bot check (blockWaitSetting). */
+  blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' }
 }
 
 /** What a code repository run needs besides a pages run's dependencies. */
