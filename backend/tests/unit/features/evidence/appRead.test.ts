@@ -264,6 +264,23 @@ describe('readAppView', () => {
     expect(find(view, 'button', 'Quiet mode').groupLabel ?? '').toBe('')
   })
 
+  it('A27b: reads the chosen option of a row that holds its choice in a hidden radio or checkbox inside it', async () => {
+    await signIn()
+    await go('/settings/sharing')
+    await page.evaluate(() => {
+      const box = document.createElement('div')
+      const row = (name: string, type: string, checked: boolean) =>
+        `<div role="button" tabindex="0"><span>${name}</span><input type="${type}" tabindex="-1" style="position:absolute;opacity:0;width:1px;height:1px" ${checked ? 'checked' : ''}></div>`
+      box.innerHTML = row('Limited content', 'radio', false) + row('Standard content', 'radio', true) + row('Show likes', 'checkbox', true)
+      document.body.append(box)
+    })
+    const view = (await readAppView(page, null)).view
+    expect(find(view, 'button', 'Limited content').state).toMatchObject({ selected: false })
+    expect(find(view, 'button', 'Standard content').state).toMatchObject({ selected: true })
+    expect(find(view, 'button', 'Show likes').state).toMatchObject({ checked: true })
+    expect(find(view, 'button', 'Quiet mode').state?.selected).toBeUndefined()
+  })
+
   it('A27: reads a pressed button as on/off, and options with their chosen state and their list', async () => {
     await signIn()
     await go('/settings/sharing')

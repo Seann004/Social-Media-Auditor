@@ -377,6 +377,14 @@ export const APP_READ_SOURCE = String.raw`(() => {
     const checked = aria('aria-checked') ?? aria('aria-pressed')
     if (isToggleInput(el)) state.checked = dom.inputChecked(el)
     else if (checked === 'true' || checked === 'false') state.checked = checked === 'true'
+    else {
+      // A row that keeps its choice in one hidden radio or checkbox inside it (a custom option list).
+      const inner = Array.from(dom.querySelectorAllIn(el, 'input[type=radio], input[type=checkbox]'))
+      if (inner.length === 1) {
+        if (dom.inputType(inner[0]) === 'radio') state.selected = dom.inputChecked(inner[0])
+        else state.checked = dom.inputChecked(inner[0])
+      }
+    }
     const selected = aria('aria-selected')
     if (selected === 'true' || selected === 'false') state.selected = selected === 'true'
     if (dom.matches(el, ':disabled') || aria('aria-disabled') === 'true') state.disabled = true
