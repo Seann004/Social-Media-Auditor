@@ -125,3 +125,30 @@ describe('detectBlock: dialogs', () => {
     expect(detectBlock(view([el('d', 'Confirm it’s you', { role: 'region' })], { text: LONG_TEXT }))).toBeNull()
   })
 })
+
+describe('detectBlock: puzzle and slider checks', () => {
+  it.each([
+    'Drag the slider to fit the puzzle',
+    'Drag the puzzle piece into place',
+    'Slide to verify',
+    'Slide to complete the puzzle',
+    'Please complete the puzzle',
+    'Solve this puzzle to continue',
+    'Select all images with traffic lights',
+    'Rotate the image to the upright position',
+  ])('stops on "%s", even on a long page', (words) => {
+    stops(view([], { text: `${LONG_TEXT} ${words}` }))
+  })
+
+  it('does not stop on ordinary sliders, puzzle games or images', () => {
+    for (const words of [
+      'Drag the slider to change the text size',
+      'Slide to see more videos',
+      'Daily puzzle: crossword #42',
+      'Select all to delete',
+      'Rotate the image before you post it',
+    ]) {
+      expect(detectBlock(view([], { title: 'Settings', text: `${LONG_TEXT} ${words}` }))).toBeNull()
+    }
+  })
+})

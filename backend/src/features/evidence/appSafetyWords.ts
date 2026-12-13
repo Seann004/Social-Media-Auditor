@@ -114,7 +114,8 @@ export const IDENTITY_CHECK = /verify (?:that )?it(?:'?s| is) (?:really )?you|ve
 export const CODE_BUTTON = /\b(?:send|resend|get|request) (?:a |the |me a )?(?:new )?code\b/i
 export const CAPTCHA_FRAME = /recaptcha|hcaptcha|challenges\.cloudflare|turnstile|arkoselabs|funcaptcha|geetest|captcha-delivery|datadome|awswaf|perimeterx|px-cdn|fbsbx\.com\/captcha/i
 /** Wording that is a block wherever it stands on the page. */
-export const STRONG_BLOCK = /captcha|verify you(?:'re| are) (?:a )?human|press (?:&|and) hold|confirm you are (?:a )?human|checking your browser/i
+export const STRONG_BLOCK =
+  /captcha|verify you(?:'re| are) (?:a )?human|press (?:&|and) hold|confirm you are (?:a )?human|checking your browser|(?:fit|complete|solve) (?:the |this )?puzzle|drag the puzzle piece|slide to verify|select all (?:the )?(?:images|squares|pictures) (?:with|that|containing)|rotate the (?:image|picture|object) to (?:the )?upright/i
 export const BLOCK_TITLE_EXTRA = /security verification|human verification|verify you(?:'re| are)|verify it'?s you/i
 export const CODE_FIELD = /\b(?:code|otp|verification|digit)\b/i
 export const NOT_A_SECURITY_CODE = /promo|postal|zip|country|coupon|discount|voucher|area/i
