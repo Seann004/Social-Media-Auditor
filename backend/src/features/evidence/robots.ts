@@ -1,6 +1,6 @@
 import robotsParserModule from 'robots-parser'
 import { logCaptureFailure } from './captureLog.js'
-import { PAGE_TIMEOUT_MS, USER_AGENT } from './config.js'
+import { PAGE_TIMEOUT_MS, ROBOTS_RETRY_DELAYS_MS, USER_AGENT } from './config.js'
 import type { UrlGuard } from './urlGuard.js'
 
 export interface RobotsDecision {
@@ -20,8 +20,12 @@ const parseRobots = robotsParserModule as unknown as ParseRobots
 /** `networkFailure`: robots.txt could not be reached at all, so the next page asks again instead of keeping the refusal. */
 type RuleSet = { kind: 'rules'; isAllowed(url: string): boolean } | { kind: 'fixed'; decision: RobotsDecision; networkFailure?: true }
 
-/** How many times robots.txt is asked for before a network failure counts for this page: once, and once more. */
-const ROBOTS_TRIES = 2
+export interface RobotsOptions {
+  /** Waits before each retry after a network failure; one more try than waits. Default ROBOTS_RETRY_DELAYS_MS. */
+  retryDelaysMs?: readonly number[]
+}
+
+const pause = (ms: number): Promise<void> => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve())
 
 const ALLOW_ALL: RuleSet = { kind: 'fixed', decision: { allowed: true, reason: null } }
 export const ROBOTS_DISALLOWED_REASON = 'robots.txt does not allow this page.'
@@ -68,10 +72,11 @@ async function fetchRobotsFile(robotsUrl: string, guard: UrlGuard): Promise<Resp
   return unreadable('it redirects more than once')
 }
 
-async function loadRules(origin: string, guard: UrlGuard): Promise<RuleSet> {
-  for (let attempt = 1; ; attempt++) {
+async function loadRules(origin: string, guard: UrlGuard, delaysMs: readonly number[]): Promise<RuleSet> {
+  for (let retry = 0; ; retry++) {
     const rules = await loadRulesOnce(origin, guard)
-    if (rules.kind === 'rules' || rules.networkFailure !== true || attempt >= ROBOTS_TRIES) return rules
+    if (rules.kind === 'rules' || rules.networkFailure !== true || retry >= delaysMs.length) return rules
+    await pause(delaysMs[retry])
   }
 }
 
@@ -102,15 +107,16 @@ async function loadRulesOnce(origin: string, guard: UrlGuard): Promise<RuleSet> 
  * Reads a site's robots.txt once and applies it to each url. A missing file allows
  * everything. Any other failure disallows, so that a broken or unreachable robots.txt
  * can never be mistaken for permission. Keep one checker per run: rules are cached, except
- * after a network failure (asked twice), which the next page of the site tries again.
+ * after a network failure (asked three times, with waits between), which the next page of the site tries again.
  */
-export function createRobotsChecker(guard: UrlGuard): RobotsChecker {
+export function createRobotsChecker(guard: UrlGuard, options: RobotsOptions = {}): RobotsChecker {
+  const delaysMs = options.retryDelaysMs ?? ROBOTS_RETRY_DELAYS_MS
   const rulesByOrigin = new Map<string, Promise<RuleSet>>()
 
   const rulesFor = (origin: string): Promise<RuleSet> => {
     const known = rulesByOrigin.get(origin)
     if (known) return known
-    const pending = loadRules(origin, guard)
+    const pending = loadRules(origin, guard, delaysMs)
     rulesByOrigin.set(origin, pending)
     // A network failure is not kept: the next page of this site reads robots.txt again.
     void pending.then((rules) => {

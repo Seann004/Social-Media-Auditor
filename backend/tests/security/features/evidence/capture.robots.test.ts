@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { startFixtureSite, unusedPort, type FixtureSite } from '../../../fixtures/site.js'
 import { closeBrowser, getBrowser } from '../../../../src/features/evidence/browser.js'
 import { capturePages, type CapturedPageData } from '../../../../src/features/evidence/capture.js'
-import { USER_AGENT } from '../../../../src/features/evidence/config.js'
+import { ROBOTS_RETRY_DELAYS_MS, USER_AGENT } from '../../../../src/features/evidence/config.js'
 import { createRobotsChecker } from '../../../../src/features/evidence/robots.js'
 import { createUrlGuard, type UrlGuard } from '../../../../src/features/evidence/urlGuard.js'
 
@@ -37,6 +37,9 @@ describe('createRobotsChecker', () => {
     return { url: `http://127.0.0.1:${port}`, port }
   }
 
+  /** No waiting between tries, so tests stay fast. */
+  const FAST = { retryDelaysMs: [0, 0] } as const
+
   const allowing = (...ports: number[]) => createUrlGuard({ allowedPrivateHosts: ports.map((p) => `127.0.0.1:${p}`) })
 
   afterEach(async () => {
@@ -53,7 +56,7 @@ describe('createRobotsChecker', () => {
     const missing = await respondWith(404)
     const broken = await respondWith(500)
     const closedPort = await unusedPort()
-    const check = (origin: string, port: number) => createRobotsChecker(allowing(port)).isAllowed(`${origin}/page`)
+    const check = (origin: string, port: number) => createRobotsChecker(allowing(port), FAST).isAllowed(`${origin}/page`)
 
     expect(await check(missing.url, missing.port)).toEqual({ allowed: true, reason: null })
 
@@ -64,6 +67,25 @@ describe('createRobotsChecker', () => {
     const unreachable = await check(`http://127.0.0.1:${closedPort}`, closedPort)
     expect(unreachable.allowed).toBe(false)
     expect(unreachable.reason).toMatch(/robots\.txt/)
+  })
+
+  it('tries robots.txt three times in all, so two failures in a row still end in its rules', async () => {
+    const site = await flaky(2, 'User-agent: *\nDisallow: /private')
+    const robots = createRobotsChecker(allowing(site.port), FAST)
+    expect(await robots.isAllowed(`${site.url}/support`)).toEqual({ allowed: true, reason: null })
+    expect(site.requests()).toBe(3)
+  })
+
+  it('waits between tries, so a short network blip is over by the next try', async () => {
+    const site = await flaky(2, 'User-agent: *\nDisallow: /private')
+    const robots = createRobotsChecker(allowing(site.port), { retryDelaysMs: [150, 250] })
+    const started = Date.now()
+    expect((await robots.isAllowed(`${site.url}/support`)).allowed).toBe(true)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(390)
+  })
+
+  it('waits 2 seconds, then 5, by default', () => {
+    expect(ROBOTS_RETRY_DELAYS_MS).toEqual([2_000, 5_000])
   })
 
   /** A robots.txt server whose first `drops` connections are cut before any answer, as a network failure; then it serves `body`. */
@@ -79,15 +101,15 @@ describe('createRobotsChecker', () => {
 
   it('tries robots.txt once more when the connection fails, then applies its rules', async () => {
     const site = await flaky(1, 'User-agent: *\nDisallow: /private')
-    const robots = createRobotsChecker(allowing(site.port))
+    const robots = createRobotsChecker(allowing(site.port), FAST)
     expect(await robots.isAllowed(`${site.url}/support`)).toEqual({ allowed: true, reason: null })
     expect((await robots.isAllowed(`${site.url}/private`)).allowed).toBe(false)
     expect(site.requests()).toBe(2)
   })
 
   it('does not remember a network failure: the next page reads robots.txt again', async () => {
-    const site = await flaky(2, 'User-agent: *\nDisallow: /private')
-    const robots = createRobotsChecker(allowing(site.port))
+    const site = await flaky(3, 'User-agent: *\nDisallow: /private')
+    const robots = createRobotsChecker(allowing(site.port), FAST)
     const first = await robots.isAllowed(`${site.url}/support`)
     expect(first.allowed).toBe(false)
     expect(first.reason).toMatch(/robots\.txt could not be read/)

@@ -7,6 +7,11 @@ export const USER_AGENT = 'SafetyAuditEvidenceBot/1.0'
 export const MAX_PAGES_PER_RUN = 30
 export const LINK_DEPTH = 1
 export const PAGE_TIMEOUT_MS = 30_000
+/**
+ * Waits before the 2nd and 3rd try at robots.txt after a network failure. Spaced out so a short network blip
+ * is over by the next try: tries back to back fail together, and the run then reads no help pages at all.
+ */
+export const ROBOTS_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000]
 export const RUN_TIMEOUT_MS = 900_000
 export const MAX_START_URLS = 10
 export const MAX_CONCURRENT_RUNS = 1
