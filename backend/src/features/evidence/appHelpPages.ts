@@ -38,17 +38,44 @@ export async function helpPassagesFor(repo: EvidenceRepository, item: AssessItem
   if (pageIds.length === 0) return []
   const found = await repo.listPassagesOfPages(pageIds)
   const itemWords = contentWords(queryOf(item))
+  // A page whose address names the item's topic (".../child-sexual-exploitation/") is about it, whatever its words.
+  const addressScore = new Map(pageIds.map((id) => [id, relevance(itemWords, addressWords(help.urlOf.get(id)))]))
   const seen = new Set<string>()
+  const perPage = new Map<string, number>()
   return found
-    .map((p, at) => ({ p, at, score: relevance(itemWords, p.text) }))
-    .filter(({ p, score }) => {
-      if (score === 0 || seen.has(p.text)) return false
+    .map((p, at) => {
+      const text = relevance(itemWords, p.text)
+      return { p, at, text, score: text + ADDRESS_WEIGHT * (addressScore.get(p.pageId) ?? 0) }
+    })
+    .filter(({ p, text }) => {
+      if (text === 0 || seen.has(p.text)) return false
       seen.add(p.text)
       return true
     })
     .sort((x, y) => y.score - x.score || x.at - y.at)
+    .filter(({ p }) => {
+      const taken = perPage.get(p.pageId) ?? 0
+      if (taken >= HELP_PASSAGES_PER_PAGE) return false
+      perPage.set(p.pageId, taken + 1)
+      return true
+    })
     .slice(0, max)
     .map(({ p }) => p)
+}
+
+/** How much more a word in a help page's address counts than a word in its text. */
+const ADDRESS_WEIGHT = 2
+/** At most this many passages of one help page, so one long policy does not fill the list. */
+const HELP_PASSAGES_PER_PAGE = 2
+
+/** The words of an address's path ("/policies/child-sexual-exploitation/" gives "policies child sexual exploitation"). */
+function addressWords(url: string | undefined): string {
+  if (url === undefined) return ''
+  try {
+    return new URL(url).pathname.replace(/[^a-z]+/gi, ' ')
+  } catch {
+    return ''
+  }
 }
 
 const readable = (pages: readonly CapturedPage[]): CapturedPage[] => pages.filter((p) => p.accessStatus === 'ok')
@@ -59,7 +86,10 @@ const readable = (pages: readonly CapturedPage[]): CapturedPage[] => pages.filte
  */
 export async function loadHelpPages(repo: EvidenceRepository, appRepo: AppRepository, projectId: string, appRunId: string): Promise<HelpPages | undefined> {
   const stepPages = new Set((await appRepo.listSteps(appRunId)).flatMap((s) => (s.pageId === null ? [] : [s.pageId])))
-  const found = readable(await repo.listPages(appRunId)).filter((p) => !stepPages.has(p.id))
+  const runPages = await repo.listPages(appRunId)
+  // An extra copy of a screen a step shows is the app itself, not a help page.
+  const stepAddresses = new Set(runPages.filter((p) => stepPages.has(p.id)).map((p) => helpPageKey(p.finalUrl ?? p.url)))
+  const found = readable(runPages).filter((p) => !stepPages.has(p.id) && !stepAddresses.has(helpPageKey(p.finalUrl ?? p.url)))
   const pagesRun = await repo.latestResultRunOfSource(projectId, 'pages')
   const listed = pagesRun === null ? [] : readable(await repo.listPages(pagesRun.capturedInRunId))
   const sources = [

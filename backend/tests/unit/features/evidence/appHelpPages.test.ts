@@ -21,13 +21,13 @@ const pageOf = (url: string, accessStatus: 'ok' | 'blocked' = 'ok') => ({
 })
 
 /** A fresh repository with one run holding one help page per text; every page is a help page. */
-async function helpWorld(texts: string[]): Promise<{ repo: EvidenceRepository; help: HelpPages; ids: string[] }> {
+async function helpWorld(texts: string[], urls: string[] = []): Promise<{ repo: EvidenceRepository; help: HelpPages; ids: string[] }> {
   const repo = createMemoryRepository()
   const run = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
   const ids: string[] = []
   const urlOf = new Map<string, string>()
   for (const [i, text] of texts.entries()) {
-    const page = await repo.addPage(run.id, pageOf(`https://help.app.test/${i}`))
+    const page = await repo.addPage(run.id, pageOf(urls[i] ?? `https://help.app.test/${i}`))
     const [passage] = await repo.addPassages(page.id, [{ position: 1, kind: 'text', text }])
     ids.push(passage.id)
     urlOf.set(page.id, page.url)
@@ -58,6 +58,31 @@ describe('helpPassagesFor', () => {
     const { repo, help } = await helpWorld(Array.from({ length: 10 }, (_, i) => `Section ${i}: private accounts by default for users under 16.`))
     expect(await helpPassagesFor(repo, item, help)).toHaveLength(6)
     expect(await helpPassagesFor(repo, item, help, 2)).toHaveLength(2)
+  })
+
+  it('puts a passage of a page whose address names the item\'s topic above long text that shares only common words', async () => {
+    const csam: AssessItem = { ...item, name: null, text: 'Does the policy say the platform uses tools to detect child sexual exploitation material?' }
+    const { repo, help, ids } = await helpWorld(
+      [
+        'We use tools, systems and teams to detect misuse of the platform, and our policy explains the material we may remove.',
+        'We remove content that sexually exploits or endangers children, and report it.',
+      ],
+      ['https://help.app.test/terms', 'https://centre.app.test/policies/child-sexual-exploitation/'],
+    )
+    expect((await helpPassagesFor(repo, csam, help))[0]?.id).toBe(ids[1])
+  })
+
+  it('gives at most 2 passages of one page, so one long policy does not fill the list', async () => {
+    const repo = createMemoryRepository()
+    const run = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+    const policy = await repo.addPage(run.id, pageOf('https://help.app.test/policy'))
+    await repo.addPassages(policy.id, Array.from({ length: 8 }, (_, i) => ({ position: i + 1, kind: 'text' as const, text: `Part ${i}: accounts of users under 16 are private by default.` })))
+    const teen = await repo.addPage(run.id, pageOf('https://help.app.test/teen'))
+    const [teenPassage] = await repo.addPassages(teen.id, [{ position: 1, kind: 'text', text: 'Teens under 16 get private accounts.' }])
+    const help: HelpPages = { sources: [{ runId: run.id, pageIds: new Set([policy.id, teen.id]) }], urlOf: new Map([[policy.id, policy.url], [teen.id, teen.url]]) }
+    const picked = await helpPassagesFor(repo, item, help)
+    expect(picked.filter((p) => p.pageId === policy.id)).toHaveLength(2)
+    expect(picked.map((p) => p.id)).toContain(teenPassage.id)
   })
 
   it('gives nothing when there are no help passages', async () => {
@@ -107,6 +132,17 @@ describe('loadHelpPages', () => {
     const loaded = await loadHelpPages(repo, stepsOn([step.id]), PROJECT_ID, appRun.id)
     expect(loaded?.sources).toEqual([{ runId: appRun.id, pageIds: new Set([found.id]) }])
     expect(loaded?.urlOf.get(found.id)).toBe('https://help.app.test/teen-accounts')
+  })
+
+  it('does not take an extra copy of an app screen that a step shows as a help page', async () => {
+    const repo = createMemoryRepository()
+    const appRun = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+    const step = await repo.addPage(appRun.id, pageOf('https://app.test/direct/inbox/'))
+    await repo.addPage(appRun.id, pageOf('https://app.test/direct/inbox/'))
+    const found = await repo.addPage(appRun.id, pageOf('https://help.app.test/teen-accounts'))
+
+    const loaded = await loadHelpPages(repo, stepsOn([step.id]), PROJECT_ID, appRun.id)
+    expect(loaded?.sources).toEqual([{ runId: appRun.id, pageIds: new Set([found.id]) }])
   })
 
   it('gives nothing when the app run found none and the project has no finished pages run', async () => {
