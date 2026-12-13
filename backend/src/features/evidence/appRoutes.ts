@@ -409,7 +409,11 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     const size = page.viewportSize()
     if (size === null || !insidePage(input, size)) return invalid(res)
     const previous = inputQueues.get(runId) ?? Promise.resolve()
+    let stillWaiting = true
     const turn = previous.then(async () => {
+      // An input queued behind another may find the wait over by its turn: the AI is working again, so it is dropped.
+      stillWaiting = liveRunOf(runId)?.wait != null
+      if (!stillWaiting) return
       if (input.kind === 'click') await liveClick(page, input.x, input.y)
       else if (input.kind === 'drag') await liveDrag(page, input.path)
       else await liveKeys(page, { text: input.text, key: input.key as (typeof LIVE_KEYS)[number] | undefined })
@@ -422,6 +426,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       console.error('Live view input failed', { runId, kind: input.kind, error: err instanceof Error ? err.name : 'unknown' })
       return fail(res, 409, INPUT_FAILED)
     }
+    if (!stillWaiting) return fail(res, 409, NOT_WAITING)
     noteInput(runId)
     res.status(204).end()
   }

@@ -278,6 +278,15 @@ function buildSession(
     return { ok: false, detail: linkStopped ? LINK_OUTSIDE : OUTSIDE_APP }
   }
 
+  // Reads, step screenshots, close-ups and live pictures take turns: each paints masks and may pause the page's
+  // scripts, so one finishing must never lift another's masks or switch scripts back on in the middle of it.
+  let turns: Promise<unknown> = Promise.resolve()
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const turn = turns.then(work, work)
+    turns = turn.catch(() => undefined)
+    return turn
+  }
+
   /** The world of the last read while it is the page's document; otherwise a throwaway one, so that the refs of the last read are left alone. */
   async function withWorld<T>(use: (current: IsolatedWorld) => Promise<T>): Promise<T> {
     if (world !== null && (await isWorldAlive(world))) return use(world)
@@ -294,19 +303,19 @@ function buildSession(
       account,
       page,
       async read() {
-        const read = await withinTimeout(readAppView(page, world, typed), APP_ACTION_TIMEOUT_MS, 'Reading the page')
+        const read = await withinTimeout(inTurn(() => readAppView(page, world, typed)), APP_ACTION_TIMEOUT_MS, 'Reading the page')
         world = read.world
         return read.view
       },
       execute,
       async livePicture() {
-        const jpeg = await withWorld((current) => livePictureMasked(page, current, typed)).catch(() => null)
+        const jpeg = await inTurn(() => withWorld((current) => livePictureMasked(page, current, typed))).catch(() => null)
         const size = page.viewportSize()
         return jpeg === null || size === null ? null : { jpeg, width: size.width, height: size.height }
       },
       screenshot: () =>
         withinTimeout(
-          withWorld((current) => screenshotMasked(page, current, typed)),
+          inTurn(() => withWorld((current) => screenshotMasked(page, current, typed))),
           APP_ACTION_TIMEOUT_MS,
           'Taking the screenshot',
         ).catch((err: unknown) => {
@@ -327,7 +336,7 @@ function buildSession(
             (await isWorldAlive(current))
               ? withMasks(page, current, () => photographQuoteInWorld(current, quote, shown(), APP_ACTION_TIMEOUT_MS), typed)
               : null
-          return await withinTimeout(shot(), APP_ACTION_TIMEOUT_MS, 'Taking the close-up')
+          return await withinTimeout(inTurn(shot), APP_ACTION_TIMEOUT_MS, 'Taking the close-up')
         } catch (err) {
           logCaptureFailure('Could not take the close-up', shown(), err)
           return null

@@ -145,6 +145,19 @@ describe('while the run waits at a check', () => {
     expect(endWait(RUN_ID)).toEqual({ watched: true, touched: true })
   })
 
+  it('an input queued behind another is dropped when the wait ends before its turn', async () => {
+    const first = post(`${base}/drag`, { path: (await dragPath()).map((p, i) => ({ ...p, t: i * 150 })) })
+    const firstDone = first.then((res) => res)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const second = post(`${base}/click`, { x: 5, y: 5 }).then((res) => res)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    endWait(RUN_ID, { cleared: true })
+    expect((await firstDone).status).toBe(204)
+    const late = await second
+    expect(late.status).toBe(409)
+    expect(late.body).toEqual({ error: NOT_WAITING })
+  })
+
   it('a typed code clears the code check and is never logged', async () => {
     await session.gotoInApp(`${app.social.url}/code-check`)
     const box = (await session.page.locator('#code').boundingBox())!

@@ -84,6 +84,19 @@ describe('the live picture', () => {
     expect(Math.max(r, g, b)).toBeLessThan(40)
   })
 
+  it('never unmasks a step screenshot taken while live pictures are being taken', async () => {
+    const session = await at('/login')
+    const field = session.page.locator('input[type=password]').first()
+    await field.fill('Visible-Secret-1')
+    const box = (await field.boundingBox())!
+    const middle = [{ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }]
+    for (let round = 0; round < 6; round += 1) {
+      const [shot] = await Promise.all([session.screenshot(), session.livePicture(), session.livePicture(), session.livePicture()])
+      const [[r, g, b]] = await pixelsAt(world.browser, shot!, middle)
+      expect(Math.max(r, g, b)).toBeLessThan(40)
+    }
+  })
+
   it('leaves the page working: the slider still clears after a picture', async () => {
     const session = await at('/puzzle')
     await session.livePicture()

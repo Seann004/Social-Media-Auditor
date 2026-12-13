@@ -165,6 +165,16 @@ describe('runCheck: waiting at a bot check in website runs', () => {
     expect(second.outcome.steps.some((s) => /waiting for you/i.test(s.line))).toBe(false)
   })
 
+  it('after a check that cleared by itself with nobody watching, a later check still waits', async () => {
+    kit = kitAt('/checking')
+    registerLiveRun({ runId: RUN.id, projectId: RUN.projectId, session: () => null, allowProviders: () => undefined })
+    await kit.check([SWITCH, FINISH, FINISH, FINISH], {}, LIVE)
+    const second = await kit.check([SWITCH, FINISH, FINISH, FINISH], {}, LIVE)
+    const lines = second.outcome.steps.map((s) => s.line).join('\n')
+    expect(lines).toMatch(/waiting for you/i)
+    expect(lines).toContain('A bot check showed; it cleared')
+  })
+
   it('closes the wait in the register when it ends', async () => {
     kit = kitAt('/checking')
     registerLiveRun({ runId: RUN.id, projectId: RUN.projectId, session: () => null, allowProviders: () => undefined })

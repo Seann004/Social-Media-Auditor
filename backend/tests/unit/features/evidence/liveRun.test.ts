@@ -73,6 +73,18 @@ describe('live-run register', () => {
     expect(mayWait('alone')).toBe(false)
   })
 
+  it('a check that cleared by itself with nobody watching leaves later waits on', () => {
+    register('cleared')
+    startWait('cleared', 'r', FIVE_MINUTES, 0)
+    endWait('cleared', { cleared: true })
+    expect(mayWait('cleared')).toBe(true)
+
+    register('ran-out')
+    startWait('ran-out', 'r', FIVE_MINUTES, 0)
+    endWait('ran-out', { cleared: false })
+    expect(mayWait('ran-out')).toBe(false)
+  })
+
   it('mayWait is true for a run that is not registered', () => {
     expect(mayWait('never-registered')).toBe(true)
   })

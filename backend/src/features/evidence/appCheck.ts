@@ -529,7 +529,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     try {
       cleared = await waitForBlockToClear(limits)
     } finally {
-      present = endWait(input.run.id)
+      present = endWait(input.run.id, { cleared })
     }
     if (!cleared) return
     const clearedDetail = present?.touched === true ? BLOCK_CLEARED_BY_PERSON : BLOCK_CLEARED

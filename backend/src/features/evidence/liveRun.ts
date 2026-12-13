@@ -64,14 +64,17 @@ export function startWait(runId: string, reason: string, maxMs: number, now: num
   entry.allowProviders(true)
 }
 
-/** Closes the wait. Returns who was there, or null when no wait was open. */
-export function endWait(runId: string): { watched: boolean; touched: boolean } | null {
+/**
+ * Closes the wait. Returns who was there, or null when no wait was open. A wait that ran out with nobody watching
+ * turns later waits of the run off; one that cleared by itself does not (such checks clear again without anyone).
+ */
+export function endWait(runId: string, outcome: { cleared: boolean } = { cleared: false }): { watched: boolean; touched: boolean } | null {
   const entry = runs.get(runId)
   if (entry === undefined || entry.wait === null) return null
   const { watched, touched } = entry.wait
   entry.wait = null
   entry.allowProviders(false)
-  if (!watched) entry.unwatchedWaitSeen = true
+  if (!watched && !outcome.cleared) entry.unwatchedWaitSeen = true
   return { watched, touched }
 }
 
