@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HelpPages } from '../../../../src/features/evidence/appHelpPages.js'
-import { APP_NO_STEPS_REASON, judgeItem, liveHighlighter, pagePassageLists, selectStepPassages, withHelpPassages } from '../../../../src/features/evidence/appJudge.js'
+import { APP_NO_STEPS_REASON, judgeItem, judgePassages, liveHighlighter, pagePassageLists, selectStepPassages, withHelpPassages } from '../../../../src/features/evidence/appJudge.js'
 import type { AppSession, AppSessionPool } from '../../../../src/features/evidence/appSession.js'
 import { recordStep, sweepDetail, SYSTEM_STEP, type StepContext, type StepInput } from '../../../../src/features/evidence/appSteps.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppView, StoppedBy } from '../../../../src/features/evidence/appTypes.js'
@@ -1129,6 +1129,16 @@ describe('withHelpPassages', () => {
     const sent = [line('s1', 400)]
     const out = withHelpPassages(sent, [line('h-big', 4_000), line('h-small', 40)], 200)
     expect(out.map((p) => p.id)).toEqual(['s1', 'h-small'])
+  })
+})
+
+describe('judgePassages', () => {
+  const line = (id: string, chars: number): Passage => ({ id, pageId: 'pg', position: 1, kind: 'text', text: 'x'.repeat(chars) })
+  it('keeps room for the help passages, so step pages that fill the budget do not push them out', () => {
+    const pages = Array.from({ length: 30 }, (_, i) => [line(`page-${i}`, 400)])
+    const out = judgePassages([line('step-1', 40)], pages, [line('help-1', 200), line('help-2', 200)], 2_000)
+    expect(out.map((p) => p.id)).toEqual(expect.arrayContaining(['step-1', 'help-1', 'help-2']))
+    expect(out.reduce((t, p) => t + p.text.length, 0)).toBeLessThanOrEqual(2_000 * 4)
   })
 })
 

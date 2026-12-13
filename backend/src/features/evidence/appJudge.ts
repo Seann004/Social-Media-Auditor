@@ -103,6 +103,16 @@ export function selectStepPassages(stepLines: Passage[], pagePassages: Passage[]
   return selected
 }
 
+/**
+ * What the judge reads: the step lines and step pages within the budget less what the help passages need, then the help
+ * passages. Without that room, step pages fill the budget and the app's own policy pages never reach the judge.
+ */
+export function judgePassages(stepLines: Passage[], pagePassages: Passage[][], help: readonly Passage[], maxTokens: number = MAX_INPUT_TOKENS_PER_CALL): Passage[] {
+  const helpCost = help.reduce((total, p) => total + estimateTokens(p.text), 0)
+  const room = Math.max(maxTokens / 2, maxTokens - helpCost)
+  return withHelpPassages(selectStepPassages(stepLines, pagePassages, room), help, maxTokens)
+}
+
 /** The step passages, then the help passages that still fit in the budget, in their order. */
 export function withHelpPassages(selected: Passage[], help: readonly Passage[], maxTokens: number = MAX_INPUT_TOKENS_PER_CALL): Passage[] {
   let used = selected.reduce((total, p) => total + estimateTokens(p.text), 0)
@@ -331,7 +341,7 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
   // The most relevant pages are read whole (their text and their controls, where the chosen option shows) before the others.
   const pagePassages = pagePassageLists(ranked)
   const help = input.helpPages === undefined ? [] : await helpPassagesFor(ctx.deps.repo, item, input.helpPages)
-  const selected = withHelpPassages(selectStepPassages(stepLines, pagePassages), help)
+  const selected = judgePassages(stepLines, pagePassages, help)
   const passageSources = new Map([...sourcesOf(selected, stepPages, earlierPageIds), ...helpSourcesOf(help.filter((p) => selected.includes(p)), input.helpPages)])
 
   const output = await abortable(
