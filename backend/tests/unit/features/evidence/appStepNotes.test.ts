@@ -94,6 +94,20 @@ describe('errorPageNote', () => {
 })
 
 describe('pageDetail', () => {
+  it('says when a different address shows the very same screen: the app put a notice, limit or wall in place of the page', () => {
+    const wall = "You've reached your daily limit. Now's a good time to close the app."
+    const before = view(wall, 'http://app.test/direct/inbox/')
+    const after = view(wall, 'http://app.test/accounts/edit/')
+    expect(pageDetail(before, after, after.url)).toBe(
+      'page /accounts/edit/ opened, but it shows the same screen as the page before: the app put this screen in place of the page asked for: "You\'ve reached your daily limit. Now\'s a good time to close the app."',
+    )
+  })
+
+  it('a different address with different text is just opened', () => {
+    const after = view('Edit profile', 'http://app.test/accounts/edit/')
+    expect(pageDetail(view('Inbox', 'http://app.test/direct/inbox/'), after, after.url)).toBe('page /accounts/edit/ opened')
+  })
+
   it('a page that stayed and gained a message says what it now shows', () => {
     const before = view('Sign in Help')
     const after = view('Sign in Wrong password Help')

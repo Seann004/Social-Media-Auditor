@@ -143,5 +143,17 @@ export function pageDetail(before: AppView | null, after: AppView | null, afterU
   }
   const opened = `page ${pathOf(afterUrl)} opened`
   const error = after === null ? null : errorPageNote(after)
-  return error === null ? opened : `${opened}, but it said "${error}"`
+  if (error !== null) return `${opened}, but it said "${error}"`
+  const screen = after === null || before === null ? '' : after.text.replace(/\s+/g, ' ').trim()
+  if (screen !== '' && screen === before?.text.replace(/\s+/g, ' ').trim()) {
+    return `${opened}, but it shows the same screen as the page before: the app put this screen in place of the page asked for: "${cutAt(screen, SAME_SCREEN_CHARS)}"`
+  }
+  return opened
+}
+
+/** How much of a screen shown in place of the page asked for goes in the step line. */
+const SAME_SCREEN_CHARS = 160
+
+function cutAt(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`
 }
