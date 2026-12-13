@@ -7,6 +7,7 @@ import { useItemRun } from '../useItemRun'
 import AppItemPicker from './AppItemPicker'
 import AppSetup from './AppSetup'
 import DrawerStep, { SetupStep } from './DrawerStep'
+import LiveRunView from './LiveRunView'
 import RunFooter from './RunFooter'
 
 interface Props {
@@ -64,6 +65,7 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
           <p className="text-xs text-slate-500">Items can be picked once the server is set up for checks inside the app.</p>
         )}
       </DrawerStep>
+      <LiveRunView projectId={projectId} run={evidence.run} />
       <RunFooter
         summary={`${plural(picked.size, 'item')} · ${plural(setup.accounts.length, 'account')} ready`}
         reason={blocker}

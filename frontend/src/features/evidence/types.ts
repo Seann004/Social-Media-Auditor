@@ -280,3 +280,26 @@ export const FLAG_LABEL: Partial<Record<FlagType, string>> = {
   default_unverified: 'Check the default',
   not_found_after_search: 'Not found after search',
 }
+
+// Mirrors the live routes in backend/src/features/evidence/appRoutes.ts
+/** A running website check: whether it waits at a bot check for a person, and for how much longer. */
+export interface LiveState {
+  waiting: { reason: string; secondsLeft: number } | null
+}
+
+/** A picture of the run's page, as a short-lived object URL, with the page's own size. */
+export interface LivePicture {
+  url: string
+  width: number
+  height: number
+}
+
+/** The keys the live view passes on besides typed text. */
+export type LiveKey = 'Enter' | 'Backspace' | 'Tab' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown'
+
+/** One point of a recorded drag: page pixels, and milliseconds after the press. */
+export interface LiveDragPoint {
+  x: number
+  y: number
+  t: number
+}

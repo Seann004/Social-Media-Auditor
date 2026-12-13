@@ -11,6 +11,10 @@ import type {
   EvidencePermission,
   ItemKindsResponse,
   LatestRunResponse,
+  LiveDragPoint,
+  LiveKey,
+  LivePicture,
+  LiveState,
   RunScope,
   RunStartResponse,
   ScreenshotKind,
@@ -131,6 +135,46 @@ export function getItemKinds(projectId: string): Promise<ItemKindsResponse> {
 
 export function postDecision(suggestionId: string, decision: DecisionRequest): Promise<DecisionResponse> {
   return call(`/suggestions/${encodeURIComponent(suggestionId)}/decision`, 'POST', decision)
+}
+
+const liveRun = (projectId: string, runId: string): string => `${project(projectId)}/app-runs/${encodeURIComponent(runId)}/live`
+
+/** Whether a running website check waits at a bot check. Asking counts as watching it. */
+export function getLiveState(projectId: string, runId: string): Promise<LiveState> {
+  return call(liveRun(projectId, runId))
+}
+
+/** A picture of the run's page as an object URL the caller must revoke; null before the run has a page. */
+export async function getLivePicture(projectId: string, runId: string): Promise<LivePicture | null> {
+  const token = useStore.getState().authToken
+  if (!token) throw new EvidenceApiError(401, NO_SESSION_MESSAGE)
+  let res: Response
+  try {
+    res = await fetch(`${BASE_URL}${liveRun(projectId, runId)}/picture`, { headers: { Authorization: `Bearer ${token}` } })
+  } catch {
+    throw new EvidenceApiError(0, NETWORK_MESSAGE)
+  }
+  if (!res.ok) throw new EvidenceApiError(res.status, await failureMessage(res))
+  if (res.status === 204) return null
+  const width = Number(res.headers.get('X-Page-Width'))
+  const height = Number(res.headers.get('X-Page-Height'))
+  if (!(width > 0) || !(height > 0)) throw new EvidenceApiError(res.status, BAD_REPLY_MESSAGE)
+  return { url: URL.createObjectURL(await res.blob()), width, height }
+}
+
+/** A click on the run's page, in page pixels, while it waits at a check. */
+export function sendLiveClick(projectId: string, runId: string, x: number, y: number): Promise<void> {
+  return call(`${liveRun(projectId, runId)}/click`, 'POST', { x, y })
+}
+
+/** Typed text or one key on the run's page, while it waits at a check. */
+export function sendLiveKeys(projectId: string, runId: string, input: { text: string } | { key: LiveKey }): Promise<void> {
+  return call(`${liveRun(projectId, runId)}/keys`, 'POST', input)
+}
+
+/** A recorded drag, replayed on the run's page with its timing, while it waits at a check. */
+export function sendLiveDrag(projectId: string, runId: string, path: LiveDragPoint[]): Promise<void> {
+  return call(`${liveRun(projectId, runId)}/drag`, 'POST', { path })
 }
 
 /** A short-lived signed link to a captured page or a highlighted quote. */
