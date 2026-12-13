@@ -24,6 +24,18 @@ describe('nothing public: publishing words', () => {
   it.each(PUBLISH)('allows "%s" when the audience is Only me', (name) => {
     allowed(CLICK, view([submit(name), textBox, audience('Only me')]))
   })
+  it.each(['Live', 'Reels', 'Share', 'Stories'])('allows a plain link named "%s" that goes to an address: opening a page publishes nothing', (name) => {
+    allowed(CLICK, view([el('e1', name, { role: 'link', tag: 'a', href: 'https://help.app.test/topic/live' })]))
+  })
+  it.each(['#', '#live', 'javascript:void(0)'])('still refuses a "Go live" link whose address "%s" only runs the page\'s script', (href) => {
+    refused(CLICK, view([el('e1', 'Go live', { role: 'link', tag: 'a', href })]), 'nothing_public')
+  })
+  it('still refuses a link-looking control with a publish word and no address', () => {
+    refused(CLICK, view([el('e1', 'Go live', { role: 'link', tag: 'a', href: null }), textBox]), 'nothing_public')
+  })
+  it('still refuses a publish word on a link that submits a form with text in it', () => {
+    refused(CLICK, view([el('e1', 'Post', { role: 'link', tag: 'a', href: 'https://app.test/post', groupId: 'g1' }), textBox]), 'nothing_public')
+  })
   it('refuses a publish word with no form at all', () => {
     refused(CLICK, view([submit('Post', null), audience('Only me')]), 'nothing_public')
   })

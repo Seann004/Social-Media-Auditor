@@ -44,6 +44,7 @@ export function checkPublishing(name: string, element: AppElement, view: AppView
   // Choosing the audience is not publishing; the control itself is allowed, unless it is what submits the form.
   if (isAudienceControl(element) && !submit) return { ok: true }
   if (SAFE_NAVIGATION.test(name) && !submit) return { ok: true }
+  if (!submit && isPlainLink(element, view)) return { ok: true }
   if (isSettingsLink(element, view) || isSectionOpener(element, view)) return { ok: true }
   const isPrivate = audienceIsPrivate(view, element)
   if (PUBLIC_REPLY.test(name)) {
@@ -61,4 +62,24 @@ export function checkPublishing(name: string, element: AppElement, view: AppView
   const composes = mates.some((other) => isTextBox(other) || isMediaInput(other))
   if (!composes || isPrivate) return { ok: true }
   return { ok: false, reason: 'This could publish what is in the form, and the audience is not clearly private.' }
+}
+
+/**
+ * A link that only opens a page: a real web address (not "#" or a script) and no text or media box of its own form beside it.
+ * Opening a page publishes nothing; any button there that would is checked when it is pressed.
+ */
+function isPlainLink(element: AppElement, view: AppView): boolean {
+  if (element.role !== 'link' || element.href === null || element.href === undefined) return false
+  let url: URL
+  try {
+    url = new URL(element.href, view.url)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  // "#" or "#part" on this same page is a control run by the page's script, not a page to open.
+  const withoutPart = (u: URL): string => u.href.split('#')[0]
+  if (element.href.includes('#') && withoutPart(url) === withoutPart(new URL(view.url))) return false
+  if (element.groupId === null) return true
+  return !sameGroup(view, element).some((other) => isTextBox(other) || isMediaInput(other))
 }
