@@ -66,6 +66,8 @@ export interface CheckInput {
   onStep?: (position: number) => Promise<void>
   /** The run memory: screens earlier items of this run saved, one line each, for the explorer. */
   seenScreens?: string[]
+  /** The settings sections and pages earlier items of this run opened (keyed per account): the sweep goes on from there. */
+  sweptSettings?: ReadonlySet<string>
 }
 
 export interface CheckDeps {
@@ -109,6 +111,8 @@ export interface CheckOutcome {
   stop: StopReason | 'error' | null
   /** The help, safety and policy links the pages showed, for SafetyAudit to read after the check (never the AI). */
   helpLinks: HelpLink[]
+  /** The settings sections and pages opened so far in the run, this check's included, for the next item's sweep. */
+  sweptSettings: ReadonlySet<string>
 }
 
 export { REPEATED_ACTION } from './appRepeat.js'
@@ -210,9 +214,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
    * linked settings page, or a tab of a settings page that holds every section on one page (a single /setting page, say), clicked on that page.
    */
   let settingsLinks: ReadonlyMap<string, { name: string; url: string; tab?: SectionKind }> = new Map()
-  let seenPaths: ReadonlySet<string> = new Set()
+  let seenPaths: ReadonlySet<string> = new Set(input.sweptSettings ?? [])
   /** The settings pages the sweep tried to open: tried once, and counted as opened only when the page loaded. */
-  let triedPaths: ReadonlySet<string> = new Set()
+  let triedPaths: ReadonlySet<string> = new Set(input.sweptSettings ?? [])
   let autoOpenSteps = 0
   /** The step noting an account the item needs and the check lacks: not counted against the limit. */
   let noteSteps = 0
@@ -248,6 +252,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     stoppedBy: null,
     stop: null,
     helpLinks: [...helpLinks],
+    sweptSettings: new Set(seenPaths),
     ...extra,
   })
   const session = (): AppSession | null => (account === null ? null : pool.get(account.id))

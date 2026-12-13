@@ -142,6 +142,19 @@ describe('executeAppRun, a capture run', () => {
     expect(run.currentItemId).toBeNull()
   })
 
+  it("does not open again in a later item the settings pages an earlier item's sweep opened", async () => {
+    world.social.setMode({ settingsLayout: 'collapsible' })
+    kit.deps.app = { ...(kit.deps.app as NonNullable<typeof kit.deps.app>), autoOpenSettings: true }
+    kit.scripts.i1 = [...signIn('Teen 15'), openPath('/settings')]
+    kit.scripts.i3 = [...signIn('Teen 15'), openPath('/settings')]
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const first = await kit.appRepo.listSteps(run.id, 'i1')
+    const second = await kit.appRepo.listSteps(run.id, 'i3')
+    const opensNotifications = (steps: { line: string }[]) => steps.filter((s) => /clicked button "Notifications"/.test(s.line)).length
+    expect(opensNotifications(first)).toBe(1)
+    expect(opensNotifications(second)).toBe(0)
+  })
+
   it('signs an account in by itself when the option is on, so the AI is asked only for the switch', async () => {
     kit.deps.app = { ...(kit.deps.app as NonNullable<typeof kit.deps.app>), autoSignIn: true }
     kit.scripts.i1 = [OPEN_TEEN]

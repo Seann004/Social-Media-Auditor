@@ -205,7 +205,8 @@ async function checkOne(
   help: HelpState,
   itemsLeft: number,
   memory: readonly AppStep[],
-): Promise<{ result: ItemResult; help: HelpState; steps: AppStep[] }> {
+  swept: ReadonlySet<string>,
+): Promise<{ result: ItemResult; help: HelpState; steps: AppStep[]; swept: ReadonlySet<string> }> {
   const itemLimit = itemTokenLimit({ used: setup.meter.used(), runCap: setup.runCap, itemsLeft })
   const seenScreens = seenScreenLines(memory, await pagesOf(ctx, ctx.run.id, [...memory]))
   const outcome = await runCheck(
@@ -223,10 +224,11 @@ async function checkOne(
         await updateRun(ctx, { currentStep: position })
       },
       seenScreens,
+      sweptSettings: swept,
     },
     { ...setup.checkDeps, tokenCap: setup.runCap, itemTokenLimit: itemLimit },
   )
-  if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help, steps: outcome.steps }
+  if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help, steps: outcome.steps, swept: outcome.sweptSettings }
   const read = await readHelpAfter(ctx, setup, item, outcome, help)
   const pages = await pagesOf(ctx, ctx.run.id, outcome.steps)
   const helpPages = await helpPagesOf(ctx, setup.appRepo)
@@ -244,7 +246,7 @@ async function checkOne(
       earlierSteps: memory,
     }),
   )
-  return { result, help: read.help, steps: read.steps }
+  return { result, help: read.help, steps: read.steps, swept: outcome.sweptSettings }
 }
 
 async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): Promise<Progress> {
@@ -253,14 +255,17 @@ async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): 
   let help: HelpState = { read: new Set(), pagesLeft: APP_MAX_HELP_PAGES }
   // The run memory: every step earlier items recorded, read by the next items' explorer and judge.
   let memory: AppStep[] = []
+  // The settings sections opened so far, per account: a later item's sweep goes on from there instead of starting over.
+  let swept: ReadonlySet<string> = new Set()
   for (const [at, item] of items.entries()) {
     if (progress.stop !== null) break
     await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
     let result: ItemResult
     try {
-      const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at, memory)
+      const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at, memory, swept)
       result = checked.result
       help = checked.help
+      swept = checked.swept
       memory = [...memory, ...memoryStepsOf(checked.steps, await changedAccountsOf(ctx, setup, item.id, checked.steps))]
     } finally {
       leftChanged = [...leftChanged, ...(await putBack(ctx, setup, item.id))]

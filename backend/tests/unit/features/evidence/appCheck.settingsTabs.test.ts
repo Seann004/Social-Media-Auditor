@@ -108,6 +108,17 @@ describe('runCheck: settings sections behind collapsed sections and pop-ups', ()
     expect(sharing?.outcome).toBe('done')
   })
 
+  it('carries the sections it opened to the next item of the run, which does not open them again and still records the full sweep', async () => {
+    const first = await kit.check([...signIn('Teen 15'), openPath('/settings'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+    expect(first.outcome.sweptSettings.size).toBeGreaterThan(0)
+    await kit.pool.closeAll()
+    const second = await kit.check([...signIn('Teen 15'), openPath('/settings'), FINISH, FINISH, FINISH], { sweptSettings: first.outcome.sweptSettings }, { autoOpenSettings: true })
+    const all = lineText(second.outcome.steps)
+    expect(all).not.toMatch(/clicked button "Notifications"/)
+    expect(all).not.toMatch(/clicked button "Messaging"/)
+    expect(second.outcome.steps.filter(isFullSweep)).toHaveLength(1)
+  })
+
   it('records the text a pop-up section shows once it is open', async () => {
     const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
     const afterPopup = outcome.steps.find((s) => /clicked button "Messaging"/.test(s.line))
