@@ -28,7 +28,8 @@ const isGone = (err: unknown): boolean => err instanceof EvidenceApiError && err
 /**
  * Watches a running website check: its state every 2 seconds and a picture of its page every second (every half
  * second while it waits for a person). Inputs are sent one after another, in the order they were made.
- * Stops when `runId` is null or the server no longer has the run; every picture's object URL is released.
+ * Stops when `runId` is null (the run ended); until a new run has joined the live view the server answers
+ * "not found", and it keeps asking. Every picture's object URL is released.
  */
 export function useLiveRun(projectId: string, runId: string | null): UseLiveRunResult {
   const [state, setState] = useState<LiveState | null>(null)
@@ -61,11 +62,10 @@ export function useLiveRun(projectId: string, runId: string | null): UseLiveRunR
         setState(next)
       } catch (err) {
         if (stopped) return
+        // Not (yet) in the live view: a run joins it a few seconds after it starts. Asking stops when the run ends.
         if (isGone(err)) {
-          stop()
           waiting.current = false
           setState(null)
-          return
         }
       }
       stateTimer = setTimeout(() => void pollState(), STATE_EVERY_MS)
@@ -84,11 +84,7 @@ export function useLiveRun(projectId: string, runId: string | null): UseLiveRunR
         setPictureProblem(false)
       } catch (err) {
         if (stopped) return
-        if (isGone(err)) {
-          stop()
-          return
-        }
-        setPictureProblem(true)
+        setPictureProblem(!isGone(err))
       }
       pictureTimer = setTimeout(() => void pollPicture(), waiting.current ? PICTURE_WAITING_EVERY_MS : PICTURE_EVERY_MS)
     }

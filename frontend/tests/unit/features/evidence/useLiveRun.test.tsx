@@ -77,14 +77,18 @@ describe('useLiveRun: asking the server', () => {
     expect(getLiveState.mock.calls.length).toBe(stateCalls)
   })
 
-  it('stops asking when the server no longer has the run', async () => {
-    getLiveState.mockRejectedValue(new EvidenceApiError(404, 'Not found'))
+  it('keeps asking while the run has not joined the live view yet, then shows it', async () => {
+    // A run is set up for a few seconds before it joins the live view: the server answers "not found" until then.
+    getLiveState.mockRejectedValueOnce(new EvidenceApiError(404, 'Not found')).mockRejectedValueOnce(new EvidenceApiError(404, 'Not found'))
+    getLivePicture.mockRejectedValueOnce(new EvidenceApiError(404, 'Not found')).mockRejectedValueOnce(new EvidenceApiError(404, 'Not found'))
     const { result } = renderHook(() => useLiveRun('p1', 'run-1'))
     await settle()
-    const pictureCalls = getLivePicture.mock.calls.length
-    await tick(5000)
-    expect(getLivePicture.mock.calls.length).toBe(pictureCalls)
     expect(result.current.state).toBeNull()
+    expect(result.current.picture).toBeNull()
+    expect(result.current.pictureProblem).toBe(false)
+    await tick(6000)
+    expect(result.current.state).toEqual({ waiting: null })
+    expect(result.current.picture?.url).toMatch(/^blob:picture-/)
   })
 
   it('says so when the picture cannot be read, and keeps asking', async () => {
