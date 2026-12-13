@@ -1,6 +1,6 @@
 /** Reading the help pages an app links to, with no AI: the fake help site in a real browser, in-memory storage made per test. */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readHelpPages } from '../../../../src/features/evidence/appHelpPages.js'
+import { readHelpPages, sameHelpSite } from '../../../../src/features/evidence/appHelpPages.js'
 import type { HelpLink } from '../../../../src/features/evidence/appHelpLinks.js'
 import type { AssessItem } from '../../../../src/features/evidence/assess.js'
 import { closeBrowser, getBrowser } from '../../../../src/features/evidence/browser.js'
@@ -46,7 +46,8 @@ const okPaths = async (ctx: RunCtx) =>
   (await repo.listPages(ctx.run.id)).filter((p) => p.accessStatus === 'ok').map((p) => new URL(p.url).pathname)
 
 afterEach(async () => {
-  await help.close()
+  await help?.close()
+  help = undefined as unknown as HelpSite
 })
 
 afterAll(async () => {
@@ -135,3 +136,38 @@ describe('readHelpPages, a help center with numeric addresses', () => {
     expect((await okPaths(ctx)).filter((p) => p === '/answer/48213')).toHaveLength(1)
   })
 })
+
+describe("readHelpPages, the company's official centres on another site", () => {
+  const STATS_ITEM: AssessItem = {
+    id: 'i3', guidelineId: 'g', category: 'Transparency', name: null,
+    text: 'Does the platform publish data on report volumes and content removal?',
+    helpText: null,
+  }
+
+  it('reads a centre on another site that the help pages link by an official name', async () => {
+    const other = await startHelpSite()
+    try {
+      const ctx = await setUp({ transparencyUrl: `${other.url}/` })
+      ctx.deps.guard = createUrlGuard({ allowedPrivateHosts: [help.host, other.host] })
+      await readHelpPages(ctx, { links: front(), items: [STATS_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
+      expect(other.requests()).toContain('/')
+    } finally {
+      await other.close()
+    }
+  })
+})
+
+describe('sameHelpSite', () => {
+  it.each([
+    ['https://www.app.test/support', 'https://support.app.test/article/1', true],
+    ['https://help.app.test/', 'https://privacycenter.app.test/policy', true],
+    ['https://help.app.co.uk/', 'https://www.app.co.uk/safety', true],
+    ['https://help.app.test/', 'https://other.test/', false],
+    ['https://help.app.co.uk/', 'https://other.co.uk/', false],
+    ['http://127.0.0.1:4000/', 'http://127.0.0.1:4000/x', true],
+    ['http://127.0.0.1:4000/', 'http://127.0.0.1:5000/', false],
+  ])('%s and %s: %s', (a, b, same) => {
+    expect(sameHelpSite(a, b)).toBe(same)
+  })
+})
+

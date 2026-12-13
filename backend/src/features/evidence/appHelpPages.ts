@@ -5,7 +5,7 @@
  * each item, the judge gets the few passages of them that best match its wording. No AI call here.
  */
 import type { AssessItem } from './assess.js'
-import type { HelpLink } from './appHelpLinks.js'
+import { isHelpName, type HelpLink } from './appHelpLinks.js'
 import type { AppRepository } from './appRepository.js'
 import { contentWords, matchedWords, relevance } from './appRelevance.js'
 import { capturePages } from './capture.js'
@@ -117,9 +117,22 @@ export function helpLinkScore(itemWords: readonly ReadonlySet<string>[], link: {
   return best * 2 + matchedWords(HUB_WORDS, words).length
 }
 
-const sameHost = (a: string, b: string): boolean => {
+/** Second-level labels under which a country's sites are named (app.co.uk): the site is then the last three labels. */
+const SHARED_SECOND_LEVEL = /^(?:co|com|org|net|gov|edu|ac|or|ne|go)$/
+
+/** A host's site: its last two labels, or three under a shared second level; an address or a host with a port stays whole. */
+function siteOf(url: URL): string {
+  const host = url.hostname.toLowerCase()
+  if (/^[\d.]+$/.test(host) || host.includes(':')) return url.host
+  const labels = host.split('.')
+  const keep = labels.length >= 3 && SHARED_SECOND_LEVEL.test(labels[labels.length - 2] ?? '') ? 3 : 2
+  return labels.slice(-keep).join('.')
+}
+
+/** Whether two help addresses are on one site: support.app.test and www.app.test are; app.test and other.test are not. */
+export function sameHelpSite(a: string, b: string): boolean {
   try {
-    return new URL(a).host === new URL(b).host
+    return siteOf(new URL(a)) === siteOf(new URL(b))
   } catch {
     return false
   }
@@ -155,10 +168,12 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
         const from = data.finalUrl ?? data.url
         const next = new Map(candidates)
         for (const anchor of data.anchors ?? []) {
-          if (!/^https?:/i.test(anchor.url) || !sameHost(anchor.url, from)) continue
+          // Another site only for the company's own official pages ("Transparency Center"), named as such.
+          const official = isHelpName(anchor.text)
+          if (!/^https?:/i.test(anchor.url) || (!sameHelpSite(anchor.url, from) && !official)) continue
           const key = helpPageKey(anchor.url)
           if (read.has(key)) continue
-          const score = helpLinkScore(itemWords, anchor)
+          const score = Math.max(helpLinkScore(itemWords, anchor), official ? 1 : 0)
           if (score > (next.get(key)?.score ?? 0)) next.set(key, { url: key, score })
         }
         candidates = next

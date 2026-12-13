@@ -20,6 +20,7 @@ const HELP_NAME = new RegExp(
     String.raw`\b(teen|youth|child|children's|online) safety\b`,
     String.raw`\bprivacy (policy|cent(er|re))\b`,
     String.raw`\bcommunity (guidelines|standards)\b`,
+    String.raw`\btransparency (cent(er|re)|reports?)\b`,
     String.raw`\b(parents?|parents'|family|families|guardians?|guardians') guide\b`,
   ].join('|'),
   'i',
@@ -35,6 +36,11 @@ function webAddress(href: string | null): string | null {
   } catch {
     return null
   }
+}
+
+/** Whether a link's name reads like the company's help, safety, policy or transparency page. */
+export function isHelpName(name: string): boolean {
+  return HELP_NAME.test(name)
 }
 
 /** The help links on a page: links (with a web address) whose name reads like a help, safety or policy page. */

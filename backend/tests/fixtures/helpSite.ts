@@ -21,6 +21,8 @@ export interface HelpSiteOptions {
    * page on blocking by its title only, next to unrelated pages; links carry tracking parameters.
    */
   numeric?: boolean
+  /** An address on another site that the front page links as the company's "Transparency Center". */
+  transparencyUrl?: string
 }
 
 export interface HelpSite {
@@ -42,7 +44,8 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
       <a href="/teen-accounts">Accounts for teens</a> <a href="/reporting">Report a post</a> <a href="/careers">Careers</a>
       <a href="http://elsewhere.invalid/teen-accounts">Teen accounts elsewhere</a>
       ${topics.map((path) => `<a href="${path}">${path}</a>`).join(' ')}
-      ${opts.numeric ? '<a href="/topic/7731?helpref=hc_fnav">Staying safe</a> <a href="/topic/9001?helpref=hc_fnav">Business tools</a>' : ''}`,
+      ${opts.numeric ? '<a href="/topic/7731?helpref=hc_fnav">Staying safe</a> <a href="/topic/9001?helpref=hc_fnav">Business tools</a>' : ''}
+      ${opts.transparencyUrl ? `<a href="${opts.transparencyUrl}">Transparency Center</a>` : ''}`,
     ),
     '/topic/7731': html(
       'Staying safe',
