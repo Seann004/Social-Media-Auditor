@@ -90,36 +90,92 @@ export interface HelpReadResult {
   visited: number
 }
 
-/** Whether a link's address shares words with the items ("…/privacy-and-safety/teen-accounts" for a teen-privacy item). */
-function addressMatches(itemWords: ReadonlySet<string>): (url: string) => boolean {
-  return (url) => matchedWords(itemWords, new URL(url).pathname.replace(/[^a-z]+/gi, ' ')).length > 0
+/** Words of a help center's hub pages ("Staying safe", "Privacy and security"): a link with one may lead to the page on an item. */
+const HUB_WORDS = contentWords('safe safety privacy security account teen parent family report block wellbeing protect')
+/** How many of the best-matching links each round reads, at most. */
+const HELP_LINKS_PER_ROUND = 8
+/** How many rounds of links, after the help pages the app linked to: two reach a page behind a hub page. */
+const HELP_ROUNDS = 2
+/** Parameters that only say where a link was clicked ("?helpref=…", "utm_…"): two links that differ only in them are one page. */
+const TRACKING_PARAM = /^(?:utm_.*|.*ref|ref_.*|entry_point|source|from|fbclid|gclid)$/i
+
+/** A help address without tracking parameters or a fragment: the key a page is read once by. */
+export function helpPageKey(url: string): string {
+  const u = new URL(url)
+  u.hash = ''
+  for (const name of [...u.searchParams.keys()]) if (TRACKING_PARAM.test(name)) u.searchParams.delete(name)
+  return u.href
 }
 
 /**
- * Reads, with no AI, the help pages the app linked to and not yet read in this run: each one, and the links on it to the same
- * site whose address matches the items, within the page limit. The same guard and robots.txt rules as a pages run apply.
- * The pages are stored with the run. A failure is logged and reads nothing; it never stops the run.
+ * How well a help link fits the items: twice the words it shares with the best-matching item, plus one per hub word, from the
+ * words it shows and its address. Zero means it is not read.
+ */
+export function helpLinkScore(itemWords: readonly ReadonlySet<string>[], link: { url: string; text: string }): number {
+  const words = `${link.text} ${new URL(link.url).pathname.replace(/[^a-z]+/gi, ' ')}`
+  const best = Math.max(0, ...itemWords.map((w) => matchedWords(w, words).length))
+  return best * 2 + matchedWords(HUB_WORDS, words).length
+}
+
+const sameHost = (a: string, b: string): boolean => {
+  try {
+    return new URL(a).host === new URL(b).host
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Reads, with no AI, the help pages the app linked to and not yet read in this run, then, best first, the links on them to the
+ * same site whose words fit the items (two rounds, so a page behind a hub page is reached), within the page limit. A page is
+ * read once, whatever tracking parameters its links carry. The same guard and robots.txt rules as a pages run apply. The pages
+ * are stored with the run. A failure is logged and reads nothing more; it never stops the run.
  */
 export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<HelpReadResult> {
   const started = [...new Set(input.links.map((l) => l.url))].filter((url) => !input.alreadyRead.has(url))
   if (started.length === 0 || input.pagesLeft <= 0) return { started: [], pages: [], visited: 0 }
+  const itemWords = input.items.map((item) => contentWords(queryOf(item)))
   const pages: HelpReadResult['pages'] = []
   let visited = 0
-  try {
+  let read: ReadonlySet<string> = new Set([...input.alreadyRead].map(helpPageKey))
+  let candidates = new Map<string, { url: string; score: number }>()
+  const readRound = async (urls: string[]): Promise<void> => {
+    read = new Set([...read, ...urls.map(helpPageKey)])
     await capturePages({
       browser: await ctx.browser(),
       guard: ctx.deps.guard,
-      startUrls: started,
+      startUrls: urls,
       respectRobots: true,
       signal: ctx.signal,
-      limits: { maxPages: input.pagesLeft, maxDepth: 1 },
-      followLink: addressMatches(contentWords(input.items.map(queryOf).join(' '))),
+      limits: { maxPages: Math.min(urls.length, input.pagesLeft - visited), maxDepth: 0 },
       onPage: async (data) => {
         visited += 1
         const stored = await storePage(ctx, data)
         if (stored && data.accessStatus === 'ok') pages.push({ url: data.finalUrl ?? data.url, title: data.title })
+        const from = data.finalUrl ?? data.url
+        const next = new Map(candidates)
+        for (const anchor of data.anchors ?? []) {
+          if (!/^https?:/i.test(anchor.url) || !sameHost(anchor.url, from)) continue
+          const key = helpPageKey(anchor.url)
+          if (read.has(key)) continue
+          const score = helpLinkScore(itemWords, anchor)
+          if (score > (next.get(key)?.score ?? 0)) next.set(key, { url: key, score })
+        }
+        candidates = next
       },
     })
+  }
+  try {
+    await readRound(started.slice(0, input.pagesLeft))
+    for (let round = 0; round < HELP_ROUNDS && visited < input.pagesLeft && !ctx.signal.aborted; round++) {
+      const best = [...candidates.values()]
+        .filter((c) => !read.has(c.url))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, Math.min(HELP_LINKS_PER_ROUND, input.pagesLeft - visited))
+        .map((c) => c.url)
+      if (best.length === 0) break
+      await readRound(best)
+    }
   } catch (err) {
     if (ctx.signal.aborted) throw err
     logRunProblem(ctx, 'Could not read the help pages the app links to', err)

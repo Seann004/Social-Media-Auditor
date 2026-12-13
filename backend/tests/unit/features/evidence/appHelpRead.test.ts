@@ -7,7 +7,7 @@ import { closeBrowser, getBrowser } from '../../../../src/features/evidence/brow
 import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
 import type { ResolvedDeps, RunCtx } from '../../../../src/features/evidence/runnerShared.js'
 import { createUrlGuard } from '../../../../src/features/evidence/urlGuard.js'
-import { HELP_TEEN_TEXT, startHelpSite, type HelpSite, type HelpSiteOptions } from '../../../fixtures/helpSite.js'
+import { HELP_BLOCK_TEXT, HELP_TEEN_TEXT, startHelpSite, type HelpSite, type HelpSiteOptions } from '../../../fixtures/helpSite.js'
 import { quietLogUnlessTestFails, TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { fakeAudit } from '../../../fixtures/runnerWorld.js'
 
@@ -54,15 +54,16 @@ afterAll(async () => {
 })
 
 describe('readHelpPages', () => {
-  it('reads the help front page and the deeper pages whose address matches the items, and stores them with the run', async () => {
+  it('reads the help front page and the deeper pages whose words fit the items, best first, and stores them with the run', async () => {
     const ctx = await setUp()
     const result = await readHelpPages(ctx, { links: front(), items: [TEEN_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
-    expect((await okPaths(ctx)).sort()).toEqual(['/', '/teen-accounts'])
+    // "Accounts for teens" fits the item best; "Report a post" is a safety hub page, read after it.
+    expect((await okPaths(ctx)).sort()).toEqual(['/', '/reporting', '/teen-accounts'])
     expect(help.requests()).not.toContain('/careers')
     const passages = await repo.listPassagesOfPages((await repo.listPages(ctx.run.id)).map((p) => p.id))
     expect(passages.some((p) => p.text.includes(HELP_TEEN_TEXT))).toBe(true)
     expect(result.started).toEqual([`${help.url}/`])
-    expect(result.pages.map((p) => p.title)).toEqual(['Help Center', 'Accounts for teens'])
+    expect(result.pages.map((p) => p.title).sort()).toEqual(['Accounts for teens', 'Help Center', 'Report a post'])
   })
 
   it('never follows a link to another site', async () => {
@@ -102,5 +103,35 @@ describe('readHelpPages', () => {
     const result = await readHelpPages(ctx, { links: front(), items: [TEEN_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
     expect(result.pages).toEqual([])
     expect(await okPaths(ctx)).toEqual([])
+  })
+})
+
+describe('readHelpPages, a help center with numeric addresses', () => {
+  const BLOCK_ITEM: AssessItem = {
+    id: 'i2', guidelineId: 'g', category: 'Safety', name: null,
+    text: 'Does the platform explain in plain language what happens when a user blocks someone, including whether the blocked user is notified?',
+    helpText: null,
+  }
+
+  it('finds the page on an item by the words of its link, two clicks from the front page', async () => {
+    const ctx = await setUp({ numeric: true })
+    await readHelpPages(ctx, { links: front(), items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
+    const pages = await repo.listPages(ctx.run.id)
+    expect(pages.some((p) => p.text.includes(HELP_BLOCK_TEXT))).toBe(true)
+  })
+
+  it('does not read pages whose links share no words with the items', async () => {
+    const ctx = await setUp({ numeric: true })
+    await readHelpPages(ctx, { links: front(), items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
+    const paths = await okPaths(ctx)
+    expect(paths).not.toContain('/answer/66666')
+    expect(paths).not.toContain('/answer/55555')
+    expect(paths).not.toContain('/careers')
+  })
+
+  it('reads a page once when its links differ only in tracking parameters', async () => {
+    const ctx = await setUp({ numeric: true })
+    await readHelpPages(ctx, { links: front(), items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
+    expect((await okPaths(ctx)).filter((p) => p === '/answer/48213')).toHaveLength(1)
   })
 })

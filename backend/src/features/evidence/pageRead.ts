@@ -8,6 +8,8 @@ export interface PageContent {
   text: string
   hasPasswordField: boolean
   links: string[]
+  /** Each link's address and the words it shows, in page order: what a reader picks links by. */
+  anchors: Array<{ url: string; text: string }>
   accessibilitySnapshot: string | null
 }
 
@@ -288,6 +290,9 @@ ${DECIDE_SOURCE}
     links: Array.from(documentDom.querySelectorAll(document, 'a[href]'))
       .filter((anchor) => anchor instanceof HTMLAnchorElement)
       .map((anchor) => dom.anchorHref(anchor)),
+    anchors: Array.from(documentDom.querySelectorAll(document, 'a[href]'))
+      .filter((anchor) => anchor instanceof HTMLAnchorElement)
+      .map((anchor) => [dom.anchorHref(anchor), String(dom.innerText(anchor) || '').replace(/\s+/g, ' ').trim().slice(0, 200)]),
   }
 })()`
 
@@ -308,6 +313,7 @@ const pageContentSchema = z.object({
   text: z.string(),
   hasPasswordField: z.boolean(),
   links: z.array(z.string()),
+  anchors: z.array(z.tuple([z.string(), z.string()])).default([]),
 })
 
 async function readSnapshot(page: Page, timeoutMs: number): Promise<string | null> {
@@ -380,5 +386,5 @@ export async function readPageContent(page: Page, timeoutMs: number): Promise<Pa
   const world = await openIsolatedWorld(page)
   const content = pageContentSchema.parse(await world.evaluate(READ_PAGE_SOURCE))
   const accessibilitySnapshot = await readSnapshot(page, timeoutMs)
-  return { ...content, accessibilitySnapshot }
+  return { ...content, anchors: content.anchors.map(([url, text]) => ({ url, text })), accessibilitySnapshot }
 }

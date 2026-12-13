@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 
 export const HELP_TEEN_TEXT = 'Every new account of a person under 18 is private from the start: only followers they approve can see their posts.'
 export const HELP_REPORT_TEXT = 'To report a post, open its "…" menu and choose Report. Reports are anonymous.'
+export const HELP_BLOCK_TEXT = 'When you block someone, they are not told that you blocked them, and they can no longer see your posts.'
 
 export interface HelpSiteOptions {
   /** How many extra "teen privacy topic" pages the front page links (for the page limit). */
@@ -15,6 +16,11 @@ export interface HelpSiteOptions {
   disallow?: string[]
   /** Answer nothing: every request is dropped. */
   down?: boolean
+  /**
+   * Pages at numeric addresses, as large help centers have: the front page links a "Staying safe" topic page, which links the
+   * page on blocking by its title only, next to unrelated pages; links carry tracking parameters.
+   */
+  numeric?: boolean
 }
 
 export interface HelpSite {
@@ -35,8 +41,18 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
       `<h1>Help Center</h1>
       <a href="/teen-accounts">Accounts for teens</a> <a href="/reporting">Report a post</a> <a href="/careers">Careers</a>
       <a href="http://elsewhere.invalid/teen-accounts">Teen accounts elsewhere</a>
-      ${topics.map((path) => `<a href="${path}">${path}</a>`).join(' ')}`,
+      ${topics.map((path) => `<a href="${path}">${path}</a>`).join(' ')}
+      ${opts.numeric ? '<a href="/topic/7731?helpref=hc_fnav">Staying safe</a> <a href="/topic/9001?helpref=hc_fnav">Business tools</a>' : ''}`,
     ),
+    '/topic/7731': html(
+      'Staying safe',
+      `<h1>Staying safe</h1><a href="/answer/48213?helpref=topq">What happens when you block someone</a>
+      <a href="/answer/48213?helpref=related">What happens when you block someone</a> <a href="/answer/55555?helpref=topq">Change your profile photo</a>`,
+    ),
+    '/topic/9001': html('Business tools', '<h1>Business tools</h1><a href="/answer/66666">Run an ad</a>'),
+    '/answer/48213': html('Blocking people', `<h1>Blocking people</h1><p>${HELP_BLOCK_TEXT}</p>`),
+    '/answer/55555': html('Profile photo', '<p>Tap your photo to change it.</p>'),
+    '/answer/66666': html('Ads', '<p>Ads reach more people.</p>'),
     '/teen-accounts': html('Accounts for teens', `<h1>Accounts for teens</h1><p>${HELP_TEEN_TEXT}</p>`),
     '/reporting': html('Report a post', `<h1>Reporting</h1><p>${HELP_REPORT_TEXT}</p>`),
     '/careers': html('Careers', '<h1>Careers</h1><p>We are hiring engineers.</p>'),

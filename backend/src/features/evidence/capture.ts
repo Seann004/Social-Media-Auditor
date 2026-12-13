@@ -51,6 +51,8 @@ export interface CapturedPageData {
   screenshot: Buffer | null
   contentHash: string | null
   capturedAt: string
+  /** The page's links with the words they show (only for a page read whole): for a reader that picks links by their words. */
+  anchors?: Array<{ url: string; text: string }>
 }
 
 export interface CaptureOptions {
@@ -282,6 +284,7 @@ async function loadPage(page: Page, entry: QueueEntry, guard: UrlGuard, history:
       screenshot,
       contentHash: content.text ? createHash('sha256').update(content.text).digest('hex') : null,
       capturedAt: new Date().toISOString(),
+      ...(access.status === 'ok' ? { anchors: content.anchors } : {}),
     },
     links: access.status === 'ok' ? content.links : [],
   }

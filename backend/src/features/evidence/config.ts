@@ -125,7 +125,7 @@ export const APP_HELP_PASSAGES = 6
 /** How many help links (Help Center, Safety Center, …) an app run keeps from the pages it sees, to read after its checks. */
 export const APP_MAX_HELP_LINKS = 5
 /** How many help pages an app run reads in all, from the help links its checks found (no AI). */
-export const APP_MAX_HELP_PAGES = 15
+export const APP_MAX_HELP_PAGES = 30
 /**
  * What one checked item may use, step and judge calls together: a real-app item used about 40 000 (2026-12-10). An app run's
  * cap is this per item (see appBudget.ts), never more than APP_MAX_TOKENS_PER_RUN.
