@@ -20,6 +20,6 @@ describe('the judge prompt and the run memory', () => {
   })
 
   it('has a new prompt version', () => {
-    expect(APP_PROMPT_VERSION).toBe('app-evidence-v10')
+    expect(APP_PROMPT_VERSION).toBe('app-evidence-v11')
   })
 })

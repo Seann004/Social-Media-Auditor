@@ -48,4 +48,9 @@ describe('the proof model: a "no" stated on a page', () => {
     const doesNotExist = CLAIM_TYPES.find((c) => c.name === 'does not exist')
     expect(doesNotExist?.proof).toMatch(/page of the app stating that the feature is not there/)
   })
+
+  it('answers "no", not "partially", when one shown case breaks a claim about all or every', () => {
+    expect(PROOF_MODEL).toMatch(/all, every, none or never/)
+    expect(PROOF_MODEL).toMatch(/one case a page shows that breaks it makes the answer "no", not "partially"/)
+  })
 })

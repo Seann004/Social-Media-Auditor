@@ -27,6 +27,6 @@ describe('app judge rule 11: "off by default" from a full sweep of an untouched 
 
   it('is only in the app prompt, version v7', () => {
     expect(buildPrompt([item], [passage], 'TikTok', 'pages').system).not.toMatch(/^11\. /m)
-    expect(APP_PROMPT_VERSION).toBe('app-evidence-v10')
+    expect(APP_PROMPT_VERSION).toBe('app-evidence-v11')
   })
 })

@@ -58,4 +58,5 @@ export const PROOF_MODEL = [
   'How each kind of claim is proven (the same rules for every app):',
   ...CLAIM_TYPES.map((c) => `- ${c.name}: ${c.proof} Confidence at most "${c.topConfidence}".`),
   'A claim that fits none of these kinds is not proven.',
+  'An item claiming something about all, every, none or never (for example "all settings default to the most private option"): one case a page shows that breaks it makes the answer "no", not "partially"; quote that case. "Partially" is for an item that names several separate things of which some were shown and some were not seen at all.',
 ].join('\n')
