@@ -153,7 +153,7 @@ async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string): Promise<
  * step of the item, after its own steps. Gives the item's steps with that step, and what is left of the run's help reading.
  */
 async function readHelpAfter(ctx: RunCtx, setup: CheckSetup, item: AssessItem, outcome: { steps: AppStep[]; helpLinks: HelpLink[] }, help: HelpState) {
-  const reading = await readHelpPages(ctx, { links: outcome.helpLinks, items: setup.items, alreadyRead: help.read, pagesLeft: help.pagesLeft })
+  const reading = await readHelpPages(ctx, { links: outcome.helpLinks, appUrl: setup.source.appUrl, items: setup.items, alreadyRead: help.read, pagesLeft: help.pagesLeft })
   const next: HelpState = { read: new Set([...help.read, ...reading.started]), pagesLeft: help.pagesLeft - reading.visited }
   if (reading.pages.length === 0) return { steps: outcome.steps, help: next }
   const detail = reading.pages.map((p) => (p.title ? `"${p.title}" (${p.url})` : p.url)).join(', ')

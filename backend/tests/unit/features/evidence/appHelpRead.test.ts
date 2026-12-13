@@ -130,6 +130,21 @@ describe('readHelpPages, a help center with numeric addresses', () => {
     expect(paths).not.toContain('/careers')
   })
 
+  it('gives each item its own best page before general ones, so a small page limit still reaches both', async () => {
+    const ctx = await setUp({ numeric: true })
+    await readHelpPages(ctx, { links: front(), items: [TEEN_ITEM, BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 6 })
+    const paths = await okPaths(ctx)
+    expect(paths).toContain('/teen-accounts')
+    expect(paths).toContain('/answer/48213')
+  })
+
+  it("also starts from the app's own start page, whose links lead to the official centres", async () => {
+    const ctx = await setUp({ numeric: true })
+    await readHelpPages(ctx, { links: [], appUrl: `${help.url}/`, items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
+    const pages = await repo.listPages(ctx.run.id)
+    expect(pages.some((p) => p.text.includes(HELP_BLOCK_TEXT))).toBe(true)
+  })
+
   it('reads a page once when its links differ only in tracking parameters', async () => {
     const ctx = await setUp({ numeric: true })
     await readHelpPages(ctx, { links: front(), items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })

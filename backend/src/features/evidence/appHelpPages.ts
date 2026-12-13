@@ -73,6 +73,8 @@ export async function loadHelpPages(repo: EvidenceRepository, appRepo: AppReposi
 export interface HelpReadInput {
   /** The help links the app showed. */
   links: readonly HelpLink[]
+  /** The app's address: its start page is read too, for the links to the official centres its footer shows. */
+  appUrl?: string
   /** The run's checklist items: a deeper help page is read only when its address shares words with them. */
   items: readonly AssessItem[]
   /** Help addresses this run has already read from. */
@@ -138,6 +140,34 @@ export function sameHelpSite(a: string, b: string): boolean {
   }
 }
 
+/** The start page of the app's site (its address without path), or null without one. */
+function startPageOf(appUrl: string | undefined): string | null {
+  if (appUrl === undefined) return null
+  try {
+    return new URL('/', appUrl).href
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The links one round reads: first each item's own best link (so every item gets a page that fits it before any general one),
+ * then the best remaining ones overall, keeping back one page per item for the next round; never more than HELP_LINKS_PER_ROUND
+ * (or one per item, if more) or the pages left.
+ */
+function roundPicks(candidates: Array<{ url: string; score: number; perItem: number[] }>, items: number, last: boolean, left: number): string[] {
+  const max = Math.min(Math.max(HELP_LINKS_PER_ROUND, items), left)
+  const picked: string[] = []
+  for (let i = 0; i < items && picked.length < max; i++) {
+    const best = candidates.filter((c) => !picked.includes(c.url) && (c.perItem[i] ?? 0) > 0).sort((a, b) => (b.perItem[i] ?? 0) - (a.perItem[i] ?? 0))[0]
+    if (best !== undefined) picked.push(best.url)
+  }
+  // Before the last round, pages for the next round's picks are kept back: one per item.
+  const room = last ? max : Math.min(max, left - items)
+  const rest = candidates.filter((c) => !picked.includes(c.url)).sort((a, b) => b.score - a.score)
+  return [...picked, ...rest.map((c) => c.url)].slice(0, Math.max(picked.length, room))
+}
+
 /**
  * Reads, with no AI, the help pages the app linked to and not yet read in this run, then, best first, the links on them to the
  * same site whose words fit the items (two rounds, so a page behind a hub page is reached), within the page limit. A page is
@@ -145,13 +175,14 @@ export function sameHelpSite(a: string, b: string): boolean {
  * are stored with the run. A failure is logged and reads nothing more; it never stops the run.
  */
 export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<HelpReadResult> {
-  const started = [...new Set(input.links.map((l) => l.url))].filter((url) => !input.alreadyRead.has(url))
+  const appStart = startPageOf(input.appUrl)
+  const started = [...new Set([...input.links.map((l) => l.url), ...(appStart === null ? [] : [appStart])])].filter((url) => !input.alreadyRead.has(url))
   if (started.length === 0 || input.pagesLeft <= 0) return { started: [], pages: [], visited: 0 }
   const itemWords = input.items.map((item) => contentWords(queryOf(item)))
   const pages: HelpReadResult['pages'] = []
   let visited = 0
   let read: ReadonlySet<string> = new Set([...input.alreadyRead].map(helpPageKey))
-  let candidates = new Map<string, { url: string; score: number }>()
+  let candidates = new Map<string, { url: string; score: number; perItem: number[] }>()
   const readRound = async (urls: string[]): Promise<void> => {
     read = new Set([...read, ...urls.map(helpPageKey)])
     await capturePages({
@@ -173,8 +204,10 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
           if (!/^https?:/i.test(anchor.url) || (!sameHelpSite(anchor.url, from) && !official)) continue
           const key = helpPageKey(anchor.url)
           if (read.has(key)) continue
-          const score = Math.max(helpLinkScore(itemWords, anchor), official ? 1 : 0)
-          if (score > (next.get(key)?.score ?? 0)) next.set(key, { url: key, score })
+          const perItem = itemWords.map((w) => Math.max(helpLinkScore([w], anchor), official ? 1 : 0))
+          const score = Math.max(0, ...perItem)
+          const known = next.get(key)
+          if (score > 0) next.set(key, { url: key, score: Math.max(score, known?.score ?? 0), perItem: perItem.map((v, i) => Math.max(v, known?.perItem[i] ?? 0)) })
         }
         candidates = next
       },
@@ -183,11 +216,7 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
   try {
     await readRound(started.slice(0, input.pagesLeft))
     for (let round = 0; round < HELP_ROUNDS && visited < input.pagesLeft && !ctx.signal.aborted; round++) {
-      const best = [...candidates.values()]
-        .filter((c) => !read.has(c.url))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, Math.min(HELP_LINKS_PER_ROUND, input.pagesLeft - visited))
-        .map((c) => c.url)
+      const best = roundPicks([...candidates.values()].filter((c) => !read.has(c.url)), itemWords.length, round === HELP_ROUNDS - 1, input.pagesLeft - visited)
       if (best.length === 0) break
       await readRound(best)
     }
