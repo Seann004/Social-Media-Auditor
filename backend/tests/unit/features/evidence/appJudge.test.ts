@@ -1293,6 +1293,25 @@ describe('judgeItem: the run memory (pages earlier items opened)', () => {
     expect(s?.suggestedResult).toBe('no')
   })
 
+  it("a quote of a full settings sweep line carries the swept account, for the second check's age-group proof", async () => {
+    const kit = await createKit()
+    const sweep = await recordStep(
+      { ...kit.stepCtx, itemId: 'i0' },
+      { position: 1, account: TEEN, outcome: 'done', detail: sweepDetail(['Privacy', 'Safety'], []), refusalReason: null, view: SETTINGS, screenshot: null, action: SYSTEM_STEP, description: 'checked the settings sections' },
+    )
+    await recordDefault(kit)
+    kit.answer.current = (input) => ({
+      results: [result({ suggestedResult: 'yes', notFoundAfterSearch: true, confidence: 'medium', quotes: [quoting((p) => p.position === 0 && p.text.includes('Every settings section'), 'Every settings section found was opened.')(input)] })],
+      missingItemIds: [],
+      tokensUsed: 60,
+    })
+    const verify = vi.fn(async (_i: unknown) => ({ supported: true, tokensUsed: 5 }))
+    kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: verify as never }
+    await judgeWith(kit, [sweep], { evidenceSteps: [2] })
+    const sent = verify.mock.calls[0]?.[0] as { quotes: unknown[] } | undefined
+    expect(sent?.quotes[0]).toMatchObject({ account: { label: TEEN.label } })
+  })
+
   it("sends an earlier item's full settings sweep line to the judge, marked as seen while checking an earlier item", async () => {
     const kit = await createKit()
     const many = await recordEarlier(kit, Array.from({ length: APP_RUN_MEMORY_PAGES + 2 }, (_, i) => view(`/p${i}`, `Page ${i} text.`)))

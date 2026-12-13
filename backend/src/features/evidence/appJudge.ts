@@ -353,8 +353,10 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
  * longer in the run have none.
  */
 function quoteAccountsOf(selected: Passage[], stepPages: AppStep[], accounts: readonly AgentAccount[]): (passageId: string | null) => QuoteAccount | undefined {
-  // A step line is SafetyAudit's own words, not the app's page: it shows no account's settings.
-  const pageOf = new Map(selected.filter((p) => p.position !== STEP_LINE_POSITION).map((p) => [p.id, p.pageId]))
+  // A step line is SafetyAudit's own words, not the app's page: it shows no account's settings. A full settings sweep's line is
+  // the exception: it says every section was opened for its account, which the "not offered to an age group" proof needs.
+  const sweepPages = new Set(stepPages.filter(isFullSweep).map((s) => s.pageId as string))
+  const pageOf = new Map(selected.filter((p) => p.position !== STEP_LINE_POSITION || sweepPages.has(p.pageId)).map((p) => [p.id, p.pageId]))
   const labelOf = new Map(stepPages.map((s) => [s.pageId as string, s.accountLabel]))
   const byLabel = new Map(accounts.map(({ label, ageGroup, age, untouched }) => [label, { label, ageGroup, age, untouched: untouched === true }]))
   return (passageId) => {
