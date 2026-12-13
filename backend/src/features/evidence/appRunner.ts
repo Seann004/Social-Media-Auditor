@@ -186,9 +186,9 @@ export function memoryStepsOf(steps: readonly AppStep[], changedAccountIds: Read
 }
 
 /** The accounts an item changed anything on. A failure to read the changes keeps none of the item's account pages. */
-async function changedAccountsOf(ctx: RunCtx, setup: CheckSetup, itemId: string, steps: readonly AppStep[]): Promise<Set<string>> {
+async function changedAccountsOf(ctx: RunCtx, setup: Pick<CheckSetup, 'appRepo'>, itemId: string, steps: readonly AppStep[], runId: string = ctx.run.id): Promise<Set<string>> {
   try {
-    const changes = await setup.appRepo.listChanges(ctx.run.id, { itemId })
+    const changes = await setup.appRepo.listChanges(runId, { itemId })
     return new Set(changes.flatMap((c) => (c.accountId === null ? [] : [c.accountId])))
   } catch (err) {
     logRunProblem(ctx, `Could not read the changes of item ${itemId}, so its pages are left out of the run memory`, err)
@@ -380,10 +380,15 @@ async function reassess(ctx: RunCtx): Promise<void> {
   const helpPages = await helpPagesOf(ctx, appRepo)
   const accounts = (await appRepo.listTestAccounts(ctx.run.projectId)).map(agentAccountOf)
   let progress: Progress = { done: 0, stop: null, created: [] }
-  for (const item of checked.filter((i) => targets.has(i.id))) {
+  // The run memory, as the capture run built it: each item is judged with the pages the items before it opened.
+  let memory: AppStep[] = []
+  for (const item of checked) {
     if (progress.stop !== null) break
-    await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
     const itemSteps = steps.filter((s) => s.itemId === item.id)
+    const earlierSteps = memory
+    memory = [...memory, ...memoryStepsOf(itemSteps, await changedAccountsOf(ctx, { appRepo }, item.id, itemSteps, ctx.run.capturedInRunId))]
+    if (!targets.has(item.id)) continue
+    await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
     const result = await judgeOrStop(ctx, { meter, maxTokens: runCap }, () =>
       judgeItem(ctx, {
         item,
@@ -395,6 +400,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
         highlighter: null,
         helpPages,
         accounts,
+        earlierSteps,
       }),
     )
     progress = withResult(progress, result)

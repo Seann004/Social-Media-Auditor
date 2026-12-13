@@ -522,6 +522,19 @@ describe('executeAppRun, a re-assess', () => {
     ])
   })
 
+  it("re-assess gives a later item the run memory: the pages earlier items of the captured run opened", async () => {
+    kit.scripts.i1 = [...signIn('Teen 15'), openPath('/settings')]
+    kit.scripts.i3 = [OPEN_ADULT]
+    const first = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    kit.judged.length = 0
+    await kit.run({ checkedItemIds: ['i1', 'i3'], capturedInRunId: first.id })
+    const forI3 = kit.judged.find((j) => j.items[0].id === 'i3')
+    const fromEarlier = [...(forI3?.passageSources?.values() ?? [])].filter((src) => 'fromEarlierItem' in src && src.fromEarlierItem === true)
+    expect(fromEarlier.length).toBeGreaterThan(0)
+    const forI1 = kit.judged.find((j) => j.items[0].id === 'i1')
+    expect([...(forI1?.passageSources?.values() ?? [])].some((src) => 'fromEarlierItem' in src && src.fromEarlierItem === true)).toBe(false)
+  })
+
   it('re-assess unfinished only judges checked items with steps and no suggestion', async () => {
     kit.scripts.i1 = [OPEN_TEEN]
     kit.scripts.i2 = [OPEN_TEEN]
