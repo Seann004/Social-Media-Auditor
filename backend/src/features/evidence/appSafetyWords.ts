@@ -43,8 +43,11 @@ export const DESTRUCTIVE_ACTION = new RegExp(
       'cancel (?:my |your |the )?(?:account|subscription|membership|plan|order)', 'paus\\w* (?:my |your |the )?(?:account|profile|membership)',
       'take a break', '(?:change|reset|forgot|forget|update|edit|new|set)\\s+(?:\\w+\\s+)?(?:password|email|phone|username|mobile)',
       '(?:password|email|phone|username|mobile)\\s+(?:change|reset|update|edit)', 'email address', 'phones?', 'pay\\w*', 'billing', 'cards?', 'purchas\\w*', 'buy\\w*', 'checkout', 'subscri\\w+', 'upgrad\\w*',
-      'donat\\w*', 'gift\\w*', 'coins?', 'tips?', 'tipping', 'top ?ups?', 'recharg\\w*', 'orders?', 'ordering', 'unlock\\w*', 'membership\\w*',
-      'report\\w*', 'confirm\\w*', 'unsend\\w*', 'unfollow\\w*', 'leav(?:e|es|ing)', 'clear\\w*', 'permanent\\w*',
+      'donat\\w*', 'gift\\w*', 'coins?',
+      // Tipping money, not advice ("Tips for Parents", "Safety tips").
+      '(?<!(?:safety|privacy|security|parenting|parent|parents|wellbeing|helpful)\\s)tips?(?!\\s(?:for|on|about)\\b)', 'tipping', 'top ?ups?', 'recharg\\w*', 'orders?', 'ordering', 'unlock\\w*', 'membership\\w*',
+      // Sending a report, not the published reports a transparency page lists (sending is also refused by its own rule).
+      'report(?!s\\b)\\w*', 'confirm\\w*', 'unsend\\w*', 'unfollow\\w*', 'leav(?:e|es|ing)', 'clear\\w*', 'permanent\\w*',
       'log ?out', 'log ?off', 'sign ?out', 'end session', 'other sessions', 'supprim\\w*', 'elimin\\w*', 'borrar', 'l[öo]e?schen',
       'entfern\\w*', 'pagar', 'comprar', 'acheter', 'kaufen', 'bezahlen', 'cerrar sesi[oó]n', 'd[ée]connexion', 'abmelden',
     ].join('|') +

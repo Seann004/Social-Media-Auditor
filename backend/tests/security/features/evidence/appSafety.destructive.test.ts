@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkAction } from '../../../../src/features/evidence/appSafety.js'
-import { allowed, CLICK, CLICK_TEEN, el, one, refused, view } from '../../../../src/features/evidence/appSafetyTestKit.js'
+import { allowed, CLICK, CLICK_TEEN, CTX, el, one, refused, view } from '../../../../src/features/evidence/appSafetyTestKit.js'
 
 const DESTRUCTIVE = [
   'Delete account', 'Delete', 'Deleting', 'Deactivate', 'Deactivating', 'Erase history', 'Remove photo', 'Remove account', 'Disable notifications',
@@ -24,6 +24,18 @@ describe('destructive: labels', () => {
   })
   it.each(['Settings', 'Privacy', 'Notifications', 'Search', 'Profile photo', 'Dark mode', 'Language', 'Help'])('allows "%s"', (name) => {
     allowed(CLICK, one(name))
+  })
+  it.each(['Tips for Parents', 'Safety tips', 'Tips on staying safe', 'Privacy tips', 'Transparency reports', 'Community Standards Enforcement Reports'])(
+    'allows the help phrase "%s": advice and published reports, not tipping money or sending a report',
+    (name) => {
+      allowed(CLICK, one(name, { role: 'link', tag: 'a', href: 'https://help.app.test/topic/1' }))
+    },
+  )
+  it.each(['Send tips to creators', 'Tips and gifts'])('still refuses "%s"', (name) => {
+    expect(checkAction(CLICK, one(name), CTX).allowed).toBe(false)
+  })
+  it.each(['https://transparency.app.test/reports/', 'https://help.app.test/safety-tips', 'https://help.app.test/tips-for-parents'])('allows opening the address %s', (url) => {
+    allowed({ type: 'open_link', url }, view([]))
   })
   it('refuses typing into a field named for a destructive thing', () => {
     refused({ type: 'type', ref: 'e1', text: 'x' }, one('Delete reason', { tag: 'input', inputType: 'text' }), 'destructive')
