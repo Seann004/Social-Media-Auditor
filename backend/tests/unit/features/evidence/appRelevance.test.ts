@@ -61,6 +61,17 @@ describe('rankPages', () => {
     expect(ranked[0]?.score).toBeGreaterThan(ranked[1]?.score ?? 0)
   })
 
+  it('ranks a short page whose one passage holds the item\'s wording above a long page that holds the words spread over many passages', () => {
+    const policy = Array.from({ length: 20 }, (_, i) =>
+      [`We collect the time you spend (${i}).`, 'Parents of a child may ask us about it.', 'You can manage your settings.', 'We may limit some features.'][i % 4],
+    )
+    const ranked = rankPages('Do parental controls let a parent manage or limit screen time for a child account?', [
+      page('policy', policy),
+      page('supervision', ['A parent who supervises you can help you manage time limits and settings.']),
+    ])
+    expect(ranked[0]?.pageId).toBe('supervision')
+  })
+
   it('gives a page no score when it holds none of the item words', () => {
     expect(rankPages('quiet mode', [page('a', ['Change password'])])[0]?.score).toBe(0)
   })

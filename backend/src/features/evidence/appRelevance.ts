@@ -82,17 +82,13 @@ export function rankPages(itemText: string, pages: readonly RankablePage[], name
   for (const { held } of distinct) for (const word of held) holders.set(word, (holders.get(word) ?? 0) + 1)
   const weight = (word: string): number => 1 + Math.log((distinct.length + 1) / ((holders.get(word) ?? 0) + 1))
   const sum = (words: string[]): number => words.reduce((total, word) => total + weight(word), 0)
-  const ranked = distinct.map(({ page, age, held }) => ({
-    age,
-    page: {
-      ...page,
-      score: sum(held),
-      passages: page.passages
-        .map((p, at) => ({ p, at, score: sum(matchedWords(itemWords, p.text)) }))
-        .sort((x, y) => y.score - x.score || x.at - y.at)
-        .map((x) => x.p),
-    },
-  }))
+  // A page counts by its best passage: a long page (a policy) holds most words somewhere, which says little about one item.
+  const ranked = distinct.map(({ page, age }) => {
+    const scored = page.passages
+      .map((p, at) => ({ p, at, score: sum(matchedWords(itemWords, p.text)) }))
+      .sort((x, y) => y.score - x.score || x.at - y.at)
+    return { age, page: { ...page, score: scored[0]?.score ?? 0, passages: scored.map((x) => x.p) } }
+  })
   const isNamed = (id: string): number => (named.includes(id) ? 0 : 1)
   return ranked.sort((x, y) => isNamed(x.page.pageId) - isNamed(y.page.pageId) || y.page.score - x.page.score || x.age - y.age).map((x) => x.page)
 }

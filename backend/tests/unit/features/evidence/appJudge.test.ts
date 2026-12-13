@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HelpPages } from '../../../../src/features/evidence/appHelpPages.js'
-import { APP_NO_STEPS_REASON, judgeItem, liveHighlighter, selectStepPassages, withHelpPassages } from '../../../../src/features/evidence/appJudge.js'
+import { APP_NO_STEPS_REASON, judgeItem, liveHighlighter, pagePassageLists, selectStepPassages, withHelpPassages } from '../../../../src/features/evidence/appJudge.js'
 import type { AppSession, AppSessionPool } from '../../../../src/features/evidence/appSession.js'
 import { recordStep, sweepDetail, SYSTEM_STEP, type StepContext, type StepInput } from '../../../../src/features/evidence/appSteps.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppView, StoppedBy } from '../../../../src/features/evidence/appTypes.js'
@@ -601,6 +601,22 @@ describe('judgeItem: which account saw each page', () => {
     const s = await judge(kit)
     expect(s?.quotes.map((q) => q.verified)).toEqual([true])
     expect(s?.quotes[0].pageId).toBe(kit.steps[1].pageId)
+  })
+})
+
+describe('pagePassageLists', () => {
+  const ranked = (pageId: string, n: number, score = 1) => ({
+    pageId, accountKey: 't', score,
+    passages: Array.from({ length: n }, (_, i) => ({ id: `${pageId}-${i}`, pageId, position: i + 1, kind: 'text' as const, text: `${pageId} ${i}` })),
+  })
+
+  it('reads at most 4 passages of a top page before the other pages get one each', () => {
+    const lists = pagePassageLists([ranked('policy', 30), ranked('supervision', 2), ranked('other', 1, 0)])
+    const heads = lists.map((l) => l[0]?.id ?? '')
+    const beforeSupervision = heads.slice(0, heads.indexOf('supervision-0'))
+    expect(beforeSupervision.filter((id) => id.startsWith('policy'))).toHaveLength(4)
+    expect(heads.indexOf('policy-4')).toBeGreaterThan(heads.indexOf('other-0'))
+    expect(lists.flat()).toHaveLength(33)
   })
 })
 

@@ -8,7 +8,7 @@ import type { AppSession, AppSessionPool } from './appSession.js'
 import type { AgentAccount, AppStep, StoppedBy } from './appTypes.js'
 import { withoutChrome } from './appChrome.js'
 import { helpPassagesFor, type HelpPages } from './appHelpPages.js'
-import { rankPages } from './appRelevance.js'
+import { rankPages, type RankedPage } from './appRelevance.js'
 import { estimateTokens, type AssessedItem, type AssessItem, type PassageSource } from './assess.js'
 import { APP_RUN_MEMORY_PAGES, MAX_INPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
@@ -57,6 +57,25 @@ export interface JudgeInput {
  * order (the oldest are dropped first); then round-robin over the pages' passages, in their
  * priority order, within the rest of the budget, skipping any passage already sent as a step line.
  */
+/** Passages of one of the top pages read before every other page has had one: a long page cannot fill the budget alone. */
+const FULL_PAGE_PASSAGES = 4
+
+/**
+ * The step pages' passages as lists the selection takes one from in turn: each of the first few passages of the most
+ * relevant pages is a list of its own, so those are read first; every other passage waits in its page's list.
+ */
+export function pagePassageLists(ranked: readonly RankedPage[]): Passage[][] {
+  const rests: Passage[][] = []
+  const lists = ranked.flatMap((page, rank) => {
+    if (rank >= FULL_PAGES || page.score <= 0) return [page.passages]
+    const rest = page.passages.slice(FULL_PAGE_PASSAGES)
+    if (rest.length > 0) rests.push(rest)
+    return page.passages.slice(0, FULL_PAGE_PASSAGES).map((p) => [p])
+  })
+  // The rest of a top page waits behind every other page.
+  return [...lists, ...rests]
+}
+
 export function selectStepPassages(stepLines: Passage[], pagePassages: Passage[][], maxTokens: number = MAX_INPUT_TOKENS_PER_CALL): Passage[] {
   const lineBudget = maxTokens / 2
   const newestFirst: Passage[] = []
@@ -310,7 +329,7 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
   ))
   const ranked = rankPages(queryOf(item), rankable, namedPages(ownPages, input.evidenceSteps))
   // The most relevant pages are read whole (their text and their controls, where the chosen option shows) before the others.
-  const pagePassages = ranked.flatMap((page, rank) => (rank < FULL_PAGES && page.score > 0 ? page.passages.map((p) => [p]) : [page.passages]))
+  const pagePassages = pagePassageLists(ranked)
   const help = input.helpPages === undefined ? [] : await helpPassagesFor(ctx.deps.repo, item, input.helpPages)
   const selected = withHelpPassages(selectStepPassages(stepLines, pagePassages), help)
   const passageSources = new Map([...sourcesOf(selected, stepPages, earlierPageIds), ...helpSourcesOf(help.filter((p) => selected.includes(p)), input.helpPages)])
