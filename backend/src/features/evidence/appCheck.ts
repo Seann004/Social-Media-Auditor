@@ -70,6 +70,8 @@ export interface CheckInput {
   seenScreens?: string[]
   /** The settings sections and pages earlier items of this run opened (keyed per account): the sweep goes on from there. */
   sweptSettings?: ReadonlySet<string>
+  /** Called when the check starts using another test account's session: the live view follows it. */
+  onAccount?: (accountId: string) => void
 }
 
 export interface CheckDeps {
@@ -632,6 +634,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       return
     }
     account = target
+    input.onAccount?.(target.id)
     reportFlow = null
     view = await readView()
     const detail = view === null ? 'page unchanged' : pageDetail(null, view, view.url)

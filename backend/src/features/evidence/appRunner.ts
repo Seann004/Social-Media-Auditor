@@ -21,6 +21,7 @@ import type { AssessItem } from './assess.js'
 import type { HelpLink } from './appHelpLinks.js'
 import { isOwnChrome } from './browser.js'
 import { itemTokenLimit, runTokenCap } from './appBudget.js'
+import { registerLiveRun, removeLiveRun } from './liveRun.js'
 import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_HELP_PAGES, APP_RESTORE_GRACE_MS } from './config.js'
 import { endItemRun, judgeOrStop, pickedItems, withResult, type ItemResult, type Progress } from './itemRun.js'
 import type { TokenMeter } from './runnerAssess.js'
@@ -67,6 +68,8 @@ interface CheckSetup {
   runCap: number
   /** The run's checked items: a help page deeper than the one the app links is read when its address matches them. */
   items: AssessItem[]
+  /** The check moved to another account's session: the live view shows that one. */
+  onAccount: (accountId: string) => void
 }
 
 /** The help addresses this run has read from, and how many more help pages it may read. */
@@ -228,6 +231,7 @@ async function checkOne(
       },
       seenScreens,
       sweptSettings: swept,
+      onAccount: setup.onAccount,
     },
     { ...setup.checkDeps, tokenCap: setup.runCap, itemTokenLimit: itemLimit },
   )
@@ -316,6 +320,8 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   const signIns = createSignInStore({ repo: app.appRepo, key: secretKey, projectId: ctx.run.projectId, app: source })
   const pool = createSessionPool({ browser, baseGuard: ctx.deps.guard, app: source, accounts, secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), signIns })
   const meter = createMeter()
+  // The live view: anyone on the project can watch the session in use, and clear a bot check while the run waits.
+  let liveAccountId: string | null = null
   const { repo, screenshots, apiKey, model } = ctx.deps
   const setup: CheckSetup = {
     appRepo: app.appRepo,
@@ -329,11 +335,24 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
     meter,
     runCap: runTokenCap(checked.length),
     items: checked,
+    onAccount: (accountId) => {
+      liveAccountId = accountId
+    },
   }
   let progress: Progress
+  registerLiveRun({
+    runId: ctx.run.id,
+    projectId: ctx.run.projectId,
+    session: () => {
+      const current = liveAccountId === null ? null : pool.get(liveAccountId)
+      return current === null ? null : { page: () => current.page, livePicture: () => current.livePicture() }
+    },
+    allowProviders: (on) => pool.allowCaptchaProviders(on),
+  })
   try {
     progress = await checkItems(ctx, setup, checked)
   } finally {
+    removeLiveRun(ctx.run.id)
     await closePool(ctx, pool)
   }
   const own = new Set(progress.created.map((s) => s.itemId))
