@@ -321,6 +321,17 @@ export const APP_READ_SOURCE = String.raw`(() => {
       const img = dom.querySelector(el, 'img[alt]')
       return img ? dom.getAttribute(img, 'alt') : ''
     }
+    // A picture-only button named by its icon: the icon's own label, or the title inside it.
+    const icon = () => {
+      for (const svg of Array.from(dom.querySelectorAllIn(el, 'svg'))) {
+        const label = clean(dom.getAttribute(svg, 'aria-label'))
+        if (label) return label
+        const title = dom.querySelector(svg, 'title')
+        const text = title ? clean(dom.textContent(title)) : ''
+        if (text) return text
+      }
+      return ''
+    }
     const candidates = [
       () => dom.getAttribute(el, 'aria-label'),
       labelledBy,
@@ -330,6 +341,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
       () => dom.getAttribute(el, 'placeholder'),
       () => dom.getAttribute(el, 'alt'),
       image,
+      icon,
       () => (FORM_CONTROLS.has(tag) ? '' : screenReaderText(el)),
       () => (isUnnamedToggle(el, tag) ? rowHeadingOf(el, hidden) : ''),
     ]

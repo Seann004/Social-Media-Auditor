@@ -264,6 +264,22 @@ describe('readAppView', () => {
     expect(find(view, 'button', 'Quiet mode').groupLabel ?? '').toBe('')
   })
 
+  it('A27c: names an icon button by its icon\'s own label or title, as apps name a picture-only button', async () => {
+    await signIn()
+    await go('/settings/sharing')
+    await page.evaluate(() => {
+      const box = document.createElement('div')
+      box.innerHTML =
+        '<div role="button" tabindex="0"><svg aria-label="More options" role="img" width="24" height="24"><circle cx="12" cy="12" r="4"></circle></svg></div>' +
+        '<a href="/direct/inbox/"><svg role="img" width="24" height="24"><title>Messages</title><rect width="20" height="20"></rect></svg></a>' +
+        '<div role="button" tabindex="0"><svg aria-label="" role="img" width="24" height="24"><circle cx="12" cy="12" r="4"></circle></svg></div>'
+      document.body.append(box)
+    })
+    const view = (await readAppView(page, null)).view
+    expect(view.elements.some((el) => el.role === 'button' && el.name === 'More options')).toBe(true)
+    expect(view.elements.some((el) => el.role === 'link' && el.name === 'Messages')).toBe(true)
+  })
+
   it('A27b: reads the chosen option of a row that holds its choice in a hidden radio or checkbox inside it', async () => {
     await signIn()
     await go('/settings/sharing')
