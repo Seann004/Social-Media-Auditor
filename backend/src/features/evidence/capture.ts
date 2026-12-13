@@ -233,8 +233,10 @@ async function findRefusal(urls: string[], guard: UrlGuard, violations: string[]
   return null
 }
 
-async function takeScreenshot(page: Page, timeoutMs: number): Promise<Buffer | null> {
+export async function takeScreenshot(page: Page, timeoutMs: number): Promise<Buffer | null> {
   try {
+    // A tab behind another in a real browser window draws nothing, so the capture would wait until it times out.
+    await page.bringToFront()
     return await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, fullPage: true, timeout: timeoutMs })
   } catch (err) {
     // Evidence text is still usable without a picture of it.

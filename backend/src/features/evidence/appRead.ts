@@ -185,8 +185,11 @@ export async function screenshotMasked(page: Page, world: IsolatedWorld, secrets
     const shot = await withMasks(
       page,
       world,
-      () =>
-        withinTimeout(world.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: JPEG_QUALITY }), APP_ACTION_TIMEOUT_MS, 'Taking the screenshot'),
+      async () => {
+        // A tab behind another in a real browser window draws nothing, so the capture would wait until it times out.
+        await withinTimeout(world.cdp.send('Page.bringToFront'), APP_ACTION_TIMEOUT_MS, 'Bringing the tab to the front')
+        return withinTimeout(world.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: JPEG_QUALITY }), APP_ACTION_TIMEOUT_MS, 'Taking the screenshot')
+      },
       secrets,
     )
     return Buffer.from(screenshotSchema.parse(shot).data, 'base64')

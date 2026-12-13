@@ -503,6 +503,17 @@ describe('masked pictures', () => {
     expectBlack(await readPixels(shot!, box))
   })
 
+  it('screenshotMasked brings its tab to the front first: a tab behind another draws nothing to take', async () => {
+    const { world } = await loginWithRedPassword()
+    const sent: string[] = []
+    const send = world.cdp.send.bind(world.cdp)
+    const spied = { ...world, cdp: Object.assign(Object.create(world.cdp), { send: (method: string, params?: object) => (sent.push(method), send(method as never, params as never)) }) }
+    const shot = await screenshotMasked(page, spied)
+    expect(shot).not.toBeNull()
+    expect(sent.indexOf('Page.bringToFront')).toBeGreaterThanOrEqual(0)
+    expect(sent.indexOf('Page.bringToFront')).toBeLessThan(sent.indexOf('Page.captureScreenshot'))
+  })
+
   it('screenshotMasked removes its masks afterwards', async () => {
     const { view, world } = await loginWithRedPassword()
     const styleBefore = await page.getAttribute('#password', 'style')
