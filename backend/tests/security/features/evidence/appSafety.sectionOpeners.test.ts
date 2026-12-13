@@ -15,6 +15,19 @@ describe('a control that only opens a section in place on a settings page', () =
     allowed(CLICK, one(name, popup, SETTINGS))
   })
 
+  it.each(['Post privacy', 'Comment settings', 'Message requests', 'Tag and mention settings', 'Live controls'])(
+    'allows opening the section "%s", whose name starts like an action but ends as a settings title',
+    (name) => {
+      allowed(CLICK, one(name, collapsed, SETTINGS))
+      allowed(CLICK, one(name, { role: 'tab' }, SETTINGS))
+    },
+  )
+
+  it.each(['Send privacy request', 'Post now', 'Report settings abuse to all'])('refuses "%s", an action that only mentions settings words', (name) => {
+    const verdict = checkAction(CLICK, one(name, collapsed, SETTINGS), CTX)
+    expect(verdict.allowed).toBe(false)
+  })
+
   it.each(['Messaging', 'Contact and birthday', 'Sharing'])('allows clicking the settings tab "%s"', (name) => {
     allowed(CLICK, one(name, { role: 'tab' }, SETTINGS))
   })

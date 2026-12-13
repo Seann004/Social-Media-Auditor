@@ -135,5 +135,8 @@ export const REPORT_FINAL = /^\s*(?:submit|send|report|confirm|done)\b/i
  * A control name that starts with something done to or for a person, or for others to see: never a section title, however the
  * control opens. "Messaging" or "Sharing" name a section; "Message", "Share now" or "Follow back" act.
  */
+/** The end of a settings section's title ("Post privacy", "Comment settings", "Message requests"): a name that starts like an action and ends so names a section. */
+export const SECTION_TITLE_END = /\b(?:privacy|settings|controls|preferences|permissions|visibility|options|limits|filters|requests)\s*$/i
+
 export const ACTION_NAME_START =
   /^\s*(?:follow|unfollow|accept|approve|confirm|decline|deny|send|invite|add|post|share(?! ?with)|publish|reply|comment|report|block|unblock|mute|unmute|message|tag|mention|request|join|leave|go live|call|chat with|poke|gift|pay|buy|subscribe|like|react)\b/i

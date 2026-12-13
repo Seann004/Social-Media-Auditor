@@ -1,7 +1,7 @@
 /** Rule helper: a link between settings pages only opens a page, whatever words its label holds. */
 import type { AppElement, AppView } from './appTypes.js'
 import { mentionsOf, parseUrl, pathSegments, plain } from './appSafetyText.js'
-import { ACTION_NAME_START, DESTRUCTIVE_ACTION, FINAL_ACTION, PUBLIC_REPLY, SAFETY_PLACE } from './appSafetyWords.js'
+import { ACTION_NAME_START, SECTION_TITLE_END, DESTRUCTIVE_ACTION, FINAL_ACTION, PUBLIC_REPLY, SAFETY_PLACE } from './appSafetyWords.js'
 
 /** Path parts that mark the settings area of an app. */
 const SETTINGS_SEGMENT = /^(?:settings?|preferences|privacy|account|accounts)$/
@@ -31,7 +31,10 @@ export function isSettingsPage(view: AppView): boolean {
 /** A control that reads as a section title: never an action's name, nor a control beside a person's handle (a row of a people list). */
 export function isSectionTitle(element: AppElement): boolean {
   const name = plain(element.name)
-  if (ACTION_NAME_START.test(name) || FINAL_ACTION.test(name) || PUBLIC_REPLY.test(name) || DESTRUCTIVE_ACTION.test(name)) return false
+  // "Post privacy" or "Comment settings" names a section; "Post", "Send message" or "Reply" is an action.
+  const titled = SECTION_TITLE_END.test(name)
+  if ((ACTION_NAME_START.test(name) || PUBLIC_REPLY.test(name)) && !titled) return false
+  if (FINAL_ACTION.test(name) || DESTRUCTIVE_ACTION.test(name)) return false
   return mentionsOf(`${element.name} ${element.contextText}`).length === 0
 }
 
