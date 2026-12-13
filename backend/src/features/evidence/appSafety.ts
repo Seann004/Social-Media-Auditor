@@ -230,7 +230,14 @@ function checkDestructive(action: AppAction, element: AppElement | null, view: A
 function checkUntouched(action: AppAction, element: AppElement | null, ctx: SafetyContext): SafetyVerdict {
   if (ctx.currentAccount?.untouched !== true) return ALLOWED
   const saves = action.type === 'click' && element !== null && SAVE_CONTROL.test(element.name)
+  if (action.type === 'type' && element !== null && isSearchBox(element)) return ALLOWED
   return CHANGING_TYPES.includes(action.type) || saves ? refuse('untouched', UNTOUCHED_REASON) : ALLOWED
+}
+
+/** A search box (by its role or type, or a one-line text field named "Search"): what is typed there changes no setting. */
+function isSearchBox(element: AppElement): boolean {
+  if (element.role === 'searchbox' || element.inputType === 'search') return true
+  return element.tag === 'input' && [null, 'text'].includes(element.inputType) && /^\s*search\b/i.test(element.name)
 }
 
 function checkPublic(action: AppAction, element: AppElement | null, view: AppView | null, ctx: SafetyContext): SafetyVerdict {

@@ -24,8 +24,14 @@ describe('C2: nothing is changed on an untouched account', () => {
     refusedAsUntouched({ type: 'select', ref: 'e1', option: 'Friends' }, one('Who can message you', { role: 'combobox', tag: 'select' }, SETTINGS))
   })
 
-  it('refuses typing, even into a search box', () => {
-    refusedAsUntouched({ type: 'type', ref: 'e1', text: 'privacy' }, one('Search', { role: 'searchbox', tag: 'input', inputType: 'search' }))
+  it('refuses typing into a field that is not a search box', () => {
+    refusedAsUntouched({ type: 'type', ref: 'e1', text: 'Hi' }, one('Bio', { role: 'textbox', tag: 'textarea' }, SETTINGS))
+    refusedAsUntouched({ type: 'type', ref: 'e1', text: 'Sam' }, one('Name', { role: 'textbox', tag: 'input', inputType: 'text' }, SETTINGS))
+  })
+
+  it('allows typing into a search box: a search changes no setting', () => {
+    allowed({ type: 'type', ref: 'e1', text: 'privacy' }, one('Search', { role: 'searchbox', tag: 'input', inputType: 'search' }), ON_KEPT)
+    allowed({ type: 'type', ref: 'e1', text: 'privacy' }, one('Search', { role: 'textbox', tag: 'input', inputType: 'text' }), ON_KEPT)
   })
 
   it.each(['Save', 'Apply', 'Update', 'Done', 'Confirm'])('refuses pressing %s', (name) => {
