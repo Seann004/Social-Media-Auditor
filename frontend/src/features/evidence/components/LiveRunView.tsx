@@ -43,7 +43,7 @@ export default function LiveRunView({ projectId, run }: Props) {
       {live.picture ? (
         <LivePictureView picture={live.picture} interactive={waiting !== null} onClick={live.click} onDrag={live.drag} onKeys={live.keys} />
       ) : (
-        <p className="text-xs text-slate-500">Waiting for the first picture…</p>
+        <p className="text-xs text-slate-500">{live.pictureProblem ? 'The live picture could not be loaded. Trying again…' : 'Waiting for the first picture…'}</p>
       )}
       {live.sending && (
         <p aria-live="polite" className="mt-1 text-xs text-slate-500">

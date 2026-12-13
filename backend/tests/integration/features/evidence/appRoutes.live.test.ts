@@ -70,6 +70,9 @@ describe('who may watch a run', () => {
     expect(picture.status).toBe(200)
     expect(picture.headers['content-type']).toBe('image/jpeg')
     expect(picture.headers['cache-control']).toBe('no-store')
+    // The website is on another origin: the browser hides the size headers unless the reply exposes them.
+    expect(picture.headers['access-control-expose-headers']).toMatch(/X-Page-Width/i)
+    expect(picture.headers['access-control-expose-headers']).toMatch(/X-Page-Height/i)
     expect(Number(picture.headers['x-page-width'])).toBeGreaterThan(0)
     expect(Number(picture.headers['x-page-height'])).toBeGreaterThan(0)
     expect((picture.body as Buffer).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]))

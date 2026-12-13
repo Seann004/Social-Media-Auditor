@@ -66,6 +66,16 @@ describe('LiveRunView while the AI works', () => {
   })
 })
 
+describe('LiveRunView when the picture cannot be loaded', () => {
+  it('says so instead of waiting for the first picture', async () => {
+    getLivePicture.mockRejectedValue(new api.EvidenceApiError(200, 'The server sent a reply that could not be read.'))
+    render(<LiveRunView projectId="p1" run={appRun} />)
+    await settle()
+    expect(screen.getByText('The live picture could not be loaded. Trying again…')).toBeInTheDocument()
+    expect(screen.queryByText('Waiting for the first picture…')).not.toBeInTheDocument()
+  })
+})
+
 describe('LiveRunView while the run waits at a check', () => {
   beforeEach(() => getLiveState.mockResolvedValue(WAITING))
 

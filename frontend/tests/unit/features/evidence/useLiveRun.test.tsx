@@ -87,6 +87,17 @@ describe('useLiveRun: asking the server', () => {
     expect(result.current.state).toBeNull()
   })
 
+  it('says so when the picture cannot be read, and keeps asking', async () => {
+    getLivePicture.mockRejectedValueOnce(new EvidenceApiError(200, 'The server sent a reply that could not be read.'))
+    const { result } = renderHook(() => useLiveRun('p1', 'run-1'))
+    await settle()
+    expect(result.current.picture).toBeNull()
+    expect(result.current.pictureProblem).toBe(true)
+    await tick(1000)
+    expect(result.current.picture?.url).toBe('blob:picture-1')
+    expect(result.current.pictureProblem).toBe(false)
+  })
+
   it('releases old pictures from memory, and the last one when it goes', async () => {
     const { result, unmount } = renderHook(() => useLiveRun('p1', 'run-1'))
     await settle()

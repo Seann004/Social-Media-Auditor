@@ -395,7 +395,14 @@ export function createAppRouter(deps: AppRouterDeps): Router {
         res.status(204).end()
         return
       }
-      res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Page-Width': String(picture.width), 'X-Page-Height': String(picture.height) })
+      res.set({
+        'Content-Type': 'image/jpeg',
+        'Cache-Control': 'no-store',
+        'X-Page-Width': String(picture.width),
+        'X-Page-Height': String(picture.height),
+        // The website runs on another origin: without this the browser hides the size from it.
+        'Access-Control-Expose-Headers': 'X-Page-Width, X-Page-Height',
+      })
       res.send(picture.jpeg)
     }),
   )

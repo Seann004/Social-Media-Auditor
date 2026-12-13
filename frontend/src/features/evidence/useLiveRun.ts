@@ -13,6 +13,8 @@ export interface UseLiveRunResult {
   /** Null before the first answer, and once the run has ended. */
   state: LiveState | null
   picture: LivePicture | null
+  /** The last picture could not be loaded; it is asked for again. */
+  pictureProblem: boolean
   /** An input is on its way to the run's page. */
   sending: boolean
   error: string | null
@@ -31,6 +33,7 @@ const isGone = (err: unknown): boolean => err instanceof EvidenceApiError && err
 export function useLiveRun(projectId: string, runId: string | null): UseLiveRunResult {
   const [state, setState] = useState<LiveState | null>(null)
   const [picture, setPicture] = useState<LivePicture | null>(null)
+  const [pictureProblem, setPictureProblem] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const waiting = useRef(false)
@@ -78,12 +81,14 @@ export function useLiveRun(projectId: string, runId: string | null): UseLiveRunR
         if (shown !== null) URL.revokeObjectURL(shown)
         shown = next?.url ?? null
         setPicture(next)
+        setPictureProblem(false)
       } catch (err) {
         if (stopped) return
         if (isGone(err)) {
           stop()
           return
         }
+        setPictureProblem(true)
       }
       pictureTimer = setTimeout(() => void pollPicture(), waiting.current ? PICTURE_WAITING_EVERY_MS : PICTURE_EVERY_MS)
     }
@@ -96,6 +101,7 @@ export function useLiveRun(projectId: string, runId: string | null): UseLiveRunR
       if (shown !== null) URL.revokeObjectURL(shown)
       setState(null)
       setPicture(null)
+      setPictureProblem(false)
       setError(null)
     }
   }, [projectId, runId])
@@ -129,5 +135,5 @@ export function useLiveRun(projectId: string, runId: string | null): UseLiveRunR
     [projectId, runId, send],
   )
 
-  return { state, picture, sending, error, click, keys, drag }
+  return { state, picture, pictureProblem, sending, error, click, keys, drag }
 }
