@@ -493,7 +493,8 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
 
     if (method === 'GET' && path === '/users') return json(route, [AUDITOR, HEAD])
     if (method === 'GET' && path === '/guidelines') return json(route, [guideline])
-    if (method === 'GET' && path === '/guidelines/g1/items') return json(route, items)
+    if (method === 'GET' && path === '/notifications') return json(route, { notifications: [], unread: 0 })
+    if (method === 'GET' && (path === '/guidelines/items' || path === '/guidelines/g1/items')) return json(route, items)
     if (method === 'GET' && path === '/projects') return json(route, [project()])
     if (method === 'GET' && path === '/projects/compliance-summary') {
       return json(route, { [PROJECT_ID]: { percentage: percentage(), answered: answers.size, total: ITEMS.length } })

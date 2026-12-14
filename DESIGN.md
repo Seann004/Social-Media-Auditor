@@ -259,12 +259,16 @@ content area. Desktop-first; this is an internal audit tool, not a consumer app.
   state is a white pill with `text-primary`; idle is `text-sidebar-text` with
   `sidebar-item-hover` on hover.
 - **Top bar**: time-of-day greeting on the left; on the right one role action
-  (head auditor: New Audit, admin: Upload Guideline, auditor: none) and the avatar menu.
+  (head auditor: New Audit, admin: Upload Guideline, auditor: none), the notification bell
+  (admin and head auditor) and the avatar menu.
   Pages no longer render their own greeting.
 - **Sign out**: lives in the avatar menu and always opens a confirmation modal
   (`rounded-2xl`, `shadow-2xl`) rather than signing out immediately; don't regress it
   back to an instant sign-out.
-- **No search or notifications**: leave them out until there is a real feature behind them.
+- **Notification bell** (`features/notifications/`): only news with something behind it: a new
+  guideline version, a website to look at by hand. Unread count in rose on the bell, rows with
+  a blue dot and a pale blue ground while unread. Below `sm` the panel spans the screen's width.
+- **No search**: leave it out until there is a real feature behind it.
 - **Print**: sidebar and top bar are `print:hidden`.
 
 ---
@@ -281,7 +285,10 @@ for project-scoped routes, a project-membership check (`requireProjectAccess` /
 |---|---|---|
 | `/dashboard` | `DashboardPage` | everyone (content differs: admin sees guideline management inline, not a KPI dashboard) |
 | `/projects`, `/projects/:id`, `/reports` | `ProjectsPage`, `AuditPage`, `ReportsPage` | `head_auditor`, `auditor` |
-| `/projects/new`, `/guidelines` | `CreateProjectPage`, `GuidelinesPage` | `head_auditor` only |
+| `/projects/new` | `CreateProjectPage` | `head_auditor` only |
+| `/guidelines` | `GuidelinesPage` | `head_auditor`, `admin` |
+| `/guidelines/websites` | `WebsitesPage` | `head_auditor` (read only), `admin` |
+| `/guidelines/:id/versions`, `/guidelines/:id/compare`, `/guidelines/:id/updates` | `GuidelineVersionsPage`, `ComparePage`, `ChecklistUpdatesPage` | `head_auditor` (read only), `admin` |
 | `/generator` | `GeneratorPage` | `admin` only |
 
 Within a project, access is further scoped to **that project's** head auditor + assigned
@@ -290,8 +297,8 @@ just because they hold the `head_auditor` role globally. Two levels: role = *wha
 action*, project membership = *which project(s)*.
 
 **Sidebar nav differs by role** (`Sidebar.tsx`): auditor sees Dashboard/Audits/Reports;
-head_auditor adds Guidelines; admin sees only Dashboard/Generator (admin doesn't audit
-projects at all).
+head_auditor adds Guidelines; admin sees only Dashboard/Generator/Websites (admin doesn't
+audit projects at all).
 
 ---
 

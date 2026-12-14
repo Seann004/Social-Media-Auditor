@@ -56,10 +56,10 @@ describe('Sidebar', () => {
     expect(screen.queryByText('Generator')).toBeNull()
   })
 
-  it('gives an admin the dashboard and the generator, and no deadline card', () => {
+  it('gives an admin the dashboard, the generator and the websites, and no deadline card', () => {
     setup('admin')
     mount()
-    expect(navLabels()).toEqual(['Dashboard', 'Generator'])
+    expect(navLabels()).toEqual(['Dashboard', 'Generator', 'Websites'])
     expect(screen.queryByText('Next deadline')).toBeNull()
   })
 

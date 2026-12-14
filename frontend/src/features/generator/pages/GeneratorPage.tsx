@@ -21,7 +21,9 @@ import { useStore } from '../../../store/useStore'
 import SeverityBadge from '../../audits/components/SeverityBadge'
 import * as db from '../../../lib/db'
 import type { Guideline, ChecklistItem, Platform, Severity } from '../../../types'
+import { useIsOpen } from '../../../hooks/useIsOpen'
 import { guidelineFileTypeError } from '../fileType'
+import { keepOriginal } from '../../guidelineTracking/keepOriginal'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
@@ -721,12 +723,14 @@ export default function GeneratorPage() {
   }
 
   const [saving, setSaving] = useState(false)
+  const isOpen = useIsOpen()
   const handleSave = async () => {
     if (generatedGuideline) {
       setSaving(true)
       try {
         await addSyntheticGuideline(generatedGuideline, generatedItems)
-        navigate('/guidelines')
+        const notice = activeTab === 'pdf' && excelFile ? await keepOriginal(generatedGuideline.id, excelFile) : null
+        if (isOpen()) navigate('/guidelines', notice ? { state: { notice } } : undefined)
       } catch (err) {
         console.error(err)
         setExcelError('Failed to save checklist to database: ' + String(err))

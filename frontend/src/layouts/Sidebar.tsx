@@ -12,9 +12,11 @@ import {
   CaretDoubleLeftIcon as CaretDoubleLeft,
   CaretDoubleRightIcon as CaretDoubleRight,
   ClockIcon as Clock,
+  GlobeIcon as Globe,
 } from '@phosphor-icons/react'
 import type { Icon } from '@phosphor-icons/react'
 import { useStore } from '../store/useStore'
+import { WEBSITES_PATH } from '../features/guidelineTracking/paths'
 
 const container = {
   hidden: { opacity: 0 },
@@ -58,9 +60,10 @@ export default function Sidebar({ collapsed, onToggle, onClose }: Props) {
   const reports: NavEntry = { to: '/reports', label: 'Reports', icon: ChartBar, exact: false }
   const guidelines: NavEntry = { to: '/guidelines', label: 'Guidelines', icon: ListChecks, exact: false }
   const generator: NavEntry = { to: '/generator', label: 'Generator', icon: Wand, exact: false }
+  const websites: NavEntry = { to: WEBSITES_PATH, label: 'Websites', icon: Globe, exact: true }
 
   const groups: { title: string; items: NavEntry[] }[] = isAdmin
-    ? [{ title: 'Workspace', items: [dashboard] }, { title: 'Frameworks', items: [generator] }]
+    ? [{ title: 'Workspace', items: [dashboard] }, { title: 'Frameworks', items: [generator, websites] }]
     : isAuditor
     ? [{ title: 'Workspace', items: [dashboard, audits, reports] }]
     : [{ title: 'Workspace', items: [dashboard, audits, reports] }, { title: 'Frameworks', items: [guidelines] }]

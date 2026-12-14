@@ -3,7 +3,7 @@
  * Totals are kept in memory (they reset when the server restarts) and every call also writes one log line.
  */
 
-export type AiFeature = 'evidence' | 'matching' | 'extraction'
+export type AiFeature = 'evidence' | 'matching' | 'extraction' | 'guidelines'
 
 export interface TokenUsage {
   prompt_tokens?: number

@@ -1,0 +1,441 @@
+import { randomUUID } from 'node:crypto'
+import { dayOf } from './archive.js'
+import { suggestDocument, type DocumentLink } from './documentLinks.js'
+import type {
+  CheckStatus, DocumentStore, Frequency, GuidelineCheck, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingMode, TrackingRepository,
+} from './repository.js'
+import { TrackingError } from './trackingError.js'
+import type { Comparison } from './types.js'
+import { createVersionShelf, type NewDocument } from './versionShelf.js'
+import { createVisitor, type Found } from './visit.js'
+import { UPLOAD_HINT, WebsiteError } from './download.js'
+import type { FromArchive, WebReader } from './webDocument.js'
+
+export { TrackingError } from './trackingError.js'
+
+export interface TrackRequest {
+  url: string
+  mode: TrackingMode
+  /** link mode: which of the page's documents to follow. */
+  documentUrl?: string
+  frequency: Frequency
+  /** Also tracks a website that keeps the app out, for the reminders to look there by hand. */
+  evenIfBlocked?: boolean
+}
+
+export interface UploadRequest {
+  bytes: Buffer
+  fileName: string
+  label: string | null
+  /** 'oldest' for an edition from before the ones already saved. */
+  placement?: 'newest' | 'oldest'
+}
+
+export interface TrackingState {
+  source: GuidelineSource | null
+  versions: GuidelineVersion[]
+  checks: GuidelineCheck[]
+}
+
+export interface GuidelineOverview {
+  guidelineId: string
+  versionCount: number
+  latestVersionNo: number | null
+  latestLabel: string | null
+  tracked: boolean
+  url: string | null
+  frequency: Frequency | null
+  nextCheckAt: string | null
+  lastStatus: CheckStatus | null
+  lastDetail: string | null
+  lastCheckedAt: string | null
+  unreviewed: boolean
+}
+
+export type Preview =
+  | ({ kind: 'pdf'; url: string; pageCount: number } & FromArchive)
+  | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[]; suggestedUrl: string | null } & FromArchive)
+  | { kind: 'blocked'; url: string; reason: string }
+
+/** Something an admin has to look at: the website keeps the app out, or the checks keep failing. */
+export interface Trouble {
+  guidelineId: string
+  url: string
+  problem: 'refused' | 'failing'
+  reason: string
+}
+
+/** Told as it happens. The check never waits for them. */
+export interface TrackerEvents {
+  /** An edition that follows another one was saved. */
+  newVersion(version: GuidelineVersion): void
+  trouble(trouble: Trouble): void
+}
+
+export interface Tracker {
+  /** The library's guidelines. */
+  guidelines(): Promise<GuidelineInfo[]>
+  overview(): Promise<GuidelineOverview[]>
+  state(guidelineId: string): Promise<TrackingState>
+  preview(guidelineId: string, url: string): Promise<Preview>
+  track(guidelineId: string, request: TrackRequest, userId: string | null): Promise<GuidelineCheck>
+  untrack(guidelineId: string): Promise<void>
+  check(guidelineId: string, trigger: GuidelineCheck['trigger']): Promise<GuidelineCheck>
+  /** Checks every guideline whose time has come, one after another. Returns how many it checked. */
+  runDue(): Promise<number>
+  upload(guidelineId: string, request: UploadRequest, userId: string | null): Promise<GuidelineVersion>
+  editVersion(guidelineId: string, versionId: string, edit: { label?: string | null; reviewed?: boolean }): Promise<void>
+  removeVersion(guidelineId: string, versionId: string): Promise<void>
+  compare(guidelineId: string, beforeId: string, afterId: string): Promise<Comparison & { before: GuidelineVersion; after: GuidelineVersion }>
+  file(guidelineId: string, versionId: string): Promise<{ version: GuidelineVersion; bytes: Buffer }>
+  /** Removes everything kept for a guideline that was deleted. */
+  forget(guidelineId: string): Promise<void>
+}
+
+export interface TrackerDeps {
+  repo: TrackingRepository
+  files: DocumentStore
+  web: WebReader
+  now?: () => Date
+  events?: TrackerEvents
+}
+
+const SHOWN_CHECKS = 20
+const DAYS: Record<Exclude<Frequency, 'manual'>, number> = { daily: 1, weekly: 7, monthly: 30 }
+const DAY_MS = 24 * 60 * 60 * 1000
+/** A due check that was cut off, as by a restart, is done again after this long. Longer than any check takes. */
+const HOLD_MS = 60 * 60 * 1000
+
+const fileNameOf = (url: string, title: string | null): string => {
+  const last = new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? ''
+  const name = (title ?? last).replace(/[^\p{L}\p{N} ._()-]+/gu, ' ').trim() || 'document'
+  return /\.pdf$/i.test(name) ? name : `${name}.pdf`
+}
+
+/** Without version numbers: they change when an earlier edition is added. */
+const FOUND: Readonly<Record<Exclude<CheckStatus, 'failed'>, string>> = {
+  first_version: 'First version saved. Later checks are compared with it.',
+  new_version: 'The document changed. A new version was saved.',
+  unchanged: 'No change since the last version.',
+}
+
+/** An archive copy older than this says little about the website of today. */
+const FRESH_MS = 30 * DAY_MS
+/** An admin who reads that a website refuses, and tracks it anyway, does so within this time. */
+const REFUSAL_HOLDS_MS = 10 * 60 * 1000
+
+const NO_ANSWER = 'The website did not answer'
+type Seen = Pick<Found, 'asOf' | 'because'>
+
+function detailOf(status: keyof typeof FOUND, { asOf, because }: Seen): string {
+  if (asOf === null) return FOUND[status]
+  return `${FOUND[status]} ${because === 'unreachable' ? NO_ANSWER : 'The website keeps automated visits out'}, so this is the Internet Archive copy of ${dayOf(asOf)}.`
+}
+
+const STOPPED = 'Tracking was stopped during the check, so nothing was saved.'
+
+const isBlocked = (err: unknown): err is WebsiteError => err instanceof WebsiteError && err.problem !== 'other'
+const archivedOn = ({ archivedAt, because }: FromArchive): FromArchive => (archivedAt === undefined ? {} : { archivedAt, because })
+
+const reasonOf = (err: unknown): string => {
+  if (err instanceof WebsiteError || err instanceof TrackingError) return err.message
+  console.error('[guideline-tracking] A check failed:', err)
+  return 'Something went wrong while checking. Try again later.'
+}
+
+export function createTracker({ repo, files, web, now = () => new Date(), events }: TrackerDeps): Tracker {
+  const shelf = createVersionShelf({ repo, files, now })
+  const visitor = createVisitor({ web, shelf })
+  const busy = new Set<string>()
+  /** The last refusal that an admin was shown, by guideline. */
+  const refusals = new Map<string, { url: string; err: WebsiteError; at: number }>()
+
+  /** A website that refused a moment ago is not asked again, only to save that it refuses. */
+  function takeRefusal(guidelineId: string, url: string): WebsiteError | null {
+    const last = refusals.get(guidelineId)
+    refusals.delete(guidelineId)
+    return last && last.url === url && now().getTime() - last.at < REFUSAL_HOLDS_MS ? last.err : null
+  }
+
+  const nextCheck = (frequency: Frequency): string | null =>
+    frequency === 'manual' ? null : new Date(now().getTime() + DAYS[frequency] * DAY_MS).toISOString()
+
+  /** A failed check is not left for a week or a month: the website may only have been down for a moment. */
+  const nextTry = (frequency: Frequency, waitMs: number | null = null): string | null =>
+    waitMs !== null && frequency !== 'manual' ? new Date(now().getTime() + waitMs).toISOString() : nextCheck(frequency === 'manual' ? 'manual' : 'daily')
+
+  /** One change to a guideline's versions at a time, so that two checks never save the same version twice. */
+  async function alone<T>(guidelineId: string, work: () => Promise<T>): Promise<T> {
+    if (busy.has(guidelineId)) throw new TrackingError(409, 'This guideline is being checked right now. Wait a moment and try again.')
+    busy.add(guidelineId)
+    try {
+      return await work()
+    } finally {
+      busy.delete(guidelineId)
+    }
+  }
+
+  function tell(what: (listener: TrackerEvents) => void): void {
+    try {
+      if (events) what(events)
+    } catch (err) {
+      console.error('[guideline-tracking] Could not pass on what happened:', err)
+    }
+  }
+
+  /** Saves a version and lets the rest of the app know, when it follows another one. */
+  async function add(document: NewDocument): Promise<GuidelineVersion> {
+    const version = await shelf.add(document)
+    if (version.followedUpAt === null) tell((e) => e.newVersion(version))
+    return version
+  }
+
+  async function guidelineOf(guidelineId: string) {
+    const guideline = await repo.getGuideline(guidelineId)
+    if (!guideline) throw new TrackingError(404, 'Guideline not found.')
+    return guideline
+  }
+
+  async function versionOf(guidelineId: string, versionId: string): Promise<GuidelineVersion> {
+    const version = (await repo.listVersions(guidelineId)).find((v) => v.id === versionId)
+    if (!version) throw new TrackingError(404, 'This version does not exist any more.')
+    return version
+  }
+
+  /** An archive copy from before the newest version is an earlier edition, not a new one. */
+  function assertNewer({ asOf, because }: Seen, newest: GuidelineVersion | undefined): void {
+    if (asOf === null || !newest || asOf > (newest.archivedAt ?? newest.createdAt)) return
+    throw new WebsiteError(`${because === 'unreachable' ? NO_ANSWER : 'The website refused the automated visit'}, and its newest copy in the Internet Archive (${dayOf(asOf)}) is older than the latest version here. ${UPLOAD_HINT}`, because ?? 'refused')
+  }
+
+  /** The old copy says little about the website of today. A refusal will not go away, but one that did not answer may only have been down. */
+  function tellOfOldCopy({ guidelineId, url, lastDetail }: GuidelineSource, { asOf, because }: Seen, reason: string): void {
+    if (asOf === null || now().getTime() - new Date(asOf).getTime() <= FRESH_MS) return
+    if (because !== 'unreachable') tell((e) => e.trouble({ guidelineId, url, problem: 'refused', reason }))
+    else if (lastDetail?.includes(NO_ANSWER)) tell((e) => e.trouble({ guidelineId, url, problem: 'failing', reason }))
+  }
+
+  /** Saves what was found if it is new: compared with the website's own last version, and with what was uploaded by hand since. */
+  async function shelve(guidelineId: string, found: Found, userId: string | null): Promise<{ status: keyof typeof FOUND; version: GuidelineVersion }> {
+    const versions = await repo.listVersions(guidelineId)
+    const last = versions.findIndex((v) => v.origin !== 'upload')
+    // An archive copy can be of any earlier edition, so it is also looked up among all the versions.
+    const twin = found.asOf === null ? undefined : versions.find((v) => v.textHash === found.document.textHash)
+    for (const known of twin ? [twin] : last === -1 ? versions : versions.slice(0, last + 1)) {
+      if (await shelf.isSame(found.document, known)) return { status: 'unchanged', version: known }
+    }
+    assertNewer(found, versions[0])
+    const version = await add({
+      ...found.document,
+      guidelineId,
+      origin: found.archivedAt === null ? 'website' : 'archive',
+      archivedAt: found.archivedAt,
+      sourceUrl: found.url,
+      fileName: fileNameOf(found.url, found.title),
+      label: null,
+      createdBy: userId,
+      reviewed: versions.length === 0,
+      placement: 'newest',
+    })
+    return { status: versions.length === 0 ? 'first_version' : 'new_version', version }
+  }
+
+  async function record(guidelineId: string, trigger: GuidelineCheck['trigger'], status: CheckStatus, detail: string | null, versionId: string | null): Promise<GuidelineCheck> {
+    const check: GuidelineCheck = { id: randomUUID(), guidelineId, trigger, status, detail, versionId, checkedAt: now().toISOString() }
+    await repo.addCheck(check)
+    await repo.patchSource(guidelineId, { lastCheckedAt: check.checkedAt, lastStatus: status, lastDetail: detail })
+    return check
+  }
+
+  /** The source can be gone by the time a slow website has answered. Nothing is saved for it then. */
+  async function stillTracked(guidelineId: string): Promise<void> {
+    if (!(await repo.getSource(guidelineId))) throw new TrackingError(409, STOPPED)
+  }
+
+  async function runCheck(source: GuidelineSource, trigger: GuidelineCheck['trigger']): Promise<GuidelineCheck> {
+    const { guidelineId, url } = source
+    try {
+      const found = await visitor.visit(source)
+      await stillTracked(guidelineId)
+      const { status, version } = await shelve(guidelineId, found, null)
+      // An old copy of the page can list an older document than the one being followed by now.
+      const followed = found.asOf !== null && status === 'unchanged' ? {} : { documentUrl: found.documentUrl, documentLabel: found.documentLabel }
+      await repo.patchSource(guidelineId, { ...followed, knownUrls: found.knownUrls, nextCheckAt: nextCheck(source.frequency) })
+      const detail = detailOf(status, found)
+      tellOfOldCopy(source, found, detail)
+      return await record(guidelineId, trigger, status, detail, version.id)
+    } catch (err) {
+      await stillTracked(guidelineId)
+      const reason = reasonOf(err)
+      const failedBefore = source.lastStatus === 'failed'
+      const waitMs = err instanceof WebsiteError && !failedBefore ? err.waitMs : null
+      await repo.patchSource(guidelineId, { nextCheckAt: nextTry(source.frequency, waitMs) })
+      const refused = err instanceof WebsiteError && err.problem === 'refused'
+      // One bad moment of a website, or of the archive, is not worth a message.
+      if ((refused && waitMs === null) || failedBefore) tell((e) => e.trouble({ guidelineId, url, problem: refused ? 'refused' : 'failing', reason }))
+      return record(guidelineId, trigger, 'failed', reason, null)
+    }
+  }
+
+  /** Two servers can share one database: only the one that takes hold of a due check does it. */
+  async function runIfOurs(source: GuidelineSource): Promise<boolean> {
+    const until = new Date(now().getTime() + HOLD_MS).toISOString()
+    if (!(await repo.claim(source, until))) return false
+    await runCheck(source, 'schedule')
+    return true
+  }
+
+  return {
+    guidelines: repo.listGuidelines,
+
+    async overview() {
+      const [sources, versions] = [await repo.listSources(), await repo.listAllVersions()]
+      const ids = [...new Set([...sources, ...versions].map((x) => x.guidelineId))]
+      return ids.map((guidelineId) => {
+        const source = sources.find((s) => s.guidelineId === guidelineId)
+        const own = versions.filter((v) => v.guidelineId === guidelineId)
+        return {
+          guidelineId,
+          versionCount: own.length,
+          latestVersionNo: own[0]?.versionNo ?? null,
+          latestLabel: own[0]?.label ?? null,
+          tracked: source !== undefined,
+          url: source?.url ?? null,
+          frequency: source?.frequency ?? null,
+          nextCheckAt: source?.nextCheckAt ?? null,
+          lastStatus: source?.lastStatus ?? null,
+          lastDetail: source?.lastDetail ?? null,
+          lastCheckedAt: source?.lastCheckedAt ?? null,
+          unreviewed: own.some((v) => v.reviewedAt === null),
+        }
+      })
+    },
+
+    async state(guidelineId) {
+      const [source, versions, checks] = await Promise.all([repo.getSource(guidelineId), repo.listVersions(guidelineId), repo.listChecks(guidelineId, SHOWN_CHECKS)])
+      return { source, versions, checks }
+    },
+
+    async preview(guidelineId, url) {
+      const guideline = await guidelineOf(guidelineId)
+      try {
+        const opened = await web.open(url)
+        if (opened.kind === 'pdf') return { kind: 'pdf', url: opened.url, pageCount: (await shelf.read(opened.bytes)).text.pageCount, ...archivedOn(opened) }
+        return { kind: 'page', url: opened.url, title: opened.title, documents: opened.documents, suggestedUrl: suggestDocument(opened.documents, guideline.guidelineName)?.url ?? null, ...archivedOn(opened) }
+      } catch (err) {
+        if (!isBlocked(err)) throw err
+        refusals.set(guidelineId, { url, err, at: now().getTime() })
+        return { kind: 'blocked', url, reason: err.message }
+      }
+    },
+
+    async track(guidelineId, request, userId) {
+      await guidelineOf(guidelineId)
+      return alone(guidelineId, async () => {
+        // Visited before anything is saved, so that an address that does not work is never tracked.
+        const refused = request.evenIfBlocked ? takeRefusal(guidelineId, request.url) : null
+        const visit = refused ?? await visitor.first(request).catch((err: unknown) => {
+          if (request.evenIfBlocked && isBlocked(err)) return err
+          throw err
+        })
+        const blocked = visit instanceof WebsiteError ? visit : null
+        const found = visit instanceof WebsiteError ? null : visit
+        const before = found ? null : await repo.getSource(guidelineId)
+        const isSame = before?.url === request.url && before.documentUrl === (request.documentUrl ?? null)
+        const known = found ?? (isSame ? before : null)
+        await repo.saveSource({
+          guidelineId,
+          url: request.url,
+          mode: request.mode,
+          documentUrl: found?.documentUrl ?? request.documentUrl ?? null,
+          documentLabel: known?.documentLabel ?? null,
+          knownUrls: known?.knownUrls ?? [],
+          frequency: request.frequency,
+          nextCheckAt: blocked ? nextTry(request.frequency, blocked.waitMs) : nextCheck(request.frequency),
+          lastCheckedAt: null,
+          lastStatus: null,
+          lastDetail: null,
+          createdBy: userId,
+        })
+        if (!found) return record(guidelineId, 'manual', 'failed', blocked?.message ?? null, null)
+        try {
+          const { status, version } = await shelve(guidelineId, found, userId)
+          return await record(guidelineId, 'manual', status, detailOf(status, found), version.id)
+        } catch (err) {
+          // The address works, so it is tracked. This visit counts as a failed check, like any later one.
+          await repo.patchSource(guidelineId, { nextCheckAt: nextTry(request.frequency) })
+          return record(guidelineId, 'manual', 'failed', reasonOf(err), null)
+        }
+      })
+    },
+
+    untrack: (guidelineId) => repo.deleteSource(guidelineId),
+
+    async check(guidelineId, trigger) {
+      const source = await repo.getSource(guidelineId)
+      if (!source) throw new TrackingError(409, 'This guideline is not tracked. Add its web address first.')
+      return alone(guidelineId, () => runCheck(source, trigger))
+    },
+
+    async runDue() {
+      let checked = 0
+      for (const source of await repo.listDue(now().toISOString())) {
+        if (busy.has(source.guidelineId)) continue
+        try {
+          if (await alone(source.guidelineId, () => runIfOurs(source))) checked += 1
+        } catch (err) {
+          console.error(`[guideline-tracking] The scheduled check of ${source.guidelineId} was not finished:`, err instanceof Error ? err.message : err)
+        }
+      }
+      return checked
+    },
+
+    async upload(guidelineId, request, userId) {
+      await guidelineOf(guidelineId)
+      return alone(guidelineId, async () => {
+        const document = await shelf.read(request.bytes)
+        const twin = (await repo.listVersions(guidelineId)).find((v) => v.textHash === document.textHash)
+        if (twin) throw new TrackingError(409, `This document has the same text as version ${twin.versionNo}.`)
+        return add({
+          ...document,
+          guidelineId,
+          origin: 'upload',
+          sourceUrl: null,
+          fileName: request.fileName,
+          label: request.label,
+          createdBy: userId,
+          reviewed: true,
+          placement: request.placement ?? 'newest',
+        })
+      })
+    },
+
+    async editVersion(guidelineId, versionId, edit) {
+      await versionOf(guidelineId, versionId)
+      await repo.patchVersion(versionId, {
+        ...(edit.label === undefined ? {} : { label: edit.label }),
+        ...(edit.reviewed === undefined ? {} : { reviewedAt: edit.reviewed ? now().toISOString() : null }),
+      })
+    },
+
+    async removeVersion(guidelineId, versionId) {
+      await alone(guidelineId, async () => shelf.remove(await versionOf(guidelineId, versionId)))
+    },
+
+    async compare(guidelineId, beforeId, afterId) {
+      const [before, after] = [await versionOf(guidelineId, beforeId), await versionOf(guidelineId, afterId)]
+      return { before, after, ...(await shelf.compare(before, after)) }
+    },
+
+    async file(guidelineId, versionId) {
+      const version = await versionOf(guidelineId, versionId)
+      return { version, bytes: await files.read(version.storagePath) }
+    },
+
+    async forget(guidelineId) {
+      await repo.deleteSource(guidelineId)
+      for (const version of await repo.listVersions(guidelineId)) await repo.deleteVersion(version.id)
+      await files.removeAllOf(guidelineId)
+    },
+  }
+}

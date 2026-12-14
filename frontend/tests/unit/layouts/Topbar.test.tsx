@@ -3,6 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('../../../src/features/notifications/api', () => ({
+  fetchNotifications: vi.fn(async () => ({ notifications: [], unread: 0 })),
+  markRead: vi.fn(),
+}))
+
 import { useStore } from '../../../src/store/useStore'
 import Topbar from '../../../src/layouts/Topbar'
 import type { User } from '../../../src/types'
@@ -77,6 +82,12 @@ describe('Topbar', () => {
     setup('auditor')
     mount()
     expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it.each([['admin', 1], ['head_auditor', 1], ['auditor', 0]] as const)('shows the notices of the guidelines to those who get them (%s: %i)', (role, count) => {
+    setup(role)
+    mount()
+    expect(screen.queryAllByRole('button', { name: /^Notifications/ })).toHaveLength(count)
   })
 
   it('opens the mobile menu', async () => {

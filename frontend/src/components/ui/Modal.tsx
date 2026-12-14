@@ -46,7 +46,8 @@ export default function Modal({
     const focusTimer = window.setTimeout(() => {
       const panel = panelRef.current
       if (!panel) return
-      const first = panel.querySelector<HTMLElement>(FOCUSABLE)
+      // A dialog with a form marks the field to start in; otherwise the first control, often Close, has the focus.
+      const first = panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel.querySelector<HTMLElement>(FOCUSABLE)
       ;(first ?? panel).focus()
     }, 0)
 

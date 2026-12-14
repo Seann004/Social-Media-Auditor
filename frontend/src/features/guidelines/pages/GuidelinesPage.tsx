@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   CaretDownIcon as CaretDown,
@@ -7,12 +7,17 @@ import {
   TrashIcon as Trash,
   MagnifyingGlassIcon as MagnifyingGlass,
   XIcon,
+  GlobeIcon as Globe,
 } from '@phosphor-icons/react'
 import type { ChecklistItem } from '../../../types'
 import { useStore } from '../../../store/useStore'
-import Button from '../../../components/ui/Button'
+import Button, { buttonClasses } from '../../../components/ui/Button'
 import ChecklistItemDetailModal from '../../audits/components/ChecklistItemDetailModal'
 import LinkedItemsPanel from '../components/LinkedItemsPanel'
+import { ErrorNote } from '../../guidelineTracking/components/Dialog'
+import VersionsLink from '../../guidelineTracking/components/VersionsLink'
+import { WEBSITES_PATH } from '../../guidelineTracking/paths'
+import { useOverview } from '../../guidelineTracking/useOverview'
 
 const container = {
   hidden: { opacity: 0 },
@@ -59,6 +64,8 @@ export default function GuidelinesPage() {
   const [itemModalTab, setItemModalTab] = useState<'help' | 'traceability'>('help')
   const [search, setSearch] = useState('')
   const [view, setView] = useState<'frameworks' | 'links'>('frameworks')
+  const overview = useOverview()
+  const notice = (useLocation().state as { notice?: string } | null)?.notice
 
   const currentUser = users.find((u) => u.id === currentUserId)
   const isAdmin = currentUser?.role === 'admin'
@@ -151,7 +158,7 @@ export default function GuidelinesPage() {
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 100, damping: 20 }}
-        className="flex items-center justify-between mb-7"
+        className="flex flex-wrap items-center justify-between gap-4 mb-7"
       >
         <div>
           {isAdmin ? (
@@ -169,7 +176,10 @@ export default function GuidelinesPage() {
             </>
           )}
         </div>
+        <Link to={WEBSITES_PATH} className={buttonClasses('secondary', 'md', 'shrink-0')}><Globe size={16} aria-hidden />Websites</Link>
       </motion.div>
+
+      {notice && <div className="mb-5"><ErrorNote>{notice}</ErrorNote></div>}
 
       {isAdmin && (
         <motion.div
@@ -287,9 +297,9 @@ export default function GuidelinesPage() {
                     type="button"
                     onClick={() => toggleGuideline(guideline.id)}
                     aria-expanded={isOpen}
-                    className="flex-1 min-w-0 flex items-center gap-4 px-6 py-5 hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 text-left"
+                    className="flex-1 min-w-0 flex items-center gap-4 px-4 sm:px-6 py-5 hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 text-left"
                   >
-                    <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-100 hidden sm:flex items-center justify-center shrink-0">
                       <BookOpen size={16} className="text-blue-600" />
                     </div>
 
@@ -305,7 +315,7 @@ export default function GuidelinesPage() {
                       </p>
                     </div>
 
-                    <div className="hidden sm:grid grid-cols-[3.5rem_3.5rem_8.5rem] gap-4 items-center shrink-0">
+                    <div className="hidden sm:grid grid-cols-[3.5rem_3.5rem] xl:grid-cols-[3.5rem_3.5rem_8.5rem] gap-4 items-center shrink-0">
                       <div className="text-right">
                         <p className="font-mono text-sm font-semibold text-slate-700 tabular-nums">{items.length}</p>
                         <p className="text-2xs text-slate-400">items</p>
@@ -314,7 +324,7 @@ export default function GuidelinesPage() {
                         <p className="font-mono text-sm font-semibold text-rose-600 tabular-nums">{criticalCount}</p>
                         <p className="text-2xs text-slate-400">critical</p>
                       </div>
-                      <div className="min-w-0">
+                      <div className="hidden xl:block min-w-0">
                         <p className="text-2xs text-slate-500 truncate">
                           {guideline.categories.length} {guideline.categories.length === 1 ? 'category' : 'categories'}
                         </p>
@@ -331,8 +341,9 @@ export default function GuidelinesPage() {
                     </motion.div>
                   </button>
 
-                  {isAdmin && (
-                    <div className="px-4 border-l border-slate-100 shrink-0">
+                  <div className="flex items-center gap-1 px-2 md:px-4 border-l border-slate-100 shrink-0">
+                    <VersionsLink guideline={guideline} overview={overview.get(guideline.id)} />
+                    {isAdmin && (
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(guideline.id)}
@@ -342,8 +353,8 @@ export default function GuidelinesPage() {
                       >
                         <Trash size={15} />
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
 
                 <AnimatePresence>
@@ -356,7 +367,7 @@ export default function GuidelinesPage() {
                     >
                       <div className="mx-6 mb-4 flex items-center gap-3 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">
                         <p className="text-xs text-rose-700 flex-1">
-                          Permanently delete <strong>{guideline.name}</strong> and all its checklist items? This cannot be undone.
+                          Permanently delete <strong>{guideline.name}</strong>, all its checklist items and its saved versions? This cannot be undone.
                         </p>
                         <Button variant="danger" size="xs" className="shrink-0" onClick={() => handleDeleteGuideline(guideline.id)}>
                           Delete

@@ -471,8 +471,12 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
       // Only an admin sees email addresses.
       return json(route, accounts.map(({ userId, userName, role }) => ({ userId, userName, role })))
     }
+    // No guideline's official document is tracked: guidelineTracking.spec.ts covers that feature.
+    if (method === 'GET' && path === '/guideline-tracking') return json(route, [])
+    if (method === 'GET' && path === '/guideline-tracking/known-sources') return json(route, [])
+    if (method === 'GET' && path === '/notifications') return json(route, { notifications: [], unread: 0 })
     if (method === 'GET' && path === '/guidelines') return json(route, [{ ...GUIDELINE, itemCount: CORE_ITEMS.length }])
-    if (method === 'GET' && path === `/guidelines/${GUIDELINE.guidelineId}/items`) {
+    if (method === 'GET' && (path === '/guidelines/items' || path === `/guidelines/${GUIDELINE.guidelineId}/items`)) {
       return json(route, CORE_ITEMS.map((it, i) => itemRow(GUIDELINE.guidelineId, it.key, it.text, i)))
     }
     if (method === 'GET' && path === '/reports') return reports(route, user, url)

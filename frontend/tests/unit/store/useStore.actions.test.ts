@@ -424,3 +424,15 @@ describe('scores', () => {
     expect(useStore.getState().getCategoryScore('nope', 'First')).toMatchObject({ total: 0 })
   })
 })
+
+describe('reloadLibraryGuideline', () => {
+  it('shows a library checklist as it is now, and leaves the others and the open audit alone', async () => {
+    useStore.setState({ guidelines: [guideline('g1', { categories: ['Cat'], itemCount: 1 }), guideline('g2')], checklistItems: [item('old'), item('other', { guidelineId: 'g2' })] })
+    m(db.fetchGuidelineItems).mockResolvedValue([dbItem('new', 'g1')] as never)
+    m(db.fetchGuidelines).mockResolvedValue([dbGuideline('g1', { categories: ['New'], itemCount: 1 }), dbGuideline('g2')] as never)
+    await useStore.getState().reloadLibraryGuideline('g1')
+    const { guidelines, checklistItems } = useStore.getState()
+    expect(checklistItems.map((i) => i.id).sort()).toEqual(['new', 'other'])
+    expect(guidelines.map((g) => [g.id, g.categories])).toEqual([['g1', ['New']], ['g2', []]])
+  })
+})

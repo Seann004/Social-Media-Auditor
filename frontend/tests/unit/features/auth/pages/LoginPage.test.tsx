@@ -14,12 +14,13 @@ vi.mock('../../../../../src/lib/db', async (importOriginal) => ({
 import { useStore } from '../../../../../src/store/useStore'
 import LoginPage from '../../../../../src/features/auth/pages/LoginPage'
 
-async function signIn() {
+async function signIn(state?: unknown) {
   render(
-    <MemoryRouter initialEntries={['/login']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[{ pathname: '/login', state }]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/dashboard" element={<p>Dashboard page</p>} />
+        <Route path="/guidelines/:id/versions" element={<p>Versions page</p>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -54,6 +55,18 @@ describe('LoginPage', () => {
     // The same token serves the app API and the evidence API: there is no second session.
     expect(state.authToken).toBe('tok-1')
     expect('sessionToken' in state).toBe(false)
+  })
+
+  it('goes on to the page that a link in an email asked for', async () => {
+    await signIn({ from: '/guidelines/G1/versions?upload=1' })
+    expect(await screen.findByText('Versions page')).toBeInTheDocument()
+  })
+
+  it('says why someone is back here when their session ended', () => {
+    useStore.setState({ sessionEnded: true })
+    render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><LoginPage /></MemoryRouter>)
+    expect(screen.getByText('Your session ended. Sign in again to go on.')).toBeInTheDocument()
+    useStore.setState({ sessionEnded: false })
   })
 
   it('shows one message and stays signed out when the login fails', async () => {

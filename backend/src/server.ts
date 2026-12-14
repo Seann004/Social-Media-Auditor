@@ -12,6 +12,7 @@ import { supabase } from './config/supabase.js'
 import { requireAuth, requireRole, optionalAuth, signToken } from './middleware/auth.js'
 import { requireProjectAccess, requireProjectOwner, requireChecklistItemProjectAccess, filterAccessibleProjectIds, isProjectMember } from './middleware/projectAccess.js'
 import { createEvidenceModule } from './features/evidence/index.js'
+import { createGuidelineTracking } from './features/guidelineTracking/index.js'
 
 if (!process.env.JWT_SECRET) {
   console.error('FATAL: JWT_SECRET is not set. Refusing to start because every request would silently fail auth.')
@@ -55,6 +56,10 @@ app.use('/api', ...evidence.routers)
 
 app.use(express.json({ limit: '20mb' }))
 app.use(express.urlencoded({ limit: '20mb', extended: true }))
+
+// Versions of the guidelines' official documents, and the checks of the websites they come from.
+const guidelineTracking = createGuidelineTracking(process.env, supabase)
+app.use('/api', guidelineTracking.router)
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -368,6 +373,7 @@ app.get('/api/guidelines', requireAuth, async (req, res) => {
 app.delete('/api/guidelines/:id', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     await db.deleteGuideline(req.params.id)
+    await guidelineTracking.forget(req.params.id)
     res.json({ success: true })
   } catch (error) {
     sendError(res, error)
@@ -955,5 +961,6 @@ if (!process.env.VITEST) {
   app.listen(port, () => {
     console.log(`Server is running on port ${port}`)
     evidence.start().catch((error) => console.error('Evidence module start-up failed:', error))
+    guidelineTracking.start()
   })
 }

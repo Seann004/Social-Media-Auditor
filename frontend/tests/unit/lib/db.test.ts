@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BASE_URL, login } from '../../../src/lib/db'
+import { BASE_URL, fetchGuidelines, login } from '../../../src/lib/db'
 import { useStore } from '../../../src/store/useStore'
 
 const fetchMock = vi.fn()
@@ -36,6 +36,16 @@ describe('login', () => {
     fetchMock.mockResolvedValueOnce(reply(401, { error: 'Incorrect email or password.' }))
     await expect(login('a@b.c', 'hashed')).rejects.toThrow('Incorrect email or password.')
     expect(logout).not.toHaveBeenCalled()
+  })
+})
+
+describe('a session that ended', () => {
+  it('is signed out and remembered as ended, not as a sign-out', async () => {
+    useStore.setState({ isAuthenticated: true, authToken: 'old', sessionEnded: false })
+    fetchMock.mockResolvedValueOnce(reply(401, { error: 'Your session has expired.' }))
+    await expect(fetchGuidelines()).rejects.toThrow('Your session has expired.')
+    expect(useStore.getState()).toMatchObject({ isAuthenticated: false, authToken: null, sessionEnded: true })
+    useStore.setState({ sessionEnded: false })
   })
 })
 

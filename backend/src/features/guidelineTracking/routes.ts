@@ -1,0 +1,126 @@
+import express, { Router, type NextFunction, type Request, type Response } from 'express'
+import { z } from 'zod'
+import { requireAuth, requireRole } from '../../middleware/auth.js'
+import { MAX_DOCUMENT_BYTES } from './config.js'
+import { answerError, handle, parse, shownVersion } from './http.js'
+import { knownSourceFor } from './knownSources.js'
+import type { Review } from './review.js'
+import { addReviewRoutes } from './reviewRoutes.js'
+import { TrackingError, type Tracker, type TrackingState } from './tracker.js'
+
+const MAX_URL_CHARS = 2000
+const MAX_LABEL_CHARS = 80
+
+const webAddress = z
+  .string()
+  .trim()
+  .max(MAX_URL_CHARS, 'The web address is too long.')
+  .refine((url) => URL.canParse(url) && /^https?:$/.test(new URL(url).protocol), 'Enter a full web address that starts with https://.')
+const label = z.string().trim().max(MAX_LABEL_CHARS, `The name can have at most ${MAX_LABEL_CHARS} characters.`).transform((s) => s || null)
+
+const previewBody = z.object({ url: webAddress })
+const trackBody = z
+  .object({
+    url: webAddress,
+    mode: z.enum(['file', 'link', 'page'], 'Choose what to track.'),
+    documentUrl: webAddress.optional(),
+    frequency: z.enum(['daily', 'weekly', 'monthly', 'manual'], 'Choose how often to check.'),
+    evenIfBlocked: z.boolean().optional(),
+  })
+  .refine((b) => b.mode !== 'link' || b.documentUrl !== undefined, 'Choose which document on the page to track.')
+const uploadQuery = z.object({
+  fileName: z.string().trim().min(1, 'The file has no name.').max(300, 'The file name is too long.'),
+  label: label.optional(),
+  placement: z.enum(['newest', 'oldest']).default('newest'),
+})
+const editBody = z.object({ label: label.optional(), reviewed: z.boolean().optional() })
+
+const shownState = ({ source, versions, checks }: TrackingState) => {
+  const { knownUrls: _known, createdBy: _by, ...shown } = source ?? { knownUrls: [], createdBy: null }
+  return { source: source ? shown : null, versions: versions.map(shownVersion), checks }
+}
+
+/** Admins set tracking up and change versions. Head auditors read the history and compare. */
+export function createTrackingRouter(tracker: Tracker, review: Review): Router {
+  const router = Router()
+  const reader = [requireAuth, requireRole('admin', 'head_auditor')]
+  const admin = [requireAuth, requireRole('admin')]
+  const base = '/guidelines/:guidelineId'
+  const stateOf = async (guidelineId: string) => shownState(await tracker.state(guidelineId))
+
+  router.get('/guideline-tracking', reader, handle(async (_req, res) => {
+    const [overview, pending] = await Promise.all([tracker.overview(), review.countPending()])
+    res.json(overview.map((g) => ({ ...g, pendingUpdates: pending.get(g.guidelineId) ?? 0 })))
+  }))
+
+  // Where the regulators publish the guidelines this app knows, for the ones that have no version yet.
+  router.get('/guideline-tracking/known-sources', admin, handle(async (_req, res) => {
+    const guidelines = await tracker.guidelines()
+    res.json(guidelines.flatMap(({ guidelineId, guidelineName }) => {
+      const source = knownSourceFor(guidelineName)
+      return source ? [{ guidelineId, ...source }] : []
+    }))
+  }))
+
+  router.get(`${base}/tracking`, reader, handle(async (req, res) => {
+    res.json(await stateOf(req.params.guidelineId))
+  }))
+
+  router.post(`${base}/tracking/preview`, admin, handle(async (req, res) => {
+    res.json(await tracker.preview(req.params.guidelineId, parse(previewBody, req.body).url))
+  }))
+
+  router.put(`${base}/tracking`, admin, handle(async (req, res) => {
+    const { guidelineId } = req.params
+    const check = await tracker.track(guidelineId, parse(trackBody, req.body), req.user!.userId)
+    res.json({ check, state: await stateOf(guidelineId) })
+  }))
+
+  router.delete(`${base}/tracking`, admin, handle(async (req, res) => {
+    await tracker.untrack(req.params.guidelineId)
+    res.json({ state: await stateOf(req.params.guidelineId) })
+  }))
+
+  router.post(`${base}/tracking/check`, admin, handle(async (req, res) => {
+    const { guidelineId } = req.params
+    const check = await tracker.check(guidelineId, 'manual')
+    res.json({ check, state: await stateOf(guidelineId) })
+  }))
+
+  router.post(`${base}/versions`, admin, express.raw({ type: 'application/pdf', limit: MAX_DOCUMENT_BYTES }), handle(async (req, res) => {
+    const { guidelineId } = req.params
+    const { fileName, label: name, placement } = parse(uploadQuery, req.query)
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new TrackingError(400, 'Choose a PDF file to upload.')
+    const version = await tracker.upload(guidelineId, { bytes: req.body, fileName, label: name ?? null, placement }, req.user!.userId)
+    res.status(201).json({ version: shownVersion(version), state: await stateOf(guidelineId) })
+  }))
+
+  router.patch(`${base}/versions/:versionId`, admin, handle(async (req, res) => {
+    await tracker.editVersion(req.params.guidelineId, req.params.versionId, parse(editBody, req.body))
+    res.json({ state: await stateOf(req.params.guidelineId) })
+  }))
+
+  router.delete(`${base}/versions/:versionId`, admin, handle(async (req, res) => {
+    await tracker.removeVersion(req.params.guidelineId, req.params.versionId)
+    res.json({ state: await stateOf(req.params.guidelineId) })
+  }))
+
+  router.get(`${base}/versions/:versionId/file`, reader, handle(async (req, res) => {
+    const { version, bytes } = await tracker.file(req.params.guidelineId, req.params.versionId)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(version.fileName)}`)
+    // A saved version never changes.
+    res.setHeader('Cache-Control', 'private, max-age=86400')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.end(bytes)
+  }))
+
+  addReviewRoutes(router, review, { reader, admin })
+
+  // The body parser refuses an oversized upload before the handler runs.
+  router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent || (err as { type?: string } | null)?.type !== 'entity.too.large') next(err)
+    else answerError(err, res)
+  })
+  return router
+}

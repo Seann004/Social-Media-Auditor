@@ -9,6 +9,10 @@ import ProjectsPage from './features/projects/pages/ProjectsPage'
 import CreateProjectPage from './features/projects/pages/CreateProjectPage'
 import AuditPage from './features/audits/pages/AuditPage'
 import GuidelinesPage from './features/guidelines/pages/GuidelinesPage'
+import GuidelineVersionsPage from './features/guidelineTracking/pages/GuidelineVersionsPage'
+import ComparePage from './features/guidelineTracking/pages/ComparePage'
+import ChecklistUpdatesPage from './features/guidelineTracking/pages/ChecklistUpdatesPage'
+import WebsitesPage from './features/guidelineTracking/pages/WebsitesPage'
 import ReportsPage from './features/reports/pages/ReportsPage'
 import GeneratorPage from './features/generator/pages/GeneratorPage'
 
@@ -39,6 +43,10 @@ export default function App() {
 
             <Route element={<RoleRoute allowedRoles={['head_auditor', 'admin']} />}>
               <Route path="/guidelines" element={<GuidelinesPage />} />
+              <Route path="/guidelines/websites" element={<WebsitesPage />} />
+              <Route path="/guidelines/:id/versions" element={<GuidelineVersionsPage />} />
+              <Route path="/guidelines/:id/compare" element={<ComparePage />} />
+              <Route path="/guidelines/:id/updates" element={<ChecklistUpdatesPage />} />
             </Route>
           </Route>
         </Route>

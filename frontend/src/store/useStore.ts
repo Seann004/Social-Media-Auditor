@@ -147,6 +147,8 @@ interface StoreState {
   sidebarCollapsed: boolean
   toggleSidebar: () => void
   authToken: string | null
+  /** Signed out because the session ended, not by choice. */
+  sessionEnded: boolean
   users: User[]
   currentUserId: string
   guidelines: Guideline[]
@@ -162,6 +164,8 @@ interface StoreState {
 
   login: (userId: string, name: string, role: UserRole, token: string) => void
   logout: () => void
+  /** The server no longer accepts the session. Unlike a sign-out, the page is remembered for after the sign-in. */
+  endSession: () => void
   /** Puts an answer the server applied into `responses`. Null findings keep what is stored. */
   applyServerAnswer: (
     projectId: string,
@@ -213,6 +217,8 @@ interface StoreState {
   deleteGuideline: (guidelineId: string) => Promise<void>
   addSyntheticGuideline: (guideline: Guideline, items: ChecklistItem[]) => Promise<void>
   addGuidelineFromRealtime: (dbGuideline: db.DbGuideline, dbItems: db.DbChecklistItem[]) => void
+  /** Reads one library guideline's checklist again, after it was changed on the server. */
+  reloadLibraryGuideline: (guidelineId: string) => Promise<void>
 
 
   setResponse: (projectId: string, itemId: string, guidelineId: string, status: ChecklistItemStatus, notes?: string, findings?: string) => Promise<db.AcceptedAnswer[]>
@@ -230,6 +236,7 @@ export const useStore = create<StoreState>()(
   sidebarCollapsed: false,
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   authToken: null,
+  sessionEnded: false,
   users: [],
   currentUserId: '',
   guidelines: [],
@@ -249,12 +256,19 @@ export const useStore = create<StoreState>()(
     const loggedInUser: User = { id: userId, name, role, initials, color }
     set((state) => ({
       isAuthenticated: true,
+      sessionEnded: false,
       authToken: token,
       currentUserId: userId,
       users: state.users.some((u) => u.id === userId)
         ? state.users.map((u) => (u.id === userId ? loggedInUser : u))
         : [...state.users, loggedInUser],
     }))
+  },
+
+  endSession: () => {
+    // Marked first: signing out takes the user to the sign-in page at once.
+    set({ sessionEnded: true })
+    get().logout()
   },
 
   logout: () => set({ isAuthenticated: false, authToken: null, currentUserId: '', projects: [], responses: {}, allResponses: {}, resolutions: {}, checklistItems: [], complianceMap: {}, projectItemCounts: {}, dbError: null }),
@@ -559,6 +573,17 @@ export const useStore = create<StoreState>()(
         checklistItems: [...mappedItems, ...state.checklistItems],
       }
     })
+  },
+
+  reloadLibraryGuideline: async (guidelineId) => {
+    const [dbItems, dbGuidelines] = await Promise.all([db.fetchGuidelineItems(guidelineId), db.fetchGuidelines()])
+    const items = dbItems.map(mapDbItem)
+    const found = dbGuidelines.find((g) => g.guidelineId === guidelineId)
+    guidelineItemsCache.set(guidelineId, items)
+    set((state) => ({
+      guidelines: state.guidelines.map((g) => (g.id === guidelineId && found ? mapDbGuideline(found) : g)),
+      checklistItems: [...state.checklistItems.filter((ci) => ci.guidelineId !== guidelineId), ...items],
+    }))
   },
 
   addSyntheticGuideline: async (guideline, items) => {

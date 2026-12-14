@@ -36,6 +36,7 @@ Social-Media-Auditor/
 │       │   ├── evidence/       ← AI evidence panel, suggestion cards, accept/override
 │       │   ├── generator/      ← AI guideline generator (Admin)
 │       │   ├── guidelines/     ← Browse compliance frameworks
+│       │   ├── guidelineTracking/ ← Versions of a guideline's document, website checks, comparison, checklist updates
 │       │   ├── projects/       ← Project list + create audit
 │       │   └── reports/        ← Submission reports + compliance scores
 │       ├── hooks/
@@ -54,7 +55,7 @@ Social-Media-Auditor/
 │   │   └── setup.ts
 │   └── playwright.config.ts
 └── backend/                    ← Express REST API
-    ├── supabase/migrations/    ← SQL to run by hand, in order (001 to 005)
+    ├── supabase/migrations/    ← SQL to run by hand, in order (001 to 013)
     ├── tests/
     │   ├── unit/               ← One module at a time, same folders as src/ (plus benchmarks/)
     │   ├── integration/        ← HTTP routes, whole evidence runs, migration checks
@@ -64,6 +65,8 @@ Social-Media-Auditor/
     └── src/
         ├── server.ts           ← All API routes
         ├── features/evidence/  ← AI evidence assessment: capture, assessment, decisions, routes
+        ├── features/guidelineTracking/ ← Website checks, PDF reading, comparison, what changes mean, checklist updates, routes
+        ├── features/notifications/ ← Notices in the app and by email
         ├── routes/             ← Similar items and answer reuse routes
         ├── services/
         │   ├── dbService.ts    ← Supabase queries + RPC calls
@@ -162,6 +165,10 @@ cd frontend && npm run dev
 | `/projects/new` | Create Audit | Head Auditor |
 | `/projects/:id` | Audit Detail | Head Auditor, Auditor |
 | `/guidelines` | Guidelines | Admin, Head Auditor |
+| `/guidelines/websites` | Every guideline and the website it comes from | Admin, Head Auditor (read only) |
+| `/guidelines/:id/versions` | Versions and website checks | Admin, Head Auditor (read only) |
+| `/guidelines/:id/compare` | Two versions side by side | Admin, Head Auditor |
+| `/guidelines/:id/updates` | Checklist updates after a new version | Admin, Head Auditor (read only) |
 | `/generator` | AI Generator | Admin |
 | `/reports` | Reports | Head Auditor, Auditor |
 
@@ -233,6 +240,40 @@ Different guidelines often ask the same thing in different words. The app finds 
 - If the connection to Groq fails, the matching call is tried again up to 3 more times after short waits (2, 5 and 10 seconds). If Groq asks for a rate-limit wait longer than 90 seconds (a daily limit can ask for 20 minutes or more), that batch fails at once instead of holding the check; run **Find links** again later.
 - `GET /api/admin/ai-usage` (admin only) shows the tokens used per AI feature and model since the server started, and every call writes an `[ai-usage]` line to the log, so the real cost of a test round can be added up.
 - Each upload sends the new items to Groq in batches, so a large guideline can take several minutes and uses tokens. A pair already saved is not asked about again, and a rejected pair stays rejected.
+
+---
+
+## Guideline versions and website tracking
+
+Regulators change their guidelines. This feature keeps every version of a guideline's official document, watches the regulator's website for a new one, shows two versions side by side with the differences marked, says which changes make a rule stricter or looser, and suggests what to change in the checklist. The comparison itself uses no AI: the text of both PDFs is compared word by word, so the same two files always give the same result.
+
+**How to use it**
+1. **Websites** lists every guideline, the website it comes from and how the last check went. **Upload PDFs** takes the official documents of several guidelines at once and matches them by file name. **Check all websites** visits each in turn. For the guidelines the app knows (EDPB, UK ICO, eSafety, the Malaysian codes) the official address is filled in.
+   For one guideline, open **Guidelines** and choose **Versions**. A checklist made from a PDF in the Generator already has that PDF as version 1.
+2. **Track a web address.** Give the regulator's page for the guideline. The app lists the PDFs the page links to and suggests the one that fits. It can also follow the address of a PDF, or the text of a web page (saved as a PDF). Choose how often to check: daily, weekly, monthly, or only by hand.
+3. When the text has changed, the new document is saved as the next version, and the guideline gets a **New version** badge until an admin marks it as reviewed. The same text in a new file is not a new version. A new edition under another file name on the same page is followed.
+4. **Compare** opens both PDFs side by side. They scroll together by content, so they stay in step after an added page. Red words are gone, green words are new, purple text has moved. The list on the right goes from change to change.
+5. **What a change means.** Each change is marked stricter, looser, different or the same, with the reason. Fixed rules judge the clear ones ("should" became "must", "48 hours" became "24 hours"). **Explain with AI** asks Groq about the rest; those answers are marked *AI* and kept, so each change is asked about once.
+6. **Checklist updates.** A new version is compared with the checklist items that quote the changed clauses. The app suggests a new question and clause text, a new item, or a removal. Nothing changes until an admin accepts it, and the text can be edited first. New audits use the updated checklist. Running audits keep the one they started with.
+7. **Notices.** Admins, and the head auditors of unfinished audits that use the guideline, get a notice under the bell and an email when the website has a new version. Admins also get one when a website has to be looked at by hand, at most once a month for each guideline.
+
+| Action | Role |
+|---|---|
+| Set up tracking, check now, upload, rename, delete, mark as reviewed, decide on checklist updates | Admin |
+| See the versions and checks, compare, explain with AI, download | Admin, head auditor |
+
+**What to know**
+- Some regulators refuse automated visits (HTTP 403), for example ICO and eSafety. The app does not disguise itself to get past that. It uses the newest copy in the [Internet Archive](https://web.archive.org) instead, and says so with the copy's date. A copy can be months old, so when it is over 30 days old, or there is none, the admins get a reminder to look at the website and use **Upload a version**.
+- The Internet Archive limits how often it may be asked. It can also turn the app away altogether. The check then fails with a message, is tried again after an hour and daily after that, and the admins get the reminder if the second try fails too.
+- AI can be wrong. Its answers are suggestions with a reason, for a person to check.
+- A failed check is tried again the next day. Checks run while the backend is running, a missed one runs soon after it starts, and one that a restart cut off runs again within the hour.
+- A PDF must contain text. A scan (pictures of pages) cannot be compared. The limit is 30 MB.
+- Only text is compared. A changed picture or layout is not reported.
+
+**Setup**
+- Run `backend/supabase/migrations/012_guideline_tracking.sql` in the Supabase SQL editor. It adds three tables and the private `guideline-documents` storage bucket. Then run `013_guideline_follow_up.sql` for the checklist updates, meanings and notices. `SUPABASE_SERVICE_ROLE_KEY` must be set.
+- Emails need the Brevo settings, and `APP_URL` with the address of the app for their links. `NOTIFICATION_EMAILS=off` leaves only the notices in the app.
+- Optional in `backend/.env`: `GUIDELINE_TRACKING_SCHEDULE=off` turns the scheduled checks off (checking by hand still works), and `GUIDELINE_TRACKING_INTERVAL_MINUTES` sets how often the server looks for checks that are due (default 10). `GUIDELINE_ARCHIVE=off` leaves out the Internet Archive, `GUIDELINE_AI=off` the AI, and `GUIDELINE_GROQ_MODEL` picks its model (default `openai/gpt-oss-120b`).
 
 ---
 
@@ -467,6 +508,8 @@ TikTok, Instagram, Facebook, Snapchat, YouTube, Discord, X (Twitter), and **Othe
 | `Project_Member` | Project ↔ user membership |
 | `Project_Guideline` | Project ↔ guideline assignment |
 | `Evidence_Source`, `Evidence_Permission`, `Evidence_Run`, `Evidence_Page`, `Evidence_Passage` | AI evidence assessment: links, robots.txt permission, runs, captured pages and their text |
+| `Guideline_Source`, `Guideline_Version`, `Guideline_Check` | Guideline tracking: the followed web address, each saved version of the document, and a log of the website checks |
+| `Guideline_Change_Meaning`, `Checklist_Suggestion`, `Notification` | What AI said a change means, the suggested checklist updates with each decision, and the notices of each person |
 | `AI_Suggestion`, `AI_Suggestion_Quote`, `AI_Suggestion_Decision` | AI suggestions, their quotes, and each auditor's accept or override |
 
 ---

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ShieldCheckIcon as ShieldCheck,
@@ -12,7 +12,9 @@ import { hashPassword } from '../../../lib/crypto'
 
 export default function LoginPage() {
   const navigate = useNavigate()
-  const { login } = useStore()
+  /** The page a link asked for, as from an email, before the sign-in. Set by ProtectedRoute. */
+  const { from } = (useLocation().state ?? {}) as { from?: string }
+  const { login, sessionEnded } = useStore()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -39,7 +41,7 @@ export default function LoginPage() {
       login(user.userId, user.userName, user.role, token)
       const { initFromDb } = useStore.getState()
       initFromDb().catch(() => {})
-      navigate('/dashboard', { replace: true })
+      navigate(from ?? '/dashboard', { replace: true })
     } catch {
       setLoading(false)
       setError('Incorrect email or password.')
@@ -78,7 +80,7 @@ export default function LoginPage() {
               </div>
             </div>
             <h1 className="text-2xl font-bold text-heading tracking-tight">Sign in</h1>
-            <p className="text-secondary text-base mt-1.5">Access your audit projects and reports.</p>
+            <p className="text-secondary text-base mt-1.5">{sessionEnded ? 'Your session ended. Sign in again to go on.' : 'Access your audit projects and reports.'}</p>
           </div>
 
           <form onSubmit={handleSubmit} noValidate className="px-9 py-7 space-y-5">

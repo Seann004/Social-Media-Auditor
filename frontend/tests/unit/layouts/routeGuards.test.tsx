@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { useStore } from '../../../src/store/useStore'
@@ -15,11 +15,16 @@ function signIn(role: UserRole | null, isAuthenticated = true) {
   } as never)
 }
 
+function SignIn() {
+  const { state } = useLocation()
+  return <><p>Sign-in page</p><p data-testid="from">{state?.from ?? ''}</p></>
+}
+
 function mount(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>
-        <Route path="/" element={<p>Sign-in page</p>} />
+        <Route path="/" element={<SignIn />} />
         <Route element={<ProtectedRoute />}>
           <Route path="/dashboard" element={<p>Dashboard page</p>} />
           <Route element={<RoleRoute allowedRoles={['admin']} />}>
@@ -51,6 +56,27 @@ describe('ProtectedRoute', () => {
     signIn('auditor', false)
     mount('/dashboard')
     expect(screen.getByText('Sign-in page')).toBeInTheDocument()
+  })
+
+  it('remembers the page a signed-out user asked for, but not the one somebody signed out of', () => {
+    signIn('admin', false)
+    const { unmount } = mount('/generator?tab=pdf')
+    expect(screen.getByTestId('from')).toHaveTextContent('/generator?tab=pdf')
+    unmount()
+    signIn('admin')
+    mount('/generator')
+    act(() => useStore.setState({ isAuthenticated: false } as never))
+    expect(screen.getByTestId('from')).toHaveTextContent(/^$/)
+  })
+
+  it('remembers the page when the session turns out to have ended', () => {
+    signIn('admin')
+    mount('/generator?tab=pdf')
+    act(() => useStore.getState().endSession())
+    expect(screen.getByTestId('from')).toHaveTextContent('/generator?tab=pdf')
+    // Whoever signs in next and then signs out leaves nothing behind.
+    act(() => useStore.getState().login('u2', 'U Two', 'admin', 'token'))
+    expect(useStore.getState().sessionEnded).toBe(false)
   })
 })
 

@@ -9,6 +9,7 @@ import {
   SignOutIcon as SignOut,
 } from '@phosphor-icons/react'
 import { useStore } from '../store/useStore'
+import NotificationBell from '../features/notifications/NotificationBell'
 import Modal from '../components/ui/Modal'
 import Button, { buttonClasses } from '../components/ui/Button'
 
@@ -80,6 +81,8 @@ export default function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
           <span className="hidden sm:inline">Upload Guideline</span>
         </Link>
       )}
+
+      {(user?.role === 'admin' || user?.role === 'head_auditor') && <NotificationBell />}
 
       <div className="relative shrink-0" ref={menuRef}>
         <button

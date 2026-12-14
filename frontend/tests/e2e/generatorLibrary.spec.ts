@@ -315,7 +315,7 @@ test.describe('Guideline generator and library', () => {
     }
     const { core, library } = await openAsAdmin(page, baseURL, '/dashboard', [saved])
     const target = GUIDELINE.guidelineName
-    const confirmText = page.getByText(/Permanently delete .* and all its checklist items\? This cannot be undone\./)
+    const confirmText = page.getByText(/Permanently delete .*, all its checklist items and its saved versions\? This cannot be undone\./)
     await expect(libraryRow(page, target)).toBeVisible()
     await expect(libraryRow(page, GUIDELINE_NAME)).toBeVisible()
 

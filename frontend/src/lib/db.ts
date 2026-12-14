@@ -124,7 +124,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (!res.ok) {
     const errText = await res.text()
     if (res.status === 401 && useStore.getState().isAuthenticated && path !== '/auth/login') {
-      useStore.getState().logout()
+      useStore.getState().endSession()
     }
     let message = errText || res.statusText
     try {

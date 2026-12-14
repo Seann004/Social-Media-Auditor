@@ -34,7 +34,7 @@ async function callGroqJson(opts: AiJsonOptions): Promise<AiJsonResult> {
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
   })
   const tokens = body.usage?.total_tokens ?? 0
-  recordAiUsage('evidence', opts.model, body.usage)
+  recordAiUsage(opts.feature ?? 'evidence', opts.model, body.usage)
   const text = body.choices?.[0]?.message?.content
   if (typeof text !== 'string') return { content: null, tokens }
   try {

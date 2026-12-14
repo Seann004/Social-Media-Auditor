@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { read, sheetToJson, getDocument } = vi.hoisted(() => ({ read: vi.fn(), sheetToJson: vi.fn(), getDocument: vi.fn() }))
@@ -15,9 +15,15 @@ vi.mock('../../../../../src/lib/db', async (orig) => ({
   createGuideline: vi.fn(),
 }))
 
+vi.mock('../../../../../src/features/guidelineTracking/api', async (orig) => ({
+  ...(await orig<typeof import('../../../../../src/features/guidelineTracking/api')>()),
+  uploadVersion: vi.fn(),
+}))
+
 // The store first: lib/db imports the store, so loading the store first gives it the mocked lib/db.
 import { useStore } from '../../../../../src/store/useStore'
 import * as db from '../../../../../src/lib/db'
+import { uploadVersion } from '../../../../../src/features/guidelineTracking/api'
 import GeneratorPage from '../../../../../src/features/generator/pages/GeneratorPage'
 
 type Row = unknown[]
@@ -491,5 +497,60 @@ describe('GeneratorPage PDF import', () => {
     expect(await screen.findByText('Framework Items')).toBeInTheDocument()
     expect(screen.getByText('Framework Items').nextElementSibling).toHaveTextContent('0')
     expect(screen.getByText('A')).toBeInTheDocument()
+  })
+})
+
+describe('GeneratorPage and version history', () => {
+  async function savePdf(name: string) {
+    getDocument.mockImplementation(() => pdfOf([['The service must ask for the age of every user.']]))
+    const { container } = mount()
+    await uploadPdf(container, name)
+    await userEvent.click(await screen.findByRole('button', { name: /Save as Guideline/ }))
+    await screen.findByText('Guidelines list')
+  }
+
+  it('keeps the PDF as the first version of the new guideline', async () => {
+    vi.mocked(uploadVersion).mockReset().mockResolvedValue({} as never)
+    await savePdf('Kids Code 2024.pdf')
+    const saved = useStore.getState().guidelines[0]
+    expect(uploadVersion).toHaveBeenCalledWith(saved.id, { file: expect.objectContaining({ name: 'Kids Code 2024.pdf' }), label: '', placement: 'newest' })
+  })
+
+  it('does not pull the admin back who went elsewhere while the PDF was being saved', async () => {
+    let finish: (value: never) => void = () => {}
+    vi.mocked(uploadVersion).mockReset().mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    getDocument.mockImplementation(() => pdfOf([['The service must ask for the age of every user.']]))
+    const { container } = render(
+      <MemoryRouter initialEntries={['/generator']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Link to="/elsewhere">Leave</Link>
+        <Routes>
+          <Route path="/generator" element={<GeneratorPage />} />
+          <Route path="/guidelines" element={<p>Guidelines list</p>} />
+          <Route path="/elsewhere" element={<p>Another page</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await uploadPdf(container, 'Kids Code 2024.pdf')
+    await userEvent.click(await screen.findByRole('button', { name: /Save as Guideline/ }))
+    await waitFor(() => expect(uploadVersion).toHaveBeenCalled())
+    await userEvent.click(screen.getByRole('link', { name: 'Leave' }))
+    await act(async () => finish({} as never))
+    expect(screen.getByText('Another page')).toBeInTheDocument()
+  })
+
+  it('still saves the checklist when the PDF cannot be kept', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(uploadVersion).mockReset().mockRejectedValue(new Error('Storage is full.'))
+    await savePdf('Kids Code 2024.pdf')
+    expect(useStore.getState().guidelines[0].name).toContain('Kids Code 2024')
+  })
+
+  it('keeps no version for a spreadsheet', async () => {
+    vi.mocked(uploadVersion).mockReset()
+    const { container } = mount()
+    await uploadExcel(container, ROW_TYPE_SHEET)
+    await userEvent.click(await screen.findByRole('button', { name: /Save as Guideline/ }))
+    await screen.findByText('Guidelines list')
+    expect(uploadVersion).not.toHaveBeenCalled()
   })
 })
