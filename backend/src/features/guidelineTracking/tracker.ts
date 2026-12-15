@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { dayOf } from './archive.js'
 import { suggestDocument, type DocumentLink } from './documentLinks.js'
+import { knownSourceFor } from './knownSources.js'
 import type {
   CheckStatus, DocumentStore, Frequency, GuidelineCheck, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingMode, TrackingRepository,
 } from './repository.js'
@@ -317,11 +318,13 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     },
 
     async preview(guidelineId, url) {
-      const guideline = await guidelineOf(guidelineId)
+      const { guidelineName } = await guidelineOf(guidelineId)
+      const officialTitle = knownSourceFor(guidelineName)?.title
+      const names = officialTitle ? [guidelineName, officialTitle] : [guidelineName]
       try {
         const opened = await web.open(url)
         if (opened.kind === 'pdf') return { kind: 'pdf', url: opened.url, pageCount: (await shelf.read(opened.bytes)).text.pageCount, ...archivedOn(opened) }
-        return { kind: 'page', url: opened.url, title: opened.title, documents: opened.documents, suggestedUrl: suggestDocument(opened.documents, guideline.guidelineName)?.url ?? null, ...archivedOn(opened) }
+        return { kind: 'page', url: opened.url, title: opened.title, documents: opened.documents, suggestedUrl: suggestDocument(opened.documents, names)?.url ?? null, ...archivedOn(opened) }
       } catch (err) {
         if (!isBlocked(err)) throw err
         refusals.set(guidelineId, { url, err, at: now().getTime() })

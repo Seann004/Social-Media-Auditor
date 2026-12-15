@@ -26,7 +26,7 @@ beforeEach(async () => {
   tracker = createTracker({ repo: tracking.repo, files: tracking.files, web: { open: async () => { throw new Error() }, printPage: async () => { throw new Error() } }, now: () => now })
   suggest = vi.fn(async () => ({ suggestions: [{}, {}] as never, problem: null }))
   const compare: Review['compare'] = async (...ids) => ({ ...(await tracker.compare(...ids)), changes: [{ meaning: { direction: 'stricter' } }, { meaning: { direction: 'looser' } }, { meaning: null }] as never, unjudged: 1, canAsk: true })
-  followUp = createFollowUp({ repo: tracking.repo, review: { compare, suggest }, people: notices.repo, notifier: createNotifier({ repo: notices.repo, mailer: null, appUrl: 'https://app.test' }), now: () => now })
+  followUp = createFollowUp({ repo: tracking.repo, review: { compare, suggest }, people: notices.repo, notifier: createNotifier({ repo: notices.repo, mailer: null, appUrl: 'https://app.test', now: () => now }), now: () => now })
   await tracker.upload(G, { bytes: code('should'), fileName: 'a.pdf', label: null }, 'admin')
 })
 afterEach(() => vi.restoreAllMocks())

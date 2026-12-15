@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findDocuments, pickDocument, type PageLink } from '../../../../src/features/guidelineTracking/documentLinks.js'
+import { findDocuments, pickDocument, suggestDocument, type PageLink } from '../../../../src/features/guidelineTracking/documentLinks.js'
 
 const PAGE = 'https://regulator.test/codes/child-safety'
 const V1 = 'https://regulator.test/files/2022-03/guidelines_on_dark_patterns_in_social_media_en.pdf'
@@ -76,5 +76,38 @@ describe('pickDocument', () => {
 
   it('gives nothing when the page no longer lists a document like it', () => {
     expect(pickDocument([{ url: 'https://regulator.test/press.pdf', label: 'Press release' }], tracked, [V1])).toBeNull()
+  })
+})
+
+describe('suggestDocument, between editions of one document', () => {
+  const link = (url: string, label = url.split('/').at(-1)!) => ({ url, label })
+  const suggested = (documents: { url: string; label: string }[], ...names: string[]) => suggestDocument(documents, names)?.url
+
+  it('finds the final EDPB guidelines by their official title, not the draft or a translation', () => {
+    const final = link('https://www.edpb.europa.eu/system/files/documents/2023-02/edpb_03-2022_guidelines_on_deceptive_design_patterns_in_social_media_platform_interfaces_v2_en_0.pdf', 'Guidelines 03/2022 - Version 2.0')
+    const draft = link('https://www.edpb.europa.eu/system/files/2022-03/edpb_03-2022_guidelines_on_dark_patterns_in_social_media_platform_interfaces_en.pdf')
+    const translation = link('https://datepersonale.md/wp-content/uploads/2024/01/edpb_03-2022_guidelines_on_deceptive_design_patterns_in_social_media_platform_interfaces_v2_en_0_en-ro_final.pdf', 'Orient\u0103rile 03/2022')
+    const title = 'Guidelines 03/2022 on deceptive design patterns in social media platform interfaces'
+    expect(suggested([final, draft, translation], 'EDPB_audit_checklist_v3', title)).toBe(final.url)
+    expect(suggested([translation, draft, final], 'EDPB_audit_checklist_v3', title)).toBe(final.url)
+  })
+
+  it.each([
+    ['the higher version', 'https://r.test/kids-code-v2.pdf', 'https://r.test/kids-code-v10.pdf'],
+    ['the higher minor version', 'https://r.test/kids_code_v2.9.pdf', 'https://r.test/kids_code_v2.10.pdf'],
+    ['the later year in the name', 'https://r.test/2025/01/kids-code-2023.pdf', 'https://r.test/2024/01/kids-code-2024.pdf'],
+    ['the later folder', 'https://r.test/2022-03/kids-code.pdf', 'https://r.test/2023-02/kids-code.pdf'],
+    ['the final text over a newer draft', 'https://r.test/2025-01/kids-code-draft.pdf', 'https://r.test/2024-01/kids-code.pdf'],
+  ])('prefers %s when the names are equally alike', (_what, older, newer) => {
+    expect(suggested([link(older), link(newer)], 'Kids Code')).toBe(newer)
+    expect(suggested([link(newer), link(older)], 'Kids Code')).toBe(newer)
+  })
+
+  it('never prefers a newer document that is about something else', () => {
+    expect(suggested([link('https://r.test/2020-01/kids-code-v1.pdf'), link('https://r.test/2026-01/broadcasting-code-v9.pdf')], 'Kids Code')).toBe('https://r.test/2020-01/kids-code-v1.pdf')
+  })
+
+  it('suggests nothing when no name is alike', () => {
+    expect(suggested([link('https://r.test/annual-report-v2.pdf')], 'Kids Code')).toBeUndefined()
   })
 })

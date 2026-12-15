@@ -88,12 +88,38 @@ function mostAlike(documents: readonly DocumentLink[], tracked: DocumentLink): D
   return scored.length === 0 ? null : scored.reduce((best, s) => (s.score > best.score ? s : best)).doc
 }
 
-/** The document whose link text or file name is most like a guideline's name, or null when none is. */
-export function suggestDocument(documents: readonly DocumentLink[], guidelineName: string): DocumentLink | null {
-  const name = topicWords(guidelineName)
-  const scored = documents.map((doc) => ({ doc, score: Math.max(overlap(name, topicWords(doc.label)), overlap(name, topicWords(fileNameOf(doc.url)))) }))
-  const best = scored.reduce<(typeof scored)[number] | null>((top, s) => (s.score > (top?.score ?? 0) ? s : top), null)
-  return best?.doc ?? null
+/** Which edition a link seems to be, the most telling part first: the final text, its version, its year, and the folder it was put in. */
+function editionOf({ url, label }: DocumentLink): readonly number[] {
+  const name = `${label} ${fileNameOf(url)}`.toLowerCase()
+  const version = /(?<![a-z])(?:v|version|edition)[\s._-]*(\d{1,3})(?:\.(\d{1,3}))?(?!\d)/.exec(name)
+  const years = [...name.matchAll(/(?<![\d/])20\d{2}(?!\d)/g)].map((m) => Number(m[0]))
+  const folder = /\/(20\d{2})[-/](0[1-9]|1[0-2])\//.exec(new URL(url).pathname)
+  return [
+    /(?<![a-z])draft(?![a-z])/.test(name) ? 0 : 1,
+    Number(version?.[1] ?? 0),
+    Number(version?.[2] ?? 0),
+    Math.max(0, ...years),
+    folder ? Number(folder[1] + folder[2]) : 0,
+  ]
+}
+
+function isNewer(a: DocumentLink, b: DocumentLink): boolean {
+  const [ofA, ofB] = [editionOf(a), editionOf(b)]
+  const differs = ofA.findIndex((part, i) => part !== ofB[i])
+  return differs !== -1 && ofA[differs] > ofB[differs]
+}
+
+/**
+ * The document whose link text or file name is most like one of a guideline's names (its own, and the official
+ * title when that is known), or null when none is. Of equally alike documents, the newest edition.
+ */
+export function suggestDocument(documents: readonly DocumentLink[], names: readonly string[]): DocumentLink | null {
+  const topics = names.map(topicWords)
+  const likeness = (doc: DocumentLink) =>
+    Math.max(0, ...topics.flatMap((topic) => [overlap(topic, topicWords(doc.label)), overlap(topic, topicWords(fileNameOf(doc.url)))]))
+  const scored = documents.map((doc) => ({ doc, score: likeness(doc) })).filter((s) => s.score > 0)
+  if (scored.length === 0) return null
+  return scored.reduce((best, s) => (s.score > best.score || (s.score === best.score && isNewer(s.doc, best.doc)) ? s : best)).doc
 }
 
 /**

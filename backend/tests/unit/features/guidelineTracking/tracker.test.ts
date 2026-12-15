@@ -348,4 +348,13 @@ describe('preview', () => {
     expect(await tracker.preview(G, PAGE)).toEqual({ kind: 'page', url: PAGE, title: 'Codes', documents: expect.any(Array), suggestedUrl: FILE_1 })
     expect(await tracker.preview(G, FILE_1)).toEqual({ kind: 'pdf', url: FILE_1, pageCount: 1 })
   })
+
+  it('goes by the official title of a guideline that the app knows', async () => {
+    const final = { url: 'https://regulator.test/edpb_deceptive_design_patterns_in_social_media_platform_interfaces_v2.pdf', label: 'Guidelines 03/2022 - Version 2.0' }
+    const draft = { url: 'https://regulator.test/edpb_dark_patterns_in_social_media.pdf', label: 'edpb_dark_patterns_in_social_media.pdf' }
+    memory = createMemoryTracking({ [G]: 'EDPB_audit_checklist_v3' })
+    tracker = makeTracker()
+    pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Guidelines', documents: [draft, final] }))
+    expect(await tracker.preview(G, PAGE)).toMatchObject({ suggestedUrl: final.url })
+  })
 })
