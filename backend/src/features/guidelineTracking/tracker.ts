@@ -319,8 +319,8 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
 
     async preview(guidelineId, url) {
       const { guidelineName } = await guidelineOf(guidelineId)
-      const officialTitle = knownSourceFor(guidelineName)?.title
-      const names = officialTitle ? [guidelineName, officialTitle] : [guidelineName]
+      const known = knownSourceFor(guidelineName)
+      const names = [guidelineName, known?.title, known?.listedAs].filter((name) => name !== undefined)
       try {
         const opened = await web.open(url)
         if (opened.kind === 'pdf') return { kind: 'pdf', url: opened.url, pageCount: (await shelf.read(opened.bytes)).text.pageCount, ...archivedOn(opened) }

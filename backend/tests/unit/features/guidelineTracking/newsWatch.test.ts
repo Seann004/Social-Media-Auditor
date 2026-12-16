@@ -42,9 +42,24 @@ describe('the weekly news watch', () => {
     expect(tracking.checks[0]).toMatchObject({ guidelineId: 'g', status: 'unchanged', trigger: 'schedule', detail: expect.stringMatching(/^AI news search: /) })
     expect(told()).toEqual([])
   })
-  it('leaves out guidelines whose website can be read', async () => {
-    const w = watch({ g: 'EDPB checklist', h: 'My own list' })
-    await tracking.repo.saveSource(source({}))
+  it('is a second check for a PDF that the app can read itself, because it can move to another page', async () => {
+    const w = watch({ g: 'My own list', h: 'EDPB checklist' })
+    await tracking.repo.saveSource(source({ mode: 'link' }))
+    await tracking.repo.insertVersion(version({ origin: 'website' }))
+    search.mockResolvedValue(FIND)
+    await w.runDue()
+    expect(search.mock.calls.map(([q]) => q.title)).toEqual(['My own list', expect.stringContaining('Guidelines 03/2022')])
+    const bodyOf = (id: string) => told().find((n) => n.guidelineId === id)?.body
+    expect(bodyOf('g')).toMatch(/also change the tracked address/)
+    expect(bodyOf('h')).not.toMatch(/also change the tracked address/)
+  })
+  it.each([
+    ['a guideline without a website', null],
+    ['a web page that can be read', source({ mode: 'page' })],
+    ['a website that is only checked by hand', source({ mode: 'file', frequency: 'manual' })],
+  ])('leaves out %s', async (_what, tracked) => {
+    const w = watch({ g: 'My own list' })
+    if (tracked) await tracking.repo.saveSource(tracked)
     await w.runDue()
     expect(search).not.toHaveBeenCalled()
   })

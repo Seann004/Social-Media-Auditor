@@ -357,4 +357,21 @@ describe('preview', () => {
     pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Guidelines', documents: [draft, final] }))
     expect(await tracker.preview(G, PAGE)).toMatchObject({ suggestedUrl: final.url })
   })
+
+  it.each([
+    ['1.2 Malaysian Online Safety Act (ONSA)-Child Protection Code', 'ONSA-Child-Protection-Code_1.pdf'],
+    ['Risk Mitigation Code', 'ONSA-Risk-Mitigation-Code_1.pdf'],
+  ])('finds %s between the Act and the regulations on the same page', async (name, file) => {
+    const doc = (fileName: string, label: string) => ({ url: `https://regulator.test/${fileName}`, label })
+    const documents = [
+      doc('Online-Safety-Act-2025-Act-866-1.pdf', 'ONLINE SAFETY ACT 2025 \u2013 ONSA'),
+      doc('PUA-244_2026-ONSA-OSP-Regs.pdf', 'ONLINE SAFETY (ONLINE SAFETY PLAN) REGULATIONS 2026'),
+      doc('ONSA-Child-Protection-Code_1.pdf', 'Child Protection Code (CPC)'),
+      doc('ONSA-Risk-Mitigation-Code_1.pdf', 'Risk Mitigation Code (RMC)'),
+    ]
+    memory = createMemoryTracking({ [G]: name })
+    tracker = makeTracker()
+    pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Codes', documents }))
+    expect(await tracker.preview(G, PAGE)).toMatchObject({ suggestedUrl: `https://regulator.test/${file}` })
+  })
 })

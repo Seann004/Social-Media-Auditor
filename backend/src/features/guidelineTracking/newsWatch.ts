@@ -22,6 +22,8 @@ export interface NewsWatchDeps {
 interface Watched {
   guideline: GuidelineInfo
   question: Omit<NewsQuestion, 'today'>
+  /** The app reads the website itself, so it must be looking in the wrong place when it did not see a new edition. */
+  isReadable: boolean
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -35,7 +37,7 @@ const LOOK_BACK = 50
 
 const dayOf = (at: string | Date): string => new Date(at).toISOString().slice(0, 10)
 
-/** The website answers the app itself, so there is no need for a search. */
+/** The website answers the app itself. */
 function isReadable(source: GuidelineSource | null, latest: GuidelineVersion | undefined): boolean {
   return source !== null && source.lastStatus !== null && source.lastStatus !== 'failed' && latest?.origin === 'website'
 }
@@ -43,9 +45,13 @@ function isReadable(source: GuidelineSource | null, latest: GuidelineVersion | u
 const isKeptOut = (source: GuidelineSource | null, latest: GuidelineVersion | undefined): boolean =>
   source !== null && ((source.lastStatus === 'failed' && /refused the automated visit/i.test(source.lastDetail ?? '')) || latest?.origin === 'archive')
 
+/** A tracked PDF can be replaced by one at another address. A page that the app reads changes in place. */
+const isTrackedPdf = (source: GuidelineSource | null): boolean => source !== null && source.mode !== 'page' && source.frequency !== 'manual'
+
 /**
- * Some regulators keep automated visitors out. For those guidelines an AI searches the web once a week for news of a new
- * edition. It only reads search results; an admin then downloads the document and uploads it.
+ * Once a week an AI searches the web for news of a new edition: for regulators that keep automated visitors out, and as a
+ * second check for a PDF that the app reads itself. It only reads search results; an admin then downloads the document
+ * and uploads it.
  */
 export function createNewsWatch({ repo, people, notifier, search, now = () => new Date() }: NewsWatchDeps): NewsWatch {
   /** Keeps a search from being paid for again when its result could not be saved. */
@@ -61,11 +67,12 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
   async function watchedOf(guideline: GuidelineInfo): Promise<Watched | null> {
     const known = knownSourceFor(guideline.guidelineName)
     const [source, [latest]] = await Promise.all([repo.getSource(guideline.guidelineId), repo.listVersions(guideline.guidelineId)])
-    if (known?.refusesApps ? isReadable(source, latest) : !isKeptOut(source, latest)) return null
+    if (known === null && !isKeptOut(source, latest) && !isTrackedPdf(source)) return null
     if (!(await isDue(guideline.guidelineId))) return null
     const from = latest ? latest.archivedAt ?? latest.createdAt : new Date(now().getTime() - RECENT_MS)
     return {
       guideline,
+      isReadable: isReadable(source, latest),
       question: {
         title: known?.title ?? guideline.guidelineName,
         publisher: known?.publisher ?? null,
@@ -81,7 +88,7 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
     await repo.addCheck({ id: randomUUID(), guidelineId, trigger: 'schedule', status, detail: MARK + detail, versionId: null, checkedAt: now().toISOString() })
   }
 
-  async function tell({ guideline: { guidelineId, guidelineName }, question }: Watched, find: NewsFind): Promise<void> {
+  async function tell({ guideline: { guidelineId, guidelineName }, question, isReadable: wasMissed }: Watched, find: NewsFind): Promise<void> {
     await notifier.notify(await people.listAdmins(), {
       guidelineId,
       kind: 'new_version',
@@ -93,6 +100,7 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
         question.webPages
           ? 'If it is right, open the pages in your browser, save them as a PDF (Print, then Save as PDF) and upload it here.'
           : 'If it is right, download the PDF in your browser and upload it here.',
+        ...(wasMissed ? ['The last check of the website did not see it. If the PDF has moved, also change the tracked address.'] : []),
       ].join('\n'),
       link: `/guidelines/${encodeURIComponent(guidelineId)}/versions?upload=1`,
       // Next week's search finds the same edition, perhaps with another source or without the day.

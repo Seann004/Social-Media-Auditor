@@ -4,6 +4,8 @@ export interface KnownSource {
   title: string
   publisher: string
   url: string
+  /** What its link on that page is called, when that differs much from the official name. */
+  listedAs?: string
   /** Words that its file name or title is likely to have, to match an uploaded PDF. */
   words: readonly string[]
   /** What to look out for. */
@@ -13,6 +15,9 @@ export interface KnownSource {
   /** Its website keeps automated visitors out: see newsWatch.ts. */
   refusesApps?: boolean
 }
+
+/** Lists both codes. A new edition can get a new file name, and this page still leads to it. */
+const MCMC_CODES = 'https://www.mcmc.gov.my/en/onsa/information-hub/regulatory-legal'
 
 const SOURCES: readonly (KnownSource & { matches: RegExp })[] = [
   {
@@ -36,7 +41,8 @@ const SOURCES: readonly (KnownSource & { matches: RegExp })[] = [
     matches: /child protection code/i,
     title: 'Online Safety Act 2025: Child Protection Code',
     publisher: 'Malaysian Communications and Multimedia Commission',
-    url: 'https://www.mcmc.gov.my/skmmgovmy/media/General/pdf2/ONSA-Child-Protection-Code_1.pdf',
+    url: MCMC_CODES,
+    listedAs: 'Child Protection Code (CPC)',
     words: ['child protection code'],
     note: null,
   },
@@ -44,7 +50,8 @@ const SOURCES: readonly (KnownSource & { matches: RegExp })[] = [
     matches: /risk mitigation code/i,
     title: 'Online Safety Act 2025: Risk Mitigation Code',
     publisher: 'Malaysian Communications and Multimedia Commission',
-    url: 'https://www.mcmc.gov.my/skmmgovmy/media/General/pdf2/ONSA-Risk-Mitigation-Code_1.pdf',
+    url: MCMC_CODES,
+    listedAs: 'Risk Mitigation Code (RMC)',
     words: ['risk mitigation code'],
     note: null,
   },
