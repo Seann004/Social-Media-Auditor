@@ -8,6 +8,8 @@ export interface KnownSource {
   words: readonly string[]
   /** What to look out for. */
   note: string | null
+  /** Its website keeps automated visitors out: see newsWatch.ts. */
+  refusesApps?: boolean
 }
 
 const SOURCES: readonly (KnownSource & { matches: RegExp })[] = [
@@ -26,6 +28,7 @@ const SOURCES: readonly (KnownSource & { matches: RegExp })[] = [
     url: 'https://ico.org.uk/media/for-organisations/uk-gdpr-guidance-and-resources/childrens-information/childrens-code-guidance-and-resources/age-appropriate-design-a-code-of-practice-for-online-services-2-1.pdf',
     words: ['age appropriate design', 'ico', 'childrens code'],
     note: null,
+    refusesApps: true,
   },
   {
     matches: /child protection code/i,
@@ -50,6 +53,7 @@ const SOURCES: readonly (KnownSource & { matches: RegExp })[] = [
     url: 'https://www.esafety.gov.au/industry/basic-online-safety-expectations',
     words: ['esafety', 'basic online safety expectations'],
     note: 'eSafety publishes several documents. Choose the one this checklist was made from.',
+    refusesApps: true,
   },
 ]
 

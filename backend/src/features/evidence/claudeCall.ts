@@ -10,7 +10,7 @@ import type { AiJsonOptions, AiJsonResult } from './aiTypes.js'
 import { CLAUDE_EFFORT, CLAUDE_MAX_RETRIES, CLAUDE_THINKING_ROOM_TOKENS, CLAUDE_TIMEOUT_MS } from './config.js'
 
 /** A declined request is re-run on the next model inside the same call, chosen by Anthropic from the kind of refusal. */
-const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
+export const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 const CREDIT_USED_UP = /credit balance/i
 
 /** Claude cannot go on: the credit balance is used up, or its rate limit outlasted the retries. A run stops on it. */
@@ -32,7 +32,7 @@ export interface ClaudeCallDeps {
 
 const clients = new Map<string, Anthropic>()
 
-function clientFor(apiKey: string, deps: ClaudeCallDeps): Anthropic {
+export function clientFor(apiKey: string, deps: ClaudeCallDeps): Anthropic {
   const maxRetries = deps.maxRetries ?? CLAUDE_MAX_RETRIES
   const cacheKey = `${apiKey}|${deps.baseURL ?? ''}|${maxRetries}`
   const known = clients.get(cacheKey)
@@ -63,7 +63,8 @@ export function parseJsonReply(text: string): unknown | null {
   return null
 }
 
-function failure(err: unknown): unknown {
+/** The error to report for a failed call, without the key or the request in it. */
+export function claudeFailure(err: unknown): unknown {
   if (err instanceof Anthropic.RateLimitError) return new ClaudeLimitError('rate')
   if (err instanceof Anthropic.BadRequestError && CREDIT_USED_UP.test(err.message)) return new ClaudeLimitError('credit')
   if (err instanceof Anthropic.APIUserAbortError) return err
@@ -85,7 +86,7 @@ export async function callClaudeJson(opts: AiJsonOptions, deps: ClaudeCallDeps =
   try {
     message = await clientFor(opts.apiKey, deps).beta.messages.create(params, opts.signal === undefined ? {} : { signal: opts.signal })
   } catch (err) {
-    throw failure(err)
+    throw claudeFailure(err)
   }
   const usage = message.usage
   const input = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)

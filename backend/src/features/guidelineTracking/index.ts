@@ -8,6 +8,8 @@ import { createSupabaseNotificationRepository } from '../notifications/supabaseR
 import { createArchive, withArchive } from './archive.js'
 import { createAskGroq } from './askGroq.js'
 import { createFollowUp } from './followUp.js'
+import { createNewsSearch } from './newsSearch.js'
+import { createNewsWatch } from './newsWatch.js'
 import { createReview } from './review.js'
 import { createTrackingRouter } from './routes.js'
 import { createScheduler, DEFAULT_TICK_MS } from './scheduler.js'
@@ -61,11 +63,14 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient): Guideline
   })
   const review = createReview({ repo: createSupabaseReviewRepository(db), compare: tracker.compare, ask: createAskGroq(env) })
   const followUp = createFollowUp({ repo, review, people, notifier })
+  const newsWatch = createNewsWatch({ repo, people, notifier, search: createNewsSearch(env) })
   const scheduler = createScheduler({
     async runDue() {
-      const checked = env.GUIDELINE_TRACKING_SCHEDULE === 'off' ? 0 : await tracker.runDue()
+      const scheduled = env.GUIDELINE_TRACKING_SCHEDULE !== 'off'
+      const checked = scheduled ? await tracker.runDue() : 0
       // Also without scheduled checks: an upload or a check by hand can be cut off too.
       await followUp.catchUp()
+      if (scheduled) await newsWatch.runDue()
       return checked
     },
   }, tickOf(env))
