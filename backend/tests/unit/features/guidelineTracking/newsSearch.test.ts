@@ -39,7 +39,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()))
 })
 
-const search = () => createNewsSearch({ CLAUDE_API_KEY: 'sk-test' }, { baseURL, maxRetries: 0 })!(QUESTION)
+const search = (over: Partial<NewsQuestion> = {}) => createNewsSearch({ CLAUDE_API_KEY: 'sk-test' }, { baseURL, maxRetries: 0 })!({ ...QUESTION, ...over })
 
 describe('the news search', () => {
   it('is not there without a key, or when it is switched off', () => {
@@ -52,6 +52,13 @@ describe('the news search', () => {
     expect(await search()).toEqual({ edition: 'Version 3', publishedOn: '2026-11-02', sourceUrl: SOURCE, summary: 'A new edition is out.' })
     expect(seen[0].tools).toEqual([{ type: 'web_search_20260318', name: 'web_search', max_uses: 2, allowed_callers: ['direct'] }])
     expect(seen[0].messages[0].content).toContain('Version 2.1, saved on 2026-01-05')
+  })
+  it('counts a revision of the text when the guideline is a set of web pages', async () => {
+    answers = [{ content: [...results(), text({ newEdition: false })] }]
+    await search()
+    await search({ webPages: true })
+    expect(seen[0].messages[0].content).not.toMatch(/web pages/)
+    expect(seen[1].messages[0].content).toMatch(/set of web pages/)
   })
   it('finds nothing when the AI says so', async () => {
     answers = [{ content: [...results(), text({ newEdition: false })] }]

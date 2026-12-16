@@ -11,6 +11,8 @@ export interface NewsQuestion {
   publisher: string | null
   /** Where it is published. Told to the AI, never opened. */
   address: string | null
+  /** It is a set of web pages without editions: a revision of their text counts too. */
+  webPages?: boolean
   /** The edition that is here. Null when there is none. */
   have: string | null
   /** Only an edition published after this day is news. YYYY-MM-DD. */
@@ -64,11 +66,12 @@ export function isAfter(publishedOn: string, since: string): boolean {
   return last !== null && last > since
 }
 
-function questionText({ title, publisher, address, have, since, today }: NewsQuestion): string {
+function questionText({ title, publisher, address, webPages, have, since, today }: NewsQuestion): string {
   return [
     `Document: ${title}`,
     ...(publisher ? [`Published by: ${publisher}`] : []),
     ...(address ? [`Official address: ${address}`] : []),
+    ...(webPages ? ['This is a set of web pages, not a PDF with editions. A published, dated revision of their requirements or principles counts as a new edition. New resources, tools or news about them do not.'] : []),
     `The edition we have: ${have ?? 'none saved'}`,
     `Today is ${today}. Was a new edition published after ${since}?`,
   ].join('\n')

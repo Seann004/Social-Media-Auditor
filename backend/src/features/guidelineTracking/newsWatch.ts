@@ -70,6 +70,7 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
         title: known?.title ?? guideline.guidelineName,
         publisher: known?.publisher ?? null,
         address: source?.url ?? known?.url ?? null,
+        webPages: known?.webPages ?? false,
         have: latest ? `${latest.label ? `${latest.label}, ` : ''}file ${latest.fileName}, saved on ${dayOf(from)}` : null,
         since: dayOf(from),
       },
@@ -89,7 +90,9 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
         `${find.edition} (${find.publishedOn}): ${find.summary}`,
         `Found by an AI web search, so please check it. Source: ${find.sourceUrl}`,
         ...(question.address ? [`Official address: ${question.address}`] : []),
-        'If it is right, download the PDF in your browser and upload it here.',
+        question.webPages
+          ? 'If it is right, open the pages in your browser, save them as a PDF (Print, then Save as PDF) and upload it here.'
+          : 'If it is right, download the PDF in your browser and upload it here.',
       ].join('\n'),
       link: `/guidelines/${encodeURIComponent(guidelineId)}/versions?upload=1`,
       // Next week's search finds the same edition, perhaps with another source or without the day.

@@ -90,6 +90,15 @@ describe('the weekly news watch', () => {
     await fresh().runDue()
     expect(told()).toHaveLength(2)
   })
+  it('says how to save a guideline that is a set of web pages, not a PDF', async () => {
+    search.mockResolvedValue(FIND)
+    await watch({ g: 'Australia_eSafety_checklist_v1', h: ICO }).runDue()
+    expect(search.mock.calls.map(([q]) => [q.title, q.webPages])).toEqual([['Safety by Design', true], [expect.stringContaining('Age appropriate design'), false]])
+    const bodyOf = (id: string) => told().find((n) => n.guidelineId === id)?.body
+    expect(bodyOf('g')).toMatch(/save .* as a PDF/i)
+    expect(bodyOf('g')).not.toMatch(/download the PDF/)
+    expect(bodyOf('h')).toMatch(/download the PDF/)
+  })
   it('does not use up the monthly reminder to look by hand', async () => {
     search.mockResolvedValue(FIND)
     await watch({ g: ICO }).runDue()

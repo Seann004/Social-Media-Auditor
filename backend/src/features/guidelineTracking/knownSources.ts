@@ -8,6 +8,8 @@ export interface KnownSource {
   words: readonly string[]
   /** What to look out for. */
   note: string | null
+  /** It is a set of web pages, not a PDF with editions. */
+  webPages?: boolean
   /** Its website keeps automated visitors out: see newsWatch.ts. */
   refusesApps?: boolean
 }
@@ -47,12 +49,23 @@ const SOURCES: readonly (KnownSource & { matches: RegExp })[] = [
     note: null,
   },
   {
-    matches: /\besafety\b/i,
+    matches: /basic online safety expectations|\bbose\b/i,
     title: 'Basic Online Safety Expectations: regulatory guidance',
     publisher: 'Australian eSafety Commissioner',
     url: 'https://www.esafety.gov.au/industry/basic-online-safety-expectations',
-    words: ['esafety', 'basic online safety expectations'],
-    note: 'eSafety publishes several documents. Choose the one this checklist was made from.',
+    words: ['basic online safety expectations'],
+    note: null,
+    refusesApps: true,
+  },
+  {
+    // After the entry above: a name with only "eSafety" in it means this one.
+    matches: /\besafety\b|safety by design/i,
+    title: 'Safety by Design',
+    publisher: 'Australian eSafety Commissioner',
+    url: 'https://www.esafety.gov.au/industry/safety-by-design',
+    words: ['esafety', 'safety by design'],
+    note: 'These are web pages, not a PDF. eSafety also publishes other documents, so check that this checklist was made from these pages.',
+    webPages: true,
     refusesApps: true,
   },
 ]
