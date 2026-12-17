@@ -63,6 +63,22 @@ describe('compareDocuments', () => {
     expect(changes[0].after?.text).toContain('transparency report')
   })
 
+  it('cuts a long new passage where its paragraphs start, so that each practice of a list stands alone', async () => {
+    const practice = (name: string) => [`${name}: the service should make this easy to find on every screen`, 'of the app, and should explain it in words that a child can', 'understand without any help from a parent or from a teacher.', '']
+    const annex = ['3. Annex', '', ...practice('Shortcuts'), ...practice('Bulk options'), ...practice('Contact details'), ...practice('Definitions')]
+    const { changes, counts } = await compareDocuments(await read(BASE), await read([...BASE, '', ...annex]))
+    expect(changes.map((c) => c.after?.text.split(' ').slice(0, 2).join(' '))).toEqual(['3. Annex', 'Shortcuts: the', 'Bulk options:', 'Contact details:', 'Definitions: the'])
+    expect(changes.every((c) => c.type === 'added' && c.clause === '3')).toBe(true)
+    expect(counts.added).toBe(5)
+    const gone = await compareDocuments(await read([...BASE, '', ...annex]), await read(BASE))
+    expect(gone.counts).toEqual({ added: 0, removed: 5, modified: 0, moved: 0 })
+  })
+
+  it('keeps a short new passage in one piece', async () => {
+    const { changes } = await compareDocuments(await read(BASE), await read([...BASE, '', '3. Reports', '', 'Reports are read by a person. They get an answer.']))
+    expect(changes).toHaveLength(1)
+  })
+
   it('shows a removed clause on the old side only', async () => {
     const after = BASE.filter((l) => !l.startsWith('2.1'))
     const { changes } = await compareDocuments(await read(BASE), await read(after))

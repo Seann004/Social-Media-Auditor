@@ -65,6 +65,7 @@ beforeEach(() => {
   api.compareVersions.mockResolvedValue(comparison())
   api.fetchVersionFile.mockResolvedValue(new Uint8Array([1]))
   api.fetchUpdates.mockResolvedValue({ suggestions: [] })
+  api.explainChanges.mockResolvedValue({ ...comparison(), problem: null })
 })
 
 describe('a version that was saved after the page opened', () => {
@@ -279,6 +280,35 @@ describe('ComparePage', () => {
       expect(screen.queryByRole('button', { name: /Explain/ })).not.toBeInTheDocument()
     })
 
+    it('goes on by itself until a long document is explained, and shows how far it is', async () => {
+      const left = (unjudged: number) => ({ ...comparison({ unjudged }), problem: null })
+      let last: (value: ReturnType<typeof left>) => void = () => {}
+      api.compareVersions.mockResolvedValue(comparison({ unjudged: 130 }))
+      api.explainChanges.mockResolvedValueOnce(left(70)).mockResolvedValueOnce(left(10)).mockReturnValueOnce(new Promise((resolve) => { last = resolve }))
+      const user = open()
+      await user.click(await screen.findByRole('button', { name: 'Explain 130 changes with AI' }))
+      expect(await screen.findByText(/10 left/)).toBeInTheDocument()
+      await act(async () => last(left(0)))
+      expect(api.explainChanges).toHaveBeenCalledTimes(3)
+      expect(screen.queryByText(/AI is reading/i)).not.toBeInTheDocument()
+    })
+
+    it('stops when asking again brings nothing new, or when the page is left', async () => {
+      const left = (unjudged: number) => ({ ...comparison({ unjudged }), problem: null })
+      api.compareVersions.mockResolvedValue(comparison({ unjudged: 130 }))
+      api.explainChanges.mockResolvedValueOnce(left(70)).mockResolvedValueOnce(left(70))
+      const user = open()
+      await user.click(await screen.findByRole('button', { name: 'Explain 130 changes with AI' }))
+      expect(await screen.findByRole('button', { name: 'Explain 70 changes with AI' })).toBeEnabled()
+      expect(api.explainChanges).toHaveBeenCalledTimes(2)
+      let answer: (value: ReturnType<typeof left>) => void = () => {}
+      api.explainChanges.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+      await user.click(screen.getByRole('button', { name: 'Explain 70 changes with AI' }))
+      await user.click(screen.getByRole('link', { name: 'Version history' }))
+      await act(async () => answer(left(10)))
+      expect(api.explainChanges).toHaveBeenCalledTimes(3)
+    })
+
     it('says why some are still open, and keeps the ones it knows', async () => {
       api.explainChanges.mockResolvedValueOnce({ ...comparison(), problem: 'The AI service is busy.' })
       const user = open()
@@ -305,6 +335,16 @@ describe('ComparePage', () => {
       await user.click(await screen.findByRole('button', { name: 'Find checklist updates' }))
       expect(api.suggestUpdates).toHaveBeenCalledWith('G1', 'v1', 'v2')
       await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/G1/updates'))
+    })
+
+    it('has the open changes explained first, so that none is missing from the updates', async () => {
+      api.explainChanges.mockResolvedValueOnce({ ...comparison({ unjudged: 0 }), problem: null })
+      api.suggestUpdates.mockResolvedValue({ found: 1, problem: null, suggestions: [update()] })
+      const user = open('?from=v1&to=v2', 'admin')
+      await after()
+      await user.click(await screen.findByRole('button', { name: 'Find checklist updates' }))
+      await waitFor(() => expect(api.suggestUpdates).toHaveBeenCalledTimes(1))
+      expect(api.explainChanges.mock.invocationCallOrder[0]).toBeLessThan(api.suggestUpdates.mock.invocationCallOrder[0])
     })
 
     it('does not pull the admin back who went elsewhere in the meantime', async () => {

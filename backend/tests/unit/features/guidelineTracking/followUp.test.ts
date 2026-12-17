@@ -17,6 +17,7 @@ let tracker: Tracker
 let followUp: FollowUp
 let now: Date
 let suggest: ReturnType<typeof vi.fn<Review['suggest']>>
+let explainAll: ReturnType<typeof vi.fn<Review['explainAll']>>
 
 beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -25,8 +26,9 @@ beforeEach(async () => {
   notices = createMemoryNotifications([person('admin'), person('boss')], [person('head'), person('boss')])
   tracker = createTracker({ repo: tracking.repo, files: tracking.files, web: { open: async () => { throw new Error() }, printPage: async () => { throw new Error() } }, now: () => now })
   suggest = vi.fn(async () => ({ suggestions: [{}, {}] as never, problem: null }))
+  explainAll = vi.fn(async () => ({}) as never)
   const compare: Review['compare'] = async (...ids) => ({ ...(await tracker.compare(...ids)), changes: [{ meaning: { direction: 'stricter' } }, { meaning: { direction: 'looser' } }, { meaning: null }] as never, unjudged: 1, canAsk: true })
-  followUp = createFollowUp({ repo: tracking.repo, review: { compare, suggest }, people: notices.repo, notifier: createNotifier({ repo: notices.repo, mailer: null, appUrl: 'https://app.test', now: () => now }), now: () => now })
+  followUp = createFollowUp({ repo: tracking.repo, review: { compare, suggest, explainAll }, people: notices.repo, notifier: createNotifier({ repo: notices.repo, mailer: null, appUrl: 'https://app.test', now: () => now }), now: () => now })
   await tracker.upload(G, { bytes: code('should'), fileName: 'a.pdf', label: null }, 'admin')
 })
 afterEach(() => vi.restoreAllMocks())
@@ -50,6 +52,11 @@ describe('after a new version', () => {
     expect(head.body).not.toMatch(/judged/)
     expect(head.body).toMatch(/running audits keep/i)
     expect(tracking.versions.get(v2.id)?.followedUpAt).toBe(now.toISOString())
+  })
+  it('judges every change before it works out the suggestions', async () => {
+    await followUp.newVersion(await secondVersion())
+    expect(explainAll).toHaveBeenCalledTimes(1)
+    expect(explainAll.mock.invocationCallOrder[0]).toBeLessThan(suggest.mock.invocationCallOrder[0])
   })
   it('still tells everyone when the suggestions fail', async () => {
     suggest.mockRejectedValue(new Error('AI down'))

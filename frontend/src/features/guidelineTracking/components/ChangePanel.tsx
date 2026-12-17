@@ -127,7 +127,7 @@ function Unexplained({ count, canAsk, explaining: { busy, problem }, onExplain }
             <SparkleIcon size={14} aria-hidden />{busy ? 'Explaining…' : `Explain ${changes} with AI`}
           </Button>
           <p className="text-2xs text-slate-500">
-            {busy ? 'AI is reading the changes. A long document can take a few minutes.' : 'The wording alone does not say whether these make the rule stricter or looser.'}
+            {busy ? `AI is reading the changes: ${count} left. A long document can take several minutes.` : 'The wording alone does not say whether these make the rule stricter or looser.'}
           </p>
         </>
       )}

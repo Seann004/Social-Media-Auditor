@@ -15,7 +15,7 @@ export interface FollowUp {
 
 export interface FollowUpDeps {
   repo: TrackingRepository
-  review: Pick<Review, 'compare' | 'suggest'>
+  review: Pick<Review, 'compare' | 'explainAll' | 'suggest'>
   people: Pick<NotificationRepository, 'listAdmins' | 'listAffectedHeads' | 'wasRemindedSince'>
   notifier: Notifier
   now?: () => Date
@@ -55,6 +55,7 @@ export function createFollowUp({ repo, review, people, notifier, now = () => new
   /** The notice is sent also when this part fails: the news itself matters most. */
   async function prepare(version: GuidelineVersion, before: GuidelineVersion): Promise<{ meaning: string; updates: number; unjudged: number }> {
     try {
+      await review.explainAll(version.guidelineId, before.id, version.id)
       const { suggestions } = await review.suggest(version.guidelineId, before.id, version.id)
       const { changes, unjudged } = await review.compare(version.guidelineId, before.id, version.id)
       return { meaning: meaningText(changes), updates: suggestions.length, unjudged }

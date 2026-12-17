@@ -14,9 +14,9 @@ export interface Meaning {
 type Verdict = Pick<Meaning, 'direction' | 'reason'>
 type Judged = Pick<Change, 'type'> & { before: Pick<NonNullable<Change['before']>, 'text'> | null; after: Pick<NonNullable<Change['after']>, 'text'> | null }
 
-const EXCEPTION = /\b(except|unless|exempt\w*|exception|other than|not apply|excluding)\b/i
+export const EXCEPTION = /\b(except|unless|exempt\w*|exception|other than|not apply|excluding)\b/i
 /** "No provider shall …" turns the rule around. "No later than …" does not. */
-const NOBODY = /\b(?:no (?!(?:later|more|less|fewer|longer|earlier) than\b)|nobody\b|none\b|neither\b|nor\b|never\b|without\b)/i
+export const NOBODY = /\b(?:no (?!(?:later|more|less|fewer|longer|earlier) than\b)|nobody\b|none\b|neither\b|nor\b|never\b|without\b)/i
 /** The number belongs to a permission, to a notice given ahead, or to a way for people to act: more can be better. */
 const TURNS = /\b(before|prior to|ahead of|in advance|allow(?:s|ed|ing)?|able to|permitted to|entitled|right to|may|can|until)\b/
 /** The people that a service protects, with a duty or a time limit of their own. */
@@ -108,7 +108,14 @@ function addUp(verdicts: readonly Verdict[]): Verdict {
   return directions.size === 1 ? verdict(real[0].direction, reason) : verdict('different', `One part is stricter and another is looser. ${reason}`)
 }
 
+const joined = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}<>≤≥=$€£%]+/gu, '')
+const numbersOf = (text: string): string => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).join(' ')
+
+/** The same letters in the same order: a word was only split, joined or hyphenated, as at the end of a line. */
+const isSameLetters = (before: string, after: string): boolean => joined(before) === joined(after) && numbersOf(before) === numbersOf(after)
+
 function weighRewording(before: string, after: string): Verdict | null {
+  if (isSameLetters(before, after)) return verdict('same', 'Only spaces, punctuation or capital letters changed.')
   const [old, now] = [readRule(before), readRule(after)]
   if (old.rest !== now.rest || old.duties.length !== now.duties.length || old.quantities.length !== now.quantities.length) return null
   const duties = old.duties.flatMap((d, i) => (d.text === now.duties[i].text ? [] : [[d, now.duties[i]] as const]))

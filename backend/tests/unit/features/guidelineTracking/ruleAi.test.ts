@@ -55,10 +55,17 @@ describe('wordQuestionsWithAi', () => {
   it('returns a question per item and drops unusable ones', async () => {
     const ask: AskAi = async () => ({ items: [{ n: 1, question: 'Does the service verify age?' }, { n: 2, question: '' }, { n: 3, question: 'x'.repeat(900) }] })
     const { found } = await wordQuestionsWithAi([1, 2, 3].map((n) => ({ key: `s${n}`, question: 'Old?', before: 'a', after: 'b' })), ask)
-    expect([...found]).toEqual([['s1', 'Does the service verify age?']])
+    expect([...found]).toEqual([['s1', { question: 'Does the service verify age?', isNeedless: false }]])
+  })
+  it('leaves out a new item that asks nothing, or that an item it was shown asks already', async () => {
+    const ask = vi.fn<AskAi>(async () => ({ items: [1, 2, 3, 4, 5].map((n) => ({ n, question: 'Does the service do it?', asksNothing: n === 1, askedBy: [null, 1, 9, null, 1][n - 1] })) }))
+    const entry = (key: string, question: string | null, similar: string[]) => ({ key, question, before: null, after: 'Do it.', similar })
+    const { found } = await wordQuestionsWithAi([entry('nothing', null, []), entry('asked', null, ['Is it done?']), entry('made up', null, ['Is it done?']), entry('new', null, []), entry('edit', 'Is it done?', [])], ask)
+    expect([...found].filter(([, { isNeedless }]) => isNeedless).map(([key]) => key)).toEqual(['nothing', 'asked'])
+    expect(JSON.parse(ask.mock.calls[0][1])[1]).toMatchObject({ similar: [{ n: 1, question: 'Is it done?' }] })
   })
   const worded = async (reply: string, after: string, question: string | null = null) =>
-    (await wordQuestionsWithAi([{ key: 'k', question, before: null, after }], async () => ({ items: [{ n: 1, question: reply }] }))).found.get('k')
+    (await wordQuestionsWithAi([{ key: 'k', question, before: null, after }], async () => ({ items: [{ n: 1, question: reply }] }))).found.get('k')?.question
   it.each([
     ['Does the service contain any content that may induce a child to self-harm?', 'Does the service keep out any content that may induce a child to self-harm?'],
     ['Does the service contain content that promotes the use of dangerous drugs?', 'Does the service keep out content that promotes the use of dangerous drugs?'],

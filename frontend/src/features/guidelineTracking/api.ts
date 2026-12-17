@@ -98,7 +98,7 @@ export const deleteVersion = (guidelineId: string, versionId: string) => call<Ch
 export const compareVersions = (guidelineId: string, from: string, to: string, signal?: AbortSignal) =>
   call<VersionComparison>(`${of(guidelineId)}/compare?${new URLSearchParams({ from, to })}`, { signal })
 
-/** Asks AI what the changes mean that the fixed rules cannot judge. `problem` says why some are still open. */
+/** Asks AI what the changes mean that the fixed rules cannot judge. `problem` says why some are still open; without one, ask again for the rest. */
 export const explainChanges = (guidelineId: string, from: string, to: string) =>
   call<VersionComparison & { problem: string | null }>(`${of(guidelineId)}/compare/explain`, { method: 'POST', json: { from, to } })
 

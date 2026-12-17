@@ -63,6 +63,64 @@ describe('compare', () => {
   })
 })
 
+describe('a document with many changes', () => {
+  /** Runs the review on made-up changes: only their texts matter here. */
+  const reviewOf = (texts: readonly (readonly [string, string, string, string])[]) => {
+    const changes = texts.map(([before, after, removed, added], i) => ({
+      id: i + 1, type: 'modified', clause: '1', before: { page: 1, text: before, rects: [] }, after: { page: 1, text: after, rects: [] },
+      parts: [{ op: 'removed', text: removed }, { op: 'added', text: added }],
+    }))
+    const compare = (async () => ({ before: {}, after: {}, changes, counts: {}, anchors: [] })) as never
+    return createReview({ repo: memory.repo, compare, ask, now: () => now })
+  }
+  const NAMES = Array.from({ length: 200 }, (_, i) => `${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}x`)
+  const renamed = (n: number) => NAMES.slice(0, n).map((x) => [`Avoid dark patterns in ${x}.`, `Avoid deceptive patterns in ${x}.`, 'dark', 'deceptive'] as const)
+  const distinct = (n: number) => NAMES.slice(0, n).map((x) => [`Explain ${x} well.`, `Explain ${x}${x} well.`, x, `${x}${x}`] as const)
+  const asked = () => ask.mock.calls.flatMap(([, user]) => JSON.parse(user) as unknown[]).length
+  let now: Date
+  beforeEach(() => { now = new Date('2026-12-17T08:00:00Z') })
+
+  it('asks once about an edit that was made all over the document', async () => {
+    const result = await reviewOf(renamed(80)).explain(G, v1, v2)
+    expect(asked()).toBe(1)
+    expect(result).toMatchObject({ unjudged: 0, problem: null })
+    expect(result.changes[79].meaning).toEqual({ direction: 'same', reason: 'The same edit as elsewhere in the document. Only clearer.', by: 'ai' })
+  })
+  it('asks about each one when the edit does change the rule', async () => {
+    ask.mockImplementation(async (_system, user) => ({ changes: (JSON.parse(user) as { n: number }[]).map(({ n }) => ({ n, direction: 'stricter', reason: 'More.' })) }))
+    const result = await reviewOf(renamed(8)).explainAll(G, v1, v2)
+    expect(asked()).toBe(8)
+    expect(result.unjudged).toBe(0)
+  })
+  it('never spreads an answer about words that set a duty, a limit or an exception', async () => {
+    const limits = NAMES.slice(0, 3).map((x) => [`Except for ${x}, tell them.`, `Including ${x}, tell them.`, 'Except for', 'Including'] as const)
+    await reviewOf(limits).explain(G, v1, v2)
+    expect(asked()).toBe(3)
+  })
+  it('asks about a part at a time, and says nothing is wrong when there is more', async () => {
+    const result = await reviewOf(distinct(130)).explain(G, v1, v2)
+    expect(result).toMatchObject({ unjudged: 70, problem: null })
+  })
+  it('goes on until everything is judged', async () => {
+    expect(await reviewOf(distinct(130)).explainAll(G, v1, v2)).toMatchObject({ unjudged: 0, problem: null })
+    expect(asked()).toBe(130)
+  })
+  it('stops when the AI stops answering, and keeps what it has', async () => {
+    let calls = 0
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    ask.mockImplementation(async (...args) => { calls += 1; if (calls > 12) throw new Error('down'); return friendlyAi(...args) })
+    const result = await reviewOf(distinct(130)).explainAll(G, v1, v2)
+    expect(result.unjudged).toBe(130 - 72)
+    expect(result.problem).toMatch(/could not be reached/)
+    // One more try, in case it was a hiccup.
+    expect(calls).toBe(14)
+  })
+  it('stops after a while, so that the notice is not held up', async () => {
+    ask.mockImplementation(async (...args) => { now = new Date(now.getTime() + 60_000); return friendlyAi(...args) })
+    expect((await reviewOf(distinct(180)).explainAll(G, v1, v2)).unjudged).toBe(60)
+  })
+})
+
 describe('suggest', () => {
   it('suggests an edit for the affected item and a new item for the new requirement', async () => {
     const { suggestions, problem } = await review.suggest(G, v1, v2)
@@ -77,6 +135,15 @@ describe('suggest', () => {
     const { suggestions, problem } = await review.suggest(G, v1, v2)
     expect(suggestions[0]).toMatchObject({ question: 'Does the service remove reported content within 24 hours?', writtenBy: 'rules' })
     expect(problem).toMatch(/AI/)
+  })
+  it('leaves out a new item that the AI finds in the checklist in other words', async () => {
+    memory.items.set('i-2', item({ itemId: 'i-2', itemDescription: 'Is a report about safety made public every year?', reference: '9', verbatimClauseText: null }))
+    ask.mockImplementation(async (...args) => {
+      const reply = await friendlyAi(...args) as { items?: { n: number }[] }
+      const asked = JSON.parse(args[1]) as { similar?: { question: string }[] }[]
+      return reply.items ? { items: reply.items.map((i, at) => ({ ...i, askedBy: (asked[at].similar?.findIndex((s) => /made public/.test(s.question)) ?? -1) + 1 || null })) } : reply
+    })
+    expect((await review.suggest(G, v1, v2)).suggestions.map((s) => s.kind)).toEqual(['edit'])
   })
   it('replaces the waiting ones when asked again, and does not bring back what was decided', async () => {
     const [edit] = (await review.suggest(G, v1, v2)).suggestions

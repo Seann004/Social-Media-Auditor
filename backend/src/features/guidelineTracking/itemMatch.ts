@@ -83,6 +83,25 @@ function isAffected(change: JudgedChange, item: LibraryItem): boolean {
   return number !== '' && number === clauseNumber(item.reference) && sameSubject(change.before, item)
 }
 
+/** "report", "reports" and "reporting" are one subject. */
+const STEM_CHARS = 5
+const subjectOf = (text: string): Set<string> => new Set(wordsOf(text).filter((w) => !COMMON.has(w)).map((w) => w.slice(0, STEM_CHARS)))
+
+/** The questions of the checklist that share the most words with a text. The closest one comes first. */
+export function similarQuestions(text: string, items: readonly LibraryItem[], max: number): string[] {
+  const subject = subjectOf(text)
+  return items
+    .map((item) => {
+      const own = [...subjectOf(`${item.itemName ?? ''} ${item.itemDescription}`)]
+      const common = own.filter((w) => subject.has(w)).length
+      return { question: item.itemDescription, common, share: common / (own.length || 1) }
+    })
+    .filter(({ common }) => common > 0)
+    .sort((a, b) => b.common * b.share - a.common * a.share)
+    .slice(0, max)
+    .map(({ question }) => question)
+}
+
 /** True when the change alters what is asked for. */
 export const matters = ({ type, meaning }: JudgedChange): boolean => type !== 'moved' && meaning?.direction !== 'same'
 

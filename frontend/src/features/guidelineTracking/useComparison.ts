@@ -33,14 +33,20 @@ export function useComparison(guidelineId: string, from: string, to: string) {
 
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
 
-  /** Asks AI what the changes mean that are still open. The answers are saved on the server for everyone. */
+  /**
+   * Asks AI what the changes mean that are still open, a part at a time until none is left or no more answers come.
+   * The answers are saved on the server for everyone.
+   */
   const explain = useCallback(async () => {
     setExplaining({ busy: true, problem: null })
     try {
-      const { problem, ...explained } = await explainChanges(guidelineId, from, to)
-      if (!isOpen.current) return
-      setComparison(explained)
-      setExplaining({ busy: false, problem })
+      for (let left = Infinity; ;) {
+        const { problem, ...explained } = await explainChanges(guidelineId, from, to)
+        if (!isOpen.current) return
+        setComparison(explained)
+        if (problem !== null || explained.unjudged === 0 || explained.unjudged >= left) return setExplaining({ busy: false, problem })
+        left = explained.unjudged
+      }
     } catch (err) {
       if (isOpen.current) setExplaining({ busy: false, problem: messageOf(err) })
     }

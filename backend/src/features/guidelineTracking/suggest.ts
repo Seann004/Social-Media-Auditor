@@ -42,6 +42,8 @@ const DEFAULT_SEVERITY = 'major'
 const DEFAULT_CATEGORY = 'New requirements'
 /** An item already covers a new passage from this much shared text up. */
 const COVERED = 0.8
+/** "Shortcuts: Links to …" */
+const PRACTICE_NAME = /^([^:.;]{3,60}):\s/
 const MIN_SWAPPED_LETTERS = 5
 /** A sentence of an item that quotes the document loosely is the one that changed from this likeness up. */
 const SAME_SENTENCE = 0.7
@@ -128,6 +130,16 @@ function categoryFor(clause: string | null, items: readonly LibraryItem[]): stri
 /** Whether the checklist has an item about this text already. */
 export const isCovered = (text: string, items: readonly LibraryItem[]): boolean => items.some((item) => shared(text, clauseBody(item.verbatimClauseText)) >= COVERED)
 
+const unquoted = (text: string): string => text.toLowerCase().replace(/[‘’“”"]/g, "'").replace(/\s+/g, ' ')
+
+/** Whether the checklist cites this passage by its name only, as "Best Practices: 'Shortcuts'" does for "Shortcuts: Links to …". */
+function isNamedIn(text: string, items: readonly LibraryItem[]): boolean {
+  const name = PRACTICE_NAME.exec(text)?.[1]
+  return name !== undefined && items.some((item) => unquoted(clauseBody(item.verbatimClauseText)).includes(`'${unquoted(name)}'`))
+}
+
+const repeats = (text: string, other: string): boolean => unnumbered(text) === unnumbered(other) || shared(text, other) >= COVERED
+
 function draftNewItem(change: JudgedChange, items: readonly LibraryItem[]): SuggestionDraft {
   const text = unnumbered(change.after ?? '')
   return {
@@ -139,6 +151,8 @@ function draftNewItem(change: JudgedChange, items: readonly LibraryItem[]): Sugg
 /** What an admin could change in the checklist after the document changed. Written by fixed rules; AI may word the questions better. */
 export function draftSuggestions(changes: readonly JudgedChange[], items: readonly LibraryItem[]): SuggestionDraft[] {
   const isNew = ({ type, after, meaning }: JudgedChange) =>
-    type === 'added' && meaning?.direction === 'stricter' && !isCovered(after ?? '', items)
-  return [...affectedItems(changes, items).map(draftForItem), ...changes.filter(isNew).map((c) => draftNewItem(c, items))]
+    type === 'added' && meaning?.direction === 'stricter' && !isCovered(after ?? '', items) && !isNamedIn(after ?? '', items)
+  // A document can state a rule in a chapter and again in an annex.
+  const fresh = changes.filter(isNew).reduce<JudgedChange[]>((kept, c) => (kept.some((k) => repeats(k.after ?? '', c.after ?? '')) ? kept : [...kept, c]), [])
+  return [...affectedItems(changes, items).map(draftForItem), ...fresh.map((c) => draftNewItem(c, items))]
 }

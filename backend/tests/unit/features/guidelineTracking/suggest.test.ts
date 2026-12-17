@@ -73,6 +73,18 @@ describe('draftSuggestions', () => {
     expect(draftSuggestions([added('This part explains the terms used.', { meaning: null })], [item()])).toEqual([])
     expect(draftSuggestions([added(OLD)], [item()])).toEqual([])
   })
+  it('suggests nothing for a practice that the checklist has under its name', () => {
+    const practice = added('Self-explanatory URL: pages about privacy should use a web address that says what they show.')
+    const named = (clause: string) => [item({ verbatimClauseText: clause })]
+    expect(draftSuggestions([practice], named("Best Practices: 'Self-explanatory URL'."))).toEqual([])
+    expect(draftSuggestions([practice], named('Best Practices: “Self-Explanatory  URL”'))).toEqual([])
+    expect(draftSuggestions([practice], named("Best Practices: 'Shortcuts'."))).toHaveLength(1)
+  })
+  it('suggests a requirement once when the document says it twice', () => {
+    const text = 'Services must publish a yearly report on safety.'
+    const drafts = draftSuggestions([added(text, { clause: '4.5' }), added(`(a) ${text}`, { id: 1, clause: 'Annex' })], [item()])
+    expect(drafts.map((d) => d.reference)).toEqual(['4.5'])
+  })
   it('keeps the clause number of the document out of the checklist text', () => {
     const numbered = change({ before: `4.2 ${OLD}`, after: `4.2 ${NEW}` })
     expect(draftSuggestions([numbered], [item({ verbatimClauseText: OLD })])[0].clauseText).toBe(NEW)

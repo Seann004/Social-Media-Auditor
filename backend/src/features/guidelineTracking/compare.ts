@@ -128,15 +128,20 @@ function reworded(before: Sentence, after: Sentence): Draft {
   }
 }
 
-/** Sentences of one clause that came or went together are one change. */
-function byClause(sentences: readonly Sentence[]): Sentence[][] {
+function groupsOf(sentences: readonly Sentence[], isNext: (open: readonly Sentence[], sentence: Sentence) => boolean): Sentence[][] {
   const groups: Sentence[][] = []
   for (const sentence of sentences) {
     const open = groups.at(-1)
-    if (open && open[0].clause === sentence.clause) open.push(sentence)
+    if (open && !isNext(open, sentence)) open.push(sentence)
     else groups.push([sentence])
   }
   return groups
+}
+
+/** Sentences of one clause that came or went together are one change. A long passage, such as a whole annex, is one per paragraph. */
+function byClause(sentences: readonly Sentence[]): Sentence[][] {
+  return groupsOf(sentences, (open, s) => open[0].clause !== s.clause)
+    .flatMap((group) => (joinText(wordsOf(group)).length <= MAX_PASSAGE_CHARS ? [group] : groupsOf(group, (_open, s) => s.isFirst)))
 }
 
 const wordsOf = (group: readonly Sentence[]): Word[] => group.flatMap((s) => s.words)
@@ -185,6 +190,9 @@ function movedDraft(before: Sentence, after: Sentence): Draft {
   const plain = (words: readonly Word[]) => sideOf(words, () => false)
   return { type: 'moved', clause: after.clause, parts: [{ op: 'same', text: joinText(after.words) }], before: plain(before.words), after: plain(after.words) }
 }
+
+/** Above this, a passage that came or went is no longer one thing to read, judge or ask about. */
+const MAX_PASSAGE_CHARS = 600
 
 const ANCHORS_PER_PAGE = 4
 

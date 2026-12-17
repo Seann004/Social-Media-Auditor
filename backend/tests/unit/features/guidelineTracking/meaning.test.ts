@@ -121,6 +121,10 @@ describe('text that came, went or moved', () => {
 })
 
 describe('changeKey', () => {
+  it('sees no new meaning in a word that is only split or joined differently', () => {
+    expect(direction('Services should follow the recom- mendations on sign-up.', 'Services should follow the recommendations on sign up.')).toBe('same')
+    expect(direction('Users under 1 8 are asked first by the provider.', 'Users under 18 are asked first by the provider.')).not.toBe('same')
+  })
   it('stays the same for the same texts and differs otherwise', () => {
     const a = changeKey(change('modified', 'A.', 'B.'))
     expect(changeKey(change('modified', 'A.', 'B.'))).toBe(a)

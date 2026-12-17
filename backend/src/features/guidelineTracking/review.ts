@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { changeKey, meaningByRules, type Meaning } from './meaning.js'
+import { similarQuestions, type LibraryItem } from './itemMatch.js'
 import type { ReviewRepository, Suggestion } from './reviewRepository.js'
 import { judgeWithAi, wordQuestionsWithAi, type AskAi } from './ruleAi.js'
+import { toAskAbout, withSameEdits } from './sameEdit.js'
 import { draftSuggestions, isCovered, type JudgedChange, type SuggestionDraft } from './suggest.js'
 import type { Tracker } from './tracker.js'
 import { TrackingError } from './trackingError.js'
@@ -26,8 +28,10 @@ export interface AcceptRequest {
 export interface Review {
   /** Two versions, with what each change means. Asks no AI: it shows what is known. */
   compare(guidelineId: string, beforeId: string, afterId: string): Promise<JudgedComparison>
-  /** Asks AI about the changes the rules cannot judge, and keeps the answers. */
+  /** Asks AI about the changes the rules cannot judge, and keeps the answers. One go: without a `problem`, ask again for the rest. */
   explain(guidelineId: string, beforeId: string, afterId: string): Promise<JudgedComparison & { problem: string | null }>
+  /** Asks until every change is judged, the AI stops answering, or it takes too long. */
+  explainAll(guidelineId: string, beforeId: string, afterId: string): Promise<JudgedComparison & { problem: string | null }>
   /** Works out what could change in the checklist. The undecided suggestions of the newer version are replaced. */
   suggest(guidelineId: string, beforeId: string, afterId: string): Promise<{ suggestions: Suggestion[]; problem: string | null }>
   list(guidelineId: string): Promise<Suggestion[]>
@@ -44,10 +48,14 @@ export interface ReviewDeps {
   now?: () => Date
 }
 
-/** Most entries sent to AI in one go, so that a rewritten document does not use up the day's allowance. */
+/** Most entries sent to AI in one go, so that a request is answered in a few minutes and its answers are saved. */
 const MAX_ASKED = 60
+/** Questions of the checklist shown to AI with each new item, to find the ones that ask the same in other words. */
+const MAX_SIMILAR = 8
+/** Nobody waits longer for the news of a new version. Well under the time after which its follow-up counts as cut off. */
+const MAX_EXPLAINING_MS = 15 * 60_000
 const NO_AI = 'AI is not set up on this server, so only clear changes are judged.'
-const tooMany = (left: number): string => `There were too many changes to judge at once: ${left} are left. Ask again to go on.`
+const notAll = (left: number): string => `${left === 1 ? '1 change is' : `${left} changes are`} not judged yet, so some updates may be missing. Ask again to go on.`
 
 const asJudged = (c: Change & { meaning: Meaning | null }): JudgedChange =>
   ({ id: c.id, type: c.type, clause: c.clause, before: c.before?.text ?? null, after: c.after?.text ?? null, parts: c.parts, meaning: c.meaning })
@@ -71,7 +79,7 @@ export function createReview({ repo, compare, ask, now = () => new Date() }: Rev
   async function judge(guidelineId: string, beforeId: string, afterId: string): Promise<JudgedComparison> {
     const compared = await compare(guidelineId, beforeId, afterId)
     const known = await repo.listMeanings(guidelineId)
-    const changes = compared.changes.map((c) => ({ ...c, meaning: meaningByRules(c) ?? known.get(changeKey(c)) ?? null }))
+    const changes = withSameEdits(compared.changes.map((c) => ({ ...c, meaning: meaningByRules(c) ?? known.get(changeKey(c)) ?? null })))
     return { ...compared, changes, unjudged: changes.filter((c) => c.meaning === null).length, canAsk: ask !== null }
   }
 
@@ -79,24 +87,35 @@ export function createReview({ repo, compare, ask, now = () => new Date() }: Rev
     const judged = await judge(guidelineId, beforeId, afterId)
     if (judged.unjudged === 0) return { ...judged, problem: null }
     if (!ask) return { ...judged, problem: NO_AI }
-    const unclear = new Map(judged.changes.filter((c) => c.meaning === null).map((c) => [changeKey(c), { key: changeKey(c), before: c.before?.text ?? null, after: c.after?.text ?? null }]))
+    const unclear = new Map(toAskAbout(judged.changes).map((c) => [changeKey(c), { key: changeKey(c), before: c.before?.text ?? null, after: c.after?.text ?? null }]))
     const { found, problem } = await judgeWithAi([...unclear.values()].slice(0, MAX_ASKED), ask)
     if (found.size > 0) await repo.saveMeanings(guidelineId, found)
-    const result = await judge(guidelineId, beforeId, afterId)
-    return { ...result, problem: problem ?? (unclear.size > MAX_ASKED ? tooMany(result.unjudged) : null) }
+    return { ...(await judge(guidelineId, beforeId, afterId)), problem }
   }
 
-  async function wordQuestions(drafts: readonly SuggestionDraft[]): Promise<{ drafts: SuggestionDraft[]; problem: string | null }> {
+  async function explainAll(guidelineId: string, beforeId: string, afterId: string) {
+    const until = now().getTime() + MAX_EXPLAINING_MS
+    let last = await explain(guidelineId, beforeId, afterId)
+    for (let left = Infinity; last.unjudged > 0 && last.unjudged < left && now().getTime() < until;) {
+      left = last.unjudged
+      last = await explain(guidelineId, beforeId, afterId)
+    }
+    return last
+  }
+
+  async function wordQuestions(drafts: readonly SuggestionDraft[], items: readonly LibraryItem[]): Promise<{ drafts: SuggestionDraft[]; problem: string | null }> {
     const texts = (side: 'before' | 'after', draft: SuggestionDraft) => draft.changes.flatMap((c) => c[side] ?? []).join('\n') || null
     const entries = drafts.flatMap((draft, i) =>
-      draft.kind === 'remove' ? [] : [{ key: String(i), question: draft.oldQuestion, before: texts('before', draft), after: texts('after', draft) }])
+      draft.kind === 'remove' ? [] : [{ key: String(i), question: draft.oldQuestion, before: texts('before', draft), after: texts('after', draft),
+        ...(draft.kind === 'add' ? { similar: similarQuestions(draft.clauseText ?? '', items, MAX_SIMILAR) } : {}) }])
     if (!ask || entries.length === 0) return { drafts: [...drafts], problem: null }
     const { found, problem } = await wordQuestionsWithAi(entries.slice(0, MAX_ASKED), ask)
     return {
       problem,
-      drafts: drafts.map((draft, i) => {
-        const question = found.get(String(i))
-        return question === undefined ? draft : { ...draft, question, writtenBy: 'ai' as const }
+      drafts: drafts.flatMap((draft, i) => {
+        const worded = found.get(String(i))
+        if (worded === undefined) return [draft]
+        return worded.isNeedless ? [] : [{ ...draft, question: worded.question, writtenBy: 'ai' as const }]
       }),
     }
   }
@@ -107,15 +126,16 @@ export function createReview({ repo, compare, ask, now = () => new Date() }: Rev
   }
 
   async function suggest(guidelineId: string, beforeId: string, afterId: string) {
-    const { changes, problem } = await explain(guidelineId, beforeId, afterId)
-    const undecided = await undecidedOf(guidelineId, draftSuggestions(changes.map(asJudged), await repo.listItems(guidelineId)))
-    const worded = await wordQuestions(undecided)
+    const { changes, unjudged, problem } = await explain(guidelineId, beforeId, afterId)
+    const items = await repo.listItems(guidelineId)
+    const undecided = await undecidedOf(guidelineId, draftSuggestions(changes.map(asJudged), items))
+    const worded = await wordQuestions(undecided, items)
     // AI takes a while. What was decided in the meantime is left out too.
     const suggestions = (await undecidedOf(guidelineId, worded.drafts)).map((draft): Suggestion => ({
       ...draft, id: randomUUID(), guidelineId, versionId: afterId, status: 'pending', decidedBy: null, decidedAt: null, createdAt: now().toISOString(),
     }))
     await repo.replacePending(afterId, suggestions)
-    return { suggestions, problem: problem ?? worded.problem }
+    return { suggestions, problem: problem ?? worded.problem ?? (unjudged > 0 ? notAll(unjudged) : null) }
   }
 
   async function pendingOf(guidelineId: string, suggestionId: string): Promise<Suggestion> {
@@ -165,6 +185,7 @@ export function createReview({ repo, compare, ask, now = () => new Date() }: Rev
   return {
     compare: judge,
     explain: (guidelineId, beforeId, afterId) => once(`explain ${guidelineId} ${beforeId} ${afterId}`, () => explain(guidelineId, beforeId, afterId)),
+    explainAll: (guidelineId, beforeId, afterId) => once(`explain all ${guidelineId} ${beforeId} ${afterId}`, () => explainAll(guidelineId, beforeId, afterId)),
     suggest: (guidelineId, beforeId, afterId) => once(`suggest ${guidelineId} ${beforeId} ${afterId}`, () => suggest(guidelineId, beforeId, afterId)),
     list: repo.listSuggestions,
     countPending: repo.countPending,

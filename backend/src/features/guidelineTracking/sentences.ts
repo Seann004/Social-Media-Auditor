@@ -6,6 +6,8 @@ export interface Sentence {
   key: string
   /** The clause or heading it stands under, such as "4.2" or "Section 5". */
   clause: string | null
+  /** It is the first of a paragraph, a heading or a list entry. */
+  isFirst: boolean
 }
 
 const NUMBERED = /^\(?(\d{1,3}(?:\.\d{1,3}){1,5}|\d{1,3}(?=[.)]))[.)]?$/
@@ -150,10 +152,10 @@ export function sentencesOf(doc: PdfText): Sentence[] {
     }
     const label = marker?.kind === 'letter' && clause !== null ? `${clause} ${marker.label}` : clause
     const read = marker?.kind === 'bullet' ? words.slice(1) : words
-    return splitSentences(read).map((s) => ({ words: s, key: joinKeys(s), clause: label }))
+    return splitSentences(read).map((s, i) => ({ words: s, key: joinKeys(s), clause: label, isFirst: i === 0 }))
   })
   const ofNotes = paragraphsOf(notes).flatMap((lines) =>
-    splitSentences(lines.flatMap((l) => l.words)).map((s) => ({ words: s, key: joinKeys(s), clause: FOOTNOTE_CLAUSE })),
+    splitSentences(lines.flatMap((l) => l.words)).map((s, i) => ({ words: s, key: joinKeys(s), clause: FOOTNOTE_CLAUSE, isFirst: i === 0 })),
   )
   return [...ofText, ...ofNotes]
 }

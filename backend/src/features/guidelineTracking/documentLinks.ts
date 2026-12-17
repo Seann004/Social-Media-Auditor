@@ -122,11 +122,18 @@ export function suggestDocument(documents: readonly DocumentLink[], names: reado
   return scored.reduce((best, s) => (s.score > best.score || (s.score === best.score && isNewer(s.doc, best.doc)) ? s : best)).doc
 }
 
+const sameText = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** For names that say nothing, such as "Download PDF" to /a81f.pdf: the only new link, when it reads like the one that is gone. */
+function successorOf(fresh: readonly DocumentLink[], tracked: DocumentLink): DocumentLink | null {
+  return fresh.length === 1 && tracked.label !== '' && sameText(fresh[0].label, tracked.label) ? fresh[0] : null
+}
+
 /**
  * Which of a page's documents is the tracked one now. A link that was never there before and is named like the
  * tracked document is its new edition, even while the old one is still listed. Null when nothing is like it.
  */
 export function pickDocument(documents: readonly DocumentLink[], tracked: DocumentLink, knownUrls: readonly string[]): DocumentLink | null {
-  const fresh = mostAlike(documents.filter((d) => !knownUrls.includes(d.url)), tracked)
-  return fresh ?? documents.find((d) => d.url === tracked.url) ?? mostAlike(documents, tracked)
+  const fresh = documents.filter((d) => !knownUrls.includes(d.url))
+  return mostAlike(fresh, tracked) ?? documents.find((d) => d.url === tracked.url) ?? mostAlike(documents, tracked) ?? successorOf(fresh, tracked)
 }

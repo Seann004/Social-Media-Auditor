@@ -94,7 +94,7 @@ export default function CompareView({ guidelineId, versions, from, to, onPick }:
           {comparison && (
             <ChangePanel comparison={comparison} filter={filter} onFilter={setFilter} explaining={explaining} onExplain={explain} changes={changes} selectedId={selectedId} onSelect={select} />
           )}
-          {isAdmin && all.length > 0 && <FindUpdates guidelineId={guidelineId} from={from} to={to} />}
+          {isAdmin && all.length > 0 && <FindUpdates guidelineId={guidelineId} from={from} to={to} onPrepare={comparison?.canAsk && comparison.unjudged > 0 ? explain : undefined} />}
         </aside>
       </div>
     </>

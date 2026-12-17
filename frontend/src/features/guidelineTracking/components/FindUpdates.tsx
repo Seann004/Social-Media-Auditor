@@ -12,10 +12,12 @@ interface FindUpdatesProps {
   guidelineId: string
   from: string
   to: string
+  /** Has the changes judged that are still open. The updates follow from what the changes mean. */
+  onPrepare?: () => Promise<void>
 }
 
 /** Looks for checklist items that the change concerns, and opens them for a decision. */
-export default function FindUpdates({ guidelineId, from, to }: FindUpdatesProps) {
+export default function FindUpdates({ guidelineId, from, to, onPrepare }: FindUpdatesProps) {
   const navigate = useNavigate()
   const isOpen = useIsOpen()
   // Only a shortcut: without it, the button below still works.
@@ -30,6 +32,8 @@ export default function FindUpdates({ guidelineId, from, to }: FindUpdatesProps)
     setFailure(null)
     setIsNothing(false)
     try {
+      await onPrepare?.()
+      if (!isOpen()) return
       const { found, problem } = await suggestUpdates(guidelineId, from, to)
       if (!isOpen()) return
       if (found > 0) {
