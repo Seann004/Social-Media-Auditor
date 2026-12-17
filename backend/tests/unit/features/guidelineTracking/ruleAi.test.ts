@@ -64,6 +64,17 @@ describe('wordQuestionsWithAi', () => {
     expect([...found].filter(([, { isNeedless }]) => isNeedless).map(([key]) => key)).toEqual(['nothing', 'asked'])
     expect(JSON.parse(ask.mock.calls[0][1])[1]).toMatchObject({ similar: [{ n: 1, question: 'Is it done?' }] })
   })
+  it('understands a needless item without a question, and a question that only copies one of the checklist', async () => {
+    const ask: AskAi = async () => ({ items: [{ n: 1, question: '', asksNothing: true }, { n: 2, question: null, askedBy: 1 }, { n: 3, question: 'Is it done  quickly by the service' }, { n: 4, question: '' }] })
+    const entry = (key: string) => ({ key, question: null, before: null, after: 'Do it.', similar: ['Is it done quickly by the service?'] })
+    const { found, problem } = await wordQuestionsWithAi(['nothing', 'asked', 'copied', 'empty'].map(entry), ask)
+    expect([...found].map(([key, { isNeedless }]) => [key, isNeedless])).toEqual([['nothing', true], ['asked', true], ['copied', true]])
+    expect(problem).toBeNull()
+  })
+  it('does not lose an edit of an item that the AI answers without a question', async () => {
+    const ask: AskAi = async () => ({ items: [{ n: 1, question: '', asksNothing: true }] })
+    expect((await wordQuestionsWithAi([{ key: 'edit', question: 'Is it done?', before: 'a', after: 'b' }], ask)).found.size).toBe(0)
+  })
   const worded = async (reply: string, after: string, question: string | null = null) =>
     (await wordQuestionsWithAi([{ key: 'k', question, before: null, after }], async () => ({ items: [{ n: 1, question: reply }] }))).found.get('k')?.question
   it.each([
