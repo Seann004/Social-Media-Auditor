@@ -112,7 +112,7 @@ export async function fetchLibraryItemUsage(): Promise<Map<string, Set<string>>>
  * one the AI gave, not the one the admin may have changed it to.
  */
 function isExample(row: MappingRow): boolean {
-  return (row.status === 'confirmed' || row.status === 'rejected') && row.reviewMethod !== 'bulk'
+  return (row.status === 'confirmed' || row.status === 'rejected') && row.reviewMethod !== 'bulk' && row.reviewMethod !== 'manual'
 }
 
 function aiRelationOf(row: MappingRow): MappingRelation {
@@ -217,6 +217,7 @@ function describePair(pair: RankedPair) {
     score: pair.score,
     level: pair.level,
     rationale: row.rationale,
+    addedByAdmin: row.reviewMethod === 'manual',
     status: row.status,
     createdAt: row.createdAt,
     reviewedAt: row.reviewedAt,
@@ -247,6 +248,8 @@ export interface MappingPage {
   levels: Record<ConfidenceLevel, number>
   /** Guidelines that appear in at least one pair. */
   linkedGuidelineIds: string[]
+  /** Approved links an admin added by hand, which say nothing about the AI. */
+  addedByAdmin: number
 }
 
 const STATUSES: MappingStatus[] = ['suggested', 'confirmed', 'rejected']
@@ -269,6 +272,7 @@ export async function listMappings(filter: MappingFilter, offset = 0, limit = DE
     totals: countBy(ranked, STATUSES, (p) => p.row.status) as Record<MappingStatus, number>,
     levels: countBy(acrossLevels, LEVELS, (p) => p.level) as Record<ConfidenceLevel, number>,
     linkedGuidelineIds: Array.from(new Set(ranked.flatMap((p) => [p.itemA.guidelineId, p.itemB.guidelineId]))),
+    addedByAdmin: ranked.filter((p) => p.row.reviewMethod === 'manual').length,
   }
 }
 
