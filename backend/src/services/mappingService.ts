@@ -235,7 +235,7 @@ export function candidatePicker(
     if (!isRequirement(t)) return []
     const lexical = others
       .map((o, idx) => ({ id: o.itemId, score: similarity(t, otherTokens[idx]) }))
-      .filter(({ id, score }) => score >= MIN_SIMILARITY && isNew(item.itemId, id))
+      .filter(({ score }) => score >= MIN_SIMILARITY)
     const mine = vectors.get(item.itemId.toLowerCase())
     const semantic = mine === undefined
       ? null
@@ -244,8 +244,9 @@ export function candidatePicker(
           const theirs = vectors.get(o.itemId.toLowerCase())
           return theirs === undefined || !real.has(o.itemId) ? [] : [{ id: o.itemId, score: cosine(mine, theirs) }]
         })
-        .filter(({ id, score }) => score >= MIN_SEMANTIC_SIMILARITY && isNew(item.itemId, id))
-    return pickCandidates(lexical, semantic, limit).map((id) => byId.get(id) as GlobalItem)
+        .filter(({ score }) => score >= MIN_SEMANTIC_SIMILARITY)
+    // Picked before dropping pairs already compared, so running again never reaches further down the list.
+    return pickCandidates(lexical, semantic, limit).filter((id) => isNew(item.itemId, id)).map((id) => byId.get(id) as GlobalItem)
   }
 }
 
