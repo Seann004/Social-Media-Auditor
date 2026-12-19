@@ -642,6 +642,13 @@ describe('generateMappingsForGuideline cost controls', () => {
     expect(result.suggested).toBe(0)
   })
 
+  it('does not reach further down the list when the best candidates were already checked', () => {
+    const item = (itemId: string, itemDescription: string) => ({ itemId, guidelineId: itemId[0], guidelineName: '', shortName: null, category: '', itemDescription, itemName: null, itemCode: null, reference: null, verbatimClauseText: null })
+    const others = [item('b1', 'children accounts private default settings'), item('b2', 'children accounts private reporting')]
+    const pick = mapping.candidatePicker(others, new Map(), (_a, b) => b !== 'b1', 1)
+    expect(pick(item('a1', 'children accounts private default settings'))).toEqual([])
+  })
+
   it('compares a pair again when it was checked under an older prompt', async () => {
     tables.Mapping_Checked = [{ itemIdA: 'g1a', itemIdB: 'g2a', promptVersion: 'match-v0' }]
     const ask = askMatchingAge()

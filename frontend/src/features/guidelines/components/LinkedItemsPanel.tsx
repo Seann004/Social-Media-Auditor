@@ -16,6 +16,7 @@ import {
 } from '../../../lib/db'
 import { CONFIDENCE_SECTIONS } from './confidenceGroups'
 import LearningPanel from './LearningPanel'
+import AddLinkPanel from './AddLinkPanel'
 import GroupConfirmModal from './GroupConfirmModal'
 import { needsGroupConfirm } from './pairParts'
 import ConfidenceSection from './ConfidenceSection'
@@ -52,6 +53,7 @@ export default function LinkedItemsPanel({ guidelines }: Props) {
   const [confirming, setConfirming] = useState<ItemMapping | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const filters = useMemo<MappingFilters>(() => ({
@@ -168,7 +170,8 @@ export default function LinkedItemsPanel({ guidelines }: Props) {
       : <p role="status" className="text-sm text-slate-400 py-10 text-center">Loading linked items…</p>
   }
 
-  const reviewed = page.totals.confirmed + page.totals.rejected
+  const aiApproved = page.totals.confirmed - page.addedByAdmin
+  const reviewed = aiApproved + page.totals.rejected
   const withoutLinks = guidelines.filter((g) => !page.linkedGuidelineIds.includes(g.id))
   const filtered = Boolean(guidelineFilter || relationFilter || inUseOnly)
   const sectionStatuses: { status: MappingStatus; label: string }[] = tab === 'suggested'
@@ -197,7 +200,7 @@ export default function LinkedItemsPanel({ guidelines }: Props) {
         <div className="bg-white border border-slate-200 rounded-xl px-5 py-4">
           <p className="text-sm text-slate-500 font-medium mb-1">AI match precision</p>
           <p className="text-2xl font-semibold text-slate-900 tabular-nums">
-            {reviewed > 0 ? `${Math.round((page.totals.confirmed / reviewed) * 100)}%` : 'n/a'}
+            {reviewed > 0 ? `${Math.round((aiApproved / reviewed) * 100)}%` : 'n/a'}
           </p>
           <p className="text-xs text-slate-400 mt-1">Approved out of {reviewed} reviewed</p>
         </div>
@@ -230,6 +233,17 @@ export default function LinkedItemsPanel({ guidelines }: Props) {
         </div>
         {message && <p className="text-xs text-slate-600 mt-3" role="status">{message}</p>}
       </div>
+
+      <AddLinkPanel
+        guidelines={guidelines}
+        onAdded={(created) => {
+          setMessage(null)
+          setError(null)
+          setNotice(created ? 'Link added and approved.' : 'These two were already paired, so that pair is now approved.')
+          load()
+        }}
+      />
+      {notice && <p className="text-xs text-emerald-700 -mt-2" role="status">{notice}</p>}
 
       <LearningPanel version={reviewed} />
 

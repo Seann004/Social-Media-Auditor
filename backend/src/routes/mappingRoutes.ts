@@ -56,6 +56,9 @@ function sendError(res: Response, error: unknown) {
   if (error instanceof mapping.SuggestionNotFoundError || error instanceof mapping.MappingNotFoundError) {
     return res.status(404).json({ error: error.message })
   }
+  if (error instanceof mapping.InvalidLinkError) {
+    return res.status(400).json({ error: error.message })
+  }
   if (error instanceof mapping.MappingFailedError) {
     return res.status(502).json({ error: error.message })
   }
@@ -158,6 +161,21 @@ export function createMappingRouter({ ask }: Deps): Router {
         return res.status(400).json({ error: `At most ${review.MAX_BULK_PAIRS} pairs can be decided at once. Narrow the filter.` })
       }
       res.json(await review.reviewMappingsByFilter(parsed.value, expectedCount, status, relation, req.user!.userId))
+    } catch (error) {
+      sendError(res, error)
+    }
+  })
+
+  router.post('/mappings', requireAuth, requireRole('admin'), async (req, res) => {
+    try {
+      const { itemIdA, itemIdB, relation, note } = req.body ?? {}
+      if (typeof itemIdA !== 'string' || typeof itemIdB !== 'string' || !UUID_RE.test(itemIdA) || !UUID_RE.test(itemIdB)) {
+        return res.status(400).json({ error: 'itemIdA and itemIdB must be item ids.' })
+      }
+      if (!RELATIONS.includes(relation)) return res.status(400).json({ error: 'relation must be equivalent or partial.' })
+      if (note !== undefined && note !== null && typeof note !== 'string') return res.status(400).json({ error: 'note must be text.' })
+      const result = await mapping.addManualLink(itemIdA, itemIdB, relation, note ?? null, req.user!.userId)
+      res.status(result.created ? 201 : 200).json(result)
     } catch (error) {
       sendError(res, error)
     }

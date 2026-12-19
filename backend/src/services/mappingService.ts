@@ -37,7 +37,7 @@ export interface MappingRow {
   reviewedBy: string | null
   reviewedAt: string | null
   /** How the pair was decided. Missing on pairs decided before this was recorded. */
-  reviewMethod?: 'single' | 'bulk' | null
+  reviewMethod?: 'single' | 'bulk' | 'manual' | null
   /** The relation the AI gave the pair, which the admin's edit does not change. */
   aiRelation?: MappingRelation | null
 }
@@ -78,6 +78,8 @@ export class SuggestionNotFoundError extends Error {
 }
 
 export class MappingFailedError extends Error {}
+
+export class InvalidLinkError extends Error {}
 
 export async function fetchAllRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
   const rows: T[] = []
@@ -235,7 +237,7 @@ export function candidatePicker(
     if (!isRequirement(t)) return []
     const lexical = others
       .map((o, idx) => ({ id: o.itemId, score: similarity(t, otherTokens[idx]) }))
-      .filter(({ id, score }) => score >= MIN_SIMILARITY && isNew(item.itemId, id))
+      .filter(({ score }) => score >= MIN_SIMILARITY)
     const mine = vectors.get(item.itemId.toLowerCase())
     const semantic = mine === undefined
       ? null
@@ -244,8 +246,9 @@ export function candidatePicker(
           const theirs = vectors.get(o.itemId.toLowerCase())
           return theirs === undefined || !real.has(o.itemId) ? [] : [{ id: o.itemId, score: cosine(mine, theirs) }]
         })
-        .filter(({ id, score }) => score >= MIN_SEMANTIC_SIMILARITY && isNew(item.itemId, id))
-    return pickCandidates(lexical, semantic, limit).map((id) => byId.get(id) as GlobalItem)
+        .filter(({ score }) => score >= MIN_SEMANTIC_SIMILARITY)
+    // Picked before dropping pairs already compared, so running again never reaches further down the list.
+    return pickCandidates(lexical, semantic, limit).filter((id) => isNew(item.itemId, id)).map((id) => byId.get(id) as GlobalItem)
   }
 }
 
@@ -396,6 +399,49 @@ export async function reviewMapping(mappingId: string, status: MappingStatus, re
   if (error) throw error
   if (!data || data.length === 0) throw new MappingNotFoundError()
   return data[0]
+}
+
+/**
+ * A link the admin adds by hand, for a match the AI missed. It is approved at once. When the two items already have a
+ * pair, from the AI or an earlier decision, that pair is approved with the chosen relation instead.
+ */
+export async function addManualLink(itemIdA: string, itemIdB: string, relation: MappingRelation, note: string | null, userId: string) {
+  const items = await fetchGlobalItems()
+  const byId = new Map(items.map((i) => [i.itemId.toLowerCase(), i]))
+  const a = byId.get(itemIdA.toLowerCase())
+  const b = byId.get(itemIdB.toLowerCase())
+  if (!a || !b) throw new InvalidLinkError('Both items must be checklist items of a framework.')
+  if (a.guidelineId === b.guidelineId) throw new InvalidLinkError('Pick items from two different frameworks.')
+
+  const [first, second] = orderPair(a.itemId, b.itemId)
+  const { data: existing, error: findError } = await supabase
+    .from('Item_Mapping')
+    .select('mappingId')
+    .eq('itemIdA', first)
+    .eq('itemIdB', second)
+  if (findError) throw findError
+  if (existing && existing.length > 0) {
+    const updated = await reviewMapping(existing[0].mappingId, 'confirmed', relation, userId)
+    return { ...updated, created: false }
+  }
+
+  const { data, error } = await supabase
+    .from('Item_Mapping')
+    .insert({
+      itemIdA: first,
+      itemIdB: second,
+      relation,
+      confidence: null,
+      rationale: note?.trim() ? note.trim().slice(0, 500) : null,
+      status: 'confirmed',
+      reviewedBy: userId,
+      reviewedAt: new Date().toISOString(),
+      reviewMethod: 'manual',
+    })
+    .select('mappingId, status, relation')
+  invalidateMappingCache()
+  if (error) throw error
+  return { ...data![0], created: true }
 }
 
 export function describeItem(item: GlobalItem | undefined) {
