@@ -379,3 +379,18 @@ describe('buildStepPrompt: the run memory', () => {
     expect(system).toMatch(/finish at once/i)
   })
 })
+
+describe('the search_help action', () => {
+  it('is in the action list the AI is shown, with its words field', () => {
+    const { system } = buildStepPrompt(promptWith({}))
+    expect(system).toContain('{"type":"search_help","text":"..."}')
+  })
+
+  it('takes words to search, at most 100 characters', () => {
+    expect(appActionSchema.safeParse({ type: 'search_help', text: 'private account' }).success).toBe(true)
+    expect(appActionSchema.safeParse({ type: 'search_help', text: 'a'.repeat(100) }).success).toBe(true)
+    expect(appActionSchema.safeParse({ type: 'search_help', text: 'a'.repeat(101) }).success).toBe(false)
+    expect(appActionSchema.safeParse({ type: 'search_help' }).success).toBe(false)
+    expect(appActionSchema.safeParse({ type: 'search_help', text: '  ' }).success).toBe(false)
+  })
+})

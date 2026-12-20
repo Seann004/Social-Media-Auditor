@@ -37,6 +37,7 @@ export function appPartialSummary(stop: StopReason | null, unchecked: number): s
   if (stop === 'limit') return `AI limit reached (the daily limit, or the Claude credit is used up); ${plural(unchecked)} not checked`
   if (stop === 'tokens') return `The AI budget for one run was used up; ${plural(unchecked)} not checked`
   if (stop === 'timeout') return `The run ran out of time; ${plural(unchecked)} not checked`
+  if (stop === 'app_time_limit') return "The app's daily time limit for a test account was reached; run the rest another day"
   return `${plural(unchecked)} could not be checked`
 }
 

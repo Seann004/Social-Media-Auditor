@@ -10,7 +10,7 @@ import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
-import { isClearableBlock } from './appSafetyBlock.js'
+import { isClearableBlock, TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import { endWait, mayWait, startWait } from './liveRun.js'
 import { isSafetyPlaceLink, isSectionTitle, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry, isSettingsPage } from './appSafetyNav.js'
 import { plain } from './appSafetyText.js'
@@ -33,7 +33,7 @@ import {
 } from './appSteps.js'
 import type { AgentAccount, AppAction, AppChange, AppElement, AppSource, AppStep, AppView, StoppedBy } from './appTypes.js'
 import type { AssessItem } from './assess.js'
-import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_SIGN_IN_STEPS, APP_TOUR_MAX_SECTIONS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP } from './config.js'
+import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_HELP_SEARCHES, APP_MAX_SIGN_IN_STEPS, APP_TOUR_MAX_SECTIONS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP } from './config.js'
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import type { TokenMeter } from './runnerAssess.js'
 import type { StopReason } from './runnerFinish.js'
@@ -102,6 +102,8 @@ export interface CheckDeps {
   blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' }
   /** The settings tour's limit of sections per account; APP_TOUR_MAX_SECTIONS when not given. */
   tourMaxSections?: number
+  /** Searches help pages with SafetyAudit's own signed-out reader, for the search_help action. Without it, that action is refused. */
+  searchHelp?: (text: string, startUrls: string[]) => Promise<{ read: Array<{ url: string; title: string | null }> }>
 }
 
 const BLOCK_CLEARED = 'A bot check showed; it cleared (a person may have solved it) and the check carried on.'
@@ -140,6 +142,9 @@ const PAGE_UNREADABLE = 'The app page could not be read, so the check stopped.'
 const READ_PAGE = 'read the page'
 const PLANNED_SEARCH = 'planned the search'
 const SWEPT_SETTINGS = 'checked the settings sections'
+const HELP_SEARCH_LIMIT = `The help pages were already searched ${APP_MAX_HELP_SEARCHES} times in this check, the limit. Use what was found, or look in the app.`
+const NO_HELP_SEARCH = 'Help pages cannot be searched in this check.'
+const NO_SEARCH_BOX = 'No help page with a search box was found, so nothing was read.'
 /** Failed reads of the session's page in a row that end the check: the AI is not asked about pages it cannot see. */
 const UNREADABLE_PAGES_BEFORE_STOP = 2
 /** Done steps needed after the first sign-in before a finish is accepted at once. */
@@ -239,6 +244,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let tourSteps = 0
   /** The step noting an account the item needs and the check lacks: not counted against the limit. */
   let noteSteps = 0
+  /** Help-centre searches made in this check (the search_help action). */
+  let helpSearches = 0
   /** The help links seen on the pages so far. */
   let helpLinks: readonly HelpLink[] = []
   /** The settings links left out of the sweep (path to name), and the accounts whose full-sweep record was made. */
@@ -597,7 +604,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     for (let i = 0; i < 3 && signInSteps < APP_MAX_SIGN_IN_STEPS; i++) {
       const next = view === null ? null : nextSignInAction(view, who)
       if (next === null) return
-      await act(next as Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' }>)
+      await act(next as Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' } | { type: 'search_help' }>)
       signInSteps += 1
       if (steps.at(-1)?.outcome !== 'done') return
     }
@@ -653,6 +660,23 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     noteExplored(view?.url ?? pool.get(target.id)?.currentUrl() ?? '', 'switch')
   }
 
+  /**
+   * A help-centre search, made by SafetyAudit's own signed-out reader: the app's sessions are not used, so the page in view stays as it
+   * was. Recorded with no page; what was read is stored with the run as help pages for the judge.
+   */
+  async function searchHelpStep(action: Extract<AppAction, { type: 'search_help' }>): Promise<void> {
+    const verdict = checkAction(action, view, safety())
+    if (!verdict.allowed) return refuse(action, verdict.reason)
+    if (deps.searchHelp === undefined) return refuse(action, NO_HELP_SEARCH)
+    if (helpSearches >= APP_MAX_HELP_SEARCHES) return refuse(action, HELP_SEARCH_LIMIT)
+    helpSearches += 1
+    const startUrls = [...new Set([...helpLinks.map((l) => l.url), input.app.appUrl])]
+    const found = await deps.searchHelp(action.text, startUrls)
+    const titles = found.read.map((p) => `"${p.title ?? p.url}"`).join(', ')
+    const detail = found.read.length === 0 ? NO_SEARCH_BOX : `read ${found.read.length} help page(s): ${titles}`
+    await record({ action, outcome: found.read.length === 0 ? 'failed' : 'done', detail, refusalReason: null, view: null, screenshot: null })
+  }
+
   async function noteChange(change: DetectedChange, at: AppView, el: AppElement, who: AgentAccount): Promise<void> {
     const row = await deps.appRepo.addChange({
       runId: input.run.id,
@@ -682,7 +706,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     }
   }
 
-  async function act(action: Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' }>): Promise<void> {
+  async function act(action: Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' } | { type: 'search_help' }>): Promise<void> {
     const before = view
     const el = 'ref' in action && action.ref !== undefined ? (before?.elements.find((e) => e.ref === action.ref) ?? null) : null
     const refusal = credentialRefusal(action, el, before, account, account === null ? null : pool.stateOf(account.id).unusable)
@@ -763,6 +787,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     const block = view === null ? null : detectBlock(view)
     if (view === null || block === null) return false
     await record({ action: NO_ACTION, outcome: 'blocked', detail: block, refusalReason: null, view, screenshot: await shoot(), blocked: true })
+    // The app's daily time limit ends the whole check (and the run): every page after it is blank.
+    if (block === TIME_LIMIT_REASON) blockedAt = { url: view.url, detail: block }
     return true
   }
 
@@ -789,7 +815,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     const before = { steps: steps.length, signIn: signInSteps, autoOpen: autoOpenSteps }
     const order = [...input.accounts.filter((a) => a.untouched), ...input.accounts.filter((a) => !a.untouched)]
     for (const who of order) {
-      if (signal.aborted) break
+      if (signal.aborted || blockedAt !== null) break
       if (pool.stateOf(who.id).unusable === null) await tourAccount(who)
     }
     openLimit = autoOpenSteps + APP_MAX_AUTO_OPEN_STEPS
@@ -802,6 +828,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   }
 
   if (input.tour === true && deps.autoOpenSettings === true) await runSettingsTour()
+  if (blockedAt !== null) return outcome({ stoppedBy: blockedAt })
 
   if (plan.missingAccount !== null) {
     const detail = `This item ${plan.missingAccount}, and the project has none: the check goes on with the accounts it has.`
@@ -867,7 +894,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       return outcome({ finished: isAiFinish(saved), evidenceSteps })
     }
     const signInStep = isSignInStep(action) && signInSteps < APP_MAX_SIGN_IN_STEPS
-    if (action.type === 'switch_account') {
+    if (action.type === 'search_help') {
+      await searchHelpStep(action)
+    } else if (action.type === 'switch_account') {
       await switchAccount(action)
       if (signInStep) signInSteps += 1
       await signInByItself()

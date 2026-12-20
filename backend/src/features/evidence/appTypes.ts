@@ -97,6 +97,8 @@ export type AppAction =
   | { type: 'toggle'; ref: string; target?: string }
   | { type: 'back' }
   | { type: 'switch_account'; account: string }
+  /** A help-centre search by SafetyAudit's own signed-out reader (appHelpSearch.ts): nothing is typed into the app. */
+  | { type: 'search_help'; text: string }
   | { type: 'finish'; observations: string; evidenceSteps: number[] }
 
 export type AppStepOutcome = 'done' | 'refused' | 'failed' | 'blocked'

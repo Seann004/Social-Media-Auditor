@@ -98,6 +98,8 @@ export function describeAction(action: AppAction, view: AppView | null): string 
       return 'went back'
     case 'switch_account':
       return `switched to ${action.account}`
+    case 'search_help':
+      return `searched the help pages for "${action.text}"`
     case 'finish':
       return 'finished the check'
   }

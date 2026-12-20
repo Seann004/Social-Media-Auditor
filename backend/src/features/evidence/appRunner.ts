@@ -9,6 +9,8 @@ import { decideStep as groqDecideStep } from './appAgent.js'
 import { runCheck, type CheckDeps } from './appCheck.js'
 import { agentAccountOf } from './loginKind.js'
 import { loadHelpPages, readHelpPages, type HelpPages } from './appHelpPages.js'
+import { searchHelp } from './appHelpSearch.js'
+import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import { judgeItem, liveHighlighter } from './appJudge.js'
 import type { AppRepository } from './appRepository.js'
 import { restoreChanges } from './appRestore.js'
@@ -255,7 +257,9 @@ async function checkOne(
       earlierSteps: memory,
     }),
   )
-  return { result, help: read.help, steps: read.steps, swept: outcome.sweptSettings }
+  // The app's daily time limit: nothing more can be seen on that account today, so the run stops after this item.
+  const timeLimit = outcome.stoppedBy?.detail === TIME_LIMIT_REASON && result.stop === null
+  return { result: timeLimit ? { ...result, stop: 'app_time_limit' } : result, help: read.help, steps: read.steps, swept: outcome.sweptSettings }
 }
 
 async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): Promise<Progress> {
@@ -327,7 +331,7 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   const { repo, screenshots, apiKey, model } = ctx.deps
   const setup: CheckSetup = {
     appRepo: app.appRepo,
-    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: app.blockWait ?? blockWaitSetting() },
+    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: app.blockWait ?? blockWaitSetting(), searchHelp: (text, startUrls) => searchHelp(ctx, { text, startUrls }) },
     source,
     agents: accounts.map(agentAccountOf),
     pool,

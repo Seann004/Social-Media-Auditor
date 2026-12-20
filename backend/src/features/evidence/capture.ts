@@ -53,6 +53,8 @@ export interface CapturedPageData {
   capturedAt: string
   /** The page's links with the words they show (only for a page read whole): for a reader that picks links by their words. */
   anchors?: Array<{ url: string; text: string }>
+  /** The page's search forms (only for a page read whole): for a help search (appHelpSearch.ts). */
+  searchForms?: Array<{ action: string; method: string; field: string }>
 }
 
 export interface CaptureOptions {
@@ -286,7 +288,7 @@ async function loadPage(page: Page, entry: QueueEntry, guard: UrlGuard, history:
       screenshot,
       contentHash: content.text ? createHash('sha256').update(content.text).digest('hex') : null,
       capturedAt: new Date().toISOString(),
-      ...(access.status === 'ok' ? { anchors: content.anchors } : {}),
+      ...(access.status === 'ok' ? { anchors: content.anchors, searchForms: content.searchForms } : {}),
     },
     links: access.status === 'ok' ? content.links : [],
   }

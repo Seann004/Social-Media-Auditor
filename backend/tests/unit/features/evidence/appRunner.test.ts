@@ -498,6 +498,41 @@ describe('executeAppRun, the settings tour', () => {
   })
 })
 
+describe("executeAppRun, the app's daily time limit", () => {
+  const LIMIT_SUMMARY = "The app's daily time limit for a test account was reached; run the rest another day"
+
+  it('says what to do in the run summary', () => {
+    expect(appPartialSummary('app_time_limit', 2)).toBe(LIMIT_SUMMARY)
+  })
+
+  it('stops the run at the limit page: the item is stored as blocked, the rest are not checked, and the AI is asked nothing more', async () => {
+    world.social.setMode({ settingsMenu: true, extraMenuHtml: '<a href="/settings/screen-time">Screen time</a>', sectionBlock: { viewer: 'teen15', kind: 'time_limit' } })
+    kit.scripts.i1 = [...signIn('Teen 15'), openPath('/settings/screen-time'), openPath('/home'), openPath('/settings')]
+    const run = await kit.run({ checkedItemIds: ['i1', 'i2', 'i3'] })
+    expect(run.status).toBe('partial')
+    expect(run.uncheckedItemIds).toEqual(['i2', 'i3'])
+    expect(run.error).toBe(LIMIT_SUMMARY)
+    const [first] = await kit.suggestions(run.id)
+    expect(first?.itemId).toBe('i1')
+    expect(first?.flags.some((f) => f.type === 'inaccessible' && /daily time limit/.test(f.reason))).toBe(true)
+    // The AI was not asked anything after the limit page, and never about the other items.
+    expect(kit.prompts.some((p) => p.item.id !== 'i1')).toBe(false)
+    expect(kit.prompts.every((p) => !/screen-time/.test(p.view?.url ?? ''))).toBe(true)
+  })
+
+  it('stops the run when the settings tour meets the limit page, with no full sweep for that account', async () => {
+    world.social.setMode({ settingsMenu: true, extraMenuHtml: '<a href="/settings/screen-time">Screen time</a>', sectionBlock: { viewer: 'teen15', kind: 'time_limit' } })
+    kit.deps.app = { ...(kit.deps.app as NonNullable<typeof kit.deps.app>), autoSignIn: true, autoOpenSettings: true }
+    kit.scripts.i1 = []
+    const run = await kit.run({ checkedItemIds: ['i1', 'i2'] })
+    expect(run.error).toBe(LIMIT_SUMMARY)
+    expect(run.uncheckedItemIds).toEqual(['i2'])
+    const steps = await kit.appRepo.listSteps(run.id, 'i1')
+    expect(steps.filter(isFullSweep).map((s) => s.accountLabel)).not.toContain('Teen 15')
+    expect(kit.prompts).toHaveLength(0)
+  })
+})
+
 describe('executeAppRun, the run memory', () => {
   it('a later item is judged with the pages an earlier item opened, marked as from an earlier item', async () => {
     kit.scripts.i1 = [...signIn('Teen 15'), openPath('/settings')]

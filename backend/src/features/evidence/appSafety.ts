@@ -49,7 +49,7 @@ export type SafetyVerdict = { allowed: true } | { allowed: false; rule: SafetyRu
 
 const ALLOWED: SafetyVerdict = { allowed: true }
 export const UNTOUCHED_REASON =
-  "This account is kept untouched so its settings show the app's defaults; nothing on it may be changed. Look, open links, or switch to another account."
+  "This account is kept untouched so its settings show the app's defaults; nothing on it may be changed or typed into. To search help pages use search_help; to search inside the app, switch to an account that is not kept untouched."
 const CHANGING_TYPES = ['toggle', 'select', 'type']
 const REPORT_NEXT = /^\s*next\b/i
 const REPORT_WORDS = /\breport/i
@@ -265,6 +265,11 @@ function checkScope(action: AppAction, element: AppElement | null, view: AppView
 
 /** The first refusal wins. */
 export function checkAction(action: AppAction, view: AppView | null, ctx: SafetyContext): SafetyVerdict {
+  // A help search is made by SafetyAudit's own signed-out reader and touches no account; its words name no real person.
+  if (action.type === 'search_help') {
+    const typed = checkTypedText(action.text, ctx)
+    return typed.ok ? ALLOWED : refuse('own_accounts', typed.reason)
+  }
   if (ctx.currentAccount === null && action.type !== 'switch_account') {
     return refuse('no_account', 'No test account is in use yet; choose one first.')
   }

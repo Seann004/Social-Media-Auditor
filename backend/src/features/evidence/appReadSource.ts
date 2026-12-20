@@ -606,6 +606,38 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? { x, y } : null
   }
 
+  // Where to rest the mouse to show the controls of the card the element sits on (a video, a post): the centre of its nearest
+  // ancestor, up to eight levels up, at least four times its size. A hover never clicks.
+  const cardPoint = (ref) => {
+    const entry = live(ref)
+    if (!entry) return null
+    const own = dom.rect(entry.el)
+    const area = Math.max(own.width * own.height, 1)
+    let target = dom.parentElement(entry.el)
+    for (let level = 0; target && level < 8; level++, target = dom.parentElement(target)) {
+      const r = dom.rect(target)
+      if (r.width * r.height >= area * 4) break
+    }
+    if (!target || target === dom.body(document) || target === dom.root(document)) return null
+    if (!isInView(dom.rect(target))) dom.scrollIntoView(target, { block: 'center', inline: 'center', behavior: 'instant' })
+    const r = dom.rect(target)
+    const x = (r.left + r.right) / 2
+    const y = (r.top + r.bottom) / 2
+    return r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? { x, y } : null
+  }
+
+  // Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section: such a press shows
+  // more choices and changes nothing. Any other covered control stays unpressed.
+  const focusMenuOpener = (ref) => {
+    const entry = live(ref)
+    if (!entry) return false
+    const popup = clean(dom.getAttribute(entry.el, 'aria-haspopup')).toLowerCase()
+    const opensMore = (popup !== '' && popup !== 'false') || dom.getAttribute(entry.el, 'aria-expanded') !== null
+    if (!opensMore) return false
+    dom.focus(entry.el)
+    return dom.activeElement(document) === entry.el
+  }
+
   const focus = (ref) => {
     const entry = live(ref)
     if (!entry) return false
@@ -710,5 +742,5 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return painted.length
   }
 
-  globalThis.__evidenceApp = { read, point, hoverPoint, focus, choose, follow, opensNewTab, markSecret, mask, unmask }
+  globalThis.__evidenceApp = { read, point, hoverPoint, cardPoint, focus, focusMenuOpener, choose, follow, opensNewTab, markSecret, mask, unmask }
 })()`

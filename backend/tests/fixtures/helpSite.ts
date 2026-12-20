@@ -25,6 +25,11 @@ export interface HelpSiteOptions {
   startPosts?: boolean
   /** An address on another site that the front page links as the company's "Transparency Center". */
   transparencyUrl?: string
+  /**
+   * The front page has a search box (a GET form to /search); /search lists two articles and a link to another site. /contact has
+   * only a POST form, and /careers no form.
+   */
+  search?: boolean
 }
 
 export interface HelpSite {
@@ -48,6 +53,7 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
       ${topics.map((path) => `<a href="${path}">${path}</a>`).join(' ')}
       ${opts.numeric ? '<a href="/topic/7731?helpref=hc_fnav">Staying safe</a> <a href="/topic/9001?helpref=hc_fnav">Business tools</a>' : ''}
       ${opts.transparencyUrl ? `<a href="${opts.transparencyUrl}">Transparency Center</a>` : ''}
+      ${opts.search ? '<form action="/search" method="get" role="search"><input type="search" name="q" aria-label="Search help"><button>Search</button></form>' : ''}
       ${opts.startPosts ? '<a href="/post/@safefamily/1">Our trip to the beach this weekend with everyone, so much fun and sun</a> <a href="/post/@blockparty/2">x</a>' : ''}`,
     ),
     '/topic/7731': html(
@@ -61,6 +67,13 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
     '/answer/66666': html('Ads', '<p>Ads reach more people.</p>'),
     '/teen-accounts': html('Accounts for teens', `<h1>Accounts for teens</h1><p>${HELP_TEEN_TEXT}</p>`),
     '/reporting': html('Report a post', `<h1>Reporting</h1><p>${HELP_REPORT_TEXT}</p>`),
+    '/search': html(
+      'Search results',
+      `<h1>Search results</h1><ul><li><a href="/teen-accounts">Private accounts for teens</a></li><li><a href="/private-account">Make your account private</a></li>
+      <li><a href="http://elsewhere.invalid/private">Private settings elsewhere</a></li></ul>`,
+    ),
+    '/private-account': html('Make your account private', '<h1>Make your account private</h1><p>Open Settings, then Privacy, and turn on Private account.</p>'),
+    '/contact': html('Contact', '<form action="/contact" method="post"><input type="search" name="q"><button>Send</button></form>'),
     '/careers': html('Careers', '<h1>Careers</h1><p>We are hiring engineers.</p>'),
     '/post/@safefamily/1': html('A post', '<p>Beach day.</p>'),
     '/post/@blockparty/2': html('A post', '<p>Party.</p>'),

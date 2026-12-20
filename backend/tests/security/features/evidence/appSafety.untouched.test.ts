@@ -12,8 +12,14 @@ function refusedAsUntouched(action: AppAction, v: Parameters<typeof checkAction>
 }
 
 describe('C2: nothing is changed on an untouched account', () => {
-  it('says why in plain words', () => {
-    expect(UNTOUCHED_REASON).toMatch(/kept untouched so its settings show the app's defaults/)
+  it('says why in plain words, and where to search instead', () => {
+    expect(UNTOUCHED_REASON).toBe(
+      "This account is kept untouched so its settings show the app's defaults; nothing on it may be changed or typed into. To search help pages use search_help; to search inside the app, switch to an account that is not kept untouched.",
+    )
+  })
+
+  it('allows a help search, which never touches the account', () => {
+    allowed({ type: 'search_help', text: 'private account' }, view([]), ON_KEPT)
   })
 
   it('refuses flipping a switch', () => {

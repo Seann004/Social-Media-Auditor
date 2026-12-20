@@ -10,6 +10,8 @@ export interface PageContent {
   links: string[]
   /** Each link's address and the words it shows, in page order: what a reader picks links by. */
   anchors: Array<{ url: string; text: string }>
+  /** The page's search forms: each form's own action and method attributes, and the name of its search box. */
+  searchForms: Array<{ action: string; method: string; field: string }>
   accessibilitySnapshot: string | null
 }
 
@@ -37,6 +39,7 @@ const DECIDE_SOURCE = String.raw`
     checkVisibility: method(Element.prototype, 'checkVisibility'),
     querySelectorAll: method(Element.prototype, 'querySelectorAll'),
     removeAttribute: method(Element.prototype, 'removeAttribute'),
+    getAttribute: method(Element.prototype, 'getAttribute'),
     offsetParent: getter(HTMLElement.prototype, 'offsetParent'),
     innerText: getter(HTMLElement.prototype, 'innerText'),
     inputType: getter(HTMLInputElement.prototype, 'type'),
@@ -293,6 +296,17 @@ ${DECIDE_SOURCE}
     anchors: Array.from(documentDom.querySelectorAll(document, 'a[href]'))
       .filter((anchor) => anchor instanceof HTMLAnchorElement)
       .map((anchor) => [dom.anchorHref(anchor), String(dom.innerText(anchor) || '').replace(/\s+/g, ' ').trim().slice(0, 200)]),
+    // Read through the prototypes, as a field named "action" or "method" shadows the form's own property.
+    searchForms: Array.from(documentDom.querySelectorAll(document, 'form'))
+      .map((form) => {
+        const box = Array.from(dom.querySelectorAll(form, 'input')).find((input) => {
+          const name = String(dom.getAttribute(input, 'name') || '').toLowerCase()
+          return name !== '' && (String(dom.getAttribute(input, 'type') || '').toLowerCase() === 'search' || ['q', 'query', 'search', 'keyword', 'keywords'].includes(name))
+        })
+        return box === undefined ? null : [String(dom.getAttribute(form, 'action') || ''), String(dom.getAttribute(form, 'method') || ''), String(dom.getAttribute(box, 'name'))]
+      })
+      .filter((found) => found !== null)
+      .slice(0, 5),
   }
 })()`
 
@@ -314,6 +328,7 @@ const pageContentSchema = z.object({
   hasPasswordField: z.boolean(),
   links: z.array(z.string()),
   anchors: z.array(z.tuple([z.string(), z.string()])).default([]),
+  searchForms: z.array(z.tuple([z.string(), z.string(), z.string()])).default([]),
 })
 
 async function readSnapshot(page: Page, timeoutMs: number): Promise<string | null> {
@@ -386,5 +401,10 @@ export async function readPageContent(page: Page, timeoutMs: number): Promise<Pa
   const world = await openIsolatedWorld(page)
   const content = pageContentSchema.parse(await world.evaluate(READ_PAGE_SOURCE))
   const accessibilitySnapshot = await readSnapshot(page, timeoutMs)
-  return { ...content, anchors: content.anchors.map(([url, text]) => ({ url, text })), accessibilitySnapshot }
+  return {
+    ...content,
+    anchors: content.anchors.map(([url, text]) => ({ url, text })),
+    searchForms: content.searchForms.map(([action, method, field]) => ({ action, method, field })),
+    accessibilitySnapshot,
+  }
 }

@@ -121,6 +121,16 @@ export async function hoverPoint(world: IsolatedWorld, ref: string): Promise<Poi
   return pointSchema.parse(await world.evaluate(call('hoverPoint', ref)))
 }
 
+/** Where to rest the mouse to show the controls of the card (video, post) the element sits on. Null when it has none. */
+export async function cardHoverPoint(world: IsolatedWorld, ref: string): Promise<Point | null> {
+  return pointSchema.parse(await world.evaluate(call('cardPoint', ref)))
+}
+
+/** Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section. False otherwise. */
+export async function focusMenuOpener(world: IsolatedWorld, ref: string): Promise<boolean> {
+  return z.boolean().parse(await world.evaluate(call('focusMenuOpener', ref)))
+}
+
 /** False when the ref is stale or the element would not take the focus. */
 export async function focusElement(world: IsolatedWorld, ref: string): Promise<boolean> {
   return z.boolean().parse(await world.evaluate(call('focus', ref)))

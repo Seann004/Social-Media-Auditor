@@ -53,6 +53,26 @@ const TEST_IDS_BODY = `<main>
   <button type="button" data-e2e="comment-icon">Comments</button>
   <button type="button">${ICON}</button>
 </main>`
+/**
+ * A video card, as a video app draws it: its "…" menu button and a Send button sit under a see-through cover that goes only when
+ * the video itself is hovered (not the buttons). With `stuck` the cover never goes. #status says what was pressed.
+ */
+function coveredCardBody(stuck: boolean): string {
+  const reveal = stuck ? '' : `document.getElementById('video').addEventListener('mouseenter', () => document.getElementById('cover')?.remove())`
+  return `<div id="card" style="position:relative;width:400px;height:520px;border:1px solid #888">
+  <div id="video" style="position:absolute;left:0;top:0;width:400px;height:430px;background:#ddd">A video</div>
+  <button id="more" type="button" aria-haspopup="menu" aria-label="More options" style="position:absolute;right:8px;top:450px;width:40px;height:40px">…</button>
+  <button id="send" type="button" style="position:absolute;left:8px;top:450px;width:120px;height:40px">Send message</button>
+  <div id="cover" style="position:absolute;left:0;top:435px;width:400px;height:85px;z-index:5;background:transparent"></div>
+</div>
+<div id="menu" hidden><button type="button">Report</button> <button type="button">Not interested</button></div>
+<p id="status"></p>
+<script>
+  ${reveal}
+  document.getElementById('more').addEventListener('click', () => { document.getElementById('menu').hidden = false; document.getElementById('status').textContent = 'Menu open' })
+  document.getElementById('send').addEventListener('click', () => { document.getElementById('status').textContent = 'Sent' })
+</script>`
+}
 /** How long /slow takes to answer. */
 export const SOCIAL_SLOW_MS = 4_000
 
@@ -795,6 +815,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
     'GET /hover-post': (ctx) => send(ctx.res, hoverPostPage()),
+    'GET /covered-card': (ctx) => send(ctx.res, page('Video', coveredCardBody(ctx.url.searchParams.get('stuck') === '1'))),
     // A sign-in pop-up over a mask that covers the whole page behind it, as TikTok draws it.
     // Settings rows as TikTok draws them: a heading, a line of explanation, and a switch with no label of its own.
     'GET /rows': (ctx) =>

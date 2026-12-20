@@ -8,6 +8,7 @@ import {
   APP_HISTORY_LINE_CHARS,
   APP_MAX_ELEMENTS,
   APP_MAX_HANDLES,
+  APP_MAX_HELP_SEARCH_CHARS,
   APP_MAX_TYPE_CHARS,
   APP_PAGE_TEXT_CHARS,
   APP_PROMPT_ACCOUNT_CHARS,
@@ -56,6 +57,7 @@ Action shapes:
 {"type":"toggle","ref":"e3"} or, only as rule 2 says, {"type":"toggle","ref":"e3","target":"<other account label>"}
 {"type":"back"}
 {"type":"switch_account","account":"<account label>"}
+{"type":"search_help","text":"..."}
 {"type":"finish","observations":"what the steps show","evidenceSteps":[1,2]}
 "ref" is an element reference from the page outline.
 
@@ -186,6 +188,7 @@ export const appActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('toggle'), ref: z.string(), target: z.string().optional() }),
   z.object({ type: z.literal('back') }),
   z.object({ type: z.literal('switch_account'), account: z.string() }),
+  z.object({ type: z.literal('search_help'), text: z.string().trim().min(1).max(APP_MAX_HELP_SEARCH_CHARS) }),
   z.object({
     type: z.literal('finish'),
     observations: z.string(),

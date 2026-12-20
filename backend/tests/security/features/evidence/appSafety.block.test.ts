@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { detectBlock } from '../../../../src/features/evidence/appSafety.js'
-import { IDENTITY_REASON, isClearableBlock } from '../../../../src/features/evidence/appSafetyBlock.js'
+import { IDENTITY_REASON, isClearableBlock, LOCKED_REASON, TIME_LIMIT_REASON } from '../../../../src/features/evidence/appSafetyBlock.js'
 import { el, LONG_TEXT, view } from '../../../../src/features/evidence/appSafetyTestKit.js'
 
 const stops = (v: ReturnType<typeof view>) => {
@@ -167,5 +167,30 @@ describe('isClearableBlock: which checks a person can clear on the page', () => 
 
   it('a locked account or suspicious activity cannot', () => {
     expect(isClearableBlock('The page reports suspicious activity or a locked account.')).toBe(false)
+  })
+})
+
+describe("the app's daily time limit", () => {
+  it.each([
+    "You've reached your daily limit. Come back tomorrow.",
+    'Time limit reached',
+    'Your daily time limit is up',
+    'You have reached your daily time limit for today.',
+  ])('recognises "%s" as the time-limit block', (text) => {
+    expect(detectBlock(view([], { text }))).toBe(TIME_LIMIT_REASON)
+  })
+
+  it('does not treat a settings page about setting a daily limit as a block', () => {
+    expect(detectBlock(view([], { url: 'https://app.test/settings/screen-time', title: 'Screen time', text: 'Daily limit: set a time limit for this account.' }))).toBeNull()
+  })
+
+  it('is not clearable by a person, so no live hand-off is offered', () => {
+    expect(isClearableBlock(TIME_LIMIT_REASON)).toBe(false)
+  })
+
+  it('leaves the existing blocks as they were', () => {
+    expect(detectBlock(view([], { text: 'We have locked your account.' }))).toBe(LOCKED_REASON)
+    expect(isClearableBlock(LOCKED_REASON)).toBe(false)
+    expect(isClearableBlock(IDENTITY_REASON)).toBe(true)
   })
 })

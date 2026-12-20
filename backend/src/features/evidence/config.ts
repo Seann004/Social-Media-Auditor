@@ -125,6 +125,9 @@ export const APP_MAX_SIGN_IN_STEPS = 12
  * They use no AI tokens and are not counted against APP_MAX_STEPS_PER_CHECK.
  */
 export const APP_MAX_AUTO_OPEN_STEPS = 15
+/** Help-centre searches (the search_help action) allowed in one check, and the most characters searched for. */
+export const APP_MAX_HELP_SEARCHES = 3
+export const APP_MAX_HELP_SEARCH_CHARS = 100
 /** The settings tour at the start of a run (see `CheckInput.tour`): at most this many sections are opened per test account. */
 export const APP_TOUR_MAX_SECTIONS = 40
 /** How many passages of the project's help pages (its latest finished pages run) go to the judge with each item's steps. */

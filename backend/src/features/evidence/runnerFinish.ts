@@ -5,7 +5,8 @@ import { toAnswerStatus, type Suggestion } from './types.js'
 
 
 /** 'report_filed': an app run saw a report sent after one click, and stopped (app runs only). */
-export type StopReason = 'limit' | 'tokens' | 'timeout' | 'report_filed'
+/** 'app_time_limit': an app run met the app's daily time limit on a test account (see TIME_LIMIT_REASON). */
+export type StopReason = 'limit' | 'tokens' | 'timeout' | 'report_filed' | 'app_time_limit'
 
 const plural = (n: number): string => `${n} ${n === 1 ? 'category' : 'categories'}`
 

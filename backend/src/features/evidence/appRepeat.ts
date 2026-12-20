@@ -14,7 +14,7 @@ export const REPEATED_ACTION = 'Repeated the same action; try something differen
  */
 export const REPEATED_FILL = 'Repeated the same fill.'
 
-type ActAction = Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' }>
+type ActAction = Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' } | { type: 'search_help' }>
 
 /**
  * What counts as the page for this rule: its address, its text, and the kinds and on/off states of its

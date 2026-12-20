@@ -12,6 +12,7 @@ import { APP_LOGIN_FAILURES_BEFORE_UNUSABLE } from '../../../../src/features/evi
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS })
 
 const COVERED = 'The element was covered or had moved, so it was not clicked.'
+const PRESSED_BY_KEYBOARD = 'Pressed by keyboard, as the button was covered.'
 const OUTSIDE = 'The app moved to an address outside it, so the page was left.'
 const LOGIN = 'teen.login@example.test'
 const LINK_OUTSIDE = 'The link led outside the app, so it was not followed.'
@@ -250,6 +251,47 @@ describe('actions', () => {
     expectOk(await onControl(session, 'button', 'more', 'click'))
 
     await vi.waitFor(async () => expect(await session.page.textContent('#status')).toBe('More pressed'))
+  })
+
+  it('a menu button under a cover that goes only when its card is hovered opens its menu', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-card`)
+
+    expectOk(await onControl(session, 'button', 'More options', 'click'))
+
+    await vi.waitFor(async () => expect(await session.page.textContent('#status')).toBe('Menu open'))
+    const names = (await session.read()).elements.map((e) => e.name)
+    expect(names).toEqual(expect.arrayContaining(['Report', 'Not interested']))
+  })
+
+  it('a menu button that stays covered is pressed by keyboard, and says so', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-card?stuck=1`)
+
+    const result = await onControl(session, 'button', 'More options', 'click')
+
+    expect(result).toEqual({ ok: true, detail: PRESSED_BY_KEYBOARD })
+    await vi.waitFor(async () => expect(await session.page.textContent('#status')).toBe('Menu open'))
+  })
+
+  it('a covered button that does not open a menu is never pressed by keyboard', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-card?stuck=1`)
+
+    const result = await onControl(session, 'button', 'Send message', 'click')
+
+    expect(result).toEqual({ ok: false, detail: COVERED })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await session.page.textContent('#status')).toBe('')
+  })
+
+  it('a button gone from the page still fails as covered after every try', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-card?stuck=1`)
+    const more = find(await session.read(), 'button', 'More options').ref
+    await session.page.evaluate(() => document.getElementById('more')?.remove())
+
+    expect(await session.execute({ type: 'click', ref: more })).toEqual({ ok: false, detail: COVERED })
   })
 
   it('a toggle under a cover that goes on hover is toggled after the hover', async () => {
