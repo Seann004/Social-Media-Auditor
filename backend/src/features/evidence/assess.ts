@@ -31,6 +31,8 @@ export interface AssessedItem {
   confidence: Confidence
   /** App checks only: a "no" the AI based on a full search that never found the feature, not on a quoted statement. */
   notFoundAfterSearch: boolean
+  /** App checks only: a second check did not confirm the answer from its quotes; the answer is kept, flagged. */
+  secondCheckUnconfirmed?: boolean
 }
 
 export interface AssessInput {

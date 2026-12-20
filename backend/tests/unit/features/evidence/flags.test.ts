@@ -237,3 +237,23 @@ describe('computeFlags: a "no" that rests on a search', () => {
     expect(types(searched())).toEqual(['not_found_after_search'])
   })
 })
+
+describe('computeFlags: second check not confirmed', () => {
+  it('adds the second-check warning when the answer is marked', () => {
+    expect(computeFlags(input({ secondCheckUnconfirmed: true }))).toContainEqual({
+      type: 'second_check_unconfirmed',
+      reason: 'A second check did not confirm this answer from the quoted text.',
+    })
+  })
+
+  it('adds no such warning without the mark', () => {
+    expect(types(input())).not.toContain('second_check_unconfirmed')
+    expect(types(input({ secondCheckUnconfirmed: false }))).not.toContain('second_check_unconfirmed')
+  })
+
+  it('keeps the other warnings alongside it', () => {
+    const t = types(input({ secondCheckUnconfirmed: true, confidence: 'low' }))
+    expect(t).toContain('low_confidence')
+    expect(t).toContain('second_check_unconfirmed')
+  })
+})

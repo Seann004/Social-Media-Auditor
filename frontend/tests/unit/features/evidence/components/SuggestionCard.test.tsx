@@ -405,6 +405,21 @@ describe('SuggestionCard for a "no" that rests on a search', () => {
   })
 })
 
+describe('SuggestionCard for an answer the second check doubted', () => {
+  const reason = 'A second check did not confirm this answer from the quoted text.'
+
+  it('shows the Second check not sure label with its reason', () => {
+    renderCard({ suggestion: makeSuggestion({ source: 'app', confidence: 'low', flags: [{ type: 'second_check_unconfirmed', reason }] }) })
+    expect(screen.getByText('Second check not sure')).toBeInTheDocument()
+    expect(screen.getByText(reason)).toBeInTheDocument()
+  })
+
+  it('shows no such label without the warning', () => {
+    renderCard({ suggestion: makeSuggestion({ source: 'app', flags: [] }) })
+    expect(screen.queryByText('Second check not sure')).not.toBeInTheDocument()
+  })
+})
+
 describe('SuggestionCard for a code repository suggestion', () => {
   const repoCard = (over: Partial<SuggestionView> = {}) =>
     makeSuggestion({ source: 'repo', commitSha: 'abc1234def5678', hasCode: true, flags: [{ type: 'comments_only', reason: 'Only comments or documentation support this.' }], ...over })

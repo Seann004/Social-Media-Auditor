@@ -19,6 +19,7 @@ export type FlagType =
   | 'comments_only'
   | 'default_unverified'
   | 'not_found_after_search'
+  | 'second_check_unconfirmed'
 
 export interface ReviewFlag {
   type: FlagType

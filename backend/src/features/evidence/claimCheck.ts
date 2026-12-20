@@ -76,14 +76,7 @@ export const verifyClaim: VerifyClaim = async ({ item, claim, quotes, notFound, 
   return { supported: !parsed.success || parsed.data.verdict === 'supports', tokensUsed: tokens }
 }
 
-/** What an unconfirmed claim becomes: no answer, the AI's reason kept, and a sentence saying why. */
-export function withdrawnClaim(result: AssessedItem): AssessedItem {
-  return {
-    ...result,
-    suggestedResult: null,
-    evidenceSufficient: false,
-    notFoundAfterSearch: false,
-    confidence: 'low',
-    reason: `A second check did not confirm the answer "${result.suggestedResult}" from the quoted text, so no answer is suggested. ${result.reason}`,
-  }
+/** What an unconfirmed claim becomes: the same answer, at low confidence, marked so the auditor sees the doubt. */
+export function unconfirmedClaim(result: AssessedItem): AssessedItem {
+  return { ...result, confidence: 'low', secondCheckUnconfirmed: true }
 }

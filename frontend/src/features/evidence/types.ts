@@ -22,6 +22,7 @@ export type FlagType =
   | 'comments_only'
   | 'default_unverified'
   | 'not_found_after_search'
+  | 'second_check_unconfirmed'
 
 export interface ReviewFlag {
   type: FlagType
@@ -279,6 +280,7 @@ export const FLAG_LABEL: Partial<Record<FlagType, string>> = {
   comments_only: 'Comments only',
   default_unverified: 'Check the default',
   not_found_after_search: 'Not found after search',
+  second_check_unconfirmed: 'Second check not sure',
 }
 
 // Mirrors the live routes in backend/src/features/evidence/appRoutes.ts

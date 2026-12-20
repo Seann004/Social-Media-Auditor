@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CLAIM_CHECK_MAX_OUTPUT_TOKENS, verifyClaim, withdrawnClaim } from '../../../../src/features/evidence/claimCheck.js'
+import { CLAIM_CHECK_MAX_OUTPUT_TOKENS, unconfirmedClaim, verifyClaim } from '../../../../src/features/evidence/claimCheck.js'
 
 const ITEM = { id: 'i1', guidelineId: 'g1', category: 'Privacy', name: null, text: 'Is the account private?', helpText: null }
 const fetchMock = vi.fn()
@@ -44,11 +44,26 @@ describe('verifyClaim', () => {
   })
 })
 
-describe('withdrawnClaim', () => {
-  it('clears the answer and keeps the first reason', () => {
-    const out = withdrawnClaim({ itemId: 'i1', suggestedResult: 'no', reason: 'Because.', quotes: [], evidenceSufficient: true, conflicting: false, webAssessable: true, confidence: 'high' })
-    expect(out).toMatchObject({ suggestedResult: null, evidenceSufficient: false, confidence: 'low' })
-    expect(out.reason).toContain('Because.')
+describe('unconfirmedClaim', () => {
+  const base = { itemId: 'i1', reason: 'Because.', quotes: [{ passageId: 'p1', text: 'Your account is private.' }], evidenceSufficient: true, conflicting: false, webAssessable: true, confidence: 'high' as const, notFoundAfterSearch: false }
+
+  it('keeps a doubted "yes" with its quotes and reason, at low confidence, marked', () => {
+    const input = { ...base, suggestedResult: 'yes' as const }
+    const out = unconfirmedClaim(input)
+    expect(out).toMatchObject({ suggestedResult: 'yes', reason: 'Because.', quotes: base.quotes, confidence: 'low', secondCheckUnconfirmed: true })
+  })
+
+  it('keeps a doubted "no" the same way', () => {
+    const out = unconfirmedClaim({ ...base, suggestedResult: 'no' })
+    expect(out).toMatchObject({ suggestedResult: 'no', confidence: 'low', secondCheckUnconfirmed: true })
+  })
+
+  it('returns a new copy and leaves the original unchanged', () => {
+    const input = { ...base, suggestedResult: 'yes' as const }
+    const out = unconfirmedClaim(input)
+    expect(out).not.toBe(input)
+    expect(input.confidence).toBe('high')
+    expect(input).not.toHaveProperty('secondCheckUnconfirmed')
   })
 })
 

@@ -21,9 +21,12 @@ export interface FlagInput {
   aboutDefault?: boolean
   /** An app check's "no" that rests on a full search that never found the feature (see `judgeItem`). */
   notFoundAfterSearch?: boolean
+  /** An app check's answer a second check did not confirm from its quotes (see `unconfirmedClaim`). */
+  secondCheckUnconfirmed?: boolean
 }
 
 const MAX_URLS_NAMED = 3
+const SECOND_CHECK_REASON = 'A second check did not confirm this answer from the quoted text.'
 const NO_QUOTE_REASON = 'The AI gave this result without quoting any captured page.'
 const NOT_ASSESSABLE_REASON: Readonly<Record<RunSource, string>> = {
   pages: "This item needs internal evidence, which a website can't show.",
@@ -129,6 +132,10 @@ export function computeFlags(input: FlagInput): ReviewFlag[] {
   // No page states the feature is missing (or that it is not offered): the auditor sees where the AI looked before trusting the answer.
   if (input.source === 'app' && input.notFoundAfterSearch === true && (input.suggestedResult === 'no' || input.suggestedResult === 'yes')) {
     flags.push({ type: 'not_found_after_search', reason: reasonFromAi(input.aiReason, NOT_FOUND_REASON) })
+  }
+
+  if (input.secondCheckUnconfirmed === true) {
+    flags.push({ type: 'second_check_unconfirmed', reason: SECOND_CHECK_REASON })
   }
 
   // For app and repo checks, a null result with too little evidence is already missing_evidence: the AI

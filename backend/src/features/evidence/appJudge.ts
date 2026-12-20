@@ -16,7 +16,7 @@ import { normaliseForMatch } from './quotes.js'
 import { queryOf, storeRound, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
 import { isFullSweep } from './appSteps.js'
-import { withdrawnClaim, type AccountQuote, type QuoteAccount } from './claimCheck.js'
+import { unconfirmedClaim, type AccountQuote, type QuoteAccount } from './claimCheck.js'
 import { abortable, isGroqLimit, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { CapturedPage, Passage, Suggestion } from './types.js'
 
@@ -286,7 +286,7 @@ async function confirmClaims(
         ctx.signal,
       )
       meter.add(verdict.tokensUsed)
-      checked.push(verdict.supported ? r : withdrawnClaim(r))
+      checked.push(verdict.supported ? r : unconfirmedClaim(r))
     } catch (err) {
       if (ctx.signal.aborted || isGroqLimit(err)) throw err
       logRunProblem(ctx, 'Could not run the second check of a claim, so the first answer stands', err)

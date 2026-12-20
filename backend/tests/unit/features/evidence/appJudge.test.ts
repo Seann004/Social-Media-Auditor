@@ -834,11 +834,27 @@ describe('judgeItem: the second check of a claim', () => {
     expect(meter.used()).toBe(100)
   })
 
-  it('withdraws a claim the second check does not confirm', async () => {
+  it('keeps a claim the second check does not confirm, at low confidence with a warning', async () => {
     const { stored } = await judgeWith(async () => ({ supported: false, tokensUsed: 10 }))
-    expect(stored?.suggestedResult).toBeNull()
-    expect(stored?.reason).toMatch(/second check did not confirm/i)
+    expect(stored?.suggestedResult).toBe('yes')
     expect(stored?.confidence).toBe('low')
+    expect(stored?.flags).toContainEqual({ type: 'second_check_unconfirmed', reason: 'A second check did not confirm this answer from the quoted text.' })
+  })
+
+  it('adds no second-check warning when the second check agrees', async () => {
+    const { stored } = await judgeWith(async () => ({ supported: true, tokensUsed: 10 }))
+    expect(stored?.flags.map((f) => f.type)).not.toContain('second_check_unconfirmed')
+  })
+
+  it('does not ask the second check when the judge gives no answer', async () => {
+    const verify = vi.fn(async () => ({ supported: false, tokensUsed: 1 }))
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = () => ({ results: [result({ suggestedResult: null, quotes: [], evidenceSufficient: false })], missingItemIds: [], tokensUsed: 70 })
+    kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: verify }
+    const stored = await judgeItem(kit.ctx, { item: ITEM, platform: 'Social', steps: kit.steps, evidenceSteps: [2], stoppedBy: null, meter: meterOf(), highlighter: null })
+    expect(verify).not.toHaveBeenCalled()
+    expect(stored?.suggestedResult).toBeNull()
   })
 
   it('keeps the first answer when the second check fails', async () => {
@@ -1036,7 +1052,7 @@ describe('judgeItem: a "no" that rests on a search', () => {
     expect(verify.mock.calls.map(([input]) => input.notFound === true)).toEqual([true, false])
   })
 
-  it('a not-found "no" the second check rejects becomes no answer', async () => {
+  it('a not-found "no" the second check rejects is kept with the second-check warning', async () => {
     const kit = await createKit()
     await recordDefault(kit)
     await recordSweep(kit)
@@ -1045,8 +1061,9 @@ describe('judgeItem: a "no" that rests on a search', () => {
 
     const s = await judge(kit)
 
-    expect(s?.suggestedResult).toBeNull()
-    expect(types(s)).not.toContain('not_found_after_search')
+    expect(s?.suggestedResult).toBe('no')
+    expect(s?.confidence).toBe('low')
+    expect(types(s)).toContain('second_check_unconfirmed')
   })
 })
 
