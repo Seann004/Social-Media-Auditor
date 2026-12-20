@@ -571,8 +571,8 @@ describe('GeneratorPage Full document (Claude)', () => {
   const RESULT = {
     model: 'claude-sonnet-5-5',
     items: [
-      { id: 'i1', category: 'Age', text: 'Does the service verify the age of every user?', severity: 'major' as const, reference: 'Art. 5', helpText: 'Look at sign-up', verbatimClauseText: 'Providers must verify the age of every user.', quoteFound: true },
-      { id: 'i2', category: 'Profiling', text: 'Is profiling of children off by default?', severity: 'critical' as const, reference: 'Art. 6', helpText: '', verbatimClauseText: 'Profiling is never allowed.', quoteFound: false },
+      { id: 'i1', category: 'Age', text: 'Does the service verify the age of every user?', severity: 'major' as const, reference: 'Art. 5', helpText: 'Look at sign-up', verbatimClauseText: 'Providers must verify the age of every user.', itemName: 'Repeated phone pop-ups', itemCode: '3.1.1', quoteFound: true },
+      { id: 'i2', category: 'Profiling', text: 'Is profiling of children off by default?', severity: 'critical' as const, reference: 'Art. 6', helpText: '', verbatimClauseText: 'Profiling is never allowed.', itemName: '', itemCode: '', quoteFound: false },
     ],
     categories: ['Age', 'Profiling'],
     quotesNotFound: 1,
@@ -619,6 +619,15 @@ describe('GeneratorPage Full document (Claude)', () => {
     expect(within(fine).queryByLabelText('Quote not found in the PDF')).toBeNull()
   })
 
+  it('shows each item\'s number and name, and no empty label', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('3.1.1 · Repeated phone pop-ups', {}, { timeout: 5000 })).toBeInTheDocument()
+    const unnamed = screen.getByText('2. Is profiling of children off by default?')
+    expect(unnamed.previousElementSibling?.textContent ?? '').not.toContain('·')
+  })
+
   it('saves the items with their clause text', async () => {
     vi.mocked(uploadVersion).mockReset().mockResolvedValue({} as never)
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
@@ -632,6 +641,8 @@ describe('GeneratorPage Full document (Claude)', () => {
       'Providers must verify the age of every user.',
       'Profiling is never allowed.',
     ])
+    const named = payload.items.map((i) => { const x = i as { itemName?: string; itemCode?: string }; return [x.itemCode, x.itemName] })
+    expect(named[0]).toEqual(['3.1.1', 'Repeated phone pop-ups'])
   })
 
   it('shows the failure message, and Try again returns to Start', async () => {

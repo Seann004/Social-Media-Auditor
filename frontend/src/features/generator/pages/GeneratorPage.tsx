@@ -189,6 +189,8 @@ export default function GeneratorPage() {
       reference: item.reference || undefined,
       helpText: item.helpText || undefined,
       verbatimClauseText: item.verbatimClauseText || undefined,
+      itemName: item.itemName || undefined,
+      itemCode: item.itemCode || undefined,
     }))
     setGeneratedGuideline({
       id: guidelineId,
@@ -1164,6 +1166,11 @@ export default function GeneratorPage() {
                               </button>
                             </div>
                           </div>
+                          {(item.itemCode || item.itemName) && (
+                            <p className="mb-1 text-xs font-medium text-slate-500 break-words">
+                              {[item.itemCode, item.itemName].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
                           <p className="text-sm text-slate-700 leading-relaxed font-semibold">
                             {idx + 1}. {item.text}
                           </p>

@@ -19,12 +19,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('estimateWholeDocumentCost', () => {
-  it('estimates the EDPB PDF (213,000 characters) at about $0.38', () => {
-    expect(estimateWholeDocumentCost(213_000, PRICES)).toBe(0.38)
+  it('estimates the EDPB PDF (213,000 characters) at about $0.66', () => {
+    expect(estimateWholeDocumentCost(213_000, PRICES)).toBe(0.66)
   })
 
-  it('estimates an empty document at $0.01', () => {
-    expect(estimateWholeDocumentCost(0, PRICES)).toBe(0.01)
+  it('estimates an empty document at $0.02', () => {
+    expect(estimateWholeDocumentCost(0, PRICES)).toBe(0.02)
   })
 })
 

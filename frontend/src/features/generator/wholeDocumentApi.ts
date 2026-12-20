@@ -11,6 +11,8 @@ export interface GeneratedItem {
   reference: string
   helpText: string
   verbatimClauseText: string
+  itemName: string
+  itemCode: string
   quoteFound: boolean
 }
 
@@ -41,9 +43,9 @@ export interface WholeDocumentInfo {
 }
 
 const PROMPT_TOKENS = 1500
-const MAX_OUTPUT_TOKENS = 64_000
+const MAX_OUTPUT_TOKENS = 128_000
 const CHARS_PER_TOKEN = 4
-const OUTPUT_SHARE = 0.5
+const OUTPUT_SHARE = 1
 
 export function getWholeDocumentInfo(): Promise<WholeDocumentInfo> {
   return request<WholeDocumentInfo>('/generator/whole-document/info')
