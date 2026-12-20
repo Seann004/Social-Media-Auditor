@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { dayOf } from './archive.js'
+import { searchDocuments } from './deepSearch.js'
 import { suggestDocument, type DocumentLink } from './documentLinks.js'
 import { knownSourceFor } from './knownSources.js'
 import type {
@@ -55,7 +56,7 @@ export interface GuidelineOverview {
 
 export type Preview =
   | ({ kind: 'pdf'; url: string; pageCount: number } & FromArchive)
-  | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[]; suggestedUrl: string | null } & FromArchive)
+  | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[]; suggestedUrl: string | null; unopened: number } & FromArchive)
   | { kind: 'blocked'; url: string; reason: string }
 
 /** Something an admin has to look at: the website keeps the app out, or the checks keep failing. */
@@ -220,7 +221,8 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     try {
       const opened = await web.open(url)
       if (opened.kind === 'pdf') return { kind: 'pdf', url: opened.url, pageCount: (await shelf.read(opened.bytes)).text.pageCount, ...archivedOn(opened) }
-      return { kind: 'page', url: opened.url, title: opened.title, documents: opened.documents, suggestedUrl: suggestDocument(opened.documents, names)?.url ?? null, ...archivedOn(opened) }
+      const { documents, unopened } = await searchDocuments(web, opened, names)
+      return { kind: 'page', url: opened.url, title: opened.title, documents, suggestedUrl: suggestDocument(documents, names)?.url ?? null, unopened, ...archivedOn(opened) }
     } catch (err) {
       if (!isBlocked(err)) throw err
       refusals.set(key, { url, err, at: now().getTime() })

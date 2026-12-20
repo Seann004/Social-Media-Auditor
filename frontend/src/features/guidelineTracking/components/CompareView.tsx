@@ -6,7 +6,7 @@ import { marksOf, NO_MARKS, placeOf } from '../marks'
 import { matchingPlace } from '../scrollSync'
 import type { Change, GuidelineVersion, Side, VersionComparison } from '../types'
 import { useComparison } from '../useComparison'
-import ChangePanel, { ChangeStepper, NO_FILTER, passes, type ChangeFilter } from './ChangePanel'
+import ChangePanel, { ChangeStepper } from './ChangePanel'
 import CompareToolbar from './CompareToolbar'
 import { ErrorNote } from './Dialog'
 import DocumentPane from './DocumentPane'
@@ -35,7 +35,6 @@ const across = ({ anchors, before, after }: VersionComparison, from: Side, place
 export default function CompareView({ guidelineId, versions, from, to, onPick }: CompareViewProps) {
   const isAdmin = useStore((s) => s.users.find((u) => u.id === s.currentUserId)?.role === 'admin')
   const { comparison, error, retry, explaining, explain } = useComparison(guidelineId, from, to)
-  const [filter, setFilter] = useState<ChangeFilter>(NO_FILTER)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [isSynced, setIsSynced] = useState(true)
   const [zoom, setZoom] = useState(1)
@@ -44,7 +43,7 @@ export default function CompareView({ guidelineId, versions, from, to, onPick }:
   const afterPane = useRef<PdfPaneHandle>(null)
 
   const all = comparison?.changes ?? NO_CHANGES
-  const changes = useMemo(() => (filter === NO_FILTER ? all : all.filter((c) => passes(filter, c))), [all, filter])
+  const changes = all
   const marks = useMemo(() => ({ before: marksOf(changes, 'before'), after: marksOf(changes, 'after') }), [changes])
 
   const followBefore = useCallback((place: number) => {
@@ -92,7 +91,7 @@ export default function CompareView({ guidelineId, versions, from, to, onPick }:
           {error && <div className="space-y-3 p-4"><ErrorNote>{error}</ErrorNote><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>}
           {!comparison && !error && <p className="text-sm text-slate-500 text-center px-6 py-10 animate-pulse">Comparing the two documents…</p>}
           {comparison && (
-            <ChangePanel comparison={comparison} filter={filter} onFilter={setFilter} explaining={explaining} onExplain={explain} changes={changes} selectedId={selectedId} onSelect={select} />
+            <ChangePanel comparison={comparison} explaining={explaining} onExplain={explain} changes={changes} selectedId={selectedId} onSelect={select} />
           )}
           {isAdmin && all.length > 0 && <FindUpdates guidelineId={guidelineId} from={from} to={to} onPrepare={comparison?.canAsk && comparison.unjudged > 0 ? explain : undefined} />}
         </aside>

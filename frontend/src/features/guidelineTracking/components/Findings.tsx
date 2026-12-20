@@ -67,25 +67,31 @@ function Blocked({ reason }: { reason: string }) {
 
 function Documents({ formId, preview, choice, onChoose, disabled }: FindingsProps & { preview: Extract<Preview, { kind: 'page' }> }) {
   const choices = [
-    ...preview.documents.map((d) => ({ value: d.url, title: d.label, hint: d.url })),
-    { value: PAGE_TEXT, title: 'The text of this page', hint: 'For a guideline written on the page itself. The page is saved as a PDF.' },
+    ...preview.documents.map((d) => ({ value: d.url, title: d.label, hint: d.url, foundOn: d.foundOn?.title || null })),
+    { value: PAGE_TEXT, title: 'The text of this page', hint: 'For a guideline written on the page itself. The page is saved as a PDF.', foundOn: null },
   ]
   return (
     <fieldset disabled={disabled} className="min-w-0">
       <legend className={LABEL}>
-        {preview.documents.length > 0 ? 'Which document is this guideline?' : 'This page links to no PDF. Track its own text instead?'}
+        {preview.documents.length > 0 ? 'Which document is this guideline?' : 'No PDF on this page or the pages it links to. Track its own text instead?'}
       </legend>
       <div className="max-h-60 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
-        {choices.map(({ value, title, hint }) => (
+        {choices.map(({ value, title, hint, foundOn }) => (
           <label key={value} className={`flex items-start gap-2.5 px-3 py-2.5 text-sm cursor-pointer ${choice === value ? 'bg-blue-50 text-slate-900' : 'text-slate-700 hover:bg-slate-50'}`}>
             <input type="radio" name={`${formId}-document`} checked={choice === value} onChange={() => onChoose(value)} className="mt-1.5 accent-blue-600 shrink-0" />
             <span className="min-w-0">
               <span className="block break-words">{title}</span>
+              {foundOn && <span className="block text-2xs text-slate-600 break-words">on {foundOn}</span>}
               <span className="block text-2xs text-slate-500 truncate" title={hint}>{hint}</span>
             </span>
           </label>
         ))}
       </div>
+      {(preview.unopened ?? 0) > 0 && (
+        <p className="mt-1.5 text-2xs text-slate-500">
+          {preview.unopened} linked {preview.unopened === 1 ? 'page' : 'pages'} could not be opened.
+        </p>
+      )}
     </fieldset>
   )
 }

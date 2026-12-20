@@ -1,16 +1,37 @@
 export interface PageLink {
   url: string
   text: string
+  /** Sits in the page's main part, not in a menu, header or footer. Unknown on older readers. */
+  inMain?: boolean
 }
 
 /** A document a page links to. */
 export interface DocumentLink {
   url: string
   label: string
+  /** The page one level down where it was found. Absent for the page that was typed in. */
+  foundOn?: { url: string; title: string }
 }
 
 const MAX_DOCUMENTS = 200
 const MAX_LABEL_CHARS = 200
+export const MAX_PAGES_TO_VISIT = 10
+export const MAX_FILE_LIKE_LINKS = 20
+
+/** Query parts that only change from visit to visit, such as eSafety's ?v=1797802739784. */
+const CACHE_BUSTERS = new Set(['v', 't', 'ts', '_', 'cb', 'cachebuster', 'timestamp'])
+const LONG_NUMBER = /^\d{8,}$/
+
+/** The address without a #part and without parts that change on every visit, for telling documents apart. */
+export function stableAddress(url: string): string {
+  if (!URL.canParse(url)) return url
+  const parsed = new URL(url)
+  parsed.hash = ''
+  for (const [name, value] of [...parsed.searchParams]) {
+    if (CACHE_BUSTERS.has(name.toLowerCase()) && LONG_NUMBER.test(value)) parsed.searchParams.delete(name)
+  }
+  return parsed.href
+}
 
 function absolute(url: string, pageUrl: string): string | null {
   try {
@@ -134,6 +155,66 @@ function successorOf(fresh: readonly DocumentLink[], tracked: DocumentLink): Doc
  * tracked document is its new edition, even while the old one is still listed. Null when nothing is like it.
  */
 export function pickDocument(documents: readonly DocumentLink[], tracked: DocumentLink, knownUrls: readonly string[]): DocumentLink | null {
-  const fresh = documents.filter((d) => !knownUrls.includes(d.url))
-  return mostAlike(fresh, tracked) ?? documents.find((d) => d.url === tracked.url) ?? mostAlike(documents, tracked) ?? successorOf(fresh, tracked)
+  const known = new Set(knownUrls.map(stableAddress))
+  const trackedAt = stableAddress(tracked.url)
+  const fresh = documents.filter((d) => !known.has(stableAddress(d.url)))
+  return mostAlike(fresh, tracked) ?? documents.find((d) => stableAddress(d.url) === trackedAt) ?? mostAlike(documents, tracked) ?? successorOf(fresh, tracked)
+}
+
+const isWebAddress = (url: string): boolean => /^https?:$/.test(new URL(url).protocol)
+
+/**
+ * Pages on the same website, linked from the page's main part, to look for documents one level down: those whose
+ * name fits one of the guideline's names first, then in page order. Uses all links when the page has no main part.
+ */
+export function pickPagesToVisit(links: readonly PageLink[], pageUrl: string, names: readonly string[], max = MAX_PAGES_TO_VISIT): PageLink[] {
+  const page = new URL(pageUrl)
+  const hasMain = links.some((link) => link.inMain)
+  const seen = new Set([stableAddress(page.href)])
+  const candidates: PageLink[] = []
+  for (const link of links) {
+    const url = absolute(link.url, pageUrl)
+    if (url === null || (hasMain && !link.inMain) || isPdfLink(url, link.text)) continue
+    const key = stableAddress(url)
+    if (new URL(url).hostname !== page.hostname || seen.has(key)) continue
+    seen.add(key)
+    candidates.push({ ...link, url })
+  }
+  const topics = names.map(topicWords)
+  const fit = (link: PageLink) => Math.max(0, ...topics.map((topic) => overlap(topic, topicWords(`${link.text} ${new URL(link.url).pathname}`))))
+  return candidates
+    .map((link, order) => ({ link, order, score: fit(link) }))
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, max)
+    .map(({ link }) => link)
+}
+
+const FILE_LIKE_TEXT = /\b(download|file|attachment)s?\b/i
+const FILE_LIKE_ADDRESS = /\/(download|attachment|file)s?(\/|$)|[?&](id|file)=/i
+
+/** Links that may lead to a document without saying PDF, such as "Download" to /node/12. Each once, in page order. */
+export function findFileLikeLinks(links: readonly PageLink[], pageUrl: string, max = MAX_FILE_LIKE_LINKS): DocumentLink[] {
+  const found = new Map<string, DocumentLink>()
+  for (const link of links) {
+    const url = absolute(link.url, pageUrl)
+    if (url === null || isPdfLink(url, link.text) || !isWebAddress(url)) continue
+    const key = stableAddress(url)
+    if (found.has(key)) continue
+    const { pathname, search } = new URL(url)
+    if (!FILE_LIKE_TEXT.test(link.text) && !FILE_LIKE_ADDRESS.test(pathname + search)) continue
+    const text = link.text.replace(/\s+/g, ' ').trim()
+    found.set(key, { url, label: (text || fileNameOf(url) || url).slice(0, MAX_LABEL_CHARS) })
+    if (found.size === max) break
+  }
+  return [...found.values()]
+}
+
+/** Each document once, the first time it is listed: the typed page's list comes first, then each page one level down. */
+export function mergeDocuments(lists: readonly (readonly DocumentLink[])[]): DocumentLink[] {
+  const found = new Map<string, DocumentLink>()
+  for (const doc of lists.flat()) {
+    const key = stableAddress(doc.url)
+    if (!found.has(key)) found.set(key, doc)
+  }
+  return [...found.values()]
 }

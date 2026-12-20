@@ -5,7 +5,7 @@ import type { UrlGuard } from '../evidence/urlGuard.js'
 import { unwrapArchived } from './archive.js'
 import { MAX_DOCUMENT_BYTES, PAGE_TIMEOUT_MS } from './config.js'
 import { findDocuments, type DocumentLink, type PageLink } from './documentLinks.js'
-import { asWebsiteError, download, UPLOAD_HINT, visitTwice, WebsiteError } from './download.js'
+import { asWebsiteError, download, downloadStart, UPLOAD_HINT, visitTwice, WebsiteError } from './download.js'
 import { looksLikePdf } from './pdfText.js'
 
 export { WebsiteError } from './download.js'
@@ -20,7 +20,7 @@ export interface FromArchive {
 
 export type OpenedUrl =
   | ({ kind: 'pdf'; url: string; bytes: Buffer } & FromArchive)
-  | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[] } & FromArchive)
+  | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[]; links?: PageLink[] } & FromArchive)
 
 export interface PrintedPage extends FromArchive {
   url: string
@@ -33,6 +33,8 @@ export interface WebReader {
   open(url: string): Promise<OpenedUrl>
   /** Saves the main text of a web page as a PDF, for a guideline that is published as a page. */
   printPage(url: string): Promise<PrintedPage>
+  /** Whether a link gives a PDF, read from its first bytes only. Readers without it skip such links. */
+  isPdfLink?(url: string): Promise<boolean>
 }
 
 export interface WebReaderOptions {
@@ -44,6 +46,8 @@ export interface WebReaderOptions {
 }
 
 const PDF_MARGIN = '26mm'
+/** Enough of an answer to see whether it is a PDF. */
+const PDF_CHECK_BYTES = 64 * 1024
 /** A page that hangs may never close. */
 const CLOSE_TIMEOUT_MS = 10_000
 
@@ -59,7 +63,7 @@ const READ_FACTS = String.raw`(() => ({
   title: document.title.trim(),
   text: document.body ? document.body.innerText : '',
   hasPasswordField: document.querySelector('input[type=password]') !== null,
-  links: Array.from(document.querySelectorAll('a[href]'), (a) => ({ url: a.href, text: (a.innerText || a.getAttribute('aria-label') || a.title || '').trim() })),
+  links: Array.from(document.querySelectorAll('a[href]'), (a) => ({ url: a.href, text: (a.innerText || a.getAttribute('aria-label') || a.title || '').trim(), inMain: a.closest('main, [role=main], article') !== null })),
 }))()`
 
 /** Leaves only the document itself: menus, banners and footers would show up as changes of the rules. */
@@ -136,6 +140,7 @@ export function createWebReader(options: WebReaderOptions): WebReader {
       url: unwrapArchived(finalUrl),
       title: facts.title,
       documents: findDocuments(facts.links.map((link) => ({ ...link, url: unwrapArchived(link.url) })), unwrapArchived(finalUrl)),
+      links: facts.links.map((link) => ({ ...link, url: unwrapArchived(link.url) })),
     }))
   }
 
@@ -151,5 +156,12 @@ export function createWebReader(options: WebReaderOptions): WebReader {
   return {
     open: (url) => visitTwice(() => openOnce(url)).catch((err: unknown) => { throw asWebsiteError(err) }),
     printPage: (url) => visitTwice(() => printOnce(url)).catch((err: unknown) => { throw asWebsiteError(err) }),
+    async isPdfLink(url) {
+      try {
+        return looksLikePdf((await downloadStart(url, options.guard(), PDF_CHECK_BYTES, timeoutMs)).body)
+      } catch {
+        return false
+      }
+    },
   }
 }

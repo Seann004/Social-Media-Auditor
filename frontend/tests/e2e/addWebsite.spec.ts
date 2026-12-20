@@ -6,6 +6,13 @@ import { ADMIN, GUIDELINE, installCoreStub, seedCoreSession } from './coreStub'
 
 const OTHER = { ...GUIDELINE, guidelineId: 'g-other', guidelineName: 'Privacy Rules', shortName: 'PR' }
 const NEW_PDF = 'https://new-regulator.test/code.pdf'
+const DEEPER_PAGE = 'https://new-regulator.test/industry/basic-online-safety-expectations'
+const DEEPER_PDF = 'https://new-regulator.test/files/bose-regulatory-guidance.pdf'
+/** A typed page with no PDF of its own: the guidance is on the page it links to. */
+const DEEPER_PREVIEW = {
+  kind: 'page', url: DEEPER_PAGE, title: 'Basic Online Safety Expectations', suggestedUrl: DEEPER_PDF, unopened: 1,
+  documents: [{ url: DEEPER_PDF, label: 'BOSE regulatory guidance', foundOn: { url: 'https://new-regulator.test/industry/regulatory-guidance', title: 'Regulatory guidance' } }],
+}
 
 const row = (guidelineId: string, tracked: boolean) => ({
   guidelineId, versionCount: tracked ? 1 : 0, latestVersionNo: tracked ? 1 : null, latestLabel: null, tracked, url: tracked ? 'https://regulator.test/code.pdf' : null,
@@ -36,7 +43,10 @@ async function installWebsitesStub(page: Page, start: 'empty' | 'one') {
       tracked.add(OTHER.guidelineId)
       return json(route, done(OTHER.guidelineId))
     }
-    if (at === 'POST /guideline-tracking/preview') return json(route, { kind: 'pdf', url: request.postDataJSON().url, pageCount: 3 })
+    if (at === 'POST /guideline-tracking/preview') {
+      const { url } = request.postDataJSON()
+      return json(route, url === DEEPER_PAGE ? DEEPER_PREVIEW : { kind: 'pdf', url, pageCount: 3 })
+    }
     if (at === 'POST /guideline-tracking/guidelines') {
       library.push({ guidelineId: 'g-new', guidelineName: request.postDataJSON().name })
       tracked.add('g-new')
@@ -99,6 +109,27 @@ test('creates a guideline of my own from its website', async ({ page }) => {
 })
 
 for (const width of [390, 1440]) {
+  test(`tracks a PDF found one level below the typed page, ${width} wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const stub = await openPage(page, 'empty')
+    await page.getByRole('button', { name: 'Add website' }).click()
+    const add = page.getByRole('dialog', { name: 'Add website' })
+    await add.getByRole('radio', { name: 'Create my own' }).check()
+    await add.getByLabel('Name of the guideline').fill('BOSE guidance')
+    await add.getByRole('button', { name: 'Next' }).click()
+    const track = page.getByRole('dialog', { name: 'Track a web address' })
+    await track.getByLabel('Web address').fill(DEEPER_PAGE)
+    await track.getByRole('button', { name: 'Open address' }).click()
+    await expect(track.getByRole('radio', { name: /BOSE regulatory guidance/ })).toBeChecked()
+    await expect(track.getByText('on Regulatory guidance', { exact: true })).toBeVisible()
+    await expect(track.getByText('1 linked page could not be opened.')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await track.getByRole('button', { name: 'Start tracking' }).click()
+    await expect(page.getByRole('listitem', { name: 'BOSE guidance' })).toBeVisible()
+    expect(stub.sent.at(-1)).toEqual({ at: 'POST /guideline-tracking/guidelines', body: { name: 'BOSE guidance', url: DEEPER_PAGE, mode: 'link', documentUrl: DEEPER_PDF, frequency: 'weekly' } })
+  })
+
+
   test(`the empty page and the dialog fit a screen ${width} wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
     await openPage(page, 'empty')

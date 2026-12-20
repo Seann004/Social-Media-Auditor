@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from 'react'
-import { CHANGE_STYLE, DIRECTION_STYLE, shortParts } from '../format'
+import { DIRECTION_STYLE, shortParts } from '../format'
 import type { Change, ChangePart, Meaning } from '../types'
 import { BADGE } from './styles'
 
@@ -48,7 +48,6 @@ const ChangeCard = memo(function ChangeCard({ change, isSelected, onSelect }: Ch
     if (isSelected) card.current?.scrollIntoView({ block: 'nearest' })
   }, [isSelected])
 
-  const { label, badge } = CHANGE_STYLE[change.type]
   const parts = isSelected ? change.parts : shortParts(change.parts)
   return (
     // A long comparison has hundreds of these: the browser lays out only those on screen.
@@ -62,8 +61,6 @@ const ChangeCard = memo(function ChangeCard({ change, isSelected, onSelect }: Ch
         }`}
       >
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5">
-          <span className={`${BADGE} ${badge}`}>{label}</span>
-          {change.meaning && <DirectionBadge direction={change.meaning.direction} />}
           {change.clause && <span className="text-2xs font-semibold text-slate-700">{change.clause}</span>}
           <span className="text-2xs text-slate-500 tabular-nums ml-auto">{pagesText(change)}</span>
         </span>

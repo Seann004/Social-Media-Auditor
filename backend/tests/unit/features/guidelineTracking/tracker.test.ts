@@ -345,7 +345,7 @@ describe('versions', () => {
 describe('preview', () => {
   it('suggests the document whose name is most like the guideline', async () => {
     pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Codes', documents: [{ url: 'https://regulator.test/fees.pdf', label: 'Fees' }, { url: FILE_1, label: 'Child safety code' }] }))
-    expect(await tracker.preview(G, PAGE)).toEqual({ kind: 'page', url: PAGE, title: 'Codes', documents: expect.any(Array), suggestedUrl: FILE_1 })
+    expect(await tracker.preview(G, PAGE)).toEqual({ kind: 'page', url: PAGE, title: 'Codes', documents: expect.any(Array), suggestedUrl: FILE_1, unopened: 0 })
     expect(await tracker.preview(G, FILE_1)).toEqual({ kind: 'pdf', url: FILE_1, pageCount: 1 })
   })
 

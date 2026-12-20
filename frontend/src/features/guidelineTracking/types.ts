@@ -92,6 +92,8 @@ export interface KnownSource {
 export interface DocumentLink {
   url: string
   label: string
+  /** The linked page it was found on, one level below the typed address. Absent: on the typed page. */
+  foundOn?: { url: string; title: string }
 }
 
 /** Both absent when the website itself answered. */
@@ -104,7 +106,7 @@ interface FromArchive {
 
 export type Preview =
   | ({ kind: 'pdf'; url: string; pageCount: number } & FromArchive)
-  | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[]; suggestedUrl: string | null } & FromArchive)
+  | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[]; suggestedUrl: string | null; unopened?: number } & FromArchive)
   /** The website keeps the app out, and the Internet Archive has no copy to use. */
   | { kind: 'blocked'; url: string; reason: string }
 

@@ -159,16 +159,16 @@ describe('ComparePage', () => {
     expect((await changes())[2]).toHaveAttribute('aria-current', 'true')
   })
 
-  it('keeps only the kinds of change asked for, in the list and on the pages', async () => {
-    const user = open()
-    await after()
-    const kinds = within(await screen.findByRole('group', { name: 'Kinds of change' }))
-    await user.click(kinds.getByRole('button', { name: /^Removed/ }))
-    expect(await changes()).toHaveLength(1)
-    expect(within(await after()).queryByRole('button', { name: /mark/ })).not.toBeInTheDocument()
-    expect(within(await before()).getByRole('button', { name: 'mark 3' })).toBeInTheDocument()
-    await user.click(kinds.getByRole('button', { name: /^All/ }))
-    expect(await changes()).toHaveLength(3)
+  it('lists every change with only its words marked: no filters, and no label for the kind of change', async () => {
+    open()
+    const [reworded, added, removed] = await changes()
+    expect(screen.queryByRole('group', { name: 'Kinds of change' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'What it does to the rule' })).not.toBeInTheDocument()
+    for (const card of [reworded, added, removed]) expect(card).not.toHaveTextContent(/^(Reworded|Added|Removed|Moved)|Stricter|Looser|Different|Same meaning/)
+    expect(reworded.querySelector('del')).not.toBeNull()
+    expect(reworded.querySelector('ins')).not.toBeNull()
+    expect(added.querySelector('del')).toBeNull()
+    expect(removed.querySelector('ins')).toBeNull()
   })
 
   it('scrolls the other document along, until that is switched off', async () => {
@@ -239,28 +239,12 @@ describe('ComparePage', () => {
   })
 
   describe('what the changes mean', () => {
-    it('says what each change does to the rule and why, and who said so', async () => {
+    it('says why a change matters, and who said so', async () => {
       open()
-      const [reworded, added, removed] = await changes()
-      expect(removed).toHaveTextContent('Looser')
+      const [reworded, , removed] = await changes()
       expect(removed).toHaveTextContent('A duty was removed.')
       expect(removed).not.toHaveTextContent('AI')
-      expect(reworded).toHaveTextContent('Different')
       expect(reworded).toHaveTextContent('AI')
-      expect(added).not.toHaveTextContent(/Stricter|Looser|Different|Same meaning/)
-    })
-
-    it('keeps only the changes that do one thing to the rule, together with the kind of change', async () => {
-      const user = open()
-      const directions = within(await screen.findByRole('group', { name: 'What it does to the rule' }))
-      expect(directions.queryByRole('button', { name: /Stricter/ })).not.toBeInTheDocument()
-      await user.click(directions.getByRole('button', { name: /^Looser 1/ }))
-      expect(await changes()).toHaveLength(1)
-      expect(directions.getByRole('button', { name: /^Looser 1/ })).toHaveAttribute('aria-pressed', 'true')
-      await user.click(within(screen.getByRole('group', { name: 'Kinds of change' })).getByRole('button', { name: /^Added/ }))
-      expect(screen.getByText(/no change is both/i)).toBeInTheDocument()
-      await user.click(directions.getByRole('button', { name: /^Looser 1/ }))
-      expect(await changes()).toHaveLength(1)
     })
 
     it('asks AI about the ones that are still open', async () => {

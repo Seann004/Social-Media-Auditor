@@ -89,6 +89,41 @@ describe('open', () => {
   })
 })
 
+describe('open, the links of a page', () => {
+  it('gives every link, and says which sit in the main part', async () => {
+    site.set('/hub', pageReply('Hub', '<a href="/guidance">Regulatory guidance</a>'))
+    const opened = await web.open(`${site.origin}/hub`)
+    expect(opened.kind === 'page' && opened.links).toEqual(expect.arrayContaining([
+      { url: `${site.origin}/guidance`, text: 'Regulatory guidance', inMain: true },
+      { url: `${site.origin}/news`, text: 'News of today', inMain: false },
+    ]))
+  })
+})
+
+describe('isPdfLink', () => {
+  const big = Buffer.concat([pdf, Buffer.alloc(1_000_000, 32)])
+
+  it('says yes for a link that gives a PDF, reading only its start', async () => {
+    site.set('/download/1', { type: 'application/octet-stream', body: big })
+    expect(await web.isPdfLink?.(`${site.origin}/download/1`)).toBe(true)
+  })
+
+  it('says yes through a redirect, and no for a web page', async () => {
+    site.set('/download/2', { status: 302, headers: { location: '/code.pdf' } })
+    site.set('/code.pdf', pdfReply(pdf))
+    site.set('/download/3', pageReply('A page', 'Nothing here'))
+    expect(await web.isPdfLink?.(`${site.origin}/download/2`)).toBe(true)
+    expect(await web.isPdfLink?.(`${site.origin}/download/3`)).toBe(false)
+  })
+
+  it('says no for an address the guard refuses, without asking it', async () => {
+    const asked: string[] = []
+    const guarded = createWebReader({ guard: () => ({ check: async (url) => { asked.push(url); return { allowed: false, reason: 'private' } } }) })
+    expect(await guarded.isPdfLink?.('http://10.0.0.1/download/1')).toBe(false)
+    expect(asked).toEqual(['http://10.0.0.1/download/1'])
+  })
+})
+
 describe('printPage', () => {
   it('saves the text of a page as a PDF, without its menu and footer', async () => {
     site.set('/online-code', pageReply('Online code', clauses))

@@ -147,5 +147,7 @@ export function withArchive(web: WebReader, archive: Archive): WebReader {
   return {
     open: (url) => web.open(url).catch((err: unknown) => fromArchive(url, err, (copyUrl) => web.open(copyUrl))),
     printPage: (url) => web.printPage(url).catch((err: unknown) => fromArchive(url, err, (copyUrl) => web.printPage(copyUrl))),
+    // Asked of the website only: an archive copy says nothing about what the link gives today.
+    ...(web.isPdfLink ? { isPdfLink: web.isPdfLink.bind(web) } : {}),
   }
 }

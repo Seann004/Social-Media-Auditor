@@ -54,12 +54,17 @@ function createPatience(timeoutMs: number): { signal: AbortSignal; renew: () => 
   }
 }
 
-async function readBody(response: Response, maxBytes: number, onPart: () => void): Promise<Buffer> {
+async function readBody(response: Response, maxBytes: number, onPart: () => void, upTo?: number): Promise<Buffer> {
   const chunks: Uint8Array[] = []
   let size = 0
   for await (const chunk of response.body ?? []) {
     onPart()
     size += chunk.byteLength
+    if (upTo !== undefined && size >= upTo) {
+      chunks.push(chunk)
+      // Leaving the loop cancels the rest of the answer.
+      break
+    }
     if (size > maxBytes) throw new WebsiteError(`The document is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`)
     chunks.push(chunk)
   }
@@ -88,7 +93,17 @@ export async function download(startUrl: string, guard: UrlGuard, maxBytes: numb
   }
 }
 
-async function follow(startUrl: string, guard: UrlGuard, maxBytes: number, { signal, renew }: Pick<ReturnType<typeof createPatience>, 'signal' | 'renew'>): Promise<Download> {
+/** The first bytes an address gives, with the same guard on every redirect: enough to tell what it is. */
+export async function downloadStart(startUrl: string, guard: UrlGuard, bytes: number, timeoutMs: number): Promise<Download> {
+  const patience = createPatience(timeoutMs)
+  try {
+    return await follow(startUrl, guard, Number.POSITIVE_INFINITY, patience, bytes)
+  } finally {
+    patience.end()
+  }
+}
+
+async function follow(startUrl: string, guard: UrlGuard, maxBytes: number, { signal, renew }: Pick<ReturnType<typeof createPatience>, 'signal' | 'renew'>, upTo?: number): Promise<Download> {
   let url = startUrl
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
     const verdict = await guard.check(url)
@@ -106,7 +121,7 @@ async function follow(startUrl: string, guard: UrlGuard, maxBytes: number, { sig
       await response.body?.cancel()
       throw problem
     }
-    return { url, type: response.headers.get('content-type') ?? '', body: await readBody(response, maxBytes, renew) }
+    return { url, type: response.headers.get('content-type') ?? '', body: await readBody(response, maxBytes, renew, upTo) }
   }
   throw new WebsiteError(`The address redirects more than ${MAX_REDIRECT_HOPS} times.`)
 }

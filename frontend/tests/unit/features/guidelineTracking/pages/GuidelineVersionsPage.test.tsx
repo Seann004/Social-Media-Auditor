@@ -159,6 +159,51 @@ describe('GuidelineVersionsPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it('shows which linked page a document was found on, and how many linked pages could not be opened', async () => {
+    api.fetchTracking.mockResolvedValue(EMPTY)
+    api.previewAddress.mockResolvedValue({
+      kind: 'page', url: 'https://regulator.test/bose', title: 'BOSE',
+      documents: [
+        { url: 'https://regulator.test/press.pdf', label: 'Press release' },
+        { url: 'https://regulator.test/guidance.pdf', label: 'Regulatory guidance', foundOn: { url: 'https://regulator.test/regulatory-guidance', title: 'Regulatory guidance page' } },
+      ],
+      suggestedUrl: 'https://regulator.test/guidance.pdf', unopened: 2,
+    })
+    api.trackAddress.mockResolvedValue({ check: check({ status: 'first_version', detail: 'First version saved.' }), state: state({ versions: [version(1)] }) })
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Track a web address' }))
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Web address'), 'https://regulator.test/bose{Enter}')
+    const deeper = await within(dialog).findByRole('radio', { name: /Regulatory guidance/ })
+    expect(deeper).toBeChecked()
+    expect(within(dialog).getByText('on Regulatory guidance page')).toBeInTheDocument()
+    expect(within(dialog).getAllByText(/^on /)).toHaveLength(1)
+    expect(within(dialog).getByText('2 linked pages could not be opened.')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Start tracking' }))
+    expect(api.trackAddress).toHaveBeenCalledWith('G1', {
+      url: 'https://regulator.test/bose', mode: 'link', documentUrl: 'https://regulator.test/guidance.pdf', frequency: 'weekly',
+    })
+  })
+
+  it('says while waiting that the linked pages are visited too', async () => {
+    api.fetchTracking.mockResolvedValue(EMPTY)
+    api.previewAddress.mockReturnValue(new Promise(() => {}))
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Track a web address' }))
+    await user.type(screen.getByLabelText('Web address'), 'https://r.test/law{Enter}')
+    expect(await screen.findByText(/Visiting the website and the pages it links to/)).toBeInTheDocument()
+  })
+
+  it('says nothing about unopened pages when every linked page opened, and says where it looked when no PDF was found', async () => {
+    api.fetchTracking.mockResolvedValue(EMPTY)
+    api.previewAddress.mockResolvedValue({ kind: 'page', url: 'https://r.test/law', title: 'The law', documents: [], suggestedUrl: null, unopened: 0 })
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Track a web address' }))
+    await user.type(screen.getByLabelText('Web address'), 'https://r.test/law{Enter}')
+    expect(await screen.findByText('No PDF on this page or the pages it links to. Track its own text instead?')).toBeInTheDocument()
+    expect(screen.queryByText(/could not be opened/)).not.toBeInTheDocument()
+  })
+
   it('follows an address that is a PDF itself, or the words of a page', async () => {
     api.fetchTracking.mockResolvedValue(EMPTY)
     api.previewAddress.mockResolvedValue({ kind: 'page', url: 'https://r.test/law', title: 'The law', documents: [], suggestedUrl: null })
@@ -362,7 +407,7 @@ describe('GuidelineVersionsPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Open address' }))
       expect(screen.getByRole('status')).toHaveTextContent(/can take a minute/)
       act(() => void vi.advanceTimersByTime(20_000))
-      expect(screen.getByRole('status')).toHaveTextContent(/still looking.*public archive.*few minutes/i)
+      expect(screen.getByRole('status')).toHaveTextContent(/still looking at the website and the pages it links to.*public archive.*few minutes/i)
     } finally {
       vi.useRealTimers()
     }

@@ -1,4 +1,5 @@
-import { pickDocument } from './documentLinks.js'
+import { searchDocuments } from './deepSearch.js'
+import { pickDocument, stableAddress } from './documentLinks.js'
 import type { GuidelineSource, TrackingMode } from './repository.js'
 import { TrackingError } from './trackingError.js'
 import type { ReadDocument, VersionShelf } from './versionShelf.js'
@@ -42,7 +43,7 @@ export function createVisitor({ web, shelf }: { web: WebReader; shelf: Pick<Vers
     const { document, archivedAt, because } = await openPdf(picked.url)
     return {
       document, archivedAt, url: picked.url, title: null, documentUrl: picked.url, documentLabel: picked.label,
-      knownUrls: [...new Set(knownUrls)], asOf: oldest([listed.archivedAt, archivedAt]), because: because ?? listed.because ?? null,
+      knownUrls: [...new Set(knownUrls.map(stableAddress))], asOf: oldest([listed.archivedAt, archivedAt]), because: because ?? listed.because ?? null,
     }
   }
 
@@ -50,9 +51,10 @@ export function createVisitor({ web, shelf }: { web: WebReader; shelf: Pick<Vers
     if (mode === 'link' && documentUrl) {
       const opened = await web.open(url)
       if (opened.kind !== 'page') throw new TrackingError(422, 'This address now opens a PDF instead of a page that links to one.')
-      const picked = pickDocument(opened.documents, { url: documentUrl, label: documentLabel ?? '' }, knownUrls)
+      const { documents } = await searchDocuments(web, opened, [documentLabel ?? ''])
+      const picked = pickDocument(documents, { url: documentUrl, label: documentLabel ?? '' }, knownUrls)
       if (!picked) throw new TrackingError(422, 'The page no longer links to a document like the one being tracked. Check the page and set up tracking again.')
-      return openLinked(picked, [...knownUrls, ...opened.documents.map((d) => d.url)], opened)
+      return openLinked(picked, [...knownUrls, ...documents.map((d) => d.url)], opened)
     }
     const unlinked = { url, documentUrl: null, documentLabel: null, knownUrls: [] }
     if (mode === 'file') {
@@ -69,9 +71,12 @@ export function createVisitor({ web, shelf }: { web: WebReader; shelf: Pick<Vers
     async first({ url, mode, documentUrl }) {
       if (mode !== 'link') return visit({ url, mode, documentUrl: null, documentLabel: null, knownUrls: [] })
       const opened = await web.open(url)
-      const picked = opened.kind === 'page' ? opened.documents.find((d) => d.url === documentUrl) : undefined
-      if (opened.kind !== 'page' || !picked) throw new TrackingError(422, 'The page does not link to that document. Look for the documents again.')
-      return openLinked(picked, opened.documents.map((d) => d.url), opened)
+      if (opened.kind !== 'page' || !documentUrl) throw new TrackingError(422, 'The page does not link to that document. Look for the documents again.')
+      const { documents } = await searchDocuments(web, opened, [])
+      const wanted = stableAddress(documentUrl)
+      const picked = documents.find((d) => stableAddress(d.url) === wanted)
+      if (!picked) throw new TrackingError(422, 'The page does not link to that document. Look for the documents again.')
+      return openLinked(picked, documents.map((d) => d.url), opened)
     },
   }
 }

@@ -225,11 +225,9 @@ test('a notice leads to the comparison, which explains the changes, and on to th
   await page.getByRole('dialog', { name: 'Notifications' }).getByRole('link', { name: /New version of/ }).click()
   await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible()
   const changes = page.getByRole('list', { name: 'Changes' })
-  await expect(changes).toContainText('Stricter')
+  await expect(page.getByRole('group', { name: 'Kinds of change' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Explain 1 change with AI' }).click()
   await expect(changes).toContainText('It adds a page of duties.')
-  await page.getByRole('group', { name: 'What it does to the rule' }).getByRole('button', { name: 'Stricter 2' }).click()
-  await expect(changes.getByRole('button')).toHaveCount(2)
 
   await page.getByRole('button', { name: 'Find checklist updates' }).click()
   const card = page.getByRole('article', { name: /Change item 3\.1/ })

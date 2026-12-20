@@ -142,3 +142,13 @@ describe('unwrapArchived', () => {
     expect(unwrapArchived('https://a.test/web/guide/https-basics')).toBe('https://a.test/web/guide/https-basics')
   })
 })
+
+describe('withArchive, asking whether a link is a PDF', () => {
+  it('passes the question on to the website reader, unchanged', async () => {
+    const asked: string[] = []
+    const reader: WebReader = { open: vi.fn(), printPage: vi.fn(), isPdfLink: async (url) => { asked.push(url); return true } }
+    const wrapped = withArchive(reader, createArchive({ guard: () => createUrlGuard() }))
+    expect(await wrapped.isPdfLink?.('https://a.test/download/1')).toBe(true)
+    expect(asked).toEqual(['https://a.test/download/1'])
+  })
+})

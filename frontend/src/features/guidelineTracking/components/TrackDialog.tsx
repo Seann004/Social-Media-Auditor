@@ -21,8 +21,8 @@ interface TrackDialogProps {
 }
 
 const SLOW_MS = 20_000
-const OPENING = 'Visiting the website. Slow websites can take a minute.'
-const STILL_OPENING = 'Still looking. When a website keeps automated visits out, the app looks for a copy in the public archive. That can take a few minutes.'
+const OPENING = 'Visiting the website and the pages it links to. Slow websites can take a minute.'
+const STILL_OPENING = 'Still looking at the website and the pages it links to. When a website keeps automated visits out, the app also looks for a copy in the public archive. That can take a few minutes.'
 const SAVING = 'Downloading the document. A large one from a slow website can take a few minutes.'
 
 const fullAddress = (typed: string): string => {
