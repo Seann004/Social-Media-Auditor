@@ -15,6 +15,13 @@ vi.mock('../../../../../src/lib/db', async (orig) => ({
   createGuideline: vi.fn(),
 }))
 
+vi.mock('../../../../../src/features/generator/wholeDocumentApi', async (orig) => ({
+  ...(await orig<typeof import('../../../../../src/features/generator/wholeDocumentApi')>()),
+  getWholeDocumentInfo: vi.fn(),
+  startWholeDocument: vi.fn(),
+  getWholeDocumentJob: vi.fn(),
+}))
+
 vi.mock('../../../../../src/features/guidelineTracking/api', async (orig) => ({
   ...(await orig<typeof import('../../../../../src/features/guidelineTracking/api')>()),
   uploadVersion: vi.fn(),
@@ -24,6 +31,7 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (orig) => ({
 import { useStore } from '../../../../../src/store/useStore'
 import * as db from '../../../../../src/lib/db'
 import { uploadVersion } from '../../../../../src/features/guidelineTracking/api'
+import * as wholeDocumentApi from '../../../../../src/features/generator/wholeDocumentApi'
 import GeneratorPage from '../../../../../src/features/generator/pages/GeneratorPage'
 
 type Row = unknown[]
@@ -111,6 +119,9 @@ beforeEach(() => {
     ],
   })
   vi.mocked(db.createGuideline).mockReset().mockResolvedValue(undefined as never)
+  vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockReset().mockResolvedValue({ available: true, model: 'claude-sonnet-5-5', inputPerMTok: 2, outputPerMTok: 10, maxChars: 1_500_000 })
+  vi.mocked(wholeDocumentApi.startWholeDocument).mockReset().mockResolvedValue({ jobId: 'job-1' })
+  vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockReset()
   useStore.setState({ currentUserId: 'ad', users: [{ id: 'ad', name: 'Ada', role: 'admin', initials: 'A', color: '' }], guidelines: [], checklistItems: [] } as never)
 })
 
@@ -552,5 +563,109 @@ describe('GeneratorPage and version history', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Save as Guideline/ }))
     await screen.findByText('Guidelines list')
     expect(uploadVersion).not.toHaveBeenCalled()
+  })
+})
+
+describe('GeneratorPage Full document (Claude)', () => {
+  const STARTED = '2026-12-21T10:00:00.000Z'
+  const RESULT = {
+    model: 'claude-sonnet-5-5',
+    items: [
+      { id: 'i1', category: 'Age', text: 'Does the service verify the age of every user?', severity: 'major' as const, reference: 'Art. 5', helpText: 'Look at sign-up', verbatimClauseText: 'Providers must verify the age of every user.', quoteFound: true },
+      { id: 'i2', category: 'Profiling', text: 'Is profiling of children off by default?', severity: 'critical' as const, reference: 'Art. 6', helpText: '', verbatimClauseText: 'Profiling is never allowed.', quoteFound: false },
+    ],
+    categories: ['Age', 'Profiling'],
+    quotesNotFound: 1,
+    droppedItems: 0,
+    inputTokens: 53_000,
+    outputTokens: 21_000,
+    costUsd: 0.316,
+  }
+  const PAGES = [['Contents  1', 'Article 5. Providers must', 'verify the age of every user.'], ['Article 6. Profiling of children is off by default.']]
+  const FULL_TEXT = 'Contents  1 Article 5. Providers must verify the age of every user.\nArticle 6. Profiling of children is off by default.\n'
+
+  async function chooseFullAndUpload() {
+    getDocument.mockReturnValue(pdfOf(PAGES))
+    const { container } = mount()
+    await userEvent.click(screen.getByRole('button', { name: /PDF Guidelines/ }))
+    await userEvent.click(await screen.findByRole('radio', { name: /Full document/ }))
+    await uploadPdf(container, 'EDPB 2.0.pdf')
+    return container
+  }
+
+  it('waits for Start, then sends the whole text in one request without cutting it', async () => {
+    await chooseFullAndUpload()
+    expect(await screen.findByText(/Estimated cost: about \$/)).toBeInTheDocument()
+    expect(screen.getByText(/2 pages/)).toBeInTheDocument()
+    expect(db.processTextChunk).not.toHaveBeenCalled()
+    expect(wholeDocumentApi.startWholeDocument).not.toHaveBeenCalled()
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'running', startedAt: STARTED })
+    await userEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(wholeDocumentApi.startWholeDocument).toHaveBeenCalledWith(FULL_TEXT, 'TikTok')
+    expect(await screen.findByText(/Reading the whole document/)).toBeInTheDocument()
+    expect(db.processTextChunk).not.toHaveBeenCalled()
+    expect(db.mergeChecklistItems).not.toHaveBeenCalled()
+  })
+
+  it('shows the result with the quote warning and the cost line', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('2 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByText('v1.0 (Claude whole document)')).toBeInTheDocument()
+    const flagged = screen.getByText('2. Is profiling of children off by default?').parentElement as HTMLElement
+    expect(within(flagged).getByLabelText('Quote not found in the PDF')).toBeInTheDocument()
+    const fine = screen.getByText('1. Does the service verify the age of every user?').parentElement as HTMLElement
+    expect(within(fine).queryByLabelText('Quote not found in the PDF')).toBeNull()
+  })
+
+  it('saves the items with their clause text', async () => {
+    vi.mocked(uploadVersion).mockReset().mockResolvedValue({} as never)
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await userEvent.click(await screen.findByRole('button', { name: /Save as Guideline/ }, { timeout: 5000 }))
+    await screen.findByText('Guidelines list')
+    const payload = vi.mocked(db.createGuideline).mock.calls[0][0]
+    expect(payload.guideline.source).toBe('PDF Claude whole document')
+    expect(payload.items.map((i) => (i as { verbatimClauseText?: string }).verbatimClauseText)).toEqual([
+      'Providers must verify the age of every user.',
+      'Profiling is never allowed.',
+    ])
+  })
+
+  it('shows the failure message, and Try again returns to Start', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'failed', startedAt: STARTED, finishedAt: STARTED, reason: 'cut_short', message: 'The reply was cut short. Nothing was kept.' })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('The reply was cut short. Nothing was kept.', {}, { timeout: 5000 })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('drops the Full document state when the admin switches to the Excel tab', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
+    const container = await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await screen.findByText('2 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })
+    await userEvent.click(screen.getByRole('button', { name: /Excel/ }))
+    await uploadExcel(container, ROW_TYPE_SHEET)
+    expect(await screen.findByText('1. The service must ask for age')).toBeInTheDocument()
+    expect(screen.queryByText(/quotes? not found · cost/)).toBeNull()
+  })
+
+  it('does not show the PDF Start panel on the Excel tab', async () => {
+    await chooseFullAndUpload()
+    await screen.findByRole('button', { name: 'Start' })
+    await userEvent.click(screen.getByRole('button', { name: /Excel/ }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Start' })).toBeNull())
+  })
+
+  it('disables Full document when the info call fails', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockRejectedValue(new Error('offline'))
+    mount()
+    await userEvent.click(screen.getByRole('button', { name: /PDF Guidelines/ }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Full document/ })).toBeDisabled())
+    expect(screen.getByRole('radio', { name: /Quick draft/ })).toBeChecked()
   })
 })

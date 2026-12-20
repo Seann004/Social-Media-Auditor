@@ -14,6 +14,7 @@ import { requireAuth, requireRole, optionalAuth, signToken } from './middleware/
 import { requireProjectAccess, requireProjectOwner, requireChecklistItemProjectAccess, filterAccessibleProjectIds, isProjectMember } from './middleware/projectAccess.js'
 import { createEvidenceModule } from './features/evidence/index.js'
 import { createGuidelineTracking } from './features/guidelineTracking/index.js'
+import { createGeneratorRouter } from './features/generator/routes.js'
 
 if (!process.env.JWT_SECRET) {
   console.error('FATAL: JWT_SECRET is not set. Refusing to start because every request would silently fail auth.')
@@ -959,6 +960,7 @@ const askGroq = (systemPrompt: string, userPrompt: string) => askMappingModel(sy
 
 app.use('/api', createMappingRouter({ ask: askGroq }))
 app.use('/api', createUsageRouter())
+app.use('/api', createGeneratorRouter({ env: process.env }))
 
 app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (res.headersSent) return next(err)

@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import * as XLSX from 'xlsx'
@@ -24,6 +24,10 @@ import type { Guideline, ChecklistItem, Platform, Severity } from '../../../type
 import { useIsOpen } from '../../../hooks/useIsOpen'
 import { guidelineFileTypeError } from '../fileType'
 import { keepOriginal } from '../../guidelineTracking/keepOriginal'
+import EngineChoice, { type Engine } from '../components/EngineChoice'
+import WholeDocumentStart, { WholeDocumentProgress } from '../components/WholeDocumentStart'
+import { useWholeDocumentJob } from '../useWholeDocumentJob'
+import { estimateWholeDocumentCost, getWholeDocumentInfo, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
@@ -151,6 +155,67 @@ export default function GeneratorPage() {
   const [currentChunkIdx, setCurrentChunkIdx] = useState(0)
   const [selectedItemForModal, setSelectedItemForModal] = useState<ChecklistItem | null>(null)
   const [itemModalTab, setItemModalTab] = useState<'help' | 'traceability'>('help')
+
+  // "Full document": Claude reads the whole PDF in one server job, started by the admin after seeing the cost.
+  const [engine, setEngine] = useState<Engine>('quick')
+  const [wholeInfo, setWholeInfo] = useState<WholeDocumentInfo | null>(null)
+  const [pendingFull, setPendingFull] = useState<{ fileName: string; pages: number; text: string } | null>(null)
+  const [wholeSummary, setWholeSummary] = useState<{ quotesNotFound: number; costUsd: number; unfoundIds: ReadonlySet<string> } | null>(null)
+  const wholeJob = useWholeDocumentJob()
+
+  useEffect(() => {
+    let live = true
+    getWholeDocumentInfo()
+      .then((info) => { if (live) setWholeInfo(info) })
+      .catch(() => { if (live) setWholeInfo(null) })
+    return () => { live = false }
+  }, [])
+
+  const clearFullDocument = () => {
+    setPendingFull(null)
+    setWholeSummary(null)
+    wholeJob.reset()
+  }
+
+  const showWholeResult = (result: WholeDocumentResult, fileName: string) => {
+    const guidelineId = window.crypto.randomUUID()
+    const cleanFileName = fileName.replace(/\.[^/.]+$/, '')
+    const items: ChecklistItem[] = result.items.map((item, idx) => ({
+      id: generateSequentialUUID(Date.now(), idx),
+      guidelineId,
+      category: item.category,
+      text: item.text,
+      severity: item.severity,
+      reference: item.reference || undefined,
+      helpText: item.helpText || undefined,
+      verbatimClauseText: item.verbatimClauseText || undefined,
+    }))
+    setGeneratedGuideline({
+      id: guidelineId,
+      name: cleanFileName,
+      shortName: cleanFileName.slice(0, 12).toUpperCase().replace(/[^A-Z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 12),
+      version: '1.0 (Claude whole document)',
+      description: `Compliance guidelines read from the whole PDF file ${fileName}.`,
+      source: 'PDF Claude whole document',
+      categories: result.categories.length > 0 ? result.categories : ['General'],
+      itemCount: items.length,
+      lastUpdated: new Date().toISOString().split('T')[0],
+    })
+    setGeneratedItems(items)
+    setWholeSummary({
+      quotesNotFound: result.quotesNotFound,
+      costUsd: result.costUsd,
+      unfoundIds: new Set(items.filter((_, idx) => !result.items[idx].quoteFound).map((item) => item.id)),
+    })
+  }
+
+  useEffect(() => {
+    if (wholeJob.state.kind !== 'done' || pendingFull === null) return
+    showWholeResult(wholeJob.state.result, pendingFull.fileName)
+    wholeJob.reset()
+    // Runs once per finished job: reset() moves the state back to idle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wholeJob.state])
 
 
 
@@ -632,6 +697,7 @@ export default function GeneratorPage() {
     setPdfStep(1)
     setGeneratedGuideline(null)
     setGeneratedItems([])
+    clearFullDocument()
 
     try {
       const arrayBuffer = await file.arrayBuffer()
@@ -649,6 +715,14 @@ export default function GeneratorPage() {
 
       if (!fullText.trim()) {
         throw new Error('No readable text found in PDF.')
+      }
+
+      if (engine === 'full') {
+        // The whole text, as extracted: nothing is cut or dropped, and nothing is sent until Start.
+        setPendingFull({ fileName: file.name, pages: pdf.numPages, text: fullText })
+        setPdfStep(0)
+        setGenerating(false)
+        return
       }
 
       const chunks = chunkText(removeTOC(fullText))
@@ -780,7 +854,7 @@ export default function GeneratorPage() {
             <div className="flex bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
-                onClick={() => { setActiveTab('excel'); setGeneratedGuideline(null); setExcelError(''); }}
+                onClick={() => { setActiveTab('excel'); setGeneratedGuideline(null); setExcelError(''); clearFullDocument() }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold rounded-lg transition-all ${
                   activeTab === 'excel' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -790,7 +864,7 @@ export default function GeneratorPage() {
               </button>
               <button
                 type="button"
-                onClick={() => { setActiveTab('pdf'); setGeneratedGuideline(null); setExcelError(''); }}
+                onClick={() => { setActiveTab('pdf'); setGeneratedGuideline(null); setExcelError(''); clearFullDocument() }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold rounded-lg transition-all ${
                   activeTab === 'pdf' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -848,7 +922,12 @@ export default function GeneratorPage() {
                   </p>
                 </div>
 
-                
+                <EngineChoice
+                  value={engine}
+                  onChange={(next) => { setEngine(next); clearFullDocument() }}
+                  fullAvailable={wholeInfo?.available === true}
+                  disabled={generating || wholeJob.state.kind === 'running'}
+                />
 
                 <div
                   onClick={() => pdfInputRef.current?.click()}
@@ -990,6 +1069,35 @@ export default function GeneratorPage() {
                     </div>
                   )}
                 </motion.div>
+              ) : wholeJob.state.kind === 'running' ? (
+                <motion.div key="whole-running" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col">
+                  <WholeDocumentProgress startedAt={wholeJob.state.startedAt} />
+                </motion.div>
+              ) : wholeJob.state.kind === 'failed' ? (
+                <motion.div key="whole-failed" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col items-center justify-center gap-4 py-8 text-center">
+                  <div className="flex items-center gap-2 text-rose-600 text-sm bg-rose-50 border border-rose-100 rounded-lg px-3 py-2.5 max-w-md text-left">
+                    <Warning size={14} className="shrink-0" />
+                    {wholeJob.state.message}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => wholeJob.reset()}
+                    className="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-sm font-semibold hover:bg-slate-50 transition-colors"
+                  >
+                    Try again
+                  </button>
+                </motion.div>
+              ) : pendingFull !== null && generatedGuideline === null ? (
+                <motion.div key="whole-start" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col">
+                  <WholeDocumentStart
+                    fileName={pendingFull.fileName}
+                    pages={pendingFull.pages}
+                    chars={pendingFull.text.length}
+                    estimateUsd={estimateWholeDocumentCost(pendingFull.text.length, wholeInfo ?? { inputPerMTok: 2, outputPerMTok: 10 })}
+                    onStart={() => { void wholeJob.start(pendingFull.text, platform) }}
+                    busy={false}
+                  />
+                </motion.div>
               ) : generatedGuideline ? (
                 <motion.div
                   key="results"
@@ -1009,6 +1117,11 @@ export default function GeneratorPage() {
                         </div>
                         <h3 className="text-xl font-bold text-slate-800 mt-1 break-all">{generatedGuideline.name}</h3>
                         <p className="text-slate-500 text-sm mt-1 break-all">{generatedGuideline.description}</p>
+                        {wholeSummary && (
+                          <p className="text-slate-600 text-xs font-medium mt-2">
+                            {`${generatedItems.length} ${generatedItems.length === 1 ? 'item' : 'items'} · ${wholeSummary.quotesNotFound} ${wholeSummary.quotesNotFound === 1 ? 'quote' : 'quotes'} not found · cost $${wholeSummary.costUsd.toFixed(2)}`}
+                          </p>
+                        )}
                       </div>
                       <div className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-100 text-center shrink-0 ml-3">
                         <p className="text-xs text-slate-400 font-medium">Framework Items</p>
@@ -1054,6 +1167,12 @@ export default function GeneratorPage() {
                           <p className="text-sm text-slate-700 leading-relaxed font-semibold">
                             {idx + 1}. {item.text}
                           </p>
+                          {wholeSummary?.unfoundIds.has(item.id) && (
+                            <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-amber-700" aria-label="Quote not found in the PDF">
+                              <Warning size={12} weight="fill" className="text-amber-500" aria-hidden="true" />
+                              <span aria-hidden="true">Quote not found in the PDF</span>
+                            </span>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -1061,7 +1180,7 @@ export default function GeneratorPage() {
 
                   <div className="flex items-center gap-3 border-t border-slate-100 pt-4 mt-6">
                     <button
-                      onClick={() => { setGeneratedGuideline(null); setExcelFile(null); }}
+                      onClick={() => { setGeneratedGuideline(null); setExcelFile(null); clearFullDocument() }}
                       className="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-500 text-sm font-semibold hover:bg-slate-50 transition-colors"
                     >
                       Clear

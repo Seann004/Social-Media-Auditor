@@ -1,0 +1,99 @@
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as api from '../../../../src/features/generator/wholeDocumentApi'
+import type { WholeDocumentResult } from '../../../../src/features/generator/wholeDocumentApi'
+import { useWholeDocumentJob } from '../../../../src/features/generator/useWholeDocumentJob'
+
+vi.mock('../../../../src/features/generator/wholeDocumentApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../src/features/generator/wholeDocumentApi')>()
+  return { ...actual, startWholeDocument: vi.fn(), getWholeDocumentJob: vi.fn() }
+})
+
+const startWholeDocument = vi.mocked(api.startWholeDocument)
+const getWholeDocumentJob = vi.mocked(api.getWholeDocumentJob)
+
+const RESULT: WholeDocumentResult = {
+  model: 'claude-sonnet-5-5',
+  items: [],
+  categories: [],
+  quotesNotFound: 0,
+  droppedItems: 0,
+  inputTokens: 10,
+  outputTokens: 5,
+  costUsd: 0.0001,
+}
+const STARTED = '2026-12-21T10:00:00.000Z'
+const running = { jobId: 'job-1', status: 'running' as const, startedAt: STARTED }
+const done = { jobId: 'job-1', status: 'done' as const, startedAt: STARTED, finishedAt: STARTED, result: RESULT }
+
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0) })
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  startWholeDocument.mockReset().mockResolvedValue({ jobId: 'job-1' })
+  getWholeDocumentJob.mockReset().mockResolvedValue(running)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('useWholeDocumentJob', () => {
+  it('goes running then done with the result', async () => {
+    getWholeDocumentJob.mockResolvedValueOnce(running).mockResolvedValueOnce(done)
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    expect(result.current.state.kind).toBe('idle')
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    expect(startWholeDocument).toHaveBeenCalledWith('Article 5.', 'Gaming')
+    expect(result.current.state.kind).toBe('running')
+    await tick(3000)
+    expect(result.current.state.kind).toBe('running')
+    await tick(3000)
+    expect(result.current.state).toEqual({ kind: 'done', result: RESULT })
+  })
+
+  it('goes failed with the reason message', async () => {
+    getWholeDocumentJob.mockResolvedValue({ jobId: 'job-1', status: 'failed', startedAt: STARTED, finishedAt: STARTED, reason: 'cut_short', message: 'The reply was cut short.' })
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    await tick(3000)
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'The reply was cut short.' })
+  })
+
+  it('goes failed with the lost-run message on 404', async () => {
+    getWholeDocumentJob.mockRejectedValue(new Error('This run is no longer on the server. It may have restarted. Start again.'))
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    await tick(3000)
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'This run is no longer on the server. It may have restarted. Start again.' })
+  })
+
+  it('goes failed when the start is refused', async () => {
+    startWholeDocument.mockRejectedValue(new Error('Claude is not set up on the server.'))
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'Claude is not set up on the server.' })
+  })
+
+  it('stops polling after unmount', async () => {
+    const { result, unmount } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    await tick(3000)
+    const calls = getWholeDocumentJob.mock.calls.length
+    unmount()
+    await tick(30_000)
+    expect(getWholeDocumentJob.mock.calls.length).toBe(calls)
+  })
+
+  it('reset goes back to idle and stops polling', async () => {
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    act(() => result.current.reset())
+    expect(result.current.state.kind).toBe('idle')
+    await tick(30_000)
+    expect(getWholeDocumentJob).not.toHaveBeenCalled()
+    await settle()
+  })
+})

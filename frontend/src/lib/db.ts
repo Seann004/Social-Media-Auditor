@@ -111,7 +111,7 @@ export interface DbUser {
   role: UserRole
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const token = useStore.getState().authToken
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
