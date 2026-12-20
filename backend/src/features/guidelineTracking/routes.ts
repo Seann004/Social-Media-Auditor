@@ -19,6 +19,7 @@ const webAddress = z
 const label = z.string().trim().max(MAX_LABEL_CHARS, `The name can have at most ${MAX_LABEL_CHARS} characters.`).transform((s) => s || null)
 
 const previewBody = z.object({ url: webAddress })
+const guidelineName = z.string('Give the guideline a name.')
 const trackBody = z
   .object({
     url: webAddress,
@@ -60,6 +61,18 @@ export function createTrackingRouter(tracker: Tracker, review: Review): Router {
       const source = knownSourceFor(guidelineName)
       return source ? [{ guidelineId, ...source }] : []
     }))
+  }))
+
+  // A website for a guideline that is not in the library yet: the guideline is made once its address works.
+  router.post('/guideline-tracking/preview', admin, handle(async (req, res) => {
+    const { name, url } = parse(z.object({ name: guidelineName, url: webAddress }), req.body)
+    res.json(await tracker.previewNew(name, url, `new:${req.user!.userId}`))
+  }))
+
+  router.post('/guideline-tracking/guidelines', admin, handle(async (req, res) => {
+    const { name, ...request } = parse(z.intersection(z.object({ name: guidelineName }), trackBody), req.body)
+    const { guidelineId, check } = await tracker.trackNew(name, request, req.user!.userId)
+    res.status(201).json({ guidelineId, check, state: await stateOf(guidelineId) })
   }))
 
   router.get(`${base}/tracking`, reader, handle(async (req, res) => {

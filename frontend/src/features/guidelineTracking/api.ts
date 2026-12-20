@@ -83,6 +83,10 @@ export const fetchKnownSources = () => call<KnownSource[]>('/guideline-tracking/
 export const fetchTracking = (guidelineId: string, signal?: AbortSignal) => call<TrackingState>(`${of(guidelineId)}/tracking`, { signal })
 export const previewAddress = (guidelineId: string, url: string) => call<Preview>(`${of(guidelineId)}/tracking/preview`, { method: 'POST', json: { url } })
 export const trackAddress = (guidelineId: string, request: TrackRequest) => call<Checked>(`${of(guidelineId)}/tracking`, { method: 'PUT', json: request })
+/** For a guideline that is not in the library yet: it is made once its address is tracked. */
+export const previewNewAddress = (name: string, url: string) => call<Preview>('/guideline-tracking/preview', { method: 'POST', json: { name, url } })
+export const trackNewGuideline = (name: string, request: TrackRequest) =>
+  call<Checked & { guidelineId: string }>('/guideline-tracking/guidelines', { method: 'POST', json: { name, ...request } })
 export const stopTracking = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking`, { method: 'DELETE' })
 export const checkNow = (guidelineId: string) => call<Checked>(`${of(guidelineId)}/tracking/check`, { method: 'POST' })
 

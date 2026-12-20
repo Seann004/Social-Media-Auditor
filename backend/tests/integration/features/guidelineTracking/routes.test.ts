@@ -185,3 +185,75 @@ describe('setting up', () => {
     expect((await known('admin')).body).toEqual([])
   })
 })
+
+describe('adding a website for a new guideline', () => {
+  let made: string[]
+  beforeEach(() => {
+    const names: Record<string, string> = { [G]: 'Code' }
+    const own = createMemoryTracking(names)
+    made = []
+    const web = {
+      open: async (url: string) => {
+        if (!online) throw new WebsiteError('The website refused the automated visit (HTTP 403).', 'refused')
+        return { kind: 'pdf' as const, url, bytes: online }
+      },
+      printPage: async () => { throw new Error('not used') },
+    }
+    const library = {
+      create: async ({ name }: { name: string }) => { const id = `22222222-2222-4222-8222-22222222222${made.length}`; made.push(name); names[id] = name; return id },
+      remove: async (id: string) => { delete names[id] },
+    }
+    const tracker = createTracker({ repo: own.repo, files: own.files, web, library })
+    app = express()
+    app.use(express.json())
+    app.use('/api', createTrackingRouter(tracker, createReview({ repo: createMemoryReview([]).repo, compare: tracker.compare, ask: null })))
+  })
+
+  const NEW = { name: 'New Code', url: FILE, mode: 'file', frequency: 'weekly' }
+  const create = (body: object, role: 'admin' | 'head_auditor' | 'auditor' = 'admin') =>
+    request(app).post('/api/guideline-tracking/guidelines').set('Authorization', bearer(role)).send(body)
+  const open = (body: object, role: 'admin' | 'head_auditor' | 'auditor' = 'admin') =>
+    request(app).post('/api/guideline-tracking/preview').set('Authorization', bearer(role)).send(body)
+
+  it('creates the guideline and tracks its address', async () => {
+    const res = await create(NEW)
+    expect(res.status).toBe(201)
+    expect(res.body).toMatchObject({ guidelineId: '22222222-2222-4222-8222-222222222220', check: { status: 'first_version' } })
+    expect(res.body.state.versions).toHaveLength(1)
+    expect(made).toEqual(['New Code'])
+  })
+
+  it('lets only an admin do it', async () => {
+    expect((await request(app).post('/api/guideline-tracking/guidelines').send(NEW)).status).toBe(401)
+    for (const role of ['head_auditor', 'auditor'] as const) {
+      expect((await create(NEW, role)).status).toBe(403)
+      expect((await open({ name: 'New Code', url: FILE }, role)).status).toBe(403)
+    }
+    expect(made).toEqual([])
+  })
+
+  it.each([
+    ['no name', { ...NEW, name: undefined }],
+    ['no address', { ...NEW, url: undefined }],
+    ['an address that is not a web address', { ...NEW, url: 'not an address' }],
+    ['no frequency', { ...NEW, frequency: undefined }],
+    ['an unknown frequency', { ...NEW, frequency: 'hourly' }],
+    ['a page link without its document', { ...NEW, mode: 'link' }],
+  ])('refuses %s', async (_, body) => {
+    expect((await create(body)).status).toBe(400)
+    expect(made).toEqual([])
+  })
+
+  it('refuses a name that is already used', async () => {
+    const res = await create({ ...NEW, name: ' code ' })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('A guideline called "Code" is already in the library.')
+  })
+
+  it('opens an address for a new name, and says when the website refuses', async () => {
+    expect((await open({ name: 'New Code', url: FILE })).body).toMatchObject({ kind: 'pdf', url: FILE, pageCount: 1 })
+    online = null
+    expect((await open({ name: 'New Code', url: FILE })).body).toMatchObject({ kind: 'blocked', url: FILE })
+    expect((await open({ url: FILE })).status).toBe(400)
+  })
+})

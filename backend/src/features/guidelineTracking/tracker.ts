@@ -80,6 +80,10 @@ export interface Tracker {
   state(guidelineId: string): Promise<TrackingState>
   preview(guidelineId: string, url: string): Promise<Preview>
   track(guidelineId: string, request: TrackRequest, userId: string | null): Promise<GuidelineCheck>
+  /** Opens an address for a guideline that does not exist yet. `key` remembers a refusal until it is tracked. */
+  previewNew(name: string, url: string, key: string): Promise<Preview>
+  /** Makes a new, empty library guideline once its address works, and tracks that address. */
+  trackNew(name: string, request: TrackRequest, userId: string): Promise<{ guidelineId: string; check: GuidelineCheck }>
   untrack(guidelineId: string): Promise<void>
   check(guidelineId: string, trigger: GuidelineCheck['trigger']): Promise<GuidelineCheck>
   /** Checks every guideline whose time has come, one after another. Returns how many it checked. */
@@ -99,7 +103,18 @@ export interface TrackerDeps {
   web: WebReader
   now?: () => Date
   events?: TrackerEvents
+  /** Makes and removes library guidelines. Without it, no guideline is created here. */
+  library?: GuidelineLibrary
 }
+
+/** The library's own way to make an empty guideline, and to take it away again. */
+export interface GuidelineLibrary {
+  create(input: { name: string; url: string; userId: string | null }): Promise<string>
+  remove(guidelineId: string): Promise<void>
+}
+
+export const MAX_NAME_CHARS = 200
+const nameKey = (name: string): string => name.replace(/\s+/g, ' ').trim().toLowerCase()
 
 const SHOWN_CHECKS = 20
 const DAYS: Record<Exclude<Frequency, 'manual'>, number> = { daily: 1, weekly: 7, monthly: 30 }
@@ -135,6 +150,13 @@ function detailOf(status: keyof typeof FOUND, { asOf, because }: Seen): string {
 
 const STOPPED = 'Tracking was stopped during the check, so nothing was saved.'
 
+function cleanName(name: string): string {
+  const cleaned = name.replace(/\s+/g, ' ').trim()
+  if (cleaned === '') throw new TrackingError(400, 'Give the guideline a name.')
+  if (cleaned.length > MAX_NAME_CHARS) throw new TrackingError(400, `The name is too long: at most ${MAX_NAME_CHARS} characters.`)
+  return cleaned
+}
+
 const isBlocked = (err: unknown): err is WebsiteError => err instanceof WebsiteError && err.problem !== 'other'
 const archivedOn = ({ archivedAt, because }: FromArchive): FromArchive => (archivedAt === undefined ? {} : { archivedAt, because })
 
@@ -144,7 +166,7 @@ const reasonOf = (err: unknown): string => {
   return 'Something went wrong while checking. Try again later.'
 }
 
-export function createTracker({ repo, files, web, now = () => new Date(), events }: TrackerDeps): Tracker {
+export function createTracker({ repo, files, web, now = () => new Date(), events, library }: TrackerDeps): Tracker {
   const shelf = createVersionShelf({ repo, files, now })
   const visitor = createVisitor({ web, shelf })
   const busy = new Set<string>()
@@ -189,6 +211,79 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     const version = await shelf.add(document)
     if (version.followedUpAt === null) tell((e) => e.newVersion(version))
     return version
+  }
+
+  /** Opens an address, and suggests the document on a page that fits one of the names. */
+  async function open(guidelineName: string, key: string, url: string): Promise<Preview> {
+    const known = knownSourceFor(guidelineName)
+    const names = [guidelineName, known?.title, known?.listedAs].filter((name) => name !== undefined)
+    try {
+      const opened = await web.open(url)
+      if (opened.kind === 'pdf') return { kind: 'pdf', url: opened.url, pageCount: (await shelf.read(opened.bytes)).text.pageCount, ...archivedOn(opened) }
+      return { kind: 'page', url: opened.url, title: opened.title, documents: opened.documents, suggestedUrl: suggestDocument(opened.documents, names)?.url ?? null, ...archivedOn(opened) }
+    } catch (err) {
+      if (!isBlocked(err)) throw err
+      refusals.set(key, { url, err, at: now().getTime() })
+      return { kind: 'blocked', url, reason: err.message }
+    }
+  }
+
+  /** The first visit of an address to track: what it found, or why the website refused. */
+  async function visit(key: string, request: TrackRequest): Promise<Found | WebsiteError> {
+    // Visited before anything is saved, so that an address that does not work is never tracked.
+    const refused = request.evenIfBlocked ? takeRefusal(key, request.url) : null
+    return refused ?? await visitor.first(request).catch((err: unknown) => {
+      if (request.evenIfBlocked && isBlocked(err)) return err
+      throw err
+    })
+  }
+
+  async function saveTracking(guidelineId: string, request: TrackRequest, visited: Found | WebsiteError, userId: string | null): Promise<GuidelineCheck> {
+    const blocked = visited instanceof WebsiteError ? visited : null
+    const found = visited instanceof WebsiteError ? null : visited
+    const before = found ? null : await repo.getSource(guidelineId)
+    const isSame = before?.url === request.url && before.documentUrl === (request.documentUrl ?? null)
+    const known = found ?? (isSame ? before : null)
+    await repo.saveSource({
+      guidelineId,
+      url: request.url,
+      mode: request.mode,
+      documentUrl: found?.documentUrl ?? request.documentUrl ?? null,
+      documentLabel: known?.documentLabel ?? null,
+      knownUrls: known?.knownUrls ?? [],
+      frequency: request.frequency,
+      nextCheckAt: blocked ? nextTry(request.frequency, blocked.waitMs) : nextCheck(request.frequency),
+      lastCheckedAt: null,
+      lastStatus: null,
+      lastDetail: null,
+      createdBy: userId,
+    })
+    if (!found) return record(guidelineId, 'manual', 'failed', blocked?.message ?? null, null)
+    try {
+      const { status, version } = await shelve(guidelineId, found, userId)
+      return await record(guidelineId, 'manual', status, detailOf(status, found), version.id)
+    } catch (err) {
+      // The address works, so it is tracked. This visit counts as a failed check, like any later one.
+      await repo.patchSource(guidelineId, { nextCheckAt: nextTry(request.frequency) })
+      return record(guidelineId, 'manual', 'failed', reasonOf(err), null)
+    }
+  }
+
+  /** Removes the tracking, versions and files kept for a guideline. */
+  async function forgetAll(guidelineId: string): Promise<void> {
+    await repo.deleteSource(guidelineId)
+    for (const version of await repo.listVersions(guidelineId)) await repo.deleteVersion(version.id)
+    await files.removeAllOf(guidelineId)
+  }
+
+  /** Takes away a guideline made a moment ago, and whatever was saved for it. */
+  async function undoNew(made: GuidelineLibrary, guidelineId: string): Promise<void> {
+    try {
+      await forgetAll(guidelineId)
+      await made.remove(guidelineId)
+    } catch (err) {
+      console.error(`[guideline-tracking] The new guideline ${guidelineId} could not be removed again:`, err instanceof Error ? err.message : err)
+    }
   }
 
   async function guidelineOf(guidelineId: string) {
@@ -319,57 +414,30 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
 
     async preview(guidelineId, url) {
       const { guidelineName } = await guidelineOf(guidelineId)
-      const known = knownSourceFor(guidelineName)
-      const names = [guidelineName, known?.title, known?.listedAs].filter((name) => name !== undefined)
-      try {
-        const opened = await web.open(url)
-        if (opened.kind === 'pdf') return { kind: 'pdf', url: opened.url, pageCount: (await shelf.read(opened.bytes)).text.pageCount, ...archivedOn(opened) }
-        return { kind: 'page', url: opened.url, title: opened.title, documents: opened.documents, suggestedUrl: suggestDocument(opened.documents, names)?.url ?? null, ...archivedOn(opened) }
-      } catch (err) {
-        if (!isBlocked(err)) throw err
-        refusals.set(guidelineId, { url, err, at: now().getTime() })
-        return { kind: 'blocked', url, reason: err.message }
-      }
+      return open(guidelineName, guidelineId, url)
     },
+
+    previewNew: (name, url, key) => open(cleanName(name), key, url),
 
     async track(guidelineId, request, userId) {
       await guidelineOf(guidelineId)
-      return alone(guidelineId, async () => {
-        // Visited before anything is saved, so that an address that does not work is never tracked.
-        const refused = request.evenIfBlocked ? takeRefusal(guidelineId, request.url) : null
-        const visit = refused ?? await visitor.first(request).catch((err: unknown) => {
-          if (request.evenIfBlocked && isBlocked(err)) return err
-          throw err
-        })
-        const blocked = visit instanceof WebsiteError ? visit : null
-        const found = visit instanceof WebsiteError ? null : visit
-        const before = found ? null : await repo.getSource(guidelineId)
-        const isSame = before?.url === request.url && before.documentUrl === (request.documentUrl ?? null)
-        const known = found ?? (isSame ? before : null)
-        await repo.saveSource({
-          guidelineId,
-          url: request.url,
-          mode: request.mode,
-          documentUrl: found?.documentUrl ?? request.documentUrl ?? null,
-          documentLabel: known?.documentLabel ?? null,
-          knownUrls: known?.knownUrls ?? [],
-          frequency: request.frequency,
-          nextCheckAt: blocked ? nextTry(request.frequency, blocked.waitMs) : nextCheck(request.frequency),
-          lastCheckedAt: null,
-          lastStatus: null,
-          lastDetail: null,
-          createdBy: userId,
-        })
-        if (!found) return record(guidelineId, 'manual', 'failed', blocked?.message ?? null, null)
-        try {
-          const { status, version } = await shelve(guidelineId, found, userId)
-          return await record(guidelineId, 'manual', status, detailOf(status, found), version.id)
-        } catch (err) {
-          // The address works, so it is tracked. This visit counts as a failed check, like any later one.
-          await repo.patchSource(guidelineId, { nextCheckAt: nextTry(request.frequency) })
-          return record(guidelineId, 'manual', 'failed', reasonOf(err), null)
-        }
-      })
+      return alone(guidelineId, async () => saveTracking(guidelineId, request, await visit(guidelineId, request), userId))
+    },
+
+    async trackNew(name, request, userId) {
+      if (!library) throw new TrackingError(503, 'Guidelines cannot be created here.')
+      const cleaned = cleanName(name)
+      const taken = (await repo.listGuidelines()).find((g) => nameKey(g.guidelineName) === nameKey(cleaned))
+      if (taken) throw new TrackingError(409, `A guideline called "${taken.guidelineName}" is already in the library.`)
+      // Visited before the guideline is made, so that an address that does not work leaves nothing behind.
+      const visited = await visit(`new:${userId}`, request)
+      const guidelineId = await library.create({ name: cleaned, url: request.url, userId })
+      try {
+        return { guidelineId, check: await alone(guidelineId, () => saveTracking(guidelineId, request, visited, userId)) }
+      } catch (err) {
+        await undoNew(library, guidelineId)
+        throw err
+      }
     },
 
     untrack: (guidelineId) => repo.deleteSource(guidelineId),
@@ -435,10 +503,6 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       return { version, bytes: await files.read(version.storagePath) }
     },
 
-    async forget(guidelineId) {
-      await repo.deleteSource(guidelineId)
-      for (const version of await repo.listVersions(guidelineId)) await repo.deleteVersion(version.id)
-      await files.removeAllOf(guidelineId)
-    },
+    forget: (guidelineId) => forgetAll(guidelineId),
   }
 }

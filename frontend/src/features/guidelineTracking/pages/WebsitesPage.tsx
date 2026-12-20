@@ -1,25 +1,25 @@
-import { useMemo, useState } from 'react'
-import { ArrowsClockwiseIcon, UploadSimpleIcon } from '@phosphor-icons/react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { ArrowsClockwiseIcon, PlusIcon, UploadSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { useIsOpen } from '../../../hooks/useIsOpen'
 import { useStore } from '../../../store/useStore'
-import { checkNow, messageOf, trackAddress } from '../api'
+import { checkNow, messageOf } from '../api'
+import AddWebsiteDialog from '../components/AddWebsiteDialog'
 import BulkUploadDialog from '../components/BulkUploadDialog'
 import { ErrorNote } from '../components/Dialog'
 import { BackLink } from '../components/PageHeader'
 import { CARD, FOCUS } from '../components/styles'
-import TrackDialog from '../components/TrackDialog'
 import WebsiteRow from '../components/WebsiteRow'
 import type { CheckStatus, GuidelineOverview } from '../types'
 import { useKnownSources } from '../useKnownSources'
 import { useWebsites } from '../useWebsites'
 
-type Show = 'all' | 'look' | 'untracked'
+type Show = 'all' | 'look'
 type Named = { id: string; name: string }
 
 const needsLook = (o: GuidelineOverview | undefined): boolean => o !== undefined && (o.unreviewed || o.lastStatus === 'failed' || o.pendingUpdates > 0)
-const PASSES: Readonly<Record<Show, (o: GuidelineOverview | undefined) => boolean>> = { all: () => true, look: needsLook, untracked: (o) => !o?.tracked }
-const SHOW_LABEL: readonly [Show, string][] = [['all', 'All'], ['look', 'Needs a look'], ['untracked', 'Not tracked']]
+const PASSES: Readonly<Record<Show, (o: GuidelineOverview | undefined) => boolean>> = { all: () => true, look: needsLook }
+const SHOW_LABEL: readonly [Show, string][] = [['all', 'All'], ['look', 'Needs a look']]
 
 function summaryOf(found: readonly (CheckStatus | null)[]): string {
   const [fresh, failed] = [found.filter((s) => s === 'new_version').length, found.filter((s) => s === 'failed' || s === null).length]
@@ -30,7 +30,7 @@ function summaryOf(found: readonly (CheckStatus | null)[]): string {
   return `${found.length} ${found.length === 1 ? 'website' : 'websites'} checked: ${facts.join(', ')}.`
 }
 
-/** Every library guideline with the website it comes from. */
+/** The websites an admin added, each with the guideline it is for. */
 export default function WebsitesPage() {
   const all = useStore((s) => s.guidelines)
   const isLoadingLibrary = useStore((s) => s.loading)
@@ -41,7 +41,7 @@ export default function WebsitesPage() {
   const { overview, error, reload } = useWebsites()
   const known = useKnownSources(isAdmin)
   const [show, setShow] = useState<Show>('all')
-  const [dialog, setDialog] = useState<Named | 'upload' | null>(null)
+  const [dialog, setDialog] = useState<'add' | 'upload' | null>(null)
   const [checking, setChecking] = useState<{ id: string; at: number; of: number } | null>(null)
   const [said, setSaid] = useState<string | null>(null)
   const isOpen = useIsOpen()
@@ -49,6 +49,7 @@ export default function WebsitesPage() {
   const hasNoLibrary = guidelines.length === 0 && !isLoadingLibrary && libraryError !== null
   const problem = error ?? (hasNoLibrary ? `The guidelines could not be loaded: ${libraryError}` : null)
   const tracked = guidelines.filter((g) => overview?.get(g.id)?.tracked)
+  const untracked = guidelines.filter((g) => !overview?.get(g.id)?.tracked)
 
   /** One after another, to go easy on the websites. Stops when the page is left. */
   async function check(list: readonly Named[]) {
@@ -83,10 +84,11 @@ export default function WebsitesPage() {
       <div className="flex flex-wrap items-start justify-between gap-4 mt-2 mb-6">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Websites</h1>
-          <p className="text-slate-500 text-sm mt-1 max-w-2xl">Where each guideline is published, and how the last check went. Any website can be tracked: a page, or a PDF.</p>
+          <p className="text-slate-500 text-sm mt-1 max-w-2xl">The websites that are tracked, the guideline each is for, and how the last check went. Any website can be added: a page, or a PDF.</p>
         </div>
         {isAdmin && overview && (
           <div className="flex flex-wrap gap-2">
+            {tracked.length > 0 && <Button variant="secondary" onClick={() => setDialog('add')} disabled={checking !== null}><PlusIcon size={16} aria-hidden />Add website</Button>}
             <Button variant="secondary" onClick={() => setDialog('upload')} disabled={checking !== null}><UploadSimpleIcon size={16} aria-hidden />Upload PDFs</Button>
             {tracked.length > 0 && (
               <Button onClick={() => void check(tracked)} disabled={checking !== null}>
@@ -103,19 +105,20 @@ export default function WebsitesPage() {
         {said && <p role="status" className="text-sm text-slate-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2.5 break-words">{said}</p>}
         {!overview && !error && <div className={`${CARD} h-64 animate-pulse`} aria-label="Loading" />}
         {overview && !hasNoLibrary && (
-          <section aria-label="Guidelines and their websites" className={CARD}>
-            <div role="group" aria-label="Which guidelines" className="flex flex-wrap gap-1.5 px-5 md:px-6 py-3.5 border-b border-slate-100">
+          <section aria-label="Tracked websites" className={CARD}>
+            <div role="group" aria-label="Which websites" className="flex flex-wrap gap-1.5 px-5 md:px-6 py-3.5 border-b border-slate-100">
               {SHOW_LABEL.map(([key, label]) => (
                 <button key={key} type="button" aria-pressed={show === key} onClick={() => setShow(key)}
                   className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${FOCUS} ${show === key ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
-                  {label} <span className="tabular-nums">{guidelines.filter((g) => PASSES[key](overview.get(g.id))).length}</span>
+                  {label} <span className="tabular-nums">{tracked.filter((g) => PASSES[key](overview.get(g.id))).length}</span>
                 </button>
               ))}
             </div>
-            <List guidelines={guidelines.filter((g) => PASSES[show](overview.get(g.id)))} isLoading={isLoadingLibrary && guidelines.length === 0}>
+            <List guidelines={tracked.filter((g) => PASSES[show](overview.get(g.id)))} isLoading={isLoadingLibrary && guidelines.length === 0}
+              empty={tracked.length > 0 ? 'No website here.' : <Empty onAdd={isAdmin ? () => setDialog('add') : null} />}>
               {(g) => (
-                <WebsiteRow key={g.id} guideline={g} overview={overview.get(g.id)} suggested={known.get(g.id)}
-                  actions={isAdmin ? { onCheck: () => void check([g]), onTrack: () => setDialog(g), isChecking: checking?.id === g.id, disabled: checking !== null } : null} />
+                <WebsiteRow key={g.id} guideline={g} overview={overview.get(g.id)}
+                  actions={isAdmin ? { onCheck: () => void check([g]), isChecking: checking?.id === g.id, disabled: checking !== null } : null} />
               )}
             </List>
           </section>
@@ -123,10 +126,10 @@ export default function WebsitesPage() {
       </div>
 
       {dialog === 'upload' && <BulkUploadDialog candidates={candidates()} onClose={() => { close(); reload() }} />}
-      {dialog !== null && dialog !== 'upload' && (
-        <TrackDialog guidelineId={dialog.id} guidelineName={dialog.name} source={null} suggested={known.get(dialog.id)} onClose={close} onTrack={async (request) => {
-          const done = await trackAddress(dialog.id, request)
-          setSaid(`${dialog.name}: ${done.check.detail ?? 'It is tracked now.'}`)
+      {dialog === 'add' && (
+        <AddWebsiteDialog library={guidelines} untracked={untracked} known={known} onClose={close} onAdded={(text, created) => {
+          setSaid(text)
+          if (created) void loadLibrary()
           reload()
         }} />
       )}
@@ -134,7 +137,16 @@ export default function WebsitesPage() {
   )
 }
 
-function List({ guidelines, isLoading, children }: { guidelines: readonly Named[]; isLoading: boolean; children: (guideline: Named) => React.ReactNode }) {
-  if (guidelines.length === 0) return <p className="text-sm text-slate-500 px-6 py-10 text-center">{isLoading ? 'Loading the guidelines…' : 'No guideline here.'}</p>
+function List({ guidelines, isLoading, empty, children }: { guidelines: readonly Named[]; isLoading: boolean; empty: ReactNode; children: (guideline: Named) => ReactNode }) {
+  if (guidelines.length === 0) return <div className="text-sm text-slate-500 px-6 py-10 text-center">{isLoading ? 'Loading the guidelines…' : empty}</div>
   return <ul className="divide-y divide-slate-100">{guidelines.map(children)}</ul>
+}
+
+function Empty({ onAdd }: { onAdd: (() => void) | null }) {
+  return (
+    <div className="space-y-3">
+      <p>No website is tracked yet.{onAdd ? ' Add one, and the app checks it for new versions.' : ' An admin can add one.'}</p>
+      {onAdd && <Button onClick={onAdd}><PlusIcon size={16} aria-hidden />Add website</Button>}
+    </div>
+  )
 }

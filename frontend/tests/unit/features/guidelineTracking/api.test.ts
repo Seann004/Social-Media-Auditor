@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { compareVersions, fetchTracking, fetchVersionFile, previewAddress, TrackingApiError, uploadVersion } from '../../../../src/features/guidelineTracking/api'
+import { compareVersions, fetchTracking, fetchVersionFile, previewAddress, previewNewAddress, TrackingApiError, trackNewGuideline, uploadVersion } from '../../../../src/features/guidelineTracking/api'
 import { useStore } from '../../../../src/store/useStore'
 
 const send = vi.fn()
@@ -31,6 +31,19 @@ describe('guideline tracking api', () => {
     expect(init.method).toBe('POST')
     expect(init.headers['Content-Type']).toBe('application/pdf')
     expect(init.body).toBe(file)
+  })
+
+  it('opens an address for a guideline that does not exist yet, and then creates it', async () => {
+    send.mockResolvedValueOnce(reply({ kind: 'pdf', url: 'https://x.test/a.pdf', pageCount: 3 }))
+    send.mockResolvedValueOnce(reply({ guidelineId: 'G9', check: { status: 'first_version' }, state: {} }, 201))
+    await previewNewAddress('New Code', 'https://x.test/a.pdf')
+    const done = await trackNewGuideline('New Code', { url: 'https://x.test/a.pdf', mode: 'file', frequency: 'weekly' })
+    expect(done.guidelineId).toBe('G9')
+    const [[openUrl, opened], [createUrl, created]] = send.mock.calls
+    expect([openUrl, opened.method, JSON.parse(opened.body)]).toEqual([expect.stringMatching(/\/guideline-tracking\/preview$/), 'POST', { name: 'New Code', url: 'https://x.test/a.pdf' }])
+    expect([createUrl, created.method, JSON.parse(created.body)]).toEqual([
+      expect.stringMatching(/\/guideline-tracking\/guidelines$/), 'POST', { name: 'New Code', url: 'https://x.test/a.pdf', mode: 'file', frequency: 'weekly' },
+    ])
   })
 
   it("shows the server's own sentence when it refuses", async () => {

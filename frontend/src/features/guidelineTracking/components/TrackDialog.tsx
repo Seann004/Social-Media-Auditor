@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import Button from '../../../components/ui/Button'
-import { messageOf, previewAddress } from '../api'
+import { messageOf } from '../api'
 import { FREQUENCY_LABEL } from '../format'
 import type { Frequency, GuidelineSource, KnownSource, Preview, TrackRequest } from '../types'
 import Dialog, { ErrorNote } from './Dialog'
@@ -8,7 +8,8 @@ import Findings, { firstChoice, targetOf } from './Findings'
 import { FIELD, LABEL } from './styles'
 
 interface TrackDialogProps {
-  guidelineId: string
+  /** Opens the address, to show what is there before anything is saved. */
+  onOpen: (url: string) => Promise<Preview>
   /** Shown where the page behind the dialog lists several guidelines. */
   guidelineName?: string
   /** The tracking being changed. Null when it is set up for the first time. */
@@ -29,7 +30,7 @@ const fullAddress = (typed: string): string => {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `https://${address}`
 }
 
-export default function TrackDialog({ guidelineId, guidelineName, source, suggested, onTrack, onClose }: TrackDialogProps) {
+export default function TrackDialog({ onOpen, guidelineName, source, suggested, onTrack, onClose }: TrackDialogProps) {
   const formId = useId()
   const [address, setAddress] = useState(source?.url ?? suggested?.url ?? '')
   const [frequency, setFrequency] = useState<Frequency>(source?.frequency ?? 'weekly')
@@ -67,7 +68,7 @@ export default function TrackDialog({ guidelineId, guidelineName, source, sugges
     if (!found) {
       const url = fullAddress(address)
       void attempt('open', async () => {
-        const preview = await previewAddress(guidelineId, url)
+        const preview = await onOpen(url)
         setAddress(url)
         setFound({ url, preview })
         setChoice(firstChoice(preview, source))

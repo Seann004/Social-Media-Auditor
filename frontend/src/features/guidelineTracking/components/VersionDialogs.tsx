@@ -1,4 +1,4 @@
-import { deleteVersion, editVersion, stopTracking, trackAddress, uploadVersion } from '../api'
+import { deleteVersion, editVersion, previewAddress, stopTracking, trackAddress, uploadVersion } from '../api'
 import { versionTitle } from '../format'
 import type { GuidelineCheck, GuidelineVersion, KnownSource, TrackingState } from '../types'
 import ConfirmDialog from './ConfirmDialog'
@@ -28,7 +28,7 @@ export default function VersionDialogs({ dialog, guidelineId: id, state, suggest
   switch (dialog?.kind) {
     case 'track':
       return (
-        <TrackDialog guidelineId={id} source={state.source} suggested={suggested} onClose={onClose} onTrack={async (request) => {
+        <TrackDialog onOpen={(url) => previewAddress(id, url)} source={state.source} suggested={suggested} onClose={onClose} onTrack={async (request) => {
           const done = await trackAddress(id, request)
           onState(done.state)
           onChecked(done.check)

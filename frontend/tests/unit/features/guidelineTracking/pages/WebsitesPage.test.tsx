@@ -10,6 +10,8 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   checkNow: vi.fn(),
   previewAddress: vi.fn(),
   trackAddress: vi.fn(),
+  previewNewAddress: vi.fn(),
+  trackNewGuideline: vi.fn(),
   uploadVersion: vi.fn(),
 }))
 
@@ -31,9 +33,11 @@ function Address() {
   return <p data-testid="address">{useLocation().pathname}</p>
 }
 
+const reloadLibrary = vi.fn()
+
 function open(role: 'admin' | 'head_auditor' = 'admin') {
   useStore.setState({
-    currentUserId: 'u1', users: [{ id: 'u1', name: 'U', role, initials: 'U', color: '' }], loading: false,
+    currentUserId: 'u1', users: [{ id: 'u1', name: 'U', role, initials: 'U', color: '' }], loading: false, dbError: null, initFromDb: reloadLibrary,
     guidelines: [guideline('G1', 'Children Code'), guideline('G2', 'Privacy Code'), guideline('G3', 'Risk Mitigation Code'), guideline('COPY', 'Copy in an audit', { projectId: 'p1' })],
   } as never)
   render(
@@ -50,12 +54,17 @@ const REFUSED = 'The website refused the automated visit (HTTP 403).'
 
 beforeEach(() => {
   vi.resetAllMocks()
-  api.fetchOverview.mockResolvedValue([overview('G1', { unreviewed: true, pendingUpdates: 2 }), overview('G2', { lastStatus: 'failed', lastDetail: REFUSED })])
+  reloadLibrary.mockResolvedValue(undefined)
+  // G3 has a saved version, but nobody added its website.
+  api.fetchOverview.mockResolvedValue([
+    overview('G1', { unreviewed: true, pendingUpdates: 2 }), overview('G2', { lastStatus: 'failed', lastDetail: REFUSED }),
+    overview('G3', { tracked: false, url: null, frequency: null, nextCheckAt: null, lastStatus: null, lastDetail: null, lastCheckedAt: null, versionCount: 1, latestVersionNo: 1 }),
+  ])
   api.fetchKnownSources.mockResolvedValue([known])
 })
 
 describe('WebsitesPage', () => {
-  it('lists every library guideline with its website, state, version and checks', async () => {
+  it('lists only the websites an admin added, with their state, version and checks', async () => {
     open()
     const first = await row('Children Code')
     expect(await within(first).findByRole('link', { name: /www\.g1\.test/ })).toHaveAttribute('href', 'https://www.g1.test/code')
@@ -66,22 +75,37 @@ describe('WebsitesPage', () => {
     const blocked = await row('Privacy Code')
     expect(blocked).toHaveTextContent('Could not check')
     expect(blocked).toHaveTextContent(REFUSED)
-    const untracked = await row('Risk Mitigation Code')
-    expect(untracked).toHaveTextContent('Not tracked')
-    expect(untracked).toHaveTextContent('No version yet')
+    expect(screen.getAllByRole('listitem').map((r) => r.getAttribute('aria-label'))).toEqual(['Children Code', 'Privacy Code'])
+    expect(screen.queryByText('Risk Mitigation Code')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Not tracked|filled in for you/)).not.toBeInTheDocument()
     expect(screen.queryByText('Copy in an audit')).not.toBeInTheDocument()
   })
 
-  it('shows only the ones that need something, or are not tracked', async () => {
+  it('shows all of them, or only the ones that need something', async () => {
+    api.fetchOverview.mockResolvedValue([overview('G1', { unreviewed: true }), overview('G2'), overview('G3', { tracked: false, url: null })])
     const user = open()
     await within(await row('Children Code')).findByText('New version')
-    const filters = within(screen.getByRole('group', { name: 'Which guidelines' }))
-    await user.click(filters.getByRole('button', { name: /^Needs a look 2/ }))
-    expect(screen.getAllByRole('listitem').map((r) => r.getAttribute('aria-label'))).toEqual(['Children Code', 'Privacy Code'])
-    await user.click(filters.getByRole('button', { name: /^Not tracked 1/ }))
-    expect(screen.getAllByRole('listitem')).toHaveLength(1)
-    await user.click(filters.getByRole('button', { name: /^All 3/ }))
-    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    const filters = within(screen.getByRole('group', { name: 'Which websites' }))
+    expect(filters.getAllByRole('button').map((b) => b.textContent)).toEqual(['All 2', 'Needs a look 1'])
+    await user.click(filters.getByRole('button', { name: /^Needs a look 1/ }))
+    expect(screen.getAllByRole('listitem').map((r) => r.getAttribute('aria-label'))).toEqual(['Children Code'])
+    await user.click(filters.getByRole('button', { name: /^All 2/ }))
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('says when no website is added yet, and offers to add one to an admin only', async () => {
+    api.fetchOverview.mockResolvedValue([])
+    open()
+    expect(await screen.findByText(/No website is tracked yet/)).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Add website' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Check all websites' })).not.toBeInTheDocument()
+  })
+
+  it('says the same to a head auditor, without the button', async () => {
+    api.fetchOverview.mockResolvedValue([])
+    open('head_auditor')
+    expect(await screen.findByText(/No website is tracked yet/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add website' })).not.toBeInTheDocument()
   })
 
   it('checks one website, and says what it found', async () => {
@@ -106,20 +130,112 @@ describe('WebsitesPage', () => {
     expect(api.checkNow.mock.calls.map(([id]) => id)).toEqual(['G1', 'G2'])
   })
 
-  it('starts tracking at the official address', async () => {
-    api.previewAddress.mockResolvedValue({ kind: 'pdf', url: known.url, pageCount: 9 })
-    api.trackAddress.mockResolvedValue({ check: check({ status: 'first_version', detail: 'First version saved.' }), state: state() })
-    const user = open()
-    const untracked = await row('Risk Mitigation Code')
-    expect(await within(untracked).findByText(/The Commission/)).toBeInTheDocument()
-    await user.click(within(untracked).getByRole('button', { name: 'Track Risk Mitigation Code' }))
-    const dialog = within(screen.getByRole('dialog'))
-    expect(dialog.getByText('Risk Mitigation Code')).toBeInTheDocument()
-    expect(dialog.getByLabelText('Web address')).toHaveValue(known.url)
-    await user.click(dialog.getByRole('button', { name: 'Open address' }))
-    await user.click(await dialog.findByRole('button', { name: 'Start tracking' }))
-    expect(api.trackAddress).toHaveBeenCalledWith('G3', { url: known.url, mode: 'file', frequency: 'weekly' })
-    expect(await screen.findByRole('status')).toHaveTextContent('Risk Mitigation Code: First version saved.')
+  describe('adding a website', () => {
+    const start = async () => {
+      const user = open()
+      await within(await row('Children Code')).findByText('New version')
+      await user.click(screen.getByRole('button', { name: 'Add website' }))
+      return { user, dialog: within(screen.getByRole('dialog', { name: 'Add website' })) }
+    }
+    const NEW_PDF = 'https://new.test/code.pdf'
+
+    it('links a guideline already in the library, at its official address', async () => {
+      api.previewAddress.mockResolvedValue({ kind: 'pdf', url: known.url, pageCount: 9 })
+      api.trackAddress.mockResolvedValue({ check: check({ status: 'first_version', detail: 'First version saved.' }), state: state() })
+      const { user, dialog } = await start()
+      expect(dialog.getByRole('radio', { name: 'A guideline in the library' })).toBeChecked()
+      const picker = dialog.getByLabelText('Guideline')
+      expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a guideline', 'Risk Mitigation Code'])
+      await user.selectOptions(picker, 'G3')
+      await user.click(dialog.getByRole('button', { name: 'Next' }))
+      const step = within(screen.getByRole('dialog', { name: 'Track a web address' }))
+      expect(step.getByText('Risk Mitigation Code')).toBeInTheDocument()
+      expect(step.getByLabelText('Web address')).toHaveValue(known.url)
+      await user.click(step.getByRole('button', { name: 'Open address' }))
+      expect(api.previewAddress).toHaveBeenCalledWith('G3', known.url)
+      await user.click(await step.findByRole('button', { name: 'Start tracking' }))
+      expect(api.trackAddress).toHaveBeenCalledWith('G3', { url: known.url, mode: 'file', frequency: 'weekly' })
+      expect(await screen.findByRole('status')).toHaveTextContent('Risk Mitigation Code: First version saved.')
+      expect(api.fetchOverview).toHaveBeenCalledTimes(2)
+      expect(reloadLibrary).not.toHaveBeenCalled()
+    })
+
+    it('asks to choose a guideline before going on', async () => {
+      const { user, dialog } = await start()
+      await user.click(dialog.getByRole('button', { name: 'Next' }))
+      expect(dialog.getByRole('alert')).toHaveTextContent('Choose a guideline.')
+      expect(screen.queryByRole('dialog', { name: 'Track a web address' })).not.toBeInTheDocument()
+    })
+
+    it('creates a guideline of my own from its website', async () => {
+      api.previewNewAddress.mockResolvedValue({ kind: 'pdf', url: NEW_PDF, pageCount: 4 })
+      api.trackNewGuideline.mockResolvedValue({ guidelineId: 'G9', check: check({ status: 'first_version', detail: 'First version saved.' }), state: state() })
+      const { user, dialog } = await start()
+      await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
+      const name = dialog.getByLabelText('Name of the guideline')
+      await user.click(dialog.getByRole('button', { name: 'Next' }))
+      expect(dialog.getByRole('alert')).toHaveTextContent('Give the guideline a name.')
+      await user.type(name, '  children   CODE ')
+      await user.click(dialog.getByRole('button', { name: 'Next' }))
+      expect(dialog.getByRole('alert')).toHaveTextContent('A guideline called "Children Code" is already in the library.')
+      await user.clear(name)
+      await user.type(name, 'New Code')
+      await user.click(dialog.getByRole('button', { name: 'Next' }))
+      const step = within(screen.getByRole('dialog', { name: 'Track a web address' }))
+      expect(step.getByText('New Code')).toBeInTheDocument()
+      expect(step.getByLabelText('Web address')).toHaveValue('')
+      await user.type(step.getByLabelText('Web address'), NEW_PDF)
+      await user.click(step.getByRole('button', { name: 'Open address' }))
+      expect(api.previewNewAddress).toHaveBeenCalledWith('New Code', NEW_PDF)
+      await user.click(await step.findByRole('button', { name: 'Start tracking' }))
+      expect(api.trackNewGuideline).toHaveBeenCalledWith('New Code', { url: NEW_PDF, mode: 'file', frequency: 'weekly' })
+      expect(await screen.findByRole('status')).toHaveTextContent('New Code is added. First version saved.')
+      expect(reloadLibrary).toHaveBeenCalled()
+      expect(api.fetchOverview).toHaveBeenCalledTimes(2)
+      expect(api.previewAddress).not.toHaveBeenCalled()
+    })
+
+    it('creates one for a website that keeps the app out, with reminders', async () => {
+      api.previewNewAddress.mockResolvedValue({ kind: 'blocked', url: NEW_PDF, reason: REFUSED })
+      api.trackNewGuideline.mockResolvedValue({ guidelineId: 'G9', check: check({ status: 'failed', detail: REFUSED }), state: state() })
+      const { user, dialog } = await start()
+      await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
+      await user.type(dialog.getByLabelText('Name of the guideline'), 'New Code')
+      await user.click(dialog.getByRole('button', { name: 'Next' }))
+      const step = within(screen.getByRole('dialog', { name: 'Track a web address' }))
+      await user.type(step.getByLabelText('Web address'), NEW_PDF)
+      await user.click(step.getByRole('button', { name: 'Open address' }))
+      await user.click(await step.findByRole('button', { name: 'Track with reminders' }))
+      expect(api.trackNewGuideline).toHaveBeenCalledWith('New Code', expect.objectContaining({ url: NEW_PDF, evenIfBlocked: true }))
+      expect(await screen.findByRole('status')).toHaveTextContent(`New Code is added. ${REFUSED} You will get a reminder to look at the website by hand.`)
+    })
+
+    it('keeps the dialog open with the reason when the server refuses', async () => {
+      api.previewNewAddress.mockResolvedValue({ kind: 'pdf', url: NEW_PDF, pageCount: 4 })
+      api.trackNewGuideline.mockRejectedValue(new trackingApi.TrackingApiError(409, 'A guideline called "New Code" is already in the library.'))
+      const { user, dialog } = await start()
+      await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
+      await user.type(dialog.getByLabelText('Name of the guideline'), 'New Code')
+      await user.click(dialog.getByRole('button', { name: 'Next' }))
+      const step = within(screen.getByRole('dialog', { name: 'Track a web address' }))
+      await user.type(step.getByLabelText('Web address'), NEW_PDF)
+      await user.click(step.getByRole('button', { name: 'Open address' }))
+      await user.click(await step.findByRole('button', { name: 'Start tracking' }))
+      expect(await step.findByRole('alert')).toHaveTextContent('A guideline called "New Code" is already in the library.')
+      expect(screen.getByRole('dialog', { name: 'Track a web address' })).toBeInTheDocument()
+      expect(reloadLibrary).not.toHaveBeenCalled()
+    })
+
+    it.each([['the first step', false], ['the address step', true]])('makes nothing when cancelled at %s', async (_, onAddress) => {
+      const { user, dialog } = await start()
+      if (onAddress) {
+        await user.selectOptions(dialog.getByLabelText('Guideline'), 'G3')
+        await user.click(dialog.getByRole('button', { name: 'Next' }))
+      }
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect([api.trackAddress, api.trackNewGuideline, api.previewAddress, api.previewNewAddress].map((f) => f.mock.calls.length)).toEqual([0, 0, 0, 0])
+    })
   })
 
   describe('uploading several PDFs', () => {
@@ -172,7 +288,7 @@ describe('WebsitesPage', () => {
   it('lets a head auditor look, not change', async () => {
     open('head_auditor')
     expect(await within(await row('Children Code')).findByText('New version')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Check|Track|Upload/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Add|Check|Track|Upload/ })).not.toBeInTheDocument()
     expect(api.fetchKnownSources).not.toHaveBeenCalled()
   })
 
@@ -181,7 +297,7 @@ describe('WebsitesPage', () => {
     const user = open()
     act(() => useStore.setState({ guidelines: [], loading: false, dbError: 'The database is asleep.', initFromDb: again } as never))
     expect(await screen.findByRole('alert')).toHaveTextContent('The guidelines could not be loaded: The database is asleep.')
-    expect(screen.queryByText('No guideline here.')).not.toBeInTheDocument()
+    expect(screen.queryByText(/No website is tracked yet/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(again).toHaveBeenCalled()
     act(() => useStore.setState({ dbError: null }))

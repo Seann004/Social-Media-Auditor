@@ -4,25 +4,22 @@ import { ArrowsClockwiseIcon, ArrowSquareOutIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { checkTone, FREQUENCY_LABEL, shownTime, versionTitle } from '../format'
 import { updatesPath, versionsPath } from '../paths'
-import type { GuidelineOverview, KnownSource } from '../types'
+import type { GuidelineOverview } from '../types'
 import { BADGE, FOCUS } from './styles'
 
 interface WebsiteRowProps {
   guideline: { id: string; name: string }
-  /** Undefined while nothing is saved or tracked for it. */
   overview: GuidelineOverview | undefined
-  suggested: KnownSource | undefined
   /** Null for someone who can only look. */
-  actions: { onCheck: () => void; onTrack: () => void; isChecking: boolean; disabled: boolean } | null
+  actions: { onCheck: () => void; isChecking: boolean; disabled: boolean } | null
 }
 
 const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).host : url)
 
 function stateOf(overview: GuidelineOverview | undefined): { label: string; badge: string } {
   if (overview?.unreviewed) return checkTone('new_version')
-  if (!overview?.tracked) return { label: 'Not tracked', badge: 'bg-slate-50 text-slate-600 ring-slate-200' }
-  if (overview.lastStatus === 'failed') return checkTone('failed')
-  return { label: overview.lastStatus ? 'Up to date' : 'Not checked yet', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
+  if (overview?.lastStatus === 'failed') return checkTone('failed')
+  return { label: overview?.lastStatus ? 'Up to date' : 'Not checked yet', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
 }
 
 function Fact({ name, children }: { name: string; children: ReactNode }) {
@@ -34,8 +31,8 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
-/** One guideline: where it is published, what is saved, and how the last check went. */
-export default function WebsiteRow({ guideline, overview, suggested, actions }: WebsiteRowProps) {
+/** One tracked website: the guideline it is for, what is saved, and how the last check went. */
+export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowProps) {
   const { label, badge } = stateOf(overview)
   const latest = overview?.latestVersionNo ? versionTitle({ versionNo: overview.latestVersionNo, label: overview.latestLabel }) : null
   return (
@@ -45,11 +42,11 @@ export default function WebsiteRow({ guideline, overview, suggested, actions }: 
           <Link to={versionsPath(guideline.id)} className={`text-sm font-semibold text-slate-900 hover:text-blue-700 break-words min-w-0 rounded-sm ${FOCUS}`}>{guideline.name}</Link>
           <span className={`${BADGE} ${badge}`}>{label}</span>
         </p>
-        {overview?.url ? (
+        {overview?.url && (
           <a href={overview.url} target="_blank" rel="noreferrer" title={overview.url} className={`inline-flex items-center gap-1 max-w-full text-xs text-blue-600 hover:text-blue-700 mt-1 rounded-sm ${FOCUS}`}>
             <span className="truncate">{hostOf(overview.url)}</span><ArrowSquareOutIcon size={12} className="shrink-0" aria-label="opens in a new tab" />
           </a>
-        ) : suggested && <p className="text-xs text-slate-500 mt-1">{suggested.publisher} publishes it. The address is filled in for you.</p>}
+        )}
         {overview?.lastStatus === 'failed' && <p className="text-xs text-rose-700 mt-1 break-words">{overview.lastDetail}</p>}
       </div>
       <Fact name="Latest version">
@@ -68,11 +65,9 @@ export default function WebsiteRow({ guideline, overview, suggested, actions }: 
       </Fact>
       {actions && (
         <div className="flex items-start lg:justify-end sm:col-span-2 lg:col-span-1">
-          {overview?.tracked ? (
-            <Button variant="secondary" size="xs" onClick={actions.onCheck} disabled={actions.disabled} aria-label={`Check ${guideline.name} now`}>
-              <ArrowsClockwiseIcon size={14} className={actions.isChecking ? 'animate-spin' : ''} aria-hidden />{actions.isChecking ? 'Checking…' : 'Check now'}
-            </Button>
-          ) : <Button size="xs" onClick={actions.onTrack} disabled={actions.disabled} aria-label={`Track ${guideline.name}`}>Track website</Button>}
+          <Button variant="secondary" size="xs" onClick={actions.onCheck} disabled={actions.disabled} aria-label={`Check ${guideline.name} now`}>
+            <ArrowsClockwiseIcon size={14} className={actions.isChecking ? 'animate-spin' : ''} aria-hidden />{actions.isChecking ? 'Checking…' : 'Check now'}
+          </Button>
         </div>
       )}
     </li>

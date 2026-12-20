@@ -15,7 +15,7 @@ import { createTrackingRouter } from './routes.js'
 import { createScheduler, DEFAULT_TICK_MS } from './scheduler.js'
 import { createSupabaseDocumentStore, createSupabaseTrackingRepository } from './supabaseRepository.js'
 import { createSupabaseReviewRepository } from './supabaseReview.js'
-import { createTracker, type Tracker } from './tracker.js'
+import { createTracker, type GuidelineLibrary, type Tracker } from './tracker.js'
 import { createWebReader, type WebReader } from './webDocument.js'
 
 export interface GuidelineTracking {
@@ -50,7 +50,8 @@ function createReader(env: Env): WebReader {
  * Importing this file opens no connection and starts no browser. GUIDELINE_TRACKING_SCHEDULE=off leaves out
  * the scheduled checks; checks by hand still work.
  */
-export function createGuidelineTracking(env: Env, db: SupabaseClient): GuidelineTracking {
+/** `library` lets admins make a new guideline from a website. Without it, only existing guidelines are tracked. */
+export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: GuidelineLibrary): GuidelineTracking {
   const repo = createSupabaseTrackingRepository(db)
   const people = createSupabaseNotificationRepository(db)
   const notifier = createNotifier({ repo: people, mailer: createBrevoMailer(env), appUrl: appUrlOf(env) })
@@ -58,6 +59,7 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient): Guideline
     repo,
     files: createSupabaseDocumentStore(db),
     web: createReader(env),
+    library,
     // In the background: both look after their own failures.
     events: { newVersion: (version) => void followUp.newVersion(version), trouble: (trouble) => void followUp.trouble(trouble) },
   })
