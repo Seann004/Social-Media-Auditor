@@ -332,6 +332,15 @@ export const APP_READ_SOURCE = String.raw`(() => {
       }
       return ''
     }
+    // Last of all: the test id an app leaves on a control for its own tests, as plain words ("browse-more" reads "browse more").
+    // The safety rules judge that name like any other, so a test id that says send or delete is still refused.
+    const testIdName = () => {
+      for (const attribute of ['data-testid', 'data-test-id', 'data-test', 'data-e2e']) {
+        const id = clean(dom.getAttribute(el, attribute))
+        if (id) return id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_.\s]+/g, ' ').toLowerCase()
+      }
+      return ''
+    }
     const candidates = [
       () => dom.getAttribute(el, 'aria-label'),
       labelledBy,
@@ -344,6 +353,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
       icon,
       () => (FORM_CONTROLS.has(tag) ? '' : screenReaderText(el)),
       () => (isUnnamedToggle(el, tag) ? rowHeadingOf(el, hidden) : ''),
+      testIdName,
     ]
     for (const candidate of candidates) {
       const name = clean(candidate())

@@ -55,7 +55,9 @@ export function checkPublishing(name: string, element: AppElement, view: AppView
   if (PUBLISH_ACTION.test(name)) {
     return isPrivate ? { ok: true } : { ok: false, reason: 'This could publish something, and the audience is not clearly private.' }
   }
-  const final = name.trim() === '' || FINAL_ACTION.test(name) || (submit && !PERSON_ACTION.test(name))
+  // A nameless control the page marks as opening a menu or a section only shows more choices; each is checked when it is picked.
+  const opensMore = element.state.opensPopup === true || element.state.expanded !== undefined
+  const final = (name.trim() === '' && !opensMore) || FINAL_ACTION.test(name) || (submit && !PERSON_ACTION.test(name))
   if (!final || isAuthForm(view, element)) return { ok: true }
   if (element.groupId === null) return { ok: false, reason: 'Cannot tell what this button submits, so it is not pressed.' }
   const mates = sameGroup(view, element)

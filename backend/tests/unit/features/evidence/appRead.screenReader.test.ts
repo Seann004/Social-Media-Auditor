@@ -68,3 +68,38 @@ describe('names in screen-reader text', () => {
     expect(view.text).not.toContain('AI agent')
   })
 })
+
+describe('names from the test id an app leaves on a button', () => {
+  async function readTestIds(): Promise<string[]> {
+    const navigation = await gotoGuarded(page, `${social.url}/test-ids`, guard, TEST_PAGE_TIMEOUT_MS)
+    expect(navigation.blockedReason).toBeNull()
+    const read = await readAppView(page, null)
+    await read.world.cdp.detach().catch(() => undefined)
+    return read.view.elements.filter((e) => e.role === 'button').map((e) => e.name)
+  }
+
+  it('reads a dashed test id as plain words', async () => {
+    expect(await readTestIds()).toContain('browse more')
+  })
+
+  it('splits a test id written as joined words', async () => {
+    expect(await readTestIds()).toContain('send message btn')
+  })
+
+  it('reads each of the four test-id attributes', async () => {
+    const names = await readTestIds()
+    expect(names).toEqual(expect.arrayContaining(['browse more', 'send message btn', 'share menu', 'video options']))
+  })
+
+  it('keeps a name of the button\'s own over its test id', async () => {
+    const names = await readTestIds()
+    expect(names).toContain('Like')
+    expect(names).toContain('Comments')
+    expect(names).not.toContain('like icon')
+    expect(names).not.toContain('comment icon')
+  })
+
+  it('leaves a button with no name and no test id nameless', async () => {
+    expect(await readTestIds()).toContain('')
+  })
+})
