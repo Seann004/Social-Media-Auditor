@@ -212,6 +212,7 @@ async function checkOne(
   itemsLeft: number,
   memory: readonly AppStep[],
   swept: ReadonlySet<string>,
+  tour: boolean,
 ): Promise<{ result: ItemResult; help: HelpState; steps: AppStep[]; swept: ReadonlySet<string> }> {
   const itemLimit = itemTokenLimit({ used: setup.meter.used(), runCap: setup.runCap, itemsLeft })
   const seenScreens = seenScreenLines(memory, await pagesOf(ctx, ctx.run.id, [...memory]))
@@ -232,6 +233,7 @@ async function checkOne(
       seenScreens,
       sweptSettings: swept,
       onAccount: setup.onAccount,
+      tour,
     },
     { ...setup.checkDeps, tokenCap: setup.runCap, itemTokenLimit: itemLimit },
   )
@@ -269,7 +271,7 @@ async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): 
     await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
     let result: ItemResult
     try {
-      const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at, memory, swept)
+      const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at, memory, swept, at === 0)
       result = checked.result
       help = checked.help
       swept = checked.swept

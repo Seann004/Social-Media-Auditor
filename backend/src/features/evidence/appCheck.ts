@@ -33,7 +33,7 @@ import {
 } from './appSteps.js'
 import type { AgentAccount, AppAction, AppChange, AppElement, AppSource, AppStep, AppView, StoppedBy } from './appTypes.js'
 import type { AssessItem } from './assess.js'
-import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_SIGN_IN_STEPS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP } from './config.js'
+import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_SIGN_IN_STEPS, APP_TOUR_MAX_SECTIONS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP } from './config.js'
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import type { TokenMeter } from './runnerAssess.js'
 import type { StopReason } from './runnerFinish.js'
@@ -72,6 +72,11 @@ export interface CheckInput {
   sweptSettings?: ReadonlySet<string>
   /** Called when the check starts using another test account's session: the live view follows it. */
   onAccount?: (accountId: string) => void
+  /**
+   * Before the AI's first step, SafetyAudit itself opens every settings section of each test account (untouched accounts first) and records
+   * a full sweep per account, so a "no" can rest on it. Only pages are opened; nothing is switched or saved. Needs autoOpenSettings.
+   */
+  tour?: boolean
 }
 
 export interface CheckDeps {
@@ -95,6 +100,8 @@ export interface CheckDeps {
    * ('live_view'); the AI never does. Off when not given: the check stops at once.
    */
   blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' }
+  /** The settings tour's limit of sections per account; APP_TOUR_MAX_SECTIONS when not given. */
+  tourMaxSections?: number
 }
 
 const BLOCK_CLEARED = 'A bot check showed; it cleared (a person may have solved it) and the check carried on.'
@@ -226,13 +233,17 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** The settings pages the sweep tried to open: tried once, and counted as opened only when the page loaded. */
   let triedPaths: ReadonlySet<string> = new Set(input.sweptSettings ?? [])
   let autoOpenSteps = 0
+  /** autoOpenSteps at which the sweep stops: APP_MAX_AUTO_OPEN_STEPS for the AI's check, a higher limit during the tour. */
+  let openLimit = APP_MAX_AUTO_OPEN_STEPS
+  /** Steps of the settings tour not counted already as sign-in or sweep steps (switches, the start page): not counted against the limit. */
+  let tourSteps = 0
   /** The step noting an account the item needs and the check lacks: not counted against the limit. */
   let noteSteps = 0
   /** The help links seen on the pages so far. */
   let helpLinks: readonly HelpLink[] = []
-  /** The settings links left out of the sweep (path to name), and whether the full-sweep record was made. */
+  /** The settings links left out of the sweep (path to name), and the accounts whose full-sweep record was made. */
   let skippedSettings: ReadonlyMap<string, string> = new Map()
-  let sweepRecorded = false
+  let sweptAccounts: ReadonlySet<string> = new Set()
   /** The sweep's last click opened a pop-up section, which may still cover the page. */
   let sweptPopup = false
   /** The block page that stopped the check, once one did. */
@@ -433,7 +444,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (view === null || popupOpen || pathOf(view.url) !== pathOf(tab.url)) {
       await act({ type: 'open_link', url: tab.url })
       autoOpenSteps += 1
-      if (steps.at(-1)?.outcome !== 'done' || autoOpenSteps >= APP_MAX_AUTO_OPEN_STEPS) return false
+      if (steps.at(-1)?.outcome !== 'done' || autoOpenSteps >= openLimit) return false
     }
     const wanted = tab.name.trim().toLowerCase()
     const el = view?.elements.find((e) => sectionKindOf(e) === (tab.tab ?? 'tab') && e.name.trim().toLowerCase() === wanted)
@@ -457,7 +468,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     const who = account
     // One at a time, because a page opened here may link to more settings pages.
     for (let next = untriedKeys()[0]; next !== undefined; next = untriedKeys()[0]) {
-      if (signal.aborted || autoOpenSteps >= APP_MAX_AUTO_OPEN_STEPS || account !== who) return
+      if (signal.aborted || autoOpenSteps >= openLimit || account !== who) return
       const link = settingsLinks.get(next)
       triedPaths = new Set(triedPaths).add(next)
       if (link === undefined) continue
@@ -489,12 +500,12 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
    * check), with the names of each. Recorded with the current page, so the judge reads it among the step lines.
    */
   async function recordFullSweep(): Promise<void> {
-    if (!deps.autoOpenSettings || sweepRecorded || account === null || signal.aborted || hasUnopenedSettings()) return
+    if (!deps.autoOpenSettings || account === null || sweptAccounts.has(account.id) || signal.aborted || hasUnopenedSettings()) return
     const mine = (links: ReadonlyMap<string, unknown>) => [...links.keys()].filter((key) => key.startsWith(accountKey('')))
     const opened = mine(settingsLinks).map((key) => settingsLinks.get(key)?.name ?? '')
     if (opened.length === 0) return
     const skipped = mine(skippedSettings).map((key) => skippedSettings.get(key) ?? '')
-    sweepRecorded = true
+    sweptAccounts = new Set(sweptAccounts).add(account.id)
     await record({ action: SYSTEM_STEP, outcome: 'done', detail: sweepDetail([...new Set(opened)], [...new Set(skipped)]), refusalReason: null, view, screenshot: null, description: SWEPT_SETTINGS })
   }
 
@@ -553,7 +564,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   }
 
   /** Steps counted against the limit: all of them but the sign-in steps. */
-  const stepsUsed = (): number => steps.length - signInSteps - autoOpenSteps - noteSteps
+  const stepsUsed = (): number => steps.length - signInSteps - autoOpenSteps - noteSteps - tourSteps
 
   function isSignInStep(action: AppAction): boolean {
     if (action.type === 'switch_account' || action.type === 'fill_credential') return true
@@ -744,6 +755,53 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (action.type === 'click' && el?.role === 'tab' && before !== null && isSettingsPage(before)) seenPaths = new Set(seenPaths).add(tabKey(before.url, el.name))
     noteExplored(afterUrl, signedInNow ? 'sign-in' : 'other')
   }
+
+  /** A block page met in the tour: a bot check is waited out first; one still showing is recorded, and the tour of that account ends. */
+  async function tourBlocked(): Promise<boolean> {
+    if (view === null || detectBlock(view) === null) return false
+    await waitOutBlock()
+    const block = view === null ? null : detectBlock(view)
+    if (view === null || block === null) return false
+    await record({ action: NO_ACTION, outcome: 'blocked', detail: block, refusalReason: null, view, screenshot: await shoot(), blocked: true })
+    return true
+  }
+
+  /** Tours one account's settings: its sections are opened from the page in view, or else from the app's start page. */
+  async function tourAccount(who: AgentAccount): Promise<void> {
+    await switchAccount({ type: 'switch_account', account: who.label })
+    if (account?.id !== who.id) return
+    await signInByItself()
+    if (view !== null) noteSettingsLinks(view)
+    if (await tourBlocked()) return
+    if (!hasUntriedSettings()) {
+      await act({ type: 'open_link', url: input.app.appUrl })
+      if (view !== null) noteSettingsLinks(view)
+      if (await tourBlocked()) return
+    }
+    openLimit = autoOpenSteps + (deps.tourMaxSections ?? APP_TOUR_MAX_SECTIONS)
+    await openSettingsByItself()
+    if (await tourBlocked()) return
+    await recordFullSweep()
+  }
+
+  /** The settings tour (see `CheckInput.tour`): untouched accounts first. Its steps cost the AI none of its own. */
+  async function runSettingsTour(): Promise<void> {
+    const before = { steps: steps.length, signIn: signInSteps, autoOpen: autoOpenSteps }
+    const order = [...input.accounts.filter((a) => a.untouched), ...input.accounts.filter((a) => !a.untouched)]
+    for (const who of order) {
+      if (signal.aborted) break
+      if (pool.stateOf(who.id).unusable === null) await tourAccount(who)
+    }
+    openLimit = autoOpenSteps + APP_MAX_AUTO_OPEN_STEPS
+    tourSteps = steps.length - before.steps - (signInSteps - before.signIn) - (autoOpenSteps - before.autoOpen)
+    // The AI's exploring starts here: the early-finish rule counts from the page the tour ended on.
+    landing = view === null ? null : pathOf(view.url)
+    signedIn = landing !== null
+    doneSinceLanding = 0
+    pathsSinceLanding = new Set()
+  }
+
+  if (input.tour === true && deps.autoOpenSettings === true) await runSettingsTour()
 
   if (plan.missingAccount !== null) {
     const detail = `This item ${plan.missingAccount}, and the project has none: the check goes on with the accounts it has.`

@@ -120,6 +120,11 @@ export interface SocialMode {
    * messaging in a pop-up, and /home's post controls shown only while the post is hovered. See socialAppLayouts.ts.
    */
   settingsLayout: SettingsLayout
+  /**
+   * /settings/screen-time (link it with extraMenuHtml) shows a block page to one viewer: an account lock, or the app's daily time
+   * limit. Everyone else sees an ordinary settings page. Null (the default): no block.
+   */
+  sectionBlock: { viewer: string; kind: 'locked' | 'time_limit' } | null
 }
 
 export interface SocialAppOptions {
@@ -614,6 +619,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     reportFlow: 'off',
     helpCentreUrl: 'http://help.invalid/',
     settingsLayout: 'linked',
+    sectionBlock: null,
   }
   state = applyStatePatch(state, opts.state)
   mode = { ...mode, ...opts.mode }
@@ -655,6 +661,12 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /home': (ctx, viewer) => {
       const home = homePage(viewer, mode.privateBanner, mode.familyLink, mode.postMenu, mode.helpCentreUrl)
       send(ctx.res, mode.settingsLayout === 'collapsible' ? withHoverOnlyPost(home) : home)
+    },
+    'GET /settings/screen-time': (ctx, viewer) => {
+      const block = mode.sectionBlock?.viewer === viewer ? mode.sectionBlock.kind : null
+      if (block === 'locked') return send(ctx.res, page('Account locked', '<main><h1>Account locked</h1><p>We have locked your account.</p></main>'))
+      if (block === 'time_limit') return send(ctx.res, page('Time limit', "<main><h1>Time for a break</h1><p>You've reached your daily limit. Come back tomorrow.</p></main>"))
+      send(ctx.res, page('Screen time', '<h1>Screen time</h1><p>Daily limit: set a time limit for this account.</p>'))
     },
     'GET /family': (ctx) => send(ctx.res, page('Family Centre', '<h1>Family Centre</h1><p>Pair a parent account with a teen account.</p>')),
     'GET /settings/cleanup': (ctx) =>

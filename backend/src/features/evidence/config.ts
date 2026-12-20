@@ -112,7 +112,7 @@ export const MAX_URL_LENGTH = 2_048
 export const MAX_PERMISSION_NOTE_CHARS = 500
 
 // App evidence: the AI checks items by using the platform's web app
-export const APP_PROMPT_VERSION = 'app-evidence-v11'
+export const APP_PROMPT_VERSION = 'app-evidence-v12'
 /** Steps of looking around that one check may take. Steps that sign an account in are not counted: see APP_MAX_SIGN_IN_STEPS. */
 export const APP_MAX_STEPS_PER_CHECK = 15
 /** Steps for an item whose answer is spread over several places: an action on a post, comment or account, or one between two people. */
@@ -125,6 +125,8 @@ export const APP_MAX_SIGN_IN_STEPS = 12
  * They use no AI tokens and are not counted against APP_MAX_STEPS_PER_CHECK.
  */
 export const APP_MAX_AUTO_OPEN_STEPS = 15
+/** The settings tour at the start of a run (see `CheckInput.tour`): at most this many sections are opened per test account. */
+export const APP_TOUR_MAX_SECTIONS = 40
 /** How many passages of the project's help pages (its latest finished pages run) go to the judge with each item's steps. */
 export const APP_HELP_PASSAGES = 6
 /** How many help links (Help Center, Safety Center, …) an app run keeps from the pages it sees, to read after its checks. */

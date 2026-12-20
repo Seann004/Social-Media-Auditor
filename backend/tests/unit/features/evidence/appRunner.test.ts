@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { GroqLimitError } from '../../../../src/lib/groq.js'
 import { StepDecisionError } from '../../../../src/features/evidence/appAgent.js'
 import { leftChangedLine } from '../../../../src/features/evidence/appCheck.js'
+import { isFullSweep, SETTINGS_SWEEP_DONE } from '../../../../src/features/evidence/appSteps.js'
 import { appPartialSummary, itemIdsOfLostCategories } from '../../../../src/features/evidence/appRunner.js'
 import type { AppAction } from '../../../../src/features/evidence/appTypes.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
@@ -468,6 +469,32 @@ describe('executeAppRun, a capture run', () => {
     expect(sorted(ids(suggestions))).toEqual(['i1', 'i2', 'i3'])
     for (const s of suggestions) expect(s).toMatchObject({ source: 'pages', originSuggestionId: null })
     expect((await kit.repo.latestResultRun(PROJECT_ID))?.id).toBe(created.id)
+  })
+})
+
+describe('executeAppRun, the settings tour', () => {
+  beforeEach(() => {
+    world.social.setMode({ settingsMenu: true })
+    kit.deps.app = { ...(kit.deps.app as NonNullable<typeof kit.deps.app>), autoSignIn: true, autoOpenSettings: true }
+  })
+
+  it("tours the settings of every account only in the first item's check", async () => {
+    kit.scripts.i1 = []
+    kit.scripts.i3 = []
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const first = await kit.appRepo.listSteps(run.id, 'i1')
+    const second = await kit.appRepo.listSteps(run.id, 'i3')
+    expect(first.filter(isFullSweep).map((s) => s.accountLabel).sort()).toEqual(['Adult 30', 'Teen 15'])
+    expect(second.filter(isFullSweep)).toHaveLength(0)
+    expect(second.some((s) => s.action.type === 'switch_account')).toBe(false)
+  })
+
+  it("sends the second item's judge the first item's full sweeps", async () => {
+    kit.scripts.i1 = []
+    kit.scripts.i3 = []
+    await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const later = kit.judged[1]
+    expect(later.passages.filter((p) => p.text.includes(SETTINGS_SWEEP_DONE)).length).toBeGreaterThanOrEqual(1)
   })
 })
 
