@@ -4,7 +4,7 @@ import { APP_NO_STEPS_REASON, judgeItem, judgeRound, judgePassages, liveHighligh
 import type { AppSession, AppSessionPool } from '../../../../src/features/evidence/appSession.js'
 import { recordStep, sweepDetail, SYSTEM_STEP, type StepContext, type StepInput } from '../../../../src/features/evidence/appSteps.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppView, StoppedBy } from '../../../../src/features/evidence/appTypes.js'
-import { APP_RUN_MEMORY_PAGES } from '../../../../src/features/evidence/config.js'
+import { APP_JUDGE_TOKENS, APP_RUN_MEMORY_PAGES } from '../../../../src/features/evidence/config.js'
 import { buildPrompt, type AssessedItem, type AssessInput, type AssessItem, type AssessOutput } from '../../../../src/features/evidence/assess.js'
 import { fakeAudit, PROJECT } from '../../../fixtures/runnerWorld.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
@@ -142,7 +142,7 @@ async function recordDefault(kit: Kit): Promise<void> {
   await kit.record({ action: { type: 'finish', observations: 'The account is private.', evidenceSteps: [2] } })
 }
 
-function judge(kit: Kit, over: { evidenceSteps?: number[]; stoppedBy?: StoppedBy | null; meter?: TokenMeter; highlighter?: Highlighter | null; accounts?: AgentAccount[] } = {}) {
+function judge(kit: Kit, over: { evidenceSteps?: number[]; stoppedBy?: StoppedBy | null; meter?: TokenMeter; highlighter?: Highlighter | null; accounts?: AgentAccount[]; maxTokens?: number } = {}) {
   return judgeItem(kit.ctx, {
     item: ITEM,
     platform: 'TikTok',
@@ -152,6 +152,7 @@ function judge(kit: Kit, over: { evidenceSteps?: number[]; stoppedBy?: StoppedBy
     meter: over.meter ?? meterOf(),
     highlighter: over.highlighter === undefined ? null : over.highlighter,
     accounts: over.accounts,
+    maxTokens: over.maxTokens,
   })
 }
 
@@ -515,6 +516,32 @@ describe('judgeItem', () => {
     expect(s?.itemId).toBe(ITEM.id)
     expect(await kit.repo.listSuggestions(kit.ctx.run.id)).toHaveLength(1)
     expect(logged.some((l) => /left the item out/.test(l))).toBe(true)
+  })
+
+  it('does not ask again when another judge call would go past the run token cap', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = () => ({ results: [], missingItemIds: [ITEM.id], tokensUsed: 30 })
+    const meter = meterOf()
+
+    await expect(judge(kit, { meter, maxTokens: 30 + APP_JUDGE_TOKENS - 1 })).resolves.toBeNull()
+    expect(kit.calls).toHaveLength(1)
+    expect(meter.used()).toBe(30)
+    expect(logged.some((l) => /left the item out; not asked again \(budget\)/.test(l))).toBe(true)
+  })
+
+  it('asks again when the run token cap leaves room for another judge call', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    const replies = [
+      { results: [], missingItemIds: [ITEM.id], tokensUsed: 30 },
+      { results: [result()], missingItemIds: [], tokensUsed: 70 },
+    ]
+    kit.answer.current = () => replies.shift() as AssessOutput
+
+    const s = await judge(kit, { meter: meterOf(), maxTokens: 30 + APP_JUDGE_TOKENS })
+    expect(kit.calls).toHaveLength(2)
+    expect(s?.itemId).toBe(ITEM.id)
   })
 
   it('returns null when the AI left the item out twice, and throws a Groq limit on', async () => {

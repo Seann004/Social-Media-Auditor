@@ -10,7 +10,7 @@ import { withoutChrome } from './appChrome.js'
 import { helpPassagesFor, type HelpPages } from './appHelpPages.js'
 import { rankPages, type RankedPage } from './appRelevance.js'
 import { estimateTokens, type AssessedItem, type AssessItem, type PassageSource } from './assess.js'
-import { APP_RUN_MEMORY_PAGES, MAX_INPUT_TOKENS_PER_CALL } from './config.js'
+import { APP_JUDGE_TOKENS, APP_RUN_MEMORY_PAGES, MAX_INPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
 import { normaliseForMatch } from './quotes.js'
 import { hasVerifiedAnswer, queryOf, storeRound, takeCloseUps, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
@@ -50,6 +50,8 @@ export interface JudgeInput {
   accounts?: readonly AgentAccount[]
   /** Steps earlier items of this run recorded (the run memory): their pages are judged with the item's own. */
   earlierSteps?: readonly AppStep[]
+  /** The run's token cap: a reply that left the item out is asked again only if one more judge call still fits. */
+  maxTokens?: number
 }
 
 /**
@@ -383,8 +385,12 @@ export async function judgeRound(ctx: RunCtx, input: JudgeInput): Promise<Judgem
   const answers = (o: { results: AssessedItem[] }) => o.results.some((r) => r.itemId === item.id)
   const first = await ask()
   // A reply that leaves the item out (unreadable or off-schema) is asked once more, so the item's steps are not wasted.
-  const output = answers(first) ? first : await ask()
-  if (!answers(first)) logRunProblem(ctx, `The AI's reply left the item out${answers(output) ? '; asked again' : ' twice'}`, item.id)
+  const roomForAnother = input.maxTokens === undefined || input.meter.used() + APP_JUDGE_TOKENS <= input.maxTokens
+  const output = answers(first) || !roomForAnother ? first : await ask()
+  if (!answers(first)) {
+    const how = !roomForAnother ? '; not asked again (budget)' : answers(output) ? '; asked again' : ' twice'
+    logRunProblem(ctx, `The AI's reply left the item out${how}`, item.id)
+  }
   // A full settings sweep is a fact of the run: any item's sweep counts.
   const check = { swept: allSteps.some(isFullSweep), stopped: input.stoppedBy !== null }
   const accountOf = quoteAccountsOf(selected, stepPages, input.accounts ?? [])

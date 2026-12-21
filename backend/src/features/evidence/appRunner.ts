@@ -255,6 +255,7 @@ async function checkOne(
     helpPages,
     accounts: setup.agents,
     earlierSteps: memory,
+    maxTokens: setup.runCap,
   }
   let waiting: Waiting | null = null
   const result = await judgeOrStop(ctx, { meter: setup.meter, maxTokens: setup.runCap }, async () => {
@@ -507,6 +508,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
         helpPages,
         accounts,
         earlierSteps,
+        maxTokens: runCap,
       }),
     )
     progress = withResult(progress, result)
