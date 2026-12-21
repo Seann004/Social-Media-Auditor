@@ -355,7 +355,7 @@ describe('buildStepPrompt: searching for a feature that has not turned up', () =
     expect(system).toMatch(/whether a feature or option exists/)
     expect(system).toMatch(/open every section on the Settings page where such a feature could plausibly be/)
     expect(system).toMatch(/Skip sections that cannot hold it and could stop the check: security codes or two-factor/)
-    expect(system).toMatch(/If the app has a search box, you may also search it/)
+    expect(system).toMatch(/You may also search for two or three likely names of the feature/)
     expect(system).toMatch(/SafetyAudit opens any settings sections you leave unopened/)
     expect(system).toMatch(/which sections and searches you covered and which sections you skipped/)
   })
@@ -384,6 +384,13 @@ describe('the search_help action', () => {
   it('is in the action list the AI is shown, with its words field', () => {
     const { system } = buildStepPrompt(promptWith({}))
     expect(system).toContain('{"type":"search_help","text":"..."}')
+  })
+
+  it('tells the AI where each kind of search belongs', () => {
+    const { system } = buildStepPrompt(promptWith({}))
+    expect(system).toContain('To search the help pages, use search_help.')
+    expect(system).toContain('To search inside the app, switch to an account that is not kept untouched; if there is none, finish and say in "observations" that a second test account is needed.')
+    expect(system).not.toContain('If the app has a search box, you may also search it')
   })
 
   it('takes words to search, at most 100 characters', () => {
