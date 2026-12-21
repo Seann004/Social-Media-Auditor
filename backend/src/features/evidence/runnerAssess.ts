@@ -153,6 +153,14 @@ export interface Round {
   defaultItem?: (itemId: string) => boolean
 }
 
+/** Whether the round answers the item "yes" or "no" with at least one quote found in a passage it sent, as storeRound checks quotes. */
+export function hasVerifiedAnswer(round: Round, itemId: string): boolean {
+  const result = round.results.find((r) => r.itemId === itemId)
+  if (result === undefined || (result.suggestedResult !== 'yes' && result.suggestedResult !== 'no')) return false
+  const sent = new Map(round.selected.map((p) => [p.id, p]))
+  return draftQuotes(result, sent, round).some((d) => d.verified)
+}
+
 function verifiedQuotes(drafts: QuoteDraft[]): { text: string; passage: Passage }[] {
   return drafts.flatMap((d) => (d.verified && d.passage !== undefined ? [{ text: d.text, passage: d.passage }] : []))
 }

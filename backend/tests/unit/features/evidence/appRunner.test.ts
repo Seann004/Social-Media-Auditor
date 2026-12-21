@@ -7,12 +7,13 @@ import { appPartialSummary, itemIdsOfLostCategories } from '../../../../src/feat
 import type { AppAction } from '../../../../src/features/evidence/appTypes.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { ONE_STEP_TOKENS, runTokenCap } from '../../../../src/features/evidence/appBudget.js'
-import { APP_MAX_TOKENS_PER_RUN, APP_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, STALE_RUN_MARGIN_MS } from '../../../../src/features/evidence/config.js'
+import { APP_HELP_PASSAGES, APP_MAX_TOKENS_PER_RUN, APP_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, STALE_RUN_MARGIN_MS } from '../../../../src/features/evidence/config.js'
 import type { RunPatch } from '../../../../src/features/evidence/repository.js'
 import { runEvidenceJob } from '../../../../src/features/evidence/runner.js'
 import { categoryKey } from '../../../../src/features/evidence/runnerShared.js'
 import { runTimeoutMsOf, sweepStaleRuns } from '../../../../src/features/evidence/runStart.js'
 import { APP_ITEMS, createAppRunKit, judged, type AppRunKit } from '../../../fixtures/appRunWorld.js'
+import type { AssessedItem, AssessInput } from '../../../../src/features/evidence/assess.js'
 import { PROJECT_ID, startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { on, openPath, signIn } from '../../../fixtures/checkWorld.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
@@ -530,6 +531,85 @@ describe("executeAppRun, the app's daily time limit", () => {
     const steps = await kit.appRepo.listSteps(run.id, 'i1')
     expect(steps.filter(isFullSweep).map((s) => s.accountLabel)).not.toContain('Teen 15')
     expect(kit.prompts).toHaveLength(0)
+  })
+})
+
+describe('executeAppRun, judging missed items again at the end', () => {
+  const PROOF = 'Private account On' // 3 words: a shorter quote is never verified
+  /** No answer for i1 the first time; then "yes", quoting the passage that holds the proof when one was sent. */
+  function judgeLater(second: (input: AssessInput) => AssessedItem) {
+    let i1Calls = 0
+    kit.judge.current = (input) => {
+      const id = input.items[0]?.id ?? ''
+      if (id !== 'i1') return { results: [judged(id)], missingItemIds: [], tokensUsed: 100 }
+      i1Calls += 1
+      const result = i1Calls === 1 ? judged('i1', { suggestedResult: null, evidenceSufficient: false, quotes: [] }) : second(input)
+      return { results: [result], missingItemIds: [], tokensUsed: 100 }
+    }
+    return () => i1Calls
+  }
+  const quoting = (input: AssessInput, text: string): AssessedItem => {
+    const passage = input.passages.find((p) => p.text.includes(text))
+    return judged('i1', { quotes: passage === undefined ? [] : [{ passageId: passage.id, text }] })
+  }
+
+  it("uses proof a later item found: item 1 ends with one stored \"yes\"", async () => {
+    const calls = judgeLater((input) => quoting(input, PROOF))
+    kit.scripts.i1 = [OPEN_TEEN]
+    kit.scripts.i3 = [...signIn('Teen 15'), openPath('/settings')]
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const mine = (await kit.suggestions(run.id)).filter((s) => s.itemId === 'i1')
+    expect(calls()).toBe(2)
+    expect(mine).toHaveLength(1)
+    expect(mine[0]?.suggestedResult).toBe('yes')
+  })
+
+  it('keeps the first judgement, stored once, when the second is no better', async () => {
+    const calls = judgeLater(() => judged('i1', { suggestedResult: null, evidenceSufficient: false }))
+    kit.scripts.i1 = [OPEN_TEEN]
+    kit.scripts.i3 = [OPEN_ADULT]
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const mine = (await kit.suggestions(run.id)).filter((s) => s.itemId === 'i1')
+    expect(calls()).toBe(2)
+    expect(mine).toHaveLength(1)
+    expect(mine[0]?.suggestedResult).toBeNull()
+  })
+
+  it.each([
+    ['a partial answer', () => judged('i1', { suggestedResult: 'partially', quotes: [] })],
+    ['a "yes" whose quote is on no page', () => judged('i1', { quotes: [{ passageId: null, text: 'Words on no page at all.' }] })],
+  ])('keeps the first judgement when the second is %s', async (_, second) => {
+    judgeLater(second)
+    kit.scripts.i1 = [OPEN_TEEN]
+    kit.scripts.i3 = [OPEN_ADULT]
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const mine = (await kit.suggestions(run.id)).filter((s) => s.itemId === 'i1')
+    expect(mine).toHaveLength(1)
+    expect(mine[0]?.suggestedResult).toBeNull()
+  })
+
+  it('does not judge again an item that already had an answer', async () => {
+    kit.scripts.i1 = [OPEN_TEEN]
+    kit.scripts.i3 = [OPEN_ADULT]
+    await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    expect(kit.judged.map((j) => j.items[0]?.id)).toEqual(['i1', 'i3'])
+  })
+
+  it('stores every waiting first judgement when the token cap stops the run', async () => {
+    judgeLater((input) => quoting(input, PROOF))
+    kit.scripts.i1 = [OPEN_TEEN]
+    kit.scripts.i3 = [OPEN_ADULT]
+    kit.judgeTokens.current = APP_MAX_TOKENS_PER_RUN
+    kit.judge.current = (input) => ({ results: [judged(input.items[0]?.id ?? '', { suggestedResult: null, evidenceSufficient: false })], missingItemIds: [], tokensUsed: APP_MAX_TOKENS_PER_RUN })
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const mine = (await kit.suggestions(run.id)).filter((s) => s.itemId === 'i1')
+    expect(mine).toHaveLength(1)
+    // The cap was reached: no second judgement was asked for.
+    expect(kit.judged.filter((j) => j.items[0]?.id === 'i1')).toHaveLength(1)
+  })
+
+  it('sends the judge up to 10 help passages', () => {
+    expect(APP_HELP_PASSAGES).toBe(10)
   })
 })
 

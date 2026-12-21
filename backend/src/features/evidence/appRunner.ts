@@ -11,7 +11,7 @@ import { agentAccountOf } from './loginKind.js'
 import { loadHelpPages, readHelpPages, type HelpPages } from './appHelpPages.js'
 import { searchHelp } from './appHelpSearch.js'
 import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
-import { judgeItem, liveHighlighter } from './appJudge.js'
+import { judgeItem, judgeRound, liveHighlighter, type JudgeInput, type Judgement } from './appJudge.js'
 import type { AppRepository } from './appRepository.js'
 import { restoreChanges } from './appRestore.js'
 import { unfinishedAppItems } from './appRunPlan.js'
@@ -26,6 +26,7 @@ import { itemTokenLimit, runTokenCap } from './appBudget.js'
 import { registerLiveRun, removeLiveRun } from './liveRun.js'
 import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_HELP_PAGES, APP_RESTORE_GRACE_MS } from './config.js'
 import { endItemRun, judgeOrStop, pickedItems, withResult, type ItemResult, type Progress } from './itemRun.js'
+import type { Suggestion } from './types.js'
 import type { TokenMeter } from './runnerAssess.js'
 import {
   createMeter,
@@ -215,7 +216,7 @@ async function checkOne(
   memory: readonly AppStep[],
   swept: ReadonlySet<string>,
   tour: boolean,
-): Promise<{ result: ItemResult; help: HelpState; steps: AppStep[]; swept: ReadonlySet<string> }> {
+): Promise<{ result: ItemResult; help: HelpState; steps: AppStep[]; swept: ReadonlySet<string>; waiting: Waiting | null }> {
   const itemLimit = itemTokenLimit({ used: setup.meter.used(), runCap: setup.runCap, itemsLeft })
   const seenScreens = seenScreenLines(memory, await pagesOf(ctx, ctx.run.id, [...memory]))
   const outcome = await runCheck(
@@ -239,27 +240,87 @@ async function checkOne(
     },
     { ...setup.checkDeps, tokenCap: setup.runCap, itemTokenLimit: itemLimit },
   )
-  if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help, steps: outcome.steps, swept: outcome.sweptSettings }
+  if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help, steps: outcome.steps, swept: outcome.sweptSettings, waiting: null }
   const read = await readHelpAfter(ctx, setup, item, outcome, help)
   const pages = await pagesOf(ctx, ctx.run.id, outcome.steps)
   const helpPages = await helpPagesOf(ctx, setup.appRepo)
-  const result = await judgeOrStop(ctx, { meter: setup.meter, maxTokens: setup.runCap }, () =>
-    judgeItem(ctx, {
-      item,
-      platform: setup.platform,
-      steps: read.steps,
-      evidenceSteps: outcome.evidenceSteps,
-      stoppedBy: outcome.stoppedBy,
-      meter: setup.meter,
-      highlighter: liveHighlighter(ctx, setup.pool, outcome.steps, pages),
-      helpPages,
-      accounts: setup.agents,
-      earlierSteps: memory,
-    }),
-  )
+  const input: JudgeInput = {
+    item,
+    platform: setup.platform,
+    steps: read.steps,
+    evidenceSteps: outcome.evidenceSteps,
+    stoppedBy: outcome.stoppedBy,
+    meter: setup.meter,
+    highlighter: liveHighlighter(ctx, setup.pool, outcome.steps, pages),
+    helpPages,
+    accounts: setup.agents,
+    earlierSteps: memory,
+  }
+  let waiting: Waiting | null = null
+  const result = await judgeOrStop(ctx, { meter: setup.meter, maxTokens: setup.runCap }, async () => {
+    const first = await judgeRound(ctx, input)
+    if (!mayImprove(first)) return first.store()
+    // No answer or only "partly": judged again at the end of the run, with what later items saw.
+    waiting = { input, first }
+    return null
+  })
   // The app's daily time limit: nothing more can be seen on that account today, so the run stops after this item.
   const timeLimit = outcome.stoppedBy?.detail === TIME_LIMIT_REASON && result.stop === null
-  return { result: timeLimit ? { ...result, stop: 'app_time_limit' } : result, help: read.help, steps: read.steps, swept: outcome.sweptSettings }
+  return { result: timeLimit ? { ...result, stop: 'app_time_limit' } : result, help: read.help, steps: read.steps, swept: outcome.sweptSettings, waiting }
+}
+
+/** An item whose first judgement found no answer or only "partly", kept unsaved until the end of the run. */
+interface Waiting {
+  input: JudgeInput
+  first: Judgement
+}
+
+const mayImprove = (j: Judgement): boolean => j.result === null || j.result === 'partially'
+
+/**
+ * Judges the waiting items again with everything the whole run saw. A second judgement replaces the
+ * first only when it is a "yes" or "no" with a verified quote. Whatever happens (time, token cap, a
+ * failed call), every waiting item ends with exactly one stored suggestion. After a failure (`again` false)
+ * only the first judgements are stored: no AI call is made.
+ */
+async function judgeWaitingAgain(ctx: RunCtx, setup: CheckSetup, waiting: readonly Waiting[], memory: readonly AppStep[], again: boolean): Promise<Suggestion[]> {
+  const chosen = new Map<Waiting, Judgement>()
+  const created: Suggestion[] = []
+  try {
+    const helpPages = !again || waiting.length === 0 ? undefined : await helpPagesOf(ctx, setup.appRepo)
+    for (const w of again ? waiting : []) {
+      if (ctx.signal.aborted || setup.meter.used() >= setup.runCap) break
+      const second = await judgeAgain(ctx, w, memory, helpPages)
+      if (second?.verifiedAnswer === true) chosen.set(w, second)
+    }
+  } finally {
+    // Stored even when re-judging stopped partway, so no first judgement is lost.
+    for (const w of waiting) {
+      const stored = await storeQuietly(ctx, chosen.get(w) ?? w.first)
+      if (stored !== null) created.push(stored)
+    }
+  }
+  return created
+}
+
+async function judgeAgain(ctx: RunCtx, w: Waiting, memory: readonly AppStep[], helpPages: HelpPages | undefined): Promise<Judgement | null> {
+  try {
+    const earlierSteps = memory.filter((s) => s.itemId !== w.input.item.id)
+    return await judgeRound(ctx, { ...w.input, earlierSteps, helpPages, highlighter: null })
+  } catch (err) {
+    if (err instanceof RunGoneError) throw err
+    logRunProblem(ctx, `Could not judge item ${w.input.item.id} again; its first judgement is kept`, err)
+    return null
+  }
+}
+
+async function storeQuietly(ctx: RunCtx, j: Judgement): Promise<Suggestion | null> {
+  try {
+    return await j.store()
+  } catch (err) {
+    logRunProblem(ctx, 'Could not store a judgement', err)
+    return null
+  }
 }
 
 async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): Promise<Progress> {
@@ -270,22 +331,32 @@ async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): 
   let memory: AppStep[] = []
   // The settings sections opened so far, per account: a later item's sweep goes on from there instead of starting over.
   let swept: ReadonlySet<string> = new Set()
-  for (const [at, item] of items.entries()) {
-    if (progress.stop !== null) break
-    await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
-    let result: ItemResult
-    try {
-      const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at, memory, swept, at === 0)
-      result = checked.result
-      help = checked.help
-      swept = checked.swept
-      memory = [...memory, ...memoryStepsOf(checked.steps, await changedAccountsOf(ctx, setup, item.id, checked.steps))]
-    } finally {
-      leftChanged = [...leftChanged, ...(await putBack(ctx, setup, item.id))]
+  const waiting: Waiting[] = []
+  let finished = false
+  try {
+    for (const [at, item] of items.entries()) {
+      if (progress.stop !== null) break
+      await updateRun(ctx, { currentItemId: item.id, currentStep: 0 })
+      let result: ItemResult
+      try {
+        const checked = await checkOne(ctx, setup, item, leftChanged, help, items.length - at, memory, swept, at === 0)
+        result = checked.result
+        help = checked.help
+        swept = checked.swept
+        if (checked.waiting !== null) waiting.push(checked.waiting)
+        memory = [...memory, ...memoryStepsOf(checked.steps, await changedAccountsOf(ctx, setup, item.id, checked.steps))]
+      } finally {
+        leftChanged = [...leftChanged, ...(await putBack(ctx, setup, item.id))]
+      }
+      progress = withResult(progress, result)
+      await updateRun(ctx, { categoriesDone: progress.done, tokensUsed: setup.meter.used() })
     }
-    progress = withResult(progress, result)
-    await updateRun(ctx, { categoriesDone: progress.done, tokensUsed: setup.meter.used() })
+    finished = true
+  } finally {
+    const stored = await judgeWaitingAgain(ctx, setup, waiting, memory, finished)
+    progress = { ...progress, created: [...progress.created, ...stored] }
   }
+  await updateRun(ctx, { tokensUsed: setup.meter.used() })
   return progress
 }
 

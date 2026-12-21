@@ -131,7 +131,7 @@ export const APP_MAX_HELP_SEARCH_CHARS = 100
 /** The settings tour at the start of a run (see `CheckInput.tour`): at most this many sections are opened per test account. */
 export const APP_TOUR_MAX_SECTIONS = 40
 /** How many passages of the project's help pages (its latest finished pages run) go to the judge with each item's steps. */
-export const APP_HELP_PASSAGES = 6
+export const APP_HELP_PASSAGES = 10
 /** How many help links (Help Center, Safety Center, …) an app run keeps from the pages it sees, to read after its checks. */
 export const APP_MAX_HELP_LINKS = 5
 /** How many help pages an app run reads in all, from the help links its checks found (no AI). */

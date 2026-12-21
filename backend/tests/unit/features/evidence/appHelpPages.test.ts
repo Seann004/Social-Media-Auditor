@@ -54,9 +54,9 @@ describe('helpPassagesFor', () => {
     expect(picked.map((p) => p.id)).toEqual([ids[0]])
   })
 
-  it('gives at most the number asked for, 6 by default', async () => {
-    const { repo, help } = await helpWorld(Array.from({ length: 10 }, (_, i) => `Section ${i}: private accounts by default for users under 16.`))
-    expect(await helpPassagesFor(repo, item, help)).toHaveLength(6)
+  it('gives at most the number asked for, 10 by default', async () => {
+    const { repo, help } = await helpWorld(Array.from({ length: 12 }, (_, i) => `Section ${i}: private accounts by default for users under 16.`))
+    expect(await helpPassagesFor(repo, item, help)).toHaveLength(10)
     expect(await helpPassagesFor(repo, item, help, 2)).toHaveLength(2)
   })
 
