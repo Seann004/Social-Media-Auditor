@@ -536,6 +536,8 @@ export interface ItemMapping {
   score: number | null
   level: ConfidenceLevel
   rationale: string | null
+  /** Added by an admin by hand, not found by the AI. */
+  addedByAdmin: boolean
   status: MappingStatus
   createdAt: string
   reviewedAt: string | null
@@ -579,6 +581,8 @@ export interface MappingPage {
   totals: Record<MappingStatus, number>
   levels: Record<ConfidenceLevel, number>
   linkedGuidelineIds: string[]
+  /** Approved links an admin added by hand, left out of the AI's precision. */
+  addedByAdmin: number
 }
 
 export interface LearningBand {
@@ -661,6 +665,14 @@ export async function reviewMapping(mappingId: string, status: MappingStatus, re
   await request(`/mappings/${mappingId}`, {
     method: 'PATCH',
     body: JSON.stringify({ status, relation }),
+  })
+}
+
+/** Links two items the AI did not link. When the two already have a pair, that pair is approved instead. */
+export async function addManualLink(itemIdA: string, itemIdB: string, relation: MappingRelation, note: string): Promise<{ created: boolean }> {
+  return request<{ created: boolean }>('/mappings', {
+    method: 'POST',
+    body: JSON.stringify({ itemIdA, itemIdB, relation, note: note.trim() || null }),
   })
 }
 

@@ -47,6 +47,7 @@ function pair(id: string, confidence: number | null, over: Partial<db.ItemMappin
     score: confidence,
     level: levelOf(confidence),
     rationale: `Reason ${id}`,
+    addedByAdmin: false,
     status: 'suggested',
     createdAt: '2026-01-01T00:00:00Z',
     reviewedAt: null,
@@ -62,7 +63,7 @@ function pageOf(items: db.ItemMapping[], over: Partial<db.MappingPage> = {}): db
   const levels = { high: 0, medium: 0, low: 0 }
   for (const i of items) levels[i.level]++
   const counts = { suggested: items.length, confirmed: 0, rejected: 0 }
-  return { items, total: items.length, counts, totals: counts, levels, linkedGuidelineIds: ['ONSA', 'UKCC'], ...over }
+  return { items, total: items.length, counts, totals: counts, levels, linkedGuidelineIds: ['ONSA', 'UKCC'], addedByAdmin: 0, ...over }
 }
 
 /** Answers like the server: a level gives that section's pairs and total, and the counts per level stay those of the whole list. */
@@ -479,6 +480,20 @@ describe('LinkedItemsPanel summary and notes', () => {
     expect(screen.getByText('40')).toBeInTheDocument()
     expect(screen.getByText('75%')).toBeInTheDocument()
     expect(screen.getByText('Approved out of 40 reviewed')).toBeInTheDocument()
+  })
+
+  it('leaves links added by hand out of the AI match precision', async () => {
+    serve([pair('p', 0.9)], { totals: { suggested: 0, confirmed: 30, rejected: 10 }, addedByAdmin: 10 })
+    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
+    await screen.findByText('A text p')
+    expect(screen.getByText('67%')).toBeInTheDocument()
+    expect(screen.getByText('Approved out of 30 reviewed')).toBeInTheDocument()
+  })
+
+  it('labels a link added by hand instead of showing a score', async () => {
+    serve([pair('p', null, { addedByAdmin: true })])
+    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
+    expect(await screen.findByText('Added by an admin')).toBeInTheDocument()
   })
 
   it('lists the frameworks that have no saved pairs, so a failed automatic check is noticed', async () => {

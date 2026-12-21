@@ -19,6 +19,7 @@ function percent(value: number): string {
 
 /** The AI's confidence, with what the admin's past decisions say about it once there are enough of them. */
 export function confidenceLabel(pair: ItemMapping): string {
+  if (pair.addedByAdmin) return 'Added by an admin'
   if (pair.confidence === null) return 'No confidence score'
   const learned = pair.learnedConfidence
   if (learned !== null && pair.learnedFrom >= MIN_DECISIONS_TO_SHOW && Math.abs(learned - pair.confidence) >= 0.01) {

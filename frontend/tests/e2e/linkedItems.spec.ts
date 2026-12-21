@@ -98,6 +98,7 @@ const pairOut = (p: Pair) => ({
   score: p.confidence,
   level: levelOf(p.confidence),
   rationale: 'Both stop strangers from messaging children.',
+  addedByAdmin: false,
   status: p.status,
   createdAt: '2026-11-01T09:00:00.000Z',
   reviewedAt: p.status === 'suggested' ? null : '2026-11-02T09:00:00.000Z',
@@ -135,6 +136,7 @@ async function installMappingStub(page: Page, pairs: Pair[]): Promise<MappingStu
       totals: { suggested: count(state, 'suggested'), confirmed: count(state, 'confirmed'), rejected: count(state, 'rejected') },
       levels,
       linkedGuidelineIds: [...new Set(state.flatMap((p) => [p.itemA.guidelineId, p.itemB.guidelineId]))],
+      addedByAdmin: 0,
     })
   }
 

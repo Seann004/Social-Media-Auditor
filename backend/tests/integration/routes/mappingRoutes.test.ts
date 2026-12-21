@@ -269,6 +269,46 @@ describe('POST /mappings/bulk (admin only)', () => {
   })
 })
 
+describe('POST /mappings (admin adds a link by hand)', () => {
+  const add = (body: object, who = as.admin) => request(makeApp()).post('/api/mappings').set('Authorization', who).send(body)
+
+  it('saves a new approved link with no AI score', async () => {
+    const res = await add({ itemIdA: g3a, itemIdB: g1a, relation: 'partial', note: ' Both check age ' })
+    expect(res.status).toBe(201)
+    expect(tables.Item_Mapping.find((m) => m.itemIdA === g1a && m.itemIdB === g3a)).toMatchObject({
+      relation: 'partial', confidence: null, rationale: 'Both check age', status: 'confirmed', reviewMethod: 'manual', reviewedBy: ADMIN,
+    })
+  })
+
+  it('approves the pair the AI already suggested instead of adding a second one', async () => {
+    const res = await add({ itemIdA: g2a, itemIdB: g3a, relation: 'equivalent' })
+    expect(res.status).toBe(200)
+    expect(tables.Item_Mapping).toHaveLength(2)
+    expect(tables.Item_Mapping.find((m) => m.mappingId === M_OUTSIDE)).toMatchObject({ status: 'confirmed', relation: 'equivalent', reviewMethod: 'single' })
+  })
+
+  it('refuses two items of one framework, unknown items and a bad relation', async () => {
+    expect((await add({ itemIdA: g1a, itemIdB: p2c, relation: 'partial' })).status).toBe(400)
+    expect((await add({ itemIdA: g1a, itemIdB: id(99), relation: 'partial' })).status).toBe(400)
+    expect((await add({ itemIdA: g1a, itemIdB: g3a, relation: 'maybe' })).status).toBe(400)
+    expect((await add({ itemIdA: 'nope', itemIdB: g3a, relation: 'partial' })).status).toBe(400)
+  })
+
+  it('leaves links added by hand out of what the AI learns from and its precision', async () => {
+    await add({ itemIdA: g1a, itemIdB: g3a, relation: 'partial' })
+    const learning = await request(makeApp()).get('/api/mappings/learning').set('Authorization', as.admin)
+    expect(learning.body).toMatchObject({ decided: 1, approved: 1 })
+    const page = await request(makeApp()).get('/api/mappings?status=confirmed').set('Authorization', as.admin)
+    expect(page.body.addedByAdmin).toBe(1)
+    expect(page.body.items.find((p: { addedByAdmin: boolean }) => p.addedByAdmin)).toBeTruthy()
+  })
+
+  it('refuses everyone but an admin', async () => {
+    expect((await add({ itemIdA: g1a, itemIdB: g3a, relation: 'partial' }, as.head)).status).toBe(403)
+    expect((await request(makeApp()).post('/api/mappings').send({})).status).toBe(401)
+  })
+})
+
 describe('PATCH /mappings/:id (admin approves or rejects)', () => {
   it('records the decision and who made it', async () => {
     const res = await request(makeApp()).patch(`/api/mappings/${M_OUTSIDE}`).set('Authorization', as.admin).send({ status: 'confirmed', relation: 'equivalent' })
