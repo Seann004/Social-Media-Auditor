@@ -73,6 +73,17 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
       <li><a href="http://elsewhere.invalid/private">Private settings elsewhere</a></li></ul>`,
     ),
     '/private-account': html('Make your account private', '<h1>Make your account private</h1><p>Open Settings, then Privacy, and turn on Private account.</p>'),
+    // A search box with no form, as TikTok's help centre has: a script opens the results when Enter is pressed.
+    '/support': html(
+      'Support',
+      `<h1>Support</h1><input type="text" placeholder="Search help articles" aria-label="Search help articles"
+      onkeydown="if (event.key === 'Enter') location.href = '/search?q=' + encodeURIComponent(this.value)">`,
+    ),
+    // The same box, but its results are on another website.
+    '/support-away': html(
+      'Support',
+      `<h1>Support</h1><input type="search" aria-label="Search" onkeydown="if (event.key === 'Enter') location.href = 'http://elsewhere.invalid/search?q=' + encodeURIComponent(this.value)">`,
+    ),
     '/contact': html('Contact', '<form action="/contact" method="post"><input type="search" name="q"><button>Send</button></form>'),
     '/careers': html('Careers', '<h1>Careers</h1><p>We are hiring engineers.</p>'),
     '/post/@safefamily/1': html('A post', '<p>Beach day.</p>'),

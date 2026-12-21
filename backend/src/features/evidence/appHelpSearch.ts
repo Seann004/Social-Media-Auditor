@@ -1,7 +1,8 @@
 /**
  * A help-centre search for the AI's `search_help` action, made by SafetyAudit's own reader, which is never signed in: it finds a
  * search form on a help page, opens that search's results page, and reads the articles it lists. Nothing is typed into any test
- * account, and the app's sessions are never used. Only GET search forms (whose results are an ordinary page) are used, and the
+ * account, and the app's sessions are never used. A GET search form (whose results are an ordinary page) is used first; a page
+ * without one has its search box typed into by the same reader, and Enter pressed. The
  * same guard and robots.txt rules as other help pages apply. The pages read are stored with the run, so they become help pages
  * for the judge. A failure is logged and reads nothing; it never stops the run.
  */
@@ -65,9 +66,10 @@ function articlesOf(results: CapturedPageData, text: string): string[] {
 }
 
 /** Reads the pages, storing each with the run; returns the pages read. */
-async function read(ctx: RunCtx, urls: string[], keep: (page: CapturedPageData) => Promise<void>): Promise<void> {
+async function read(ctx: RunCtx, urls: string[], keep: (page: CapturedPageData) => Promise<void>, searchFor?: string): Promise<void> {
   if (urls.length === 0) return
   await capturePages({
+    searchFor,
     browser: await ctx.browser(),
     guard: ctx.deps.guard,
     startUrls: urls,
@@ -90,16 +92,25 @@ export async function searchHelp(ctx: RunCtx, input: HelpSearchInput): Promise<H
       })
       if (resultsUrl !== null || ctx.signal.aborted) break
     }
-    if (resultsUrl === null) return { read: [] }
     let results: CapturedPageData | null = null
     const store = async (data: CapturedPageData): Promise<void> => {
       const stored = await storePage(ctx, data)
       if (stored && data.accessStatus === 'ok') pages.push({ url: data.finalUrl ?? data.url, title: data.title })
     }
-    await read(ctx, [resultsUrl], async (data) => {
+    const keepResults = async (data: CapturedPageData): Promise<void> => {
       await store(data)
       if (data.accessStatus === 'ok') results = data
-    })
+    }
+    if (resultsUrl !== null) await read(ctx, [resultsUrl], keepResults)
+    else {
+      // No GET search form: the words are typed into a start page's search box (one with no form, as some help centres have).
+      for (const start of [...new Set(input.startUrls)].slice(0, MAX_START_PAGES)) {
+        // As with a form: results only on the help page's own host.
+        const ownHost = (data: CapturedPageData) => new URL(data.finalUrl ?? data.url).host === new URL(start).host
+        await read(ctx, [start], async (data) => (data.searched === true && ownHost(data) ? keepResults(data) : undefined), input.text)
+        if (results !== null || ctx.signal.aborted) break
+      }
+    }
     if (results !== null) await read(ctx, articlesOf(results, input.text), store)
   } catch (err) {
     if (ctx.signal.aborted) throw err

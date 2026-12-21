@@ -55,6 +55,8 @@ export interface CapturedPageData {
   anchors?: Array<{ url: string; text: string }>
   /** The page's search forms (only for a page read whole): for a help search (appHelpSearch.ts). */
   searchForms?: Array<{ action: string; method: string; field: string }>
+  /** True when `searchFor` was typed into the page's search box and Enter pressed: the page read is what the search showed. */
+  searched?: boolean
 }
 
 export interface CaptureOptions {
@@ -69,6 +71,11 @@ export interface CaptureOptions {
   /** Which same-site links to follow, by address. Without it, every one (within the depth and page limits). */
   followLink?: (url: string) => boolean
   onPage: (page: CapturedPageData) => Promise<void>
+  /**
+   * Words to type into each start page's search box (one outside any POST form), then press Enter, before the page is read:
+   * for a help centre whose search has no GET form (appHelpSearch.ts). Where the search leads is checked like any navigation.
+   */
+  searchFor?: string
 }
 
 interface CaptureRun {
@@ -81,6 +88,7 @@ interface CaptureRun {
   signal: AbortSignal
   /** Resolves when the signal aborts, so that any wait can be raced against it. */
   aborted: Promise<null>
+  searchFor?: string
 }
 
 interface QueueEntry {
@@ -247,6 +255,34 @@ export async function takeScreenshot(page: Page, timeoutMs: number): Promise<Buf
   }
 }
 
+/** A search box: a search field, or a text field whose placeholder or label speaks of searching. */
+const SEARCH_BOX = 'input[type="search"], [role="searchbox"], input[placeholder*="search" i], input[aria-label*="search" i]'
+
+/**
+ * Types `text` into the page's first visible search box that is not in a POST form, presses Enter and waits for the page to
+ * change (a new address, or results drawn in place). False when the page has no such box. Navigations stay under the guard.
+ */
+async function typeSearch(page: Page, text: string, timeoutMs: number): Promise<boolean> {
+  try {
+    const boxes = page.locator(SEARCH_BOX)
+    const count = Math.min(await boxes.count(), 5)
+    for (let i = 0; i < count; i++) {
+      const box = boxes.nth(i)
+      const inPostForm = await box.evaluate((el) => (el.closest('form')?.getAttribute('method') ?? '').toLowerCase() === 'post')
+      if (inPostForm || !(await box.isVisible())) continue
+      const before = page.url()
+      await box.fill(text, { timeout: timeoutMs })
+      await box.press('Enter', { timeout: timeoutMs })
+      await page.waitForURL((url) => url.href !== before, { timeout: timeoutMs }).catch(() => undefined)
+      await page.waitForLoadState('domcontentloaded', { timeout: timeoutMs }).catch(() => undefined)
+      return true
+    }
+  } catch (err) {
+    logCaptureFailure('Could not type into the search box', page.url(), err)
+  }
+  return false
+}
+
 async function loadPage(page: Page, entry: QueueEntry, guard: UrlGuard, history: MainFrameHistory, run: CaptureRun): Promise<Visit> {
   const timeoutMs = run.limits.pageTimeoutMs
   const navigation = await gotoGuarded(page, entry.url, guard, timeoutMs)
@@ -255,6 +291,7 @@ async function loadPage(page: Page, entry: QueueEntry, guard: UrlGuard, history:
     return discardedVisit(entry.url, refusal ?? navigation.blockedReason)
   }
 
+  const searched = run.searchFor !== undefined && entry.depth === 0 ? await typeSearch(page, run.searchFor, Math.ceil(timeoutMs / 2)) : false
   // First, because the read changes the page, and half the time at most, because the text matters more.
   const screenshot = await takeScreenshot(page, Math.ceil(timeoutMs / 2))
   // A read has no timeout of its own, and a hostile page can keep the renderer busy forever.
@@ -289,6 +326,7 @@ async function loadPage(page: Page, entry: QueueEntry, guard: UrlGuard, history:
       contentHash: content.text ? createHash('sha256').update(content.text).digest('hex') : null,
       capturedAt: new Date().toISOString(),
       ...(access.status === 'ok' ? { anchors: content.anchors, searchForms: content.searchForms } : {}),
+      ...(searched ? { searched } : {}),
     },
     links: access.status === 'ok' ? content.links : [],
   }
@@ -428,6 +466,7 @@ export async function capturePages(opts: CaptureOptions): Promise<void> {
       robots: opts.respectRobots ? (opts.robots ?? createRobotsChecker(opts.guard)) : null,
       signal,
       aborted,
+      searchFor: opts.searchFor,
     }
     try {
       await crawl(opts, run)

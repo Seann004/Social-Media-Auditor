@@ -102,6 +102,19 @@ describe('searchHelp', () => {
     expect(help.requests()).toContain('/search')
   })
 
+  it('types into a search box that has no form, presses Enter, and reads the results and their articles', async () => {
+    const ctx = await setUp()
+    const { read } = await searchHelp(ctx, { text: 'private account', startUrls: [`${help.url}/support`] })
+    expect(read[0].url).toMatch(/\/search\?q=private(\+|%20)account$/)
+    expect(read.map((r) => r.url).some((u) => u.endsWith('/private-account'))).toBe(true)
+  })
+
+  it('reads nothing when a typed search leads to another website', async () => {
+    const ctx = await setUp()
+    const { read } = await searchHelp(ctx, { text: 'private account', startUrls: [`${help.url}/support-away`] })
+    expect(read).toEqual([])
+  })
+
   it('never opens a link on another site', async () => {
     const ctx = await setUp()
     const { read } = await searchHelp(ctx, { text: 'private account', startUrls: [`${help.url}/`] })
