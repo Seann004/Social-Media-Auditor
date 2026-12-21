@@ -237,7 +237,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
    * The settings sections seen (key to the section), the keys opened, and the free steps spent opening the rest. A section is a
    * linked settings page, or a tab of a settings page that holds every section on one page (a single /setting page, say), clicked on that page.
    */
-  let settingsLinks: ReadonlyMap<string, { name: string; url: string; tab?: SectionKind }> = new Map()
+  // `place` marks a family or wellbeing page found outside settings: opened by the sweep, but not a settings section.
+  let settingsLinks: ReadonlyMap<string, { name: string; url: string; tab?: SectionKind; place?: true }> = new Map()
   let seenPaths: ReadonlySet<string> = new Set(input.sweptSettings ?? [])
   /** The settings pages the sweep tried to open: tried once, and counted as opened only when the page loaded. */
   let triedPaths: ReadonlySet<string> = new Set(input.sweptSettings ?? [])
@@ -415,7 +416,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       const readOnly = section && removesContentOnly(el.name) && addressOpens(url, at.url)
       const destructive = DESTRUCTIVE_ACTION.test(plain(el.name)) && !readOnly
       if (SWEEP_SKIP.test(el.name) || SWEEP_SKIP.test(pathOf(url)) || destructive) skipped.set(key, el.name)
-      else if (!next.has(key)) next.set(key, { name: el.name, url })
+      else if (!next.has(key)) next.set(key, section ? { name: el.name, url } : { name: el.name, url, place: true })
     }
     settingsLinks = next
     skippedSettings = skipped
@@ -514,7 +515,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (!deps.autoOpenSettings || account === null || sweptAccounts.has(account.id) || signal.aborted || hasUnopenedSettings()) return
     const mine = (links: ReadonlyMap<string, unknown>) => [...links.keys()].filter((key) => key.startsWith(accountKey('')))
     const opened = mine(settingsLinks).map((key) => settingsLinks.get(key)?.name ?? '')
-    if (opened.length === 0) return
+    // Family or safety pages alone are no settings sweep (a signed-out visitor sees only those): a "no" may not rest on them.
+    if (!mine(settingsLinks).some((key) => settingsLinks.get(key)?.place !== true)) return
     const skipped = mine(skippedSettings).map((key) => skippedSettings.get(key) ?? '')
     sweptAccounts = new Set(sweptAccounts).add(account.id)
     await record({ action: SYSTEM_STEP, outcome: 'done', detail: sweepDetail([...new Set(opened)], [...new Set(skipped)]), refusalReason: null, view, screenshot: null, description: SWEPT_SETTINGS })

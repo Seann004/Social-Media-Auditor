@@ -5,6 +5,8 @@ import { ACTION_NAME_START, SECTION_TITLE_END, DESTRUCTIVE_ACTION, FINAL_ACTION,
 
 /** Path parts that mark the settings area of an app. */
 const SETTINGS_SEGMENT = /^(?:settings?|preferences|privacy|account|accounts)$/
+/** The segments of an address that is the settings area and nothing else. */
+const SETTINGS_AREA_SEGMENT = /^(?:settings?|preferences)$/
 
 /** An address that does something when it is opened, instead of showing a page. */
 const ACTING_ADDRESS = /(?:^|\/)(?:api|graphql|intent|follow|unfollow|send|share|publish|compose|tweet|repost|retweet|poke|wave|invite|connect|add-?friend|friend-?request|block|report)(?:[/_-]|$)|[?&](?:action|text|status|message|follow)=/i
@@ -81,8 +83,10 @@ function opensPageOnSite(element: AppElement, view: AppView): boolean {
  */
 export function isSettingsEntryLink(element: AppElement, view: AppView): boolean {
   if (!opensPageOnSite(element, view)) return false
-  // A menu entry may be named after the first section (such as "General") while its address is the settings area.
-  return /^\s*settings\s*$/i.test(element.name) || inSettings(new URL(element.href as string, view.url).href)
+  // A menu entry may be named after the first section (such as "General") while its address is the settings area. Only a
+  // dedicated settings address counts by itself: "privacy" or "account" is also the address of a policy site or a profile.
+  if (/^\s*settings\s*$/i.test(element.name)) return true
+  return pathSegments(new URL(element.href as string, view.url).href).some((segment) => SETTINGS_AREA_SEGMENT.test(segment))
 }
 
 /**

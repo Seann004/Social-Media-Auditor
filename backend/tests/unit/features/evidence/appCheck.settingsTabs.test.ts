@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
-import { isSettingsPage } from '../../../../src/features/evidence/appSafetyNav.js'
+import { isSettingsEntryLink, isSettingsPage } from '../../../../src/features/evidence/appSafetyNav.js'
 import { isAiFinish, isFullSweep } from '../../../../src/features/evidence/appSteps.js'
 import type { AppView } from '../../../../src/features/evidence/appTypes.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
@@ -81,6 +81,22 @@ describe('isSettingsPage', () => {
     expect(isSettingsPage(at('/setting'))).toBe(true)
     expect(isSettingsPage(at('/settings/privacy'))).toBe(true)
     expect(isSettingsPage(at('/settlement'))).toBe(false)
+  })
+})
+
+describe('isSettingsEntryLink', () => {
+  const home = { url: 'https://app.test/foryou', title: '', text: '', elements: [], frameUrls: [], hasPasswordField: false } as AppView
+  const link = (name: string, href: string) => ({ ref: 'e1', role: 'link', name, tag: 'a', inputType: null, href, groupId: null, state: {}, contextText: '' })
+  it('counts a link to the settings address, whatever its name, such as a menu entry "General"', () => {
+    expect(isSettingsEntryLink(link('General', '/setting'), home)).toBe(true)
+    expect(isSettingsEntryLink(link('Preferences', '/preferences/display'), home)).toBe(true)
+  })
+  it('does not count a privacy-policy or account page by its address alone', () => {
+    expect(isSettingsEntryLink(link('Privacy Center', '/privacy/overview'), home)).toBe(false)
+    expect(isSettingsEntryLink(link('Your account', '/account'), home)).toBe(false)
+  })
+  it('still counts a plain "Settings" link', () => {
+    expect(isSettingsEntryLink(link('Settings', '/account'), home)).toBe(true)
   })
 })
 

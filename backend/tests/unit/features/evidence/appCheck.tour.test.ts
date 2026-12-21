@@ -57,6 +57,13 @@ describe('runCheck: the settings tour at the start of a run', () => {
     expect(linesOf(outcome.steps)).not.toMatch(/opened \/studio/)
   })
 
+  it('records no full sweep when only a family or safety page was found, and no settings section', async () => {
+    world.social.setMode({ moreMenuHome: true, moreMenuWithoutSettings: true, familyLink: true })
+    const { outcome } = await kit.check([FINISH, FINISH, FINISH], { tour: true }, TOUR)
+    expect(linesOf(outcome.steps)).toMatch(/opened \/family/)
+    expect(sweepsOf(outcome.steps)).toEqual([])
+  })
+
   it('opens every harmless settings section on each account', async () => {
     const { outcome } = await kit.check([FINISH, FINISH, FINISH], { tour: true }, TOUR)
     for (const label of ['Teen 15', 'Adult 30']) {

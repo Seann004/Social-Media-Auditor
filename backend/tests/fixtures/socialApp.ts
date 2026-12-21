@@ -124,6 +124,8 @@ export interface SocialMode {
   settingsMenu: boolean
   /** The home page has no Settings link: a "More" button opens a menu whose "General" entry leads to /settings, as TikTok's does. */
   moreMenuHome: boolean
+  /** With moreMenuHome, the menu has no way to settings either (as for a signed-out visitor). */
+  moreMenuWithoutSettings: boolean
   /**
    * Every settings page shows a sidebar, as Mastodon's: a Filters entry outside /settings and a link back to the app.
    * /settings alone also links a help page, once.
@@ -307,8 +309,8 @@ const POST_MENU_HTML = `<button id="post-more" aria-label="More options" aria-ex
 const MORE_MENU_HTML = `<button type="button" onclick="const m = document.getElementById('more-menu'); m.hidden = !m.hidden">More</button>
       <div id="more-menu" hidden><a href="/settings">General</a> <a href="/studio">Studio</a></div>`
 
-function homePage(viewer: string, banner = false, familyLink = false, postMenu = false, helpUrl = 'http://help.invalid/', moreMenu = false): string {
-  const settings = moreMenu ? MORE_MENU_HTML : '<a href="/settings">Settings</a>'
+function homePage(viewer: string, banner = false, familyLink = false, postMenu = false, helpUrl = 'http://help.invalid/', moreMenu: boolean | 'none' = false): string {
+  const settings = moreMenu === 'none' ? MORE_MENU_HTML.replace('<a href="/settings">General</a> ', '') : moreMenu ? MORE_MENU_HTML : '<a href="/settings">Settings</a>'
   return page(
     'Home',
     `${NAV_STYLE}<nav>
@@ -648,6 +650,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     assetOrigin: null,
     settingsMenu: false,
     moreMenuHome: false,
+    moreMenuWithoutSettings: false,
     sideMenu: false,
     teenDefaultsHelp: false,
     privateBanner: false,
@@ -697,7 +700,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
 
   const signedIn: Record<string, (ctx: Ctx, viewer: string) => void> = {
     'GET /home': (ctx, viewer) => {
-      const home = homePage(viewer, mode.privateBanner, mode.familyLink, mode.postMenu, mode.helpCentreUrl, mode.moreMenuHome)
+      const home = homePage(viewer, mode.privateBanner, mode.familyLink, mode.postMenu, mode.helpCentreUrl, mode.moreMenuHome && mode.moreMenuWithoutSettings ? 'none' : mode.moreMenuHome)
       send(ctx.res, mode.settingsLayout === 'collapsible' ? withHoverOnlyPost(home) : home)
     },
     'GET /settings/screen-time': (ctx, viewer) => {
