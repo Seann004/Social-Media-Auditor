@@ -363,20 +363,28 @@ export async function judgeRound(ctx: RunCtx, input: JudgeInput): Promise<Judgem
   const selected = judgePassages(stepLines, pagePassages, help)
   const passageSources = new Map([...sourcesOf(selected, stepPages, earlierPageIds), ...helpSourcesOf(help.filter((p) => selected.includes(p)), input.helpPages)])
 
-  const output = await abortable(
-    ctx.deps.assessBatch({
-      items: [item],
-      passages: selected,
-      platform,
-      apiKey: ctx.deps.apiKey,
-      model: ctx.deps.model,
-      evidenceKind: 'app',
-      passageSources,
-      accounts: (input.accounts ?? []).map(({ label, ageGroup, age, untouched }) => ({ label, ageGroup, age, untouched })),
-    }),
-    ctx.signal,
-  )
-  input.meter.add(output.tokensUsed)
+  const ask = async () => {
+    const reply = await abortable(
+      ctx.deps.assessBatch({
+        items: [item],
+        passages: selected,
+        platform,
+        apiKey: ctx.deps.apiKey,
+        model: ctx.deps.model,
+        evidenceKind: 'app',
+        passageSources,
+        accounts: (input.accounts ?? []).map(({ label, ageGroup, age, untouched }) => ({ label, ageGroup, age, untouched })),
+      }),
+      ctx.signal,
+    )
+    input.meter.add(reply.tokensUsed)
+    return reply
+  }
+  const answers = (o: { results: AssessedItem[] }) => o.results.some((r) => r.itemId === item.id)
+  const first = await ask()
+  // A reply that leaves the item out (unreadable or off-schema) is asked once more, so the item's steps are not wasted.
+  const output = answers(first) ? first : await ask()
+  if (!answers(first)) logRunProblem(ctx, `The AI's reply left the item out${answers(output) ? '; asked again' : ' twice'}`, item.id)
   // A full settings sweep is a fact of the run: any item's sweep counts.
   const check = { swept: allSteps.some(isFullSweep), stopped: input.stoppedBy !== null }
   const accountOf = quoteAccountsOf(selected, stepPages, input.accounts ?? [])

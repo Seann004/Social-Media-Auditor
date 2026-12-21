@@ -498,14 +498,34 @@ describe('judgeItem', () => {
     expect(stored[0].passageIdsSent).toEqual(kit.calls[0].passages.map((p) => p.id))
   })
 
-  it('returns null when the AI left the item out, and throws a Groq limit on', async () => {
+  it('asks once more when the AI left the item out, and stores the second answer', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    const replies = [
+      { results: [], missingItemIds: [ITEM.id], tokensUsed: 30 },
+      { results: [result()], missingItemIds: [], tokensUsed: 70 },
+    ]
+    kit.answer.current = () => replies.shift() as AssessOutput
+    const meter = meterOf()
+
+    const s = await judge(kit, { meter })
+
+    expect(kit.calls).toHaveLength(2)
+    expect(meter.used()).toBe(100)
+    expect(s?.itemId).toBe(ITEM.id)
+    expect(await kit.repo.listSuggestions(kit.ctx.run.id)).toHaveLength(1)
+    expect(logged.some((l) => /left the item out/.test(l))).toBe(true)
+  })
+
+  it('returns null when the AI left the item out twice, and throws a Groq limit on', async () => {
     const kit = await createKit()
     await recordDefault(kit)
     kit.answer.current = () => ({ results: [], missingItemIds: [ITEM.id], tokensUsed: 30 })
     const meter = meterOf()
 
     await expect(judge(kit, { meter })).resolves.toBeNull()
-    expect(meter.used()).toBe(30)
+    expect(kit.calls).toHaveLength(2)
+    expect(meter.used()).toBe(60)
     expect(await kit.repo.listSuggestions(kit.ctx.run.id)).toEqual([])
 
     kit.answer.current = () => {
