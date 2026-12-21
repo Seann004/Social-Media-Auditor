@@ -2,8 +2,9 @@
  * A help-centre search for the AI's `search_help` action, made by SafetyAudit's own reader, which is never signed in: it finds a
  * search form on a help page, opens that search's results page, and reads the articles it lists. Nothing is typed into any test
  * account, and the app's sessions are never used. A GET search form (whose results are an ordinary page) is used first; a page
- * without one has its search box typed into by the same reader, and Enter pressed. The
- * same guard and robots.txt rules as other help pages apply. The pages read are stored with the run, so they become help pages
+ * without one has its search box typed into by the same reader, and Enter pressed. The same guard as other help pages applies;
+ * robots.txt is checked before a GET search is opened, but a typed search's results page is checked only once it has loaded
+ * (its address is not known before), so a disallowed one is requested once and then dropped unread. The pages read are stored with the run, so they become help pages
  * for the judge. A failure is logged and reads nothing; it never stops the run.
  */
 import { sameHelpSite } from './appHelpPages.js'
