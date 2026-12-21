@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { itemTokenLimit, ONE_STEP_TOKENS, runTokenCap } from '../../../../src/features/evidence/appBudget.js'
-import { APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM } from '../../../../src/features/evidence/config.js'
+import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM } from '../../../../src/features/evidence/config.js'
 
 describe('runTokenCap', () => {
   it('gives each checked item its own allowance', () => {
@@ -16,19 +16,28 @@ describe('runTokenCap', () => {
 
 describe('itemTokenLimit', () => {
   it('lets an item use an equal share of what is left', () => {
-    expect(itemTokenLimit({ used: 0, runCap: 300_000, itemsLeft: 6, reserve: 0 })).toBe(50_000)
-    expect(itemTokenLimit({ used: 120_000, runCap: 300_000, itemsLeft: 3, reserve: 0 })).toBe(180_000)
+    expect(itemTokenLimit({ used: 0, runCap: 300_000, itemsLeft: 6, reserve: 0, judgeReserve: 0 })).toBe(50_000)
+    expect(itemTokenLimit({ used: 120_000, runCap: 300_000, itemsLeft: 3, reserve: 0, judgeReserve: 0 })).toBe(180_000)
   })
 
   it('gives the last item everything that is left', () => {
-    expect(itemTokenLimit({ used: 250_000, runCap: 300_000, itemsLeft: 1, reserve: 0 })).toBe(300_000)
+    expect(itemTokenLimit({ used: 250_000, runCap: 300_000, itemsLeft: 1, reserve: 0, judgeReserve: 0 })).toBe(300_000)
   })
 
   it('gives nothing more once the run cap is used', () => {
-    expect(itemTokenLimit({ used: 310_000, runCap: 300_000, itemsLeft: 2, reserve: 0 })).toBe(310_000)
+    expect(itemTokenLimit({ used: 310_000, runCap: 300_000, itemsLeft: 2, reserve: 0, judgeReserve: 0 })).toBe(310_000)
+  })
+
+  it('keeps each item\u2019s judge call back, so the last item is still judged after the earlier judges (real run, 21 Dec 2026)', () => {
+    // Three items at 150 000: the third starts at 119 000 used, and its own judge needs about 12 000 more.
+    const limit = itemTokenLimit({ used: 119_000, runCap: 150_000, itemsLeft: 1 })
+    expect(limit + APP_JUDGE_TOKENS + ONE_STEP_TOKENS).toBeLessThanOrEqual(150_000)
+    // The first item's share leaves room for all three judges.
+    const first = itemTokenLimit({ used: 0, runCap: 150_000, itemsLeft: 3 })
+    expect(first).toBe(Math.floor((150_000 - ONE_STEP_TOKENS - 3 * APP_JUDGE_TOKENS) / 3))
   })
 
   it('keeps one step back, so a check that passes its share by one step leaves its judge under the cap', () => {
-    expect(itemTokenLimit({ used: 0, runCap: 300_000, itemsLeft: 1 })).toBe(300_000 - ONE_STEP_TOKENS)
+    expect(itemTokenLimit({ used: 0, runCap: 300_000, itemsLeft: 1, judgeReserve: 0 })).toBe(300_000 - ONE_STEP_TOKENS)
   })
 })

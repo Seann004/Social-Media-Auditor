@@ -2,7 +2,7 @@
  * The AI token budget of an app run. The run's cap grows with the number of items it checks, up to a ceiling, and each item's
  * check may use only an equal share of what is left, so one item that keeps going cannot leave the later items unchecked.
  */
-import { APP_MAX_TOKENS_PER_RUN, APP_STEP_INPUT_TOKENS, APP_STEP_OUTPUT_TOKENS, APP_TOKENS_PER_ITEM } from './config.js'
+import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_STEP_INPUT_TOKENS, APP_STEP_OUTPUT_TOKENS, APP_TOKENS_PER_ITEM } from './config.js'
 
 /** A check ends at its share before asking the AI, so it can pass it by one step: that much is kept back for the judge. */
 export const ONE_STEP_TOKENS = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
@@ -20,10 +20,13 @@ export interface ShareInput {
   itemsLeft: number
   /** Kept back from what is left, so the last step past the share stays under the cap. Defaults to ONE_STEP_TOKENS. */
   reserve?: number
+  /** Kept back for each item left (this one included), for its judge after its check. Defaults to APP_JUDGE_TOKENS. */
+  judgeReserve?: number
 }
 
-/** The meter reading at which this item's check ends (and goes to its judge): its equal share of what is left, less the reserve. */
-export function itemTokenLimit({ used, runCap, itemsLeft, reserve = ONE_STEP_TOKENS }: ShareInput): number {
-  const left = Math.max(0, runCap - reserve - used)
-  return used + Math.floor(left / Math.max(1, itemsLeft))
+/** The meter reading at which this item's check ends (and goes to its judge): its equal share of what is left, less the reserves. */
+export function itemTokenLimit({ used, runCap, itemsLeft, reserve = ONE_STEP_TOKENS, judgeReserve = APP_JUDGE_TOKENS }: ShareInput): number {
+  const items = Math.max(1, itemsLeft)
+  const left = Math.max(0, runCap - reserve - items * judgeReserve - used)
+  return used + Math.floor(left / items)
 }

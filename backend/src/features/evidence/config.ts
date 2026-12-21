@@ -141,6 +141,12 @@ export const APP_MAX_HELP_PAGES = 30
  * cap is this per item (see appBudget.ts), never more than APP_MAX_TOKENS_PER_RUN.
  */
 export const APP_TOKENS_PER_ITEM = 50_000
+
+/**
+ * Kept back in an app run's budget for each item's judge (the judge call and its second check): a real run's judge calls used
+ * 11 000 to 13 000 (2026-12-21). Without it, earlier judges used up the last item's share and its check was never judged.
+ */
+export const APP_JUDGE_TOKENS = 15_000
 /** The most any one app run may use, however many items it checks. */
 export const APP_MAX_TOKENS_PER_RUN = 400_000
 export const APP_MAX_ITEMS_PER_RUN = 10
