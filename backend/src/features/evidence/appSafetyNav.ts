@@ -80,7 +80,9 @@ function opensPageOnSite(element: AppElement, view: AppView): boolean {
  * the settings area, never to allow a click: the click is judged by the usual rules.
  */
 export function isSettingsEntryLink(element: AppElement, view: AppView): boolean {
-  return /^\s*settings\s*$/i.test(element.name) && opensPageOnSite(element, view)
+  if (!opensPageOnSite(element, view)) return false
+  // A menu entry may be named after the first section (such as "General") while its address is the settings area.
+  return /^\s*settings\s*$/i.test(element.name) || inSettings(new URL(element.href as string, view.url).href)
 }
 
 /**

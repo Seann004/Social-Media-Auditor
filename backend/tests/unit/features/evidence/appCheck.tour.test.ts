@@ -45,6 +45,18 @@ describe('runCheck: the settings tour at the start of a run', () => {
     expect(sweeps[1].accountLabel).toBe('Adult 30')
   })
 
+  it('opens a "More" menu when the start page has no settings link, and tours the settings its "General" entry leads to', async () => {
+    world.social.setMode({ moreMenuHome: true })
+    const { outcome } = await kit.check([FINISH, FINISH, FINISH], { tour: true }, TOUR)
+    expect(sweepsOf(outcome.steps)).toHaveLength(2)
+    for (const label of ['Teen 15', 'Adult 30']) {
+      const mine = linesOf(outcome.steps.filter((s) => s.accountLabel === label))
+      expect(mine).toMatch(/clicked button "More"/)
+      expect(mine).toMatch(/opened \/settings\/privacy/)
+    }
+    expect(linesOf(outcome.steps)).not.toMatch(/opened \/studio/)
+  })
+
   it('opens every harmless settings section on each account', async () => {
     const { outcome } = await kit.check([FINISH, FINISH, FINISH], { tour: true }, TOUR)
     for (const label of ['Teen 15', 'Adult 30']) {

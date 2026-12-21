@@ -199,6 +199,9 @@ function doneDetail(change: DetectedChange | null, opts: PageDetailOptions, befo
   return pageDetail(before, after, afterUrl, opts)
 }
 
+/** A button that opens the app's main menu, where some apps keep the only way to settings. */
+const MENU_OPENER = /^\s*(?:more|menu|main menu|open (?:settings |main )?menu)\s*$/i
+
 export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<CheckOutcome> {
   const { pool, meter, signal } = input
   const plan = searchPlanFor(input.item, input.accounts)
@@ -795,6 +798,21 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     return true
   }
 
+  /**
+   * Opens the page's menu buttons ("More", "Menu"), at most two, until one shows a way to settings: some apps keep it only
+   * in such a menu. Each click is judged by the usual rules. True when the tour must stop (a block page).
+   */
+  async function openMenusForSettings(): Promise<boolean> {
+    const openers = (view?.elements ?? []).filter((el) => el.href === null && MENU_OPENER.test(el.name) && ['button', 'listitem', 'menuitem'].includes(el.role)).slice(0, 2)
+    for (const el of openers) {
+      await act({ type: 'click', ref: el.ref })
+      if (view !== null) noteSettingsLinks(view)
+      if (await tourBlocked()) return true
+      if (hasUntriedSettings()) break
+    }
+    return false
+  }
+
   /** Tours one account's settings: its sections are opened from the page in view, or else from the app's start page. */
   async function tourAccount(who: AgentAccount): Promise<void> {
     await switchAccount({ type: 'switch_account', account: who.label })
@@ -802,10 +820,13 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     await signInByItself()
     if (view !== null) noteSettingsLinks(view)
     if (await tourBlocked()) return
+    // The page in view first, then the app's start page; on each, a "More" menu is opened if no settings link shows.
+    if (!hasUntriedSettings() && (await openMenusForSettings())) return
     if (!hasUntriedSettings()) {
       await act({ type: 'open_link', url: input.app.appUrl })
       if (view !== null) noteSettingsLinks(view)
       if (await tourBlocked()) return
+      if (!hasUntriedSettings() && (await openMenusForSettings())) return
     }
     openLimit = autoOpenSteps + (deps.tourMaxSections ?? APP_TOUR_MAX_SECTIONS)
     await openSettingsByItself()
