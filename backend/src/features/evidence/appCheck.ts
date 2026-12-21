@@ -471,6 +471,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const hasUnopenedSettings = (): boolean => unopenedKeys().length > 0
   const untriedKeys = (): string[] => unopenedKeys().filter((key) => !triedPaths.has(key))
   const hasUntriedSettings = (): boolean => untriedKeys().length > 0
+  /** True when a real settings section (not only a family or safety page) is still to be tried. */
+  const hasUntriedSections = (): boolean => untriedKeys().some((key) => settingsLinks.get(key)?.place !== true)
 
   /**
    * Opens, without asking the AI, the settings pages that pages seen link to and that the account in use never opened,
@@ -810,7 +812,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       await act({ type: 'click', ref: el.ref })
       if (view !== null) noteSettingsLinks(view)
       if (await tourBlocked()) return true
-      if (hasUntriedSettings()) break
+      if (hasUntriedSections()) break
     }
     return false
   }
@@ -823,12 +825,12 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (view !== null) noteSettingsLinks(view)
     if (await tourBlocked()) return
     // The page in view first, then the app's start page; on each, a "More" menu is opened if no settings link shows.
-    if (!hasUntriedSettings() && (await openMenusForSettings())) return
-    if (!hasUntriedSettings()) {
+    if (!hasUntriedSections() && (await openMenusForSettings())) return
+    if (!hasUntriedSections()) {
       await act({ type: 'open_link', url: input.app.appUrl })
       if (view !== null) noteSettingsLinks(view)
       if (await tourBlocked()) return
-      if (!hasUntriedSettings() && (await openMenusForSettings())) return
+      if (!hasUntriedSections() && (await openMenusForSettings())) return
     }
     openLimit = autoOpenSteps + (deps.tourMaxSections ?? APP_TOUR_MAX_SECTIONS)
     await openSettingsByItself()
