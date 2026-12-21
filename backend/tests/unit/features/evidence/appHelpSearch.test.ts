@@ -35,6 +35,13 @@ describe('searchFormUrl', () => {
     expect(searchFormUrl({ url: PAGE, searchForms: [form({ action: 'results' })] }, 'x')).toBe('https://help.app.test/hc/results?q=x')
   })
 
+  it.each([
+    ['another website', 'https://www.search-engine.test/search'],
+    ["the app's own site", 'https://www.app.test/search'],
+  ])('gives no address for a form that leads to %s', (_, action) => {
+    expect(searchFormUrl({ url: PAGE, searchForms: [form({ action })] }, 'private')).toBeNull()
+  })
+
   it('gives no address for a POST form', () => {
     expect(searchFormUrl({ url: PAGE, searchForms: [form({ method: 'post' })] }, 'private')).toBeNull()
   })

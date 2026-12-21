@@ -13,7 +13,7 @@ import { estimateTokens, type AssessedItem, type AssessItem, type PassageSource 
 import { APP_RUN_MEMORY_PAGES, MAX_INPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
 import { normaliseForMatch } from './quotes.js'
-import { hasVerifiedAnswer, queryOf, storeRound, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
+import { hasVerifiedAnswer, queryOf, storeRound, takeCloseUps, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
 import { isFullSweep } from './appSteps.js'
 import { unconfirmedClaim, type AccountQuote, type QuoteAccount } from './claimCheck.js'
@@ -309,10 +309,12 @@ export async function judgeItem(ctx: RunCtx, input: JudgeInput): Promise<Suggest
 /** One judgement of an item, not stored yet: what it answered, whether a quote proves that answer, and how to store it. */
 export interface Judgement {
   result: SuggestedResult | null
-  /** A "yes" or "no" with at least one quote found in a passage sent. */
+  /** A "yes" or "no" with at least one quote found in a passage sent, and not doubted by the second check. */
   verifiedAnswer: boolean
   /** Stores the judgement as the item's one suggestion of the run. */
   store: () => Promise<Suggestion | null>
+  /** Takes the close-ups now, while the item's pages are still open; the judgement returned stores those later. */
+  hold: () => Promise<Judgement>
 }
 
 /** Judges the item as judgeItem does, but leaves storing to the caller (for a second judgement at the end of the run). */
@@ -335,7 +337,10 @@ export async function judgeRound(ctx: RunCtx, input: JudgeInput): Promise<Judgem
   // The run memory first, then the item's own pages: of two pages with the same content the item's own is kept.
   const stepPages = [...earlier, ...ownPages]
   const allSteps = [...(input.earlierSteps ?? []), ...input.steps]
-  if (stepPages.length === 0) return { result: null, verifiedAnswer: false, store: () => storeSuggestion(ctx, withoutEvidence(ctx, item, batch, APP_NO_STEPS_REASON)) }
+  if (stepPages.length === 0) {
+    const empty: Judgement = { result: null, verifiedAnswer: false, store: () => storeSuggestion(ctx, withoutEvidence(ctx, item, batch, APP_NO_STEPS_REASON)), hold: async () => empty }
+    return empty
+  }
 
   const passages = await ctx.deps.repo.listPassagesOfPages(stepPages.map((s) => s.pageId as string))
   const byPage = groupByPage(passages.map((p) => withoutTypedText(p, allSteps)))
@@ -386,11 +391,17 @@ export async function judgeRound(ctx: RunCtx, input: JudgeInput): Promise<Judgem
     takesCloseUp: (p) => p.position !== STEP_LINE_POSITION,
     defaultItem: (itemId) => itemId === item.id && isAboutDefault(`${item.name ?? ''} ${item.text}`),
   }
-  return {
-    result: results.find((r) => r.itemId === item.id)?.suggestedResult ?? null,
-    verifiedAnswer: hasVerifiedAnswer(round, item.id),
-    store: async () => (await storeRound(ctx, round, batch, input.highlighter))[0] ?? null,
-  }
+  const mine = results.find((r) => r.itemId === item.id)
+  const judgement = (highlighter: Highlighter | null): Judgement => ({
+    result: mine?.suggestedResult ?? null,
+    verifiedAnswer: mine?.secondCheckUnconfirmed !== true && hasVerifiedAnswer(round, item.id),
+    store: async () => (await storeRound(ctx, round, batch, highlighter))[0] ?? null,
+    hold: async () => {
+      const paths = await takeCloseUps(ctx, round, highlighter)
+      return judgement(async () => paths)
+    },
+  })
+  return judgement(input.highlighter)
 }
 
 /**

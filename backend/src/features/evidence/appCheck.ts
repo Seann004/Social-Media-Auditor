@@ -145,6 +145,7 @@ const SWEPT_SETTINGS = 'checked the settings sections'
 const HELP_SEARCH_LIMIT = `The help pages were already searched ${APP_MAX_HELP_SEARCHES} times in this check, the limit. Use what was found, or look in the app.`
 const NO_HELP_SEARCH = 'Help pages cannot be searched in this check.'
 const NO_SEARCH_BOX = 'No help page with a search box was found, so nothing was read.'
+const NO_HELP_PAGE_YET = "No help page of the app is known yet. Open the app's Help or Safety Center link first; then its pages can be searched."
 /** Failed reads of the session's page in a row that end the check: the AI is not asked about pages it cannot see. */
 const UNREADABLE_PAGES_BEFORE_STOP = 2
 /** Done steps needed after the first sign-in before a finish is accepted at once. */
@@ -669,8 +670,10 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (!verdict.allowed) return refuse(action, verdict.reason)
     if (deps.searchHelp === undefined) return refuse(action, NO_HELP_SEARCH)
     if (helpSearches >= APP_MAX_HELP_SEARCHES) return refuse(action, HELP_SEARCH_LIMIT)
+    // Only help pages: the app's own pages would search the app (people's posts and profiles), not its help.
+    const startUrls = [...new Set(helpLinks.map((l) => l.url))]
+    if (startUrls.length === 0) return refuse(action, NO_HELP_PAGE_YET)
     helpSearches += 1
-    const startUrls = [...new Set([...helpLinks.map((l) => l.url), input.app.appUrl])]
     const found = await deps.searchHelp(action.text, startUrls)
     const titles = found.read.map((p) => `"${p.title ?? p.url}"`).join(', ')
     const detail = found.read.length === 0 ? NO_SEARCH_BOX : `read ${found.read.length} help page(s): ${titles}`

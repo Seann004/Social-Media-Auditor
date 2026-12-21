@@ -176,6 +176,12 @@ async function closeUps(ctx: RunCtx, highlighter: Highlighter | null, quotesByPa
   }
 }
 
+/** The close-ups storeRound would take for this round, taken now (while the pages are still open in the app). */
+export async function takeCloseUps(ctx: RunCtx, round: Round, highlighter: Highlighter | null): Promise<Map<string, string>> {
+  const sent = new Map(round.selected.map((p) => [p.id, p]))
+  return closeUps(ctx, highlighter, collectByPage(round.results.map((r) => draftQuotes(r, sent, round)), round))
+}
+
 /**
  * Quote check, close-ups, flags, then the rows, so that a quote row is never edited afterwards.
  * A null highlighter takes no close-ups and opens no browser.

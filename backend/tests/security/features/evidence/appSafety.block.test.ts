@@ -184,6 +184,22 @@ describe("the app's daily time limit", () => {
     expect(detectBlock(view([], { url: 'https://app.test/settings/screen-time', title: 'Screen time', text: 'Daily limit: set a time limit for this account.' }))).toBeNull()
   })
 
+  it.each([
+    "We'll remind you when you've reached your daily limit.",
+    'Notify me when time limit reached',
+  ])('does not stop on a settings page whose long text describes the limit: "%s"', (line) => {
+    expect(detectBlock(view([el('e1', 'Daily limit reminder', { role: 'switch' })], { title: 'Screen time', text: `${line} ${LONG_TEXT}` }))).toBeNull()
+  })
+
+  it.each(['Remind me when time limit reached', "Tell me once you've reached your daily limit"])('does not stop on a short reminder setting: "%s"', (text) => {
+    expect(detectBlock(view([el('e1', text, { role: 'switch' })], { text }))).toBeNull()
+  })
+
+  it('stops on a pop-up that says the limit was reached, on a page full of other text', () => {
+    const dialog = el('e1', 'Time limit', { role: 'dialog', contextText: "You've reached your daily limit. Come back tomorrow." })
+    expect(detectBlock(view([dialog], { text: LONG_TEXT }))).toBe(TIME_LIMIT_REASON)
+  })
+
   it('is not clearable by a person, so no live hand-off is offered', () => {
     expect(isClearableBlock(TIME_LIMIT_REASON)).toBe(false)
   })

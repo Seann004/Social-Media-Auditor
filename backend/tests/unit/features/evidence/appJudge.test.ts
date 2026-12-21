@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HelpPages } from '../../../../src/features/evidence/appHelpPages.js'
-import { APP_NO_STEPS_REASON, judgeItem, judgePassages, liveHighlighter, pagePassageLists, selectStepPassages, withHelpPassages } from '../../../../src/features/evidence/appJudge.js'
+import { APP_NO_STEPS_REASON, judgeItem, judgeRound, judgePassages, liveHighlighter, pagePassageLists, selectStepPassages, withHelpPassages } from '../../../../src/features/evidence/appJudge.js'
 import type { AppSession, AppSessionPool } from '../../../../src/features/evidence/appSession.js'
 import { recordStep, sweepDetail, SYSTEM_STEP, type StepContext, type StepInput } from '../../../../src/features/evidence/appSteps.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppView, StoppedBy } from '../../../../src/features/evidence/appTypes.js'
@@ -1368,5 +1368,41 @@ describe('judgeItem: the run memory (pages earlier items opened)', () => {
     const line = sent.find((p) => p.position === 0 && p.text.includes('Every settings section found was opened'))
     expect(line).toBeDefined()
     expect(kit.calls[0]?.passageSources?.get(line?.id ?? '')).toMatchObject({ fromEarlierItem: true })
+  })
+})
+
+
+describe('judgeRound: a judgement held to the end of the run', () => {
+  const input = (kit: Kit, highlighter: Highlighter | null) => ({ item: ITEM, platform: 'Social', steps: kit.steps, evidenceSteps: [2], stoppedBy: null, meter: meterOf(), highlighter })
+
+  it('takes its close-ups when held, while the page is still open, and stores them later without taking them again', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    const pageQuote = 'Only approved followers see your posts.'
+    kit.answer.current = (i) => ({ results: [result({ suggestedResult: 'partially', quotes: [quoting((p) => p.text.includes('Only approved'), pageQuote)(i)] })], missingItemIds: [], tokensUsed: 50 })
+    const settingsPage = kit.steps[1].pageId as string
+    const highlighter = vi.fn<Highlighter>(async () => new Map([[highlightKey(settingsPage, pageQuote), 'proj-1/run/highlight-x.jpg']]))
+
+    const held = await (await judgeRound(kit.ctx, input(kit, highlighter))).hold()
+    expect(highlighter).toHaveBeenCalledTimes(1)
+    expect(await kit.repo.listSuggestions(kit.ctx.run.id)).toEqual([])
+
+    const stored = await held.store()
+    expect(highlighter).toHaveBeenCalledTimes(1)
+    expect(stored?.suggestedResult).toBe('partially')
+    expect(stored?.quotes[0].highlightScreenshotPath).toBe('proj-1/run/highlight-x.jpg')
+  })
+
+  it('does not count a "yes" the second check doubted as a confirmed answer', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    kit.answer.current = (i) => ({ results: [result({ quotes: [quoting((p) => p.text.includes('private'), 'Your account is private.')(i)] })], missingItemIds: [], tokensUsed: 70 })
+    kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: (async () => ({ supported: false, tokensUsed: 10 })) as never }
+    const doubted = await judgeRound(kit.ctx, input(kit, null))
+    expect(doubted.result).toBe('yes')
+    expect(doubted.verifiedAnswer).toBe(false)
+
+    kit.ctx.deps.app = { appRepo: createMemoryAppRepository(), secretKey: null, verifyClaim: (async () => ({ supported: true, tokensUsed: 10 })) as never }
+    expect((await judgeRound(kit.ctx, input(kit, null))).verifiedAnswer).toBe(true)
   })
 })

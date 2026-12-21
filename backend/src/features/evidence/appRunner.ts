@@ -30,8 +30,8 @@ import type { Suggestion } from './types.js'
 import type { TokenMeter } from './runnerAssess.js'
 import {
   createMeter,
-  isRunGone,
-  loadChecklist,
+  isGroqLimit,
+  isRunGone,  loadChecklist,
   logRunProblem,
   RunFailure,
   RunGoneError,
@@ -261,7 +261,8 @@ async function checkOne(
     const first = await judgeRound(ctx, input)
     if (!mayImprove(first)) return first.store()
     // No answer or only "partly": judged again at the end of the run, with what later items saw.
-    waiting = { input, first }
+    // Its close-ups are taken now, while its pages are still open.
+    waiting = { input, first: await first.hold() }
     return null
   })
   // The app's daily time limit: nothing more can be seen on that account today, so the run stops after this item.
@@ -291,24 +292,29 @@ async function judgeWaitingAgain(ctx: RunCtx, setup: CheckSetup, waiting: readon
     for (const w of again ? waiting : []) {
       if (ctx.signal.aborted || setup.meter.used() >= setup.runCap) break
       const second = await judgeAgain(ctx, w, memory, helpPages)
+      if (second === 'limit') break
       if (second?.verifiedAnswer === true) chosen.set(w, second)
     }
   } finally {
     // Stored even when re-judging stopped partway, so no first judgement is lost.
     for (const w of waiting) {
-      const stored = await storeQuietly(ctx, chosen.get(w) ?? w.first)
+      const better = chosen.get(w)
+      // If the better judgement cannot be stored, the first still can be.
+      const stored = (better === undefined ? null : await storeQuietly(ctx, better)) ?? (await storeQuietly(ctx, w.first))
       if (stored !== null) created.push(stored)
     }
   }
   return created
 }
 
-async function judgeAgain(ctx: RunCtx, w: Waiting, memory: readonly AppStep[], helpPages: HelpPages | undefined): Promise<Judgement | null> {
+/** The second judgement; null when it failed, 'limit' when the AI limit was reached (no more calls are worth making). */
+async function judgeAgain(ctx: RunCtx, w: Waiting, memory: readonly AppStep[], helpPages: HelpPages | undefined): Promise<Judgement | null | 'limit'> {
   try {
     const earlierSteps = memory.filter((s) => s.itemId !== w.input.item.id)
     return await judgeRound(ctx, { ...w.input, earlierSteps, helpPages, highlighter: null })
   } catch (err) {
     if (err instanceof RunGoneError) throw err
+    if (isGroqLimit(err)) return 'limit'
     logRunProblem(ctx, `Could not judge item ${w.input.item.id} again; its first judgement is kept`, err)
     return null
   }
@@ -353,7 +359,8 @@ async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): 
     }
     finished = true
   } finally {
-    const stored = await judgeWaitingAgain(ctx, setup, waiting, memory, finished)
+    // After an AI limit no second call can succeed: only the first judgements are stored.
+    const stored = await judgeWaitingAgain(ctx, setup, waiting, memory, finished && progress.stop !== 'limit')
     progress = { ...progress, created: [...progress.created, ...stored] }
   }
   await updateRun(ctx, { tokensUsed: setup.meter.used() })

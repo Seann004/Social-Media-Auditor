@@ -35,7 +35,7 @@ const MAX_START_PAGES = 3
 /** At most this many articles of the results page are read. */
 const MAX_ARTICLES = 3
 
-/** The results address of the first GET search form, with the search box set to `text`; null when the page has none. */
+/** The results address of the first GET search form on the page's own host, with the search box set to `text`; null when the page has none. */
 export function searchFormUrl(page: { url: string; searchForms: readonly SearchForm[] }, text: string): string | null {
   for (const form of page.searchForms) {
     const method = form.method.trim().toLowerCase()
@@ -47,6 +47,8 @@ export function searchFormUrl(page: { url: string; searchForms: readonly SearchF
       continue
     }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') continue
+    // Results only on the help page's own host: never another website's search, nor the app's own.
+    if (url.host !== new URL(page.url).host) continue
     url.hash = ''
     url.searchParams.set(form.field, text)
     return url.href

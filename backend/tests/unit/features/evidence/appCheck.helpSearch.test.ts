@@ -44,6 +44,22 @@ describe('runCheck: the search_help action', () => {
     expect(step?.line).toMatch(/Search results/)
   })
 
+  it("never starts a help search from the app's own pages", async () => {
+    const searchHelp = vi.fn(async () => FOUND)
+    await kit.check([SWITCH_KEPT, SEARCH, FINISH, FINISH, FINISH], {}, { autoSignIn: true, searchHelp })
+    const startUrls = (searchHelp.mock.calls[0] as unknown as [string, string[]] | undefined)?.[1] ?? []
+    expect(startUrls).not.toContain(world.app.appUrl)
+  })
+
+  it('refuses a help search before any help page is known, without searching', async () => {
+    const searchHelp = vi.fn(async () => FOUND)
+    const { outcome } = await kit.check([SEARCH, FINISH, FINISH], {}, { autoSignIn: true, searchHelp })
+    expect(searchHelp).not.toHaveBeenCalled()
+    const step = outcome.steps.find((s) => s.action.type === 'search_help')
+    expect(step?.outcome).toBe('refused')
+    expect(step?.refusalReason).toMatch(/help/i)
+  })
+
   it('refuses a 4th help search in one check', async () => {
     const searchHelp = vi.fn(async () => FOUND)
     const { outcome } = await kit.check([SWITCH_KEPT, SEARCH, SEARCH, SEARCH, SEARCH, FINISH, FINISH], {}, { autoSignIn: true, searchHelp })

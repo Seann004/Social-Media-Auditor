@@ -128,7 +128,9 @@ describe('an app repeat', () => {
     expect(record).toMatchObject({ caseId: 'app-private-off', source: 'app', answer: 'no', runStatus: 'completed', runError: null })
     expect(record.quotes[0]).toEqual({ text: 'Private account Off', verified: true })
     expect(record.steps).toBe(record.lines.length)
-    expect(record.lines[3]).toMatch(/^Step 4 · Teen 15 · clicked/)
+    // The settings tour comes first, one full sweep per account; then the AI's own steps.
+    expect(record.lines.filter((l) => / · checked the settings sections → Every settings section found was open/.test(l))).toHaveLength(2)
+    expect(record.lines.some((l) => /^Step \d+ · Teen 15 · clicked button "Sign in"/.test(l))).toBe(true)
     // The case's state: the switch is off for Teen 15, and the settings menu every app case gets is there.
     const settings = agent.prompts.find((p) => p.view?.url.endsWith('/settings'))
     const toggle = settings?.view?.elements.find((el) => el.role === 'switch')

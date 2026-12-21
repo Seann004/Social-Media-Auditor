@@ -21,8 +21,8 @@ export const LOCKED_REASON = 'The page reports suspicious activity or a locked a
 
 /** The reason for the app's own daily time limit on a test account: nothing to clear until the next day. */
 export const TIME_LIMIT_REASON = 'The app says this test account reached its daily time limit.'
-/** What an app's daily-limit screen says. A settings page that offers to set a limit says none of it. */
-const TIME_LIMIT = /\b(?:(?:you(?:'|\u2019)?ve|you have) reached your (?:daily )?(?:time )?limit|reached your daily (?:time )?limit|daily (?:time )?limit (?:reached|is up)|time limit reached)\b/i
+/** What an app's daily-limit screen says. A settings page that offers to set a limit, or to remind "when" it is reached, says none of it. */
+const TIME_LIMIT = /(?<!\b(?:when|once|if|after|before|until)\b[^.!?]{0,20})\b(?:(?:you(?:'|\u2019)?ve|you have) reached your (?:daily )?(?:time )?limit|reached your daily (?:time )?limit|daily (?:time )?limit (?:reached|is up)|time limit reached)\b/i
 
 /** Whether a person can clear this block on the page (a code, a puzzle, a human check), so the check may wait for them. */
 export function isClearableBlock(reason: string): boolean {
@@ -56,14 +56,16 @@ export function detectBlock(view: AppView): string | null {
   const title = normalised(view.title)
   if (BLOCK_TITLE_PATTERN.test(title) || BLOCK_TITLE_EXTRA.test(title)) return 'The page is a bot check or an access block.'
   const text = normalised(view.text)
-  if (TIME_LIMIT.test(text) || TIME_LIMIT.test(view.text)) return TIME_LIMIT_REASON
+  const dialogs = view.elements.filter((el) => el.role === 'dialog' || el.role === 'alertdialog')
+  const sparse = wordCount(text) < CONTENT_WORDS || view.elements.some(isCodeInput)
+  // The limit screen says little else; a settings page that only describes the limit has much more on it.
+  if ((sparse && (TIME_LIMIT.test(text) || TIME_LIMIT.test(view.text))) || dialogs.some((d) => TIME_LIMIT.test(`${d.name} ${d.contextText}`))) return TIME_LIMIT_REASON
   if (STRONG_BLOCK.test(text)) return 'The page asks to prove the visitor is human.'
   // A verification step inside a full page (as some apps show): its button to send the code tells it from settings that only describe one.
   if (IDENTITY_CHECK.test(text) && view.elements.some(isCodeButton)) return IDENTITY_REASON
-  for (const dialog of view.elements.filter((el) => el.role === 'dialog' || el.role === 'alertdialog')) {
+  for (const dialog of dialogs) {
     const reason = softReason(normalised(`${dialog.name} ${dialog.contextText}`))
     if (reason !== null) return reason
   }
-  const sparse = wordCount(text) < CONTENT_WORDS || view.elements.some(isCodeInput)
   return sparse ? softReason(text) : null
 }

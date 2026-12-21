@@ -608,6 +608,36 @@ describe('executeAppRun, judging missed items again at the end', () => {
     expect(kit.judged.filter((j) => j.items[0]?.id === 'i1')).toHaveLength(1)
   })
 
+  it('asks the AI nothing more after an AI limit stops the run, and stores the waiting first judgement', async () => {
+    let i1Calls = 0
+    kit.judge.current = (input) => {
+      const id = input.items[0]?.id ?? ''
+      if (id === 'i3') throw new GroqLimitError(3_600)
+      i1Calls += 1
+      return { results: [judged(id, { suggestedResult: null, evidenceSufficient: false, quotes: [] })], missingItemIds: [], tokensUsed: 100 }
+    }
+    kit.scripts.i1 = [OPEN_TEEN]
+    kit.scripts.i3 = [OPEN_ADULT]
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    expect(i1Calls).toBe(1)
+    expect((await kit.suggestions(run.id)).filter((s) => s.itemId === 'i1')).toHaveLength(1)
+  })
+
+  it('stores the first judgement when storing the better second one fails', async () => {
+    judgeLater((input) => quoting(input, PROOF))
+    kit.scripts.i1 = [OPEN_TEEN]
+    kit.scripts.i3 = [...signIn('Teen 15'), openPath('/settings')]
+    const add = kit.repo.addSuggestion.bind(kit.repo)
+    vi.spyOn(kit.repo, 'addSuggestion').mockImplementation(async (input) => {
+      if (input.itemId === 'i1' && input.suggestedResult === 'yes') throw new Error('database unavailable')
+      return add(input)
+    })
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    const mine = (await kit.suggestions(run.id)).filter((s) => s.itemId === 'i1')
+    expect(mine).toHaveLength(1)
+    expect(mine[0]?.suggestedResult).toBeNull()
+  })
+
   it('sends the judge up to 10 help passages', () => {
     expect(APP_HELP_PASSAGES).toBe(10)
   })
