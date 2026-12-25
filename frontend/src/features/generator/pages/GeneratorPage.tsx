@@ -307,7 +307,8 @@ export default function GeneratorPage() {
       itemDesc: -1,
       helpText: -1,
       clauseRef: -1,
-      verbatimText: -1
+      verbatimText: -1,
+      answerOptions: -1
     }
 
     let hasRowTypeHeader = false
@@ -327,6 +328,7 @@ export default function GeneratorPage() {
         colMap.helpText = rowLower.indexOf('helptext')
         colMap.clauseRef = rowLower.indexOf('clausereference')
         colMap.verbatimText = rowLower.findIndex((c: string) => c.includes('verbatim') || c.includes('traceability'))
+        colMap.answerOptions = rowLower.indexOf('answeroptions')
         break
       }
     }
@@ -384,8 +386,20 @@ export default function GeneratorPage() {
         .trim()
     }
 
+    /** A cell as trimmed text ('' when missing), so an Item ID the reader gives as a number keeps its text form. */
+    const cell = (row: any[], idx: number): string =>
+      idx !== -1 && row[idx] !== undefined && row[idx] !== null ? String(row[idx]).trim() : ''
+    /** The fields an ITEM row keeps beyond its question: its name, its Item ID as the item number, and its answer options. */
+    const itemDetails = (row: any[], id: string, name: string) => ({
+      itemName: name || undefined,
+      itemCode: id || undefined,
+      answerOptions: cell(row, colMap.answerOptions) || undefined,
+    })
+
     if (hasRowTypeHeader) {
       let activeSubsections: { id: string; name: string }[] = []
+      // A GROUP row names the items under it; it joins their traceability path, not their category.
+      let activeGroup = ''
       const startIdx = headerIdx + 1
 
       for (let r = startIdx; r < rows.length; r++) {
@@ -402,7 +416,7 @@ export default function GeneratorPage() {
         
         let tracePath = ''
         if (type === 'ITEM') {
-          tracePath = [currentSectionRawName, ...activeSubsections.map(s => s.name), name || desc].filter(Boolean).join(' -> ')
+          tracePath = [currentSectionRawName, ...activeSubsections.map(s => s.name), activeGroup, name || desc].filter(Boolean).join(' -> ')
         } else {
           tracePath = name || desc
         }
@@ -419,8 +433,12 @@ export default function GeneratorPage() {
           // The full section name heads the traceability path of each item in it.
           currentSectionRawName = name
           activeSubsections = []
+          activeGroup = ''
           currentSubsection = ''
+        } else if (type === 'GROUP') {
+          activeGroup = name
         } else if (type === 'SUBSECTION') {
+          activeGroup = ''
           const subId = id
           const subName = name
 
@@ -460,6 +478,7 @@ export default function GeneratorPage() {
             reference: ref || undefined,
             helpText: _helpT || undefined,
             verbatimClauseText: _verbT || undefined,
+            ...itemDetails(row, id, name),
           })
         }
       }
@@ -569,16 +588,18 @@ export default function GeneratorPage() {
           colMap.itemDesc = row.findIndex(c => String(c).toLowerCase().replace(/\s/g, '') === 'itemdescription')
           colMap.helpText = row.findIndex(c => String(c).toLowerCase().replace(/\s/g, '') === 'helptext')
           colMap.clauseRef = row.findIndex(c => String(c).toLowerCase().replace(/\s/g, '') === 'clausereference')
+          colMap.answerOptions = row.findIndex(c => String(c).toLowerCase().replace(/[\s_\-]/g, '') === 'answeroptions')
           break
         }
       }
 
       if (headerIdx === -1) {
-        colMap = { rowType: 0, itemId: 1, itemName: 2, itemDesc: 3, helpText: 4, clauseRef: 9, verbatimText: 10 }
+        colMap = { rowType: 0, itemId: 1, itemName: 2, itemDesc: 3, helpText: 4, answerOptions: 5, clauseRef: 9, verbatimText: 10 }
         headerIdx = 0
       }
 
       let activeSubsections: { id: string; name: string }[] = []
+      let activeGroup = ''
 
       for (let r = headerIdx + 1; r < rows.length; r++) {
         const row = rows[r]
@@ -594,7 +615,7 @@ export default function GeneratorPage() {
 
         let tracePath = ''
         if (type === 'ITEM') {
-          tracePath = [currentSectionRawName, ...activeSubsections.map(s => s.name), name || desc].filter(Boolean).join(' -> ')
+          tracePath = [currentSectionRawName, ...activeSubsections.map(s => s.name), activeGroup, name || desc].filter(Boolean).join(' -> ')
         } else {
           tracePath = name || desc
         }
@@ -612,8 +633,12 @@ export default function GeneratorPage() {
           // The full section name heads the traceability path of each item in it.
           currentSectionRawName = name
           activeSubsections = []
+          activeGroup = ''
           currentSubsection = ''
+        } else if (type === 'GROUP') {
+          activeGroup = name
         } else if (type === 'SUBSECTION') {
+          activeGroup = ''
           const subId = id
           const subName = name
           while (activeSubsections.length > 0 && !subId.startsWith(activeSubsections[activeSubsections.length - 1].id + '.')) {
@@ -651,6 +676,7 @@ export default function GeneratorPage() {
             reference: ref || undefined,
             helpText: _ht2 || undefined,
             verbatimClauseText: _vt2 || undefined,
+            ...itemDetails(row, id, name),
           })
         }
       }

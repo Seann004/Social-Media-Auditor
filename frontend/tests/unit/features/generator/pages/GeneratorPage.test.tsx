@@ -260,6 +260,83 @@ describe('GeneratorPage Excel import (Row Type columns)', () => {
   })
 })
 
+const TEMPLATE_HEADER: Row = ['Bil', 'Row Type', 'Item ID', 'Item Name', 'Item Description', 'Help Text', 'Answer Options', 'Findings', 'Score', 'Notes (optional)', 'Clause Reference', 'Verbatim Clause Text']
+const TEMPLATE_SHEET: Row[] = [
+  ['Child Protection Code'],
+  TEMPLATE_HEADER,
+  ['', 'SECTION', 5, 'PARENTAL CONTROLS', '', '', '', '', '', '', '5', ''],
+  ['', 'SUBSECTION', 5.2, 'Parental controls', '', '', '', '', '', '', '5.2', ''],
+  ['', 'GROUP', '5.2.1', 'Usability', '', '', '', '', '', '', '5.2', ''],
+  [1, 'ITEM', '5.2.1.1', 'Clear tools', 'Are the parental tools clear?', 'Check each label', 'Yes/No/Partially', 'Partially', 0.5, '', '5.2', 'Clause text'],
+  ['', 'SUBSECTION', '5.3', 'Review', '', '', '', '', '', '', '5.3', ''],
+  [2, 'ITEM', '5.3.1', 'Tools reviewed', 'Are the parental tools reviewed?', '', 'Yes - Prohibited/ Yes - Restricted/ No', '', '', '', '5.3', ''],
+  ['', 'SECTION', 2, 'SCOPE', '', '', '', '', '', '', '2', ''],
+  [3, 'ITEM', 2.6, 'Prevent access', 'Is child access to harmful content prevented?', '', '', '', '', '', '2.6', ''],
+]
+
+async function saveAndGetItems() {
+  await userEvent.click(await screen.findByRole('button', { name: /Save as Guideline/ }))
+  await screen.findByText('Guidelines list')
+  return vi.mocked(db.createGuideline).mock.calls[0][0].items
+}
+
+describe('GeneratorPage Excel import keeps item details', () => {
+  it('shows each item\'s number and name, and saves its number, name and answer options', async () => {
+    const { container } = mount()
+    await uploadExcel(container, TEMPLATE_SHEET)
+    expect(await screen.findByText('5.2.1.1 · Clear tools')).toBeInTheDocument()
+    expect(screen.getByText('5.3.1 · Tools reviewed')).toBeInTheDocument()
+    const items = await saveAndGetItems()
+    expect(items.map((i) => [i.itemCode, i.itemName, i.answerOptions])).toEqual([
+      ['5.2.1.1', 'Clear tools', 'Yes/No/Partially'],
+      ['5.3.1', 'Tools reviewed', 'Yes - Prohibited/ Yes - Restricted/ No'],
+      ['2.6', 'Prevent access', undefined],
+    ])
+  })
+
+  it('reads an Answer Options header written another way', async () => {
+    const { container } = mount()
+    await uploadExcel(container, [
+      ['Row Type', 'Item ID', 'Item Name', 'Item Description', 'ANSWER_OPTIONS'],
+      ['SECTION', '1', 'Accounts'],
+      ['ITEM', '1.1', 'Age gate', 'Is age asked at sign-up?', 'Yes/No'],
+    ])
+    const items = await saveAndGetItems()
+    expect(items[0]).toMatchObject({ itemCode: '1.1', itemName: 'Age gate', answerOptions: 'Yes/No' })
+  })
+
+  it('puts a GROUP name in the traceability path only, until the next subsection', async () => {
+    const { container } = mount()
+    await uploadExcel(container, TEMPLATE_SHEET)
+    const items = await saveAndGetItems()
+    expect(items[0].category).toBe('PARENTAL CONTROLS > Parental controls')
+    expect(items[0].verbatimClauseText).toBe('PARENTAL CONTROLS -> Parental controls -> Usability -> Clear tools\nClause text')
+    expect(items[1].category).toBe('PARENTAL CONTROLS > Review')
+    expect(items[1].verbatimClauseText).toBe('PARENTAL CONTROLS -> Review -> Tools reviewed')
+    expect(vi.mocked(db.createGuideline).mock.calls[0][0].guideline.categories).toEqual(['PARENTAL CONTROLS > Parental controls', 'PARENTAL CONTROLS > Review', 'SCOPE'])
+  })
+
+  it('leaves the Findings and Score columns out of the saved item', async () => {
+    const { container } = mount()
+    await uploadExcel(container, TEMPLATE_SHEET)
+    const [first] = await saveAndGetItems()
+    expect(Object.values(first)).not.toContain('Partially')
+    expect(Object.values(first)).not.toContain(0.5)
+    expect(JSON.stringify(first)).not.toContain('0.5')
+  })
+
+  it('reads answer options from the sixth column when the sheet has no header', async () => {
+    const { container } = mount()
+    await uploadExcel(container, [
+      ['My sheet'],
+      ['SECTION', '1', 'Accounts'],
+      ['ITEM', '1.1.1', 'Age', 'Is age asked?', 'See the form', 'Yes/No/Not Applicable'],
+    ])
+    const items = await saveAndGetItems()
+    expect(items[0]).toMatchObject({ itemCode: '1.1.1', itemName: 'Age', answerOptions: 'Yes/No/Not Applicable', helpText: 'See the form' })
+  })
+})
+
 describe('GeneratorPage Excel import (other layouts)', () => {
   it('reads a clause-reference sheet: sections, subsections, and items built from repeated rows', async () => {
     const { container } = mount()

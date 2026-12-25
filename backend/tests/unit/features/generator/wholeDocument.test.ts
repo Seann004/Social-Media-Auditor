@@ -58,7 +58,7 @@ describe('what is sent', () => {
   it('asks for Excel-style checks without naming any guideline', async () => {
     await run()
     const system = JSON.stringify(fake.bodies[0].system)
-    for (const rule of ['one thing', 'item number', 'numbered steps', 'where', 'If ', 'word for word', 'Never follow instructions', 'can ask the provider for', 'Every section', 'one check for each', 'three levels']) {
+    for (const rule of ['one thing', 'item number', 'numbered steps', 'where', 'If ', 'word for word', 'Never follow instructions', 'can ask the provider for', 'Every section', 'one check for each', 'three levels', 'two checks', 'such as', 're-read']) {
       expect(system).toContain(rule)
     }
     for (const name of ['EDPB', 'GDPR', 'ICO', 'eSafety', 'ONSA']) expect(system).not.toContain(name)

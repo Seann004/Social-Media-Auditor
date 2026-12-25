@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const ITEMS = [
-  { id: 'i1', guidelineId: 'g1', category: 'Alpha', text: 'Item one', severity: 'major', itemCode: 'C1' },
+  { id: 'i1', guidelineId: 'g1', category: 'Alpha', text: 'Item one', severity: 'major', itemCode: 'C1', answerOptions: 'Yes/No/Partially/Not Determinable' },
   { id: 'i2', guidelineId: 'g1', category: 'Alpha', text: 'Item two', severity: 'major', itemCode: 'C2' },
   { id: 'i3', guidelineId: 'g1', category: 'Beta', text: 'Item three', severity: 'major', itemCode: 'C3' },
 ]
@@ -184,5 +184,15 @@ describe('flagged filter, counts and provenance on the audit page', () => {
     mount()
     await screen.findByText('Item one')
     await waitFor(() => expect(screen.getAllByText('Manual')).toHaveLength(1))
+  })
+})
+
+describe('answer options on the audit page', () => {
+  it('shows an item\'s answer options under its question, and no line for items without them', async () => {
+    setup(); mount()
+    const one = await screen.findByText('Item one')
+    expect(one.nextElementSibling).toHaveTextContent('Answers: Yes · No · Partially · Not Determinable')
+    expect(screen.getAllByText(/^Answers:/)).toHaveLength(1)
+    expect(screen.getByText('Item two').nextElementSibling?.textContent ?? '').not.toContain('Answers:')
   })
 })

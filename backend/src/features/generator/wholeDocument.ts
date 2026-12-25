@@ -69,6 +69,8 @@ export function buildWholeDocumentPrompt(platform: string): string {
     'Every section, standard or numbered part that sets out what a service should do must have its own checks, however short or procedural it is. A longer document needs more checks, never fewer: do not shorten the list because the document is long.',
     'Skip contents pages, running headers and footers, version stamps, forewords, introductions and glossaries.',
     'Each item is one check that tests one thing. Split every requirement, recommendation, example or best practice into as many separate checks as it holds; never join several conditions into one question. When a sentence lists several things a service should do or avoid, write one check for each.',
+    'When "and" or "or" joins two things the service must do or show, write two checks, one for each. Examples after "such as" or "for example" illustrate one check and stay in it.',
+    'Before answering, re-read every question and split any that still asks about two requirements.',
     'Each check must be answerable from evidence an auditor can see or obtain: the service itself, its published documents (privacy notice, terms, help pages), its settings, or documents an auditor can ask the provider for (risk or impact assessments, design records, internal policies, training records).',
     'Write each question as a yes/no question where "yes" means the service complies. Say where the evidence is (for example on the sign-up screens, in the privacy notice, in the settings). If the check only applies in some cases, start the question with that condition: "If ..., does ...".',
     'For each item give:',
