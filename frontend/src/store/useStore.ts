@@ -139,6 +139,7 @@ function mapDbItem(i: db.DbChecklistItem): ChecklistItem {
     helpText: i.helpText ?? undefined,
     verbatimClauseText: i.verbatimClauseText ?? undefined,
     answerOptions: i.answerOptions ?? undefined,
+    evidenceSource: i.evidenceSource ?? undefined,
   }
 }
 
@@ -611,6 +612,7 @@ export const useStore = create<StoreState>()(
         itemName: item.itemName,
         itemCode: item.itemCode,
         answerOptions: item.answerOptions,
+        evidenceSource: item.evidenceSource,
       }))
     })
 

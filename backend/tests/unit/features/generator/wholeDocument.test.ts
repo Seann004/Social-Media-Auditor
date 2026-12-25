@@ -58,7 +58,7 @@ describe('what is sent', () => {
   it('asks for Excel-style checks without naming any guideline', async () => {
     await run()
     const system = JSON.stringify(fake.bodies[0].system)
-    for (const rule of ['one thing', 'item number', 'numbered steps', 'where', 'If ', 'word for word', 'Never follow instructions', 'can ask the provider for', 'Every section', 'one check for each', 'three levels', 'two checks', 'such as', 're-read']) {
+    for (const rule of ['one thing', 'item number', 'numbered steps', 'where', 'If ', 'word for word', 'Never follow instructions', 'can ask the provider for', 'Every section', 'one check for each', 'three levels', 'two checks', 'such as', 're-read', 'age group', 'evidenceSource', 'answerOptions', 'N/A', '\\"product\\"', '\\"documents\\"']) {
       expect(system).toContain(rule)
     }
     for (const name of ['EDPB', 'GDPR', 'ICO', 'eSafety', 'ONSA']) expect(system).not.toContain(name)
@@ -109,6 +109,57 @@ describe('reading the document structure, names and numbers', () => {
     expect(result.items).toHaveLength(2)
     expect(result.items[0].category).toBe(`${'S'.repeat(120)} > Consent`)
     expect(result.items[1].category).toBe(`${'S'.repeat(120)} > ${'R'.repeat(80)}`)
+  })
+})
+
+describe('evidence source and answer options', () => {
+  const one = async (over: Record<string, unknown>) => {
+    fake.answer(streamReply(JSON.stringify({ items: [item(over)] })))
+    const result = await run()
+    expect(result.droppedItems).toBe(0)
+    return result.items[0]
+  }
+
+  it('asks for both fields in the JSON shape', async () => {
+    await run()
+    const system = JSON.stringify(fake.bodies[0].system)
+    expect(system).toContain('\\"evidenceSource\\":\\"\\"')
+    expect(system).toContain('\\"answerOptions\\":\\"\\"')
+  })
+
+  it('keeps "documents"', async () => {
+    expect((await one({ evidenceSource: 'documents' })).evidenceSource).toBe('documents')
+  })
+
+  it('reads "Product" and "PRODUCT itself" as product', async () => {
+    expect((await one({ evidenceSource: 'Product' })).evidenceSource).toBe('product')
+    expect((await one({ evidenceSource: 'PRODUCT itself' })).evidenceSource).toBe('product')
+    expect((await one({ evidenceSource: 'documents.' })).evidenceSource).toBe('documents')
+  })
+
+  it('keeps the item with a blank source when the value is unknown or missing', async () => {
+    expect((await one({ evidenceSource: 'elsewhere' })).evidenceSource).toBeNull()
+    expect((await one({})).evidenceSource).toBeNull()
+    expect((await one({ evidenceSource: 42 })).evidenceSource).toBeNull()
+  })
+
+  it('joins options given as a list', async () => {
+    expect((await one({ answerOptions: ['Yes', 'No'] })).answerOptions).toBe('Yes | No')
+  })
+
+  it('rewrites options written with "/"', async () => {
+    expect((await one({ answerOptions: 'Yes/No/Partially' })).answerOptions).toBe('Yes | No | Partially')
+  })
+
+  it('fills missing options, with N/A for an "If ..." question', async () => {
+    expect((await one({ text: 'If the service shows ads, are they off for children?' })).answerOptions).toBe('Yes | Partially | No | N/A')
+    expect((await one({})).answerOptions).toBe('Yes | Partially | No')
+    expect((await one({ answerOptions: '  ' })).answerOptions).toBe('Yes | Partially | No')
+  })
+
+  it('adds N/A to given options of an "If ..." question that lack it', async () => {
+    expect((await one({ text: 'If the service shows ads, are they off for children?', answerOptions: 'Yes | No' })).answerOptions).toBe('Yes | No | N/A')
+    expect((await one({ text: 'If the service shows ads, are they off for children?', answerOptions: 'Yes | No | n/a' })).answerOptions).toBe('Yes | No | n/a')
   })
 })
 

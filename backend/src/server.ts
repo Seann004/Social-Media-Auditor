@@ -337,6 +337,7 @@ app.post('/api/projects/:id/scope', requireAuth, requireRole('head_auditor'), re
   }
 })
 
+const EVIDENCE_SOURCES = new Set(['product', 'documents'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** The first thing wrong with a guideline's items, in words for the admin, or null. Checked before anything is saved. */
@@ -348,6 +349,7 @@ function findGuidelineItemProblem(items: unknown[]): string | null {
     if (typeof item.id !== 'string' || !UUID_PATTERN.test(item.id)) return `${where} needs an id that is a UUID.`
     if (typeof item.text !== 'string' || !item.text.trim()) return `${where} needs its requirement text.`
     if (typeof item.category !== 'string' || !item.category.trim()) return `${where} needs a category.`
+    if (item.evidenceSource != null && item.evidenceSource !== '' && !EVIDENCE_SOURCES.has(item.evidenceSource as string)) return `${where} has an evidenceSource that is not "product" or "documents".`
     // Severity is not checked here: the generator passes on what the AI wrote, and refusing it would block uploads.
   }
   return null

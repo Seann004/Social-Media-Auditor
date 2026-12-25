@@ -45,6 +45,7 @@ export interface DbChecklistItem {
   helpText: string | null
   verbatimClauseText: string | null
   answerOptions: string | null
+  evidenceSource?: string | null
 }
 
 export interface DbAuditResult {
@@ -309,6 +310,12 @@ export async function createGuideline(input: {
     severity: Severity
     reference?: string
     feature?: string
+    helpText?: string
+    verbatimClauseText?: string
+    itemName?: string
+    itemCode?: string
+    answerOptions?: string
+    evidenceSource?: string
   }[]
 }): Promise<void> {
   await request('/guidelines', {

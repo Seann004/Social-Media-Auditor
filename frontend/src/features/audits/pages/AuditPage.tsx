@@ -36,6 +36,7 @@ import {
 import type { ChecklistItemStatus, Severity, ChecklistItem, ProjectScore, AuditResponse } from '../../../types'
 import StatusBadge from '../components/StatusBadge'
 import { formatAnswerOptions } from '../answerOptions'
+import { evidenceLabel } from '../../guidelines/evidenceSource'
 import SeverityBadge from '../components/SeverityBadge'
 import AuditorAvatar from '../../../components/ui/AuditorAvatar'
 import ScoreRing from '../components/ScoreRing'
@@ -2125,9 +2126,12 @@ helpText: newItemHelp.trim() || undefined,
                                 <p className="text-sm text-slate-600 leading-relaxed">
                                   {ci.itemCode ? '' : `${itemIdx + 1}. `}{ci.text}
                                 </p>
-                                {formatAnswerOptions(ci.answerOptions) && (
+                                {(formatAnswerOptions(ci.answerOptions) || evidenceLabel(ci.evidenceSource)) && (
                                   <p className="mt-1 text-2xs text-slate-500 break-words">
-                                    Answers: {formatAnswerOptions(ci.answerOptions)}
+                                    {[
+                                      formatAnswerOptions(ci.answerOptions) && `Answers: ${formatAnswerOptions(ci.answerOptions)}`,
+                                      evidenceLabel(ci.evidenceSource),
+                                    ].filter(Boolean).join(' · ')}
                                   </p>
                                 )}
                                 {raters.length > 1 && (

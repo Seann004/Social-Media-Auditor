@@ -31,6 +31,8 @@ import { FALLBACK_REASONS, useWholeDocumentJob, type JobFailureReason } from '..
 const QUICK_DRAFT_NOTE = 'the free Quick draft (Groq) was used. It reads about 100,000 characters and gives up to 12 items.'
 const FALLBACK_LABELS: Partial<Record<JobFailureReason, string>> = { credit: 'credit used up', rate: 'too many requests', failed: 'no answer' }
 import { estimateWholeDocumentCost, getWholeDocumentInfo, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
+import { formatAnswerOptions } from '../../audits/answerOptions'
+import { evidenceLabel } from '../../guidelines/evidenceSource'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
@@ -196,6 +198,8 @@ export default function GeneratorPage() {
       verbatimClauseText: item.verbatimClauseText || undefined,
       itemName: item.itemName || undefined,
       itemCode: item.itemCode || undefined,
+      evidenceSource: item.evidenceSource ?? undefined,
+      answerOptions: item.answerOptions || undefined,
     }))
     setGeneratedGuideline({
       id: guidelineId,
@@ -1249,6 +1253,18 @@ export default function GeneratorPage() {
                           <p className="text-sm text-slate-700 leading-relaxed font-semibold">
                             {idx + 1}. {item.text}
                           </p>
+                          {(evidenceLabel(item.evidenceSource) || formatAnswerOptions(item.answerOptions)) && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                              {evidenceLabel(item.evidenceSource) && (
+                                <span className="text-[10px] text-slate-500 bg-slate-100 border border-slate-200/60 px-2 py-0.5 rounded">
+                                  {evidenceLabel(item.evidenceSource)}
+                                </span>
+                              )}
+                              {formatAnswerOptions(item.answerOptions) && (
+                                <span className="text-xs text-slate-500 break-words">{`Answers: ${formatAnswerOptions(item.answerOptions)}`}</span>
+                              )}
+                            </div>
+                          )}
                           {wholeSummary?.unfoundIds.has(item.id) && (
                             <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-amber-700" aria-label="Quote not found in the PDF">
                               <Warning size={12} weight="fill" className="text-amber-500" aria-hidden="true" />

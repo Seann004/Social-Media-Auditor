@@ -50,6 +50,23 @@ describe('POST /api/guidelines', () => {
     for (const [url] of fetchMock.mock.calls) expect(String(url)).toBe('https://api.groq.com/openai/v1/chat/completions')
   })
 
+  it('accepts and stores each item\'s evidence source: product, documents, blank or none', async () => {
+    fetchMock.mockImplementation(async () => groqReply({ matches: [] }))
+    const items = [
+      { ...body.items[0], evidenceSource: 'product' },
+      { ...body.items[1], evidenceSource: 'documents' },
+      { ...body.items[1], id: id(63), evidenceSource: null },
+      { ...body.items[1], id: id(64) },
+      { ...body.items[1], id: id(65), evidenceSource: '' },
+    ]
+    const res = await request(app).post('/api/guidelines').set('Authorization', as.admin).send({ ...body, items })
+    expect(res.status).toBe(201)
+    const checklist = tables.Checklist.find((c) => c.guidelineId === id(15))!
+    expect(tables.Checklist_Item.filter((i) => i.checklistId === checklist.checklistId).map((i) => i.evidenceSource))
+      .toEqual(['product', 'documents', null, null, null])
+    await settle()
+  })
+
   it('answers 400 without a guideline id or name, or without an items array', async () => {
     expect((await request(app).post('/api/guidelines').set('Authorization', as.admin).send({ items: [] })).status).toBe(400)
     expect((await request(app).post('/api/guidelines').set('Authorization', as.admin).send({ guideline: { guidelineId: 'x' }, items: [] })).status).toBe(400)
@@ -61,6 +78,7 @@ describe('POST /api/guidelines', () => {
     ['an item without text', { ...body.items[0], text: '  ' }],
     ['an item without a category', { ...body.items[0], category: '' }],
     ['an item that is not an object', null],
+    ['an item whose evidence source is not product or documents', { ...body.items[0], evidenceSource: 'maybe' }],
   ])('answers 400 for %s, before writing anything', async (_label, badItem) => {
     const res = await request(app).post('/api/guidelines').set('Authorization', as.admin)
       .send({ ...body, items: [body.items[1], badItem] })

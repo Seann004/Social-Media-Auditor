@@ -194,10 +194,33 @@ describe('answer options', () => {
     expect(splitOptions('Yes/No/N/A')).toEqual(['Yes', 'No', 'N/A'])
   })
 
-  it('writes "/" options in the "|" form the Score formula counts', () => {
+  it('writes "/" options in the "|" form the Score formula counts, with N/A only in the dropdown', () => {
     const l = buildSheetLayout(guideline(), [item({ answerOptions: 'Yes/No/N/A' })])
-    expect(body(l).find((r) => r.kind === 'ITEM')!.cells[COL['Answer Options']]).toBe('Yes | No | N/A')
+    expect(body(l).find((r) => r.kind === 'ITEM')!.cells[COL['Answer Options']]).toBe('Yes | No')
     expect(l.options).toEqual([['Yes', 'No', 'N/A']])
+  })
+
+  it('keeps N/A out of the written options, so it never takes a score place, but offers it in the dropdown', () => {
+    const l = buildSheetLayout(guideline(), [item({ answerOptions: 'Yes | Partially | No | N/A' })])
+    expect(body(l).find((r) => r.kind === 'ITEM')!.cells[COL['Answer Options']]).toBe('Yes | Partially | No')
+    expect(l.options).toEqual([['Yes', 'Partially', 'No', 'N/A']])
+  })
+
+  it('writes "N/A" as it is when it is the only option', () => {
+    const l = buildSheetLayout(guideline(), [item({ answerOptions: 'N/A' })])
+    expect(body(l).find((r) => r.kind === 'ITEM')!.cells[COL['Answer Options']]).toBe('N/A')
+    expect(l.options).toEqual([['N/A']])
+  })
+})
+
+describe('evidence note', () => {
+  it('says in Notes where the evidence is, and leaves Notes empty without a source', () => {
+    const l = buildSheetLayout(guideline(), [item({ evidenceSource: 'documents' }), item({ evidenceSource: 'product' }), item({})])
+    expect(body(l).filter((r) => r.kind === 'ITEM').map((r) => r.cells[COL['Notes']])).toEqual([
+      'Evidence: needs company documents',
+      'Evidence: on the product',
+      '',
+    ])
   })
 })
 

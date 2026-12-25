@@ -27,6 +27,14 @@ describe('syncProjectGuidelines', () => {
     expect(tables.Checklist.filter((c) => c.guidelineId === PG)).toHaveLength(1)
   })
 
+  it('copies each item\'s evidence source into the audit', async () => {
+    tables.Checklist_Item.push({ itemId: id(34), checklistId: 'gcl2', category: 'Privacy', itemDescription: 'DPIA covers children', severity: 'major', reference: '4', evidenceSource: 'documents' })
+    await db.syncProjectGuidelines(P, [G, G2])
+    const newClone = clonesOf(P).find((g) => g.originalGuidelineId === G2)!
+    const checklist = tables.Checklist.find((c) => c.guidelineId === newClone.guidelineId)!
+    expect(itemsOf(checklist.checklistId)).toEqual([expect.objectContaining({ originalItemId: id(34), evidenceSource: 'documents' })])
+  })
+
   it('removes an unanswered guideline that is no longer selected', async () => {
     await db.syncProjectGuidelines(P, [])
     expect(clonesOf(P)).toEqual([])
@@ -93,6 +101,12 @@ describe('fetchProjectChecklistItems', () => {
     expect(items.every((i) => i.itemId !== GI1 && i.itemId !== GI2)).toBe(true)
   })
 
+  it('answers each audit item\'s evidence source', async () => {
+    tables.Checklist_Item = tables.Checklist_Item.map((i) => (i.itemId === PI2 ? { ...i, evidenceSource: 'documents' } : i))
+    const items = await db.fetchProjectChecklistItems(P)
+    expect(items.find((i) => i.itemId === PI2)?.evidenceSource).toBe('documents')
+  })
+
   it('answers [] for a project without checklists, and throws when a read fails', async () => {
     expect(await db.fetchProjectChecklistItems(OTHER)).toEqual([])
     failNext('Checklist_Item', 'select')
@@ -121,6 +135,14 @@ describe('toggleProjectChecklistCategory', () => {
     expect(copied).toEqual([expect.objectContaining({ originalItemId: GI2, itemDescription: 'Child accounts are private by default' })])
   })
 
+  it('keeps the evidence source when a category is copied back from the library', async () => {
+    tables.Checklist_Item = tables.Checklist_Item
+      .filter((i) => i.itemId !== PI2)
+      .map((i) => (i.itemId === GI2 ? { ...i, evidenceSource: 'documents' } : i))
+    await db.toggleProjectChecklistCategory(P, PG, 'Privacy', true)
+    expect(itemsOf('pcl').filter((i) => i.category === 'Privacy')).toEqual([expect.objectContaining({ originalItemId: GI2, evidenceSource: 'documents' })])
+  })
+
   it('uses the guideline itself as the template when it is not a library copy', async () => {
     tables.Checklist.push({ checklistId: 'libp', guidelineId: G, projectId: OTHER })
     await db.toggleProjectChecklistCategory(OTHER, G, 'Age', true)
@@ -143,6 +165,13 @@ describe('createGuideline', () => {
     const checklist = tables.Checklist.find((c) => c.guidelineId === 'NEW')!
     expect(itemsOf(checklist.checklistId)).toHaveLength(120)
     expect(itemsOf(checklist.checklistId)[0]).toMatchObject({ itemDescription: 'Check 0', reference: null, helpText: null })
+  })
+
+  it('stores each item\'s evidence source, blank when it has none', async () => {
+    const [first, second] = items(2)
+    await db.createGuideline({ guideline, items: [{ ...first, evidenceSource: 'documents' }, second] })
+    const checklist = tables.Checklist.find((c) => c.guidelineId === 'NEW')!
+    expect(itemsOf(checklist.checklistId).map((i) => i.evidenceSource)).toEqual(['documents', null])
   })
 
   it('credits the guideline to the first user when the given one does not exist', async () => {
@@ -185,6 +214,12 @@ describe('fetchGuidelines and fetchGuidelineItems', () => {
     expect(items.map((i) => i.itemId)).toEqual([GI1, GI2])
     expect(items.every((i) => i.guidelineId === G)).toBe(true)
     expect(items[0]).not.toHaveProperty('checklistId')
+  })
+
+  it('answers each library item\'s evidence source', async () => {
+    tables.Checklist_Item = tables.Checklist_Item.map((i) => (i.itemId === GI1 ? { ...i, evidenceSource: 'product' } : i))
+    const items = await db.fetchLibraryItems()
+    expect(items.map((i) => i.evidenceSource ?? null)).toEqual(['product', null])
   })
 
   it('answers [] for library items when there are no library checklists, and throws when a read fails', async () => {

@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 const ITEMS = [
   { id: 'i1', guidelineId: 'g1', category: 'Alpha', text: 'Item one', severity: 'major', itemCode: 'C1', answerOptions: 'Yes/No/Partially/Not Determinable' },
   { id: 'i2', guidelineId: 'g1', category: 'Alpha', text: 'Item two', severity: 'major', itemCode: 'C2' },
+  { id: 'i3', guidelineId: 'g1', category: 'Alpha', text: 'Item three', severity: 'major', itemCode: 'C3', answerOptions: 'Yes | Partially | No', evidenceSource: 'documents' },
   { id: 'i3', guidelineId: 'g1', category: 'Beta', text: 'Item three', severity: 'major', itemCode: 'C3' },
 ]
 vi.mock('../../../../../src/hooks/useProjectData', () => ({
@@ -138,9 +139,9 @@ describe('flagged filter, counts and provenance on the audit page', () => {
 
   it('keeps the header item count unfiltered', async () => {
     setup(); mount()
-    await screen.findByText('2 items')
+    await screen.findByText('3 items')
     await userEvent.click(await toggle())
-    expect(screen.getByText('2 items')).toBeInTheDocument()
+    expect(screen.getByText('3 items')).toBeInTheDocument()
   })
 
   it('jumping to an unflagged needs_review item turns the filter off so the item shows', async () => {
@@ -192,7 +193,14 @@ describe('answer options on the audit page', () => {
     setup(); mount()
     const one = await screen.findByText('Item one')
     expect(one.nextElementSibling).toHaveTextContent('Answers: Yes · No · Partially · Not Determinable')
-    expect(screen.getAllByText(/^Answers:/)).toHaveLength(1)
+    expect(screen.getAllByText(/^Answers:/)).toHaveLength(2)
     expect(screen.getByText('Item two').nextElementSibling?.textContent ?? '').not.toContain('Answers:')
+  })
+
+  it('adds "Needs company documents" to the answers line of an item that needs them', async () => {
+    setup(); mount()
+    const three = await screen.findByText('Item three')
+    expect(three.nextElementSibling).toHaveTextContent('Answers: Yes · Partially · No · Needs company documents')
+    expect(screen.getByText('Item one').nextElementSibling?.textContent ?? '').not.toContain('company documents')
   })
 })

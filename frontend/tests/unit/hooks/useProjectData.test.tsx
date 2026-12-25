@@ -37,7 +37,7 @@ beforeEach(() => {
   localStorage.clear()
   items.mockReset().mockResolvedValue([
     item('i1', { reference: 'Art. 8', itemName: 'Age', itemCode: 'A1', rowType: 'ITEM', helpText: 'Help', verbatimClauseText: 'Clause', answerOptions: 'Yes/No' }),
-    item('i2', { category: null }),
+    item('i2', { category: null, evidenceSource: 'documents' }),
   ] as never)
   results.mockReset().mockResolvedValue([
     result('i1', 'u1', 'compliant', '2026-03-01T10:00:00Z', { notes: 'ok', findings: 'Seen it' }),
@@ -71,7 +71,7 @@ describe('useProjectData', () => {
 
     expect(hook.current.checklistItems).toEqual([
       { id: 'i1', guidelineId: 'pg1', category: 'Cat', text: 'Text i1', severity: 'major', reference: 'Art. 8', itemName: 'Age', itemCode: 'A1', rowType: 'ITEM', helpText: 'Help', verbatimClauseText: 'Clause', answerOptions: 'Yes/No' },
-      expect.objectContaining({ id: 'i2', category: 'General', reference: undefined, itemName: undefined }),
+      expect.objectContaining({ id: 'i2', category: 'General', reference: undefined, itemName: undefined, evidenceSource: 'documents' }),
     ])
     expect(hook.current.allResponses.p1__i1).toHaveLength(2)
     expect(hook.current.allResponses.p1__i1[0]).toEqual({

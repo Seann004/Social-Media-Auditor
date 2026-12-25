@@ -39,6 +39,8 @@ export type RowKind =
 export interface SheetRow {
   kind: RowKind
   cells: string[]
+  /** An ITEM row's full answer list for its dropdown, N/A included. */
+  options?: string[]
 }
 
 export interface SheetLayout {
@@ -101,10 +103,26 @@ export function splitOptions(text: string): string[] {
   return parts.map((o) => o.replace('\u0000', '/').trim()).filter(Boolean)
 }
 
-/** The item's answer options in the "|" form the Score formula counts, or the standard set when it has none. */
-export function answerOptions(item: ChecklistItem): string {
+const NOT_APPLICABLE = /^n\s*\/\s*a$/i
+const EVIDENCE_NOTES: Record<string, string> = {
+  documents: 'Evidence: needs company documents',
+  product: 'Evidence: on the product',
+}
+
+/** Every answer the item's Findings dropdown offers: its saved options, or the standard set when it has none. */
+export function dropdownOptions(item: ChecklistItem): string[] {
   const values = splitOptions(item.answerOptions ?? '')
-  return values.length > 0 ? values.join(' | ') : DEFAULT_OPTIONS
+  return values.length > 0 ? values : splitOptions(DEFAULT_OPTIONS)
+}
+
+/**
+ * The item's answer options as written in the "|" form the Score formula counts. N/A is left out, so it
+ * never takes a score place (picking N/A scores "N/A"), unless it is the only option.
+ */
+export function answerOptions(item: ChecklistItem): string {
+  const values = dropdownOptions(item)
+  const scored = values.filter((value) => !NOT_APPLICABLE.test(value))
+  return (scored.length > 0 ? scored : values).join(' | ')
 }
 
 function readTrace(item: ChecklistItem): Trace | null {
@@ -159,8 +177,9 @@ function itemRow(item: ChecklistItem, trace: Trace | null): SheetRow {
     kind: 'ITEM',
     cells: [
       'ITEM', item.itemCode ?? '', name, item.text, item.helpText ?? '', answerOptions(item),
-      '', '', '', item.reference ?? '', quote, item.severity,
+      '', '', EVIDENCE_NOTES[item.evidenceSource ?? ''] ?? '', item.reference ?? '', quote, item.severity,
     ],
+    options: dropdownOptions(item),
   }
 }
 
@@ -233,6 +252,6 @@ function bodyRows(items: ChecklistItem[]): SheetRow[] {
 export function buildSheetLayout(guideline: Guideline, items: ChecklistItem[]): SheetLayout {
   const rows = [...headerRows(guideline), ...bodyRows(items), ...summaryRows()]
   const itemRows = rows.flatMap((r, i) => (r.kind === 'ITEM' ? [i + 1] : []))
-  const options = itemRows.map((r) => splitOptions(rows[r - 1].cells[EXPORT_COLUMNS.indexOf('Answer Options')]))
+  const options = itemRows.map((r) => rows[r - 1].options ?? [])
   return { rows, itemRows, options }
 }

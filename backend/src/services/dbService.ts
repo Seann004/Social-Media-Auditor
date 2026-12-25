@@ -99,6 +99,7 @@ export interface DbChecklistItem {
   helpText: string | null
   verbatimClauseText: string | null
   answerOptions: string | null
+  evidenceSource?: string | null
 
 }
 
@@ -876,7 +877,7 @@ export async function fetchGuidelineItems(guidelineId: string): Promise<DbCheckl
   return (items ?? []).map((i: any) => mapLibraryItem(i, guidelineId)).sort((a, b) => compareReferences(a.reference, b.reference))
 }
 
-const LIBRARY_ITEM_COLUMNS = 'itemId,checklistId,category,itemDescription,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions'
+const LIBRARY_ITEM_COLUMNS = 'itemId,checklistId,category,itemDescription,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions,evidenceSource'
 const LIBRARY_PAGE = 1000
 
 function mapLibraryItem(i: any, guidelineId: string): DbChecklistItem {
@@ -893,6 +894,7 @@ function mapLibraryItem(i: any, guidelineId: string): DbChecklistItem {
     helpText: i.helpText,
     verbatimClauseText: i.verbatimClauseText,
     answerOptions: i.answerOptions,
+    evidenceSource: i.evidenceSource ?? null,
   }
 }
 
@@ -993,7 +995,7 @@ export async function initializeProjectChecklists(projectId: string): Promise<vo
 
           const { data: globalItems, error: itemsError } = await supabase
             .from('Checklist_Item')
-            .select('itemId,itemDescription,category,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions')
+            .select('itemId,itemDescription,category,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions,evidenceSource')
             .order('itemId', { ascending: true })
             .eq('checklistId', globalChecklistId)
           if (itemsError) throw itemsError
@@ -1013,6 +1015,7 @@ export async function initializeProjectChecklists(projectId: string): Promise<vo
               helpText: item.helpText,
               verbatimClauseText: item.verbatimClauseText,
               answerOptions: item.answerOptions,
+              evidenceSource: item.evidenceSource ?? null,
             }))
 
             const { error: insItemsError } = await supabase
@@ -1041,7 +1044,7 @@ export async function fetchProjectChecklistItems(projectId: string): Promise<DbC
 
   const { data: items, error: itemsError } = await supabase
     .from('Checklist_Item')
-    .select('itemId,checklistId,category,itemDescription,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions')
+    .select('itemId,checklistId,category,itemDescription,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions,evidenceSource')
     .in('checklistId', checklistIds)
     .order('itemId', { ascending: true })
 
@@ -1062,6 +1065,7 @@ export async function fetchProjectChecklistItems(projectId: string): Promise<DbC
       helpText: i.helpText,
       verbatimClauseText: i.verbatimClauseText,
       answerOptions: i.answerOptions,
+      evidenceSource: i.evidenceSource ?? null,
     }))
 
   return mapped.sort((a, b) => compareReferences(a.reference, b.reference))
@@ -1302,7 +1306,7 @@ export async function toggleProjectChecklistCategory(projectId: string, guidelin
 
       const { data: globalItems, error: itemsError } = await supabase
         .from('Checklist_Item')
-        .select('itemId,itemDescription,category,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions')
+        .select('itemId,itemDescription,category,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions,evidenceSource')
         .order('itemId', { ascending: true })
         .eq('checklistId', globalChecklistId)
         .eq('category', category)
@@ -1324,6 +1328,7 @@ export async function toggleProjectChecklistCategory(projectId: string, guidelin
           helpText: item.helpText,
           verbatimClauseText: item.verbatimClauseText,
           answerOptions: item.answerOptions,
+          evidenceSource: item.evidenceSource ?? null,
         }))
 
         const { error: insError } = await supabase
@@ -2106,6 +2111,7 @@ export async function createGuideline(input: {
     helpText?: string
     verbatimClauseText?: string
     answerOptions?: string
+    evidenceSource?: string | null
 
   }[]
 
@@ -2217,6 +2223,7 @@ export async function createGuideline(input: {
       helpText: item.helpText || null,
       verbatimClauseText: item.verbatimClauseText || null,
       answerOptions: item.answerOptions || null,
+      evidenceSource: item.evidenceSource || null,
 
     }))
 

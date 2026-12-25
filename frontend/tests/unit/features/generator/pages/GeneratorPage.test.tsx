@@ -739,8 +739,9 @@ describe('GeneratorPage Full document (Claude)', () => {
   const RESULT = {
     model: 'claude-sonnet-5-5',
     items: [
-      { id: 'i1', category: 'Age', text: 'Does the service verify the age of every user?', severity: 'major' as const, reference: 'Art. 5', helpText: 'Look at sign-up', verbatimClauseText: 'Providers must verify the age of every user.', itemName: 'Repeated phone pop-ups', itemCode: '3.1.1', quoteFound: true },
-      { id: 'i2', category: 'Profiling', text: 'Is profiling of children off by default?', severity: 'critical' as const, reference: 'Art. 6', helpText: '', verbatimClauseText: 'Profiling is never allowed.', itemName: '', itemCode: '', quoteFound: false },
+      { id: 'i1', category: 'Age', text: 'Does the service verify the age of every user?', severity: 'major' as const, reference: 'Art. 5', helpText: 'Look at sign-up', verbatimClauseText: 'Providers must verify the age of every user.', itemName: 'Repeated phone pop-ups', itemCode: '3.1.1', evidenceSource: 'documents' as const, answerOptions: 'Yes | Partially | No', quoteFound: true },
+      { id: 'i2', category: 'Profiling', text: 'Is profiling of children off by default?', severity: 'critical' as const, reference: 'Art. 6', helpText: '', verbatimClauseText: 'Profiling is never allowed.', itemName: '', itemCode: '', evidenceSource: 'product' as const, answerOptions: 'Yes | Partially | No | N/A', quoteFound: false },
+      { id: 'i3', category: 'Profiling', text: 'Are ads off for children by default?', severity: 'minor' as const, reference: 'Art. 7', helpText: '', verbatimClauseText: 'Profiling is never allowed.', itemName: '', itemCode: '', evidenceSource: null, answerOptions: 'Yes | Partially | No', quoteFound: true },
     ],
     categories: ['Age', 'Profiling'],
     quotesNotFound: 1,
@@ -777,7 +778,7 @@ describe('GeneratorPage Full document (Claude)', () => {
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
     await chooseFullAndUpload()
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    expect(await screen.findByText('2 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('3 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText('v1.0 (Claude whole document)')).toBeInTheDocument()
     const flagged = screen.getByText('2. Is profiling of children off by default?').parentElement as HTMLElement
     expect(within(flagged).getByLabelText('Quote not found in the PDF')).toBeInTheDocument()
@@ -794,6 +795,21 @@ describe('GeneratorPage Full document (Claude)', () => {
     expect(unnamed.previousElementSibling?.textContent ?? '').not.toContain('·')
   })
 
+  it('shows where each item\'s evidence is, and its answers', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await screen.findByText('1. Does the service verify the age of every user?', {}, { timeout: 5000 })
+    const card = (text: string) => screen.getByText(text).parentElement as HTMLElement
+    expect(within(card('1. Does the service verify the age of every user?')).getByText('Needs company documents')).toBeInTheDocument()
+    expect(within(card('1. Does the service verify the age of every user?')).getByText('Answers: Yes · Partially · No')).toBeInTheDocument()
+    expect(within(card('2. Is profiling of children off by default?')).getByText('On the product')).toBeInTheDocument()
+    expect(within(card('2. Is profiling of children off by default?')).getByText('Answers: Yes · Partially · No · N/A')).toBeInTheDocument()
+    const untagged = card('3. Are ads off for children by default?')
+    expect(within(untagged).queryByText('On the product')).toBeNull()
+    expect(within(untagged).queryByText('Needs company documents')).toBeNull()
+  })
+
   it('saves the items with their clause text', async () => {
     vi.mocked(uploadVersion).mockReset().mockResolvedValue({} as never)
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
@@ -806,9 +822,12 @@ describe('GeneratorPage Full document (Claude)', () => {
     expect(payload.items.map((i) => (i as { verbatimClauseText?: string }).verbatimClauseText)).toEqual([
       'Providers must verify the age of every user.',
       'Profiling is never allowed.',
+      'Profiling is never allowed.',
     ])
     const named = payload.items.map((i) => { const x = i as { itemName?: string; itemCode?: string }; return [x.itemCode, x.itemName] })
     expect(named[0]).toEqual(['3.1.1', 'Repeated phone pop-ups'])
+    const tagged = payload.items.map((i) => { const x = i as { evidenceSource?: string | null; answerOptions?: string }; return [x.evidenceSource ?? null, x.answerOptions] })
+    expect(tagged).toEqual([['documents', 'Yes | Partially | No'], ['product', 'Yes | Partially | No | N/A'], [null, 'Yes | Partially | No']])
   })
 
   it('shows the failure message, and Try again returns to Start', async () => {
@@ -824,7 +843,7 @@ describe('GeneratorPage Full document (Claude)', () => {
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
     const container = await chooseFullAndUpload()
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    await screen.findByText('2 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })
+    await screen.findByText('3 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })
     await userEvent.click(screen.getByRole('button', { name: /Excel/ }))
     await uploadExcel(container, ROW_TYPE_SHEET)
     expect(await screen.findByText('1. The service must ask for age')).toBeInTheDocument()

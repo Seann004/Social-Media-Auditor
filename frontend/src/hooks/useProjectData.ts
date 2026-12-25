@@ -65,6 +65,7 @@ export function useProjectData(projectId: string | undefined): ProjectData {
         helpText: i.helpText ?? undefined,
         verbatimClauseText: i.verbatimClauseText ?? undefined,
         answerOptions: i.answerOptions ?? undefined,
+        evidenceSource: i.evidenceSource ?? undefined,
       }))
 
       const grouped = new Map<string, AuditResponse[]>()

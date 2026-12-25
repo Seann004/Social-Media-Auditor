@@ -108,10 +108,19 @@ describe('initFromDb', () => {
     expect(s.guidelines[2]).toMatchObject({ shortName: 'Name gB', version: '1.0', description: '', categories: [], itemCount: 0 })
     expect(s.checklistItems.map((i) => i.id)).toEqual(['projectItem', 'iA'])
     expect(s.checklistItems[1]).toMatchObject({ category: 'General', text: 'Item iA', severity: 'minor' })
+    expect(s.checklistItems[1].evidenceSource).toBeUndefined()
     expect(s.projects.map((p) => p.id)).toEqual(['p1', 'p2'])
     expect(s.projects[0]).toMatchObject({ name: 'Title p1', auditorIds: [], guidelineIds: [], notes: '', createdAt: '2026-01-02', updatedAt: '' })
     expect(s.complianceMap).toEqual({ p1: 50 })
     expect(s.projectItemCounts).toEqual({ p1: { answered: 1, total: 2 } })
+  })
+
+  it('keeps each library item\'s evidence source', async () => {
+    // A guideline the item cache has not seen yet, so its items are read from the library.
+    m(db.fetchGuidelines).mockResolvedValue([dbGuideline('gEvidence')] as never)
+    m(db.fetchLibraryItems).mockResolvedValue([{ ...dbItem('iE', 'gEvidence'), evidenceSource: 'product' }] as never)
+    await useStore.getState().initFromDb()
+    expect(useStore.getState().checklistItems.find((i) => i.id === 'iE')?.evidenceSource).toBe('product')
   })
 
   it('keeps the error message when loading fails', async () => {
@@ -326,11 +335,11 @@ describe('checklist and guideline actions', () => {
 
   it('addSyntheticGuideline saves the guideline and items as the current user and puts them first', async () => {
     const g = guideline('g9', { name: 'Nine', categories: ['C'] })
-    const items = [item('n1', { guidelineId: 'g9', reference: 'R', helpText: 'H' })]
+    const items = [item('n1', { guidelineId: 'g9', reference: 'R', helpText: 'H', evidenceSource: 'documents' })]
     await useStore.getState().addSyntheticGuideline(g, items)
     expect(db.createGuideline).toHaveBeenCalledWith({
       guideline: expect.objectContaining({ guidelineId: 'g9', guidelineName: 'Nine', categories: ['C'], userId: 'u1' }),
-      items: [expect.objectContaining({ id: 'n1', text: 'n1', reference: 'R', helpText: 'H' })],
+      items: [expect.objectContaining({ id: 'n1', text: 'n1', reference: 'R', helpText: 'H', evidenceSource: 'documents' })],
     })
     expect(useStore.getState().guidelines[0].id).toBe('g9')
     expect(useStore.getState().checklistItems[0].id).toBe('n1')

@@ -61,6 +61,7 @@ export interface ChecklistItem {
   helpText?: string
   verbatimClauseText?: string
   answerOptions?: string
+  evidenceSource?: string
 }
 
 export interface AuditFindings {

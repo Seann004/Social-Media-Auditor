@@ -20,6 +20,7 @@ import VersionsLink from '../../guidelineTracking/components/VersionsLink'
 import { exportGuidelineToExcel } from '../exportExcel'
 import { WEBSITES_PATH } from '../../guidelineTracking/paths'
 import { useOverview } from '../../guidelineTracking/useOverview'
+import { evidenceLabel } from '../evidenceSource'
 
 const container = {
   hidden: { opacity: 0 },
@@ -484,7 +485,12 @@ export default function GuidelinesPage() {
                                                   <p className="flex-1 text-xs text-slate-700 leading-relaxed">
                                                     {ci.itemCode ? '' : `${itemIdx + 1}. `}{ci.text}
                                                   </p>
-                                                  <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                                                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 ml-2">
+                                                    {evidenceLabel(ci.evidenceSource) && (
+                                                      <span className="text-2xs text-slate-500 bg-slate-100 border border-slate-200/60 px-2 py-0.5 rounded-md">
+                                                        {evidenceLabel(ci.evidenceSource)}
+                                                      </span>
+                                                    )}
                                                     <button
                                                       type="button"
                                                       onClick={() => { setSelectedItemForModal(ci); setItemModalTab('help'); }}

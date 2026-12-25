@@ -123,6 +123,15 @@ describe('dropdowns and formulas', () => {
     expect(ws.getCell('G11').dataValidation.formulae).toEqual(['OptionLists!$A$2:$C$2'])
   })
 
+  it('gives an item with N/A a four-entry dropdown while its written options keep three', async () => {
+    const wb = await roundTrip([item({ text: 'If ads are shown, are they off?', answerOptions: 'Yes | Partially | No | N/A' })])
+    const sheet = wb.getWorksheet('Audit Checklist')!
+    const row = [...Array(sheet.rowCount).keys()].map((i) => i + 1).find((r) => sheet.getCell(`A${r}`).value === 'ITEM')!
+    expect(sheet.getCell(`G${row}`).dataValidation.formulae).toEqual(['OptionLists!$A$1:$D$1'])
+    expect(sheet.getCell(`F${row}`).value).toBe('Yes | Partially | No')
+    expect(['A1', 'B1', 'C1', 'D1'].map((c) => wb.getWorksheet('OptionLists')!.getCell(c).value)).toEqual(['Yes', 'Partially', 'No', 'N/A'])
+  })
+
   it('puts no dropdown on section, subsection, group or summary rows', () => {
     for (const r of [7, 8, 9, 14]) expect(ws.getCell(`G${r}`).dataValidation).toBeFalsy()
   })

@@ -13,6 +13,8 @@ export interface GeneratedItem {
   verbatimClauseText: string
   itemName: string
   itemCode: string
+  evidenceSource: 'product' | 'documents' | null
+  answerOptions: string
   quoteFound: boolean
 }
 
