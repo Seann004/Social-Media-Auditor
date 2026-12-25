@@ -1,10 +1,13 @@
 /** Which controls of a page are sign-in fields and buttons, shared by the check loop and the repeat rule. */
-import type { AppElement } from './appTypes.js'
+import { SIGN_IN_LOCKOUT } from './appSafetyWords.js'
+import type { AppElement, AppView } from './appTypes.js'
 
 /** A submit that signs in. Enter in a credential field would count too, but no action presses Enter. */
 export const SIGN_IN_CONTROL = /\b(sign ?in|log ?in)\b/i
 /** A button that may send a form when no button says it signs in: for the repeat hint only, never clicked for the AI. */
 const SUBMIT_LIKE_BUTTON = /\b(submit|continue)\b/i
+/** A button that sends a sign-in form once a password is in it, whatever the app calls it. */
+const SENDS_FORM_BUTTON = /\b(submit|continue|next)\b/i
 /** A button that signs in with another service ("Continue with Google"), never the form's own sign-in. */
 const OTHER_SERVICE_BUTTON = /\b(with|google|apple|facebook|microsoft|github|twitter|x)\b/i
 /** A login-name box, by its label. */
@@ -35,3 +38,16 @@ export function signInButtonOf(buttons: AppElement[]): AppElement | null {
   const own = buttons.filter((el) => isButton(el) && !OTHER_SERVICE_BUTTON.test(el.name))
   return own.find((el) => SIGN_IN_CONTROL.test(el.name)) ?? own.find((el) => SUBMIT_LIKE_BUTTON.test(el.name)) ?? null
 }
+
+/**
+ * A click that sends the sign-in form: a control named like a sign-in, or, once a password was filled and not yet sent, the
+ * form's Submit, Continue or Next button. "Show password" and "Continue with Google" never count.
+ */
+export function sendsSignIn(el: AppElement, passwordWaiting: boolean): boolean {
+  if (SIGN_IN_CONTROL.test(el.name)) return true
+  return passwordWaiting && isButton(el) && SENDS_FORM_BUTTON.test(el.name) && !OTHER_SERVICE_BUTTON.test(el.name)
+}
+
+/** The app saying on a sign-in page (a password field, or the account's login address) that it turns sign-in away for now. */
+export const saysSignInLockedOut = (view: AppView, onLoginPath: boolean): boolean =>
+  (view.hasPasswordField || onLoginPath) && SIGN_IN_LOCKOUT.test(view.text)

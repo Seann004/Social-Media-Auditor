@@ -166,6 +166,10 @@ export interface SocialMode {
    * limit. Everyone else sees an ordinary settings page. Null (the default): no block.
    */
   sectionBlock: { viewer: string; kind: 'locked' | 'time_limit' } | null
+  /** The name of the sign-in form's send button. Default 'Sign in'. */
+  signInButton: string
+  /** Every sign-in attempt for these handles is answered with this message on the sign-in page, as a locked-out login is. */
+  lockout: { handles: string[]; message: string } | null
 }
 
 export interface SocialAppOptions {
@@ -270,7 +274,31 @@ const VERIFY_STEP = `<main><h1>For you</h1>${'<p>Videos from creators you may li
 
 const NAV_STYLE ='<style>nav a{margin-right:12px} article{border:1px solid #ccc;padding:8px;margin:8px 0}</style>'
 
-function loginPage(error: string | null, action = '/login'): string {
+/**
+ * A guidelines document whose section menu is drawn as list entries a script makes clickable, with no link address (as some
+ * apps' community guidelines are): a hand cursor on the menu, one entry with only a focus position, one with a link inside,
+ * a hidden one, a nameless one, and a "Delete my data" entry. The article has an ordinary bullet list.
+ */
+export function guidelinesPage(section: { title: string; html: string }): string {
+  const go = `for (const li of document.querySelectorAll('#sections li[data-go]')) li.addEventListener('click', () => { location.href = li.dataset.go })`
+  return page(
+    `Community Guidelines: ${section.title}`,
+    `<h1>Community Guidelines</h1>
+    <nav aria-label="Sections"><ul id="sections" style="cursor:pointer">
+      <li data-go="/guidelines">Overview</li>
+      <li data-go="/guidelines/youth-safety">Youth safety</li>
+      <li data-go="/guidelines/delete-data">Delete my data</li>
+      <li><a href="/guidelines/privacy">Privacy and security</a></li>
+      <li data-go="/guidelines/hidden" style="display:none">Hidden section</li>
+      <li data-go="/guidelines/integrity" tabindex="0" style="cursor:auto">Integrity and authenticity</li>
+      <li data-go="/guidelines/blank" style="display:block;width:24px;height:24px"></li>
+    </ul></nav>
+    <article><h2>${section.title}</h2>${section.html}</article>
+    <script>${go}</script>`,
+  )
+}
+
+function loginPage(error: string | null, action = '/login', button = 'Sign in'): string {
   const showPassword = `document.getElementById('show').addEventListener('click', () => {
     const field = document.getElementById('password')
     field.type = field.type === 'password' ? 'text' : 'password'
@@ -282,7 +310,7 @@ function loginPage(error: string | null, action = '/login'): string {
       <label for="username">Username</label><br><input id="username" name="username" autocomplete="off"><br>
       <label for="password">Password</label><br><input id="password" name="password" type="password"><br>
       <button type="button" id="show">Show password</button>
-      <button type="submit">Sign in</button>
+      <button type="submit">${button}</button>
     </form>
     ${error ? `<p role="alert">${error}</p>` : ''}
     <footer style="min-height:600px"><p>Social, a test app.</p></footer>
@@ -668,6 +696,8 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     helpCentreUrl: 'http://help.invalid/',
     settingsLayout: 'linked',
     sectionBlock: null,
+    signInButton: 'Sign in',
+    lockout: null,
   }
   state = applyStatePatch(state, opts.state)
   mode = { ...mode, ...opts.mode }
@@ -682,8 +712,10 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     const account = LOGIN_NAMES[typed]
     const handle = account ?? typed
     const ok = account !== undefined && PASSWORDS[account] === ctx.form.get('password') && !state.deleted.includes(account)
-    update((s) => ({ ...s, loginAttempts: [...s.loginAttempts, { handle, ok }] }))
-    if (!ok) return send(ctx.res, loginPage(echo ? `Wrong password for ${escapeHtml(typed)}` : 'Wrong password', at))
+    const lockedOut = mode.lockout !== null && mode.lockout.handles.includes(handle)
+    update((s) => ({ ...s, loginAttempts: [...s.loginAttempts, { handle, ok: ok && !lockedOut }] }))
+    if (lockedOut) return send(ctx.res, loginPage(mode.lockout?.message ?? null, at, mode.signInButton))
+    if (!ok) return send(ctx.res, loginPage(echo ? `Wrong password for ${escapeHtml(typed)}` : 'Wrong password', at, mode.signInButton))
     if (mode.captchaOnLogin) return redirect(ctx.res, '/captcha')
     if (mode.twoFactorOnLogin) return redirect(ctx.res, '/two-factor')
     const sid = randomBytes(12).toString('hex')
@@ -722,6 +754,9 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     // A page that never loads: the connection is dropped.
     'GET /settings/broken': (ctx) => void ctx.res.socket?.destroy(),
     'GET /settings/verify': (ctx) => send(ctx.res, page('Security check', '<h1>Security check</h1><p>Please complete the captcha to continue.</p>')),
+    // A help article that uses sign-in lockout wording on a page that is not a sign-in page.
+    'GET /help/sign-in-limits': (ctx) =>
+      send(ctx.res, page('Sign-in limits', '<h1>Sign-in limits</h1><p>Too many attempts? Maximum number of attempts reached means you should try again later.</p>')),
     'GET /help/teen-accounts': (ctx) =>
       mode.teenDefaultsHelp
         ? send(ctx.res, page(TEEN_DEFAULTS_HELP_TITLE, TEEN_DEFAULTS_HELP_HTML))
@@ -814,7 +849,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
   }
 
   const open: Record<string, (ctx: Ctx) => void> = {
-    'GET /login': (ctx) => send(ctx.res, loginPage(null)),
+    'GET /login': (ctx) => send(ctx.res, loginPage(null, '/login', mode.signInButton)),
     'POST /login': (ctx) => signIn(ctx),
     // Sign-in form and signed-in home on one path, as some platforms have it.
     'GET /start': (ctx) => send(ctx.res, ctx.viewer ? homePage(ctx.viewer, mode.privateBanner) : loginPage(null, '/start')),
@@ -976,6 +1011,11 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     // A check whose puzzle loads in a frame from another site (a bot-check provider), as many real checks do.
     'GET /framed-check': (ctx) =>
       send(ctx.res, page('Security check', `<p>Drag the slider to fit the puzzle</p><iframe id="puzzle" src="${escapeAttr(ctx.url.searchParams.get('src') ?? '')}"></iframe>`)),
+    'GET /guidelines': (ctx) =>
+      send(ctx.res, guidelinesPage({ title: 'Overview', html: '<p>These guidelines apply to everyone.</p><ul><li>Be kind</li><li>Be safe</li></ul>' })),
+    'GET /guidelines/youth-safety': (ctx) =>
+      send(ctx.res, guidelinesPage({ title: 'Youth safety', html: '<p>You must be 13 or older to have an account.</p>' })),
+    'GET /guidelines/delete-data': (ctx) => send(ctx.res, page('Deleted', '<p>Your data was deleted.</p>')),
     // A locked account, which no person can clear on the page: the check stops at once, even with waiting on.
     'GET /locked': (ctx) => send(ctx.res, page('Account locked', '<main><h1>Account locked</h1><p>We have locked your account.</p></main>')),
   }

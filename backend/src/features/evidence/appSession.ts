@@ -78,6 +78,8 @@ export interface AppSessionPool {
   get(accountId: string): AppSession | null
   stateOf(accountId: string): AccountRunState
   noteLoginFailure(accountId: string): AccountRunState
+  /** Marks the account unusable for the rest of the run at once, with this reason; an earlier reason is kept. */
+  markUnusable(accountId: string, reason: string): AccountRunState
   resetAll(): Promise<void>
   closeAll(): Promise<void>
   /** While the run waits at a check: let every session of the run load bot-check providers' pages, or stop it. */
@@ -396,6 +398,12 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
       const loginFailures = current.loginFailures + 1
       const unusable = current.unusable ?? (loginFailures >= APP_LOGIN_FAILURES_BEFORE_UNUSABLE ? UNUSABLE_REASON : null)
       const next: AccountRunState = { loginFailures, unusable }
+      states = new Map(states).set(accountId, next)
+      return next
+    },
+    markUnusable(accountId, reason) {
+      const current = stateOf(accountId)
+      const next: AccountRunState = { ...current, unusable: current.unusable ?? reason }
       states = new Map(states).set(accountId, next)
       return next
     },

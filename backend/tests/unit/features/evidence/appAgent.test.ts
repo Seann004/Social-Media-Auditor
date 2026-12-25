@@ -386,6 +386,11 @@ describe('the search_help action', () => {
     expect(system).toContain('{"type":"search_help","text":"..."}')
   })
 
+  it('tells the AI to open the section of a named document that matches the item, not only its overview', () => {
+    const { system } = buildStepPrompt(promptWith({}))
+    expect(system).toContain("When the item names a document (community guidelines, terms of service, privacy policy, community standards), open that document and then, in its own menu, the section whose title best matches the item's topic (for example the section on youth or minors for a rule about young users) before finishing; never finish after reading only the document's overview page.")
+  })
+
   it('tells the AI where each kind of search belongs', () => {
     const { system } = buildStepPrompt(promptWith({}))
     expect(system).toContain('To search the help pages, use search_help.')

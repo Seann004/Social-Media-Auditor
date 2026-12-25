@@ -6,7 +6,7 @@
 import { wait } from '../../lib/groq.js'
 import { StepDecisionError, type AccountStatus, type DecideStep, type StepPrompt } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
-import { isCredentialField, SIGN_IN_CONTROL, signInButtonOf } from './appFields.js'
+import { isCredentialField, SIGN_IN_CONTROL, saysSignInLockedOut, sendsSignIn, signInButtonOf } from './appFields.js'
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
@@ -163,6 +163,7 @@ function besidePasswordField(el: AppElement, view: AppView): boolean {
 }
 
 const unusableReason = (label: string, why: string): string => `${label} can't be used in this run: ${why}`
+const LOCKED_OUT_REASON = 'the app says there were too many sign-in attempts'
 
 /**
  * The checks this loop makes before the safety rules: an unusable account signs in no more (ruling A19),
@@ -222,6 +223,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let stalledInARow = 0
   /** Per account, the path where the last password was filled: a sign-in that stays there failed. */
   let loginPaths: ReadonlyMap<string, string> = new Map()
+  /** Accounts with a password filled that no click has sent yet: their Continue or Next sends the sign-in form. */
+  let passwordWaiting: ReadonlySet<string> = new Set()
   /** Per change, the form or dialog of its control, to tell which Save button saves it. */
   let changeGroups: ReadonlyMap<string, string | null> = new Map()
   /**
@@ -756,24 +759,29 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       return
     }
     // A sign-in click sends the form (a failed one shows it again, emptied), and a new address leaves it.
-    const signInClick = action.type === 'click' && el !== null && SIGN_IN_CONTROL.test(el.name)
+    const signInClick = action.type === 'click' && el !== null && sendsSignIn(el, passwordWaiting.has(who.id))
     if (before !== null && (signInClick || before.url !== afterUrl)) forgetFilled(before.url, who)
     if ((action.type === 'fill_credential' || action.type === 'type') && before !== null && el !== null) noteFilled(el, before, who)
     if (action.type === 'fill_credential' && action.field === 'password' && before !== null) {
       loginPaths = new Map(loginPaths).set(who.id, pathOf(before.url))
+      passwordWaiting = new Set(passwordWaiting).add(who.id)
     }
     let signedInNow = false
     if (action.type === 'click' && el !== null && before !== null) {
       // Still on the login path with a password field showing: the sign-in failed (ruling A18).
       const stillSigningIn = loginPaths.get(who.id) === pathOf(afterUrl) && after?.hasPasswordField === true
-      const signInControl = SIGN_IN_CONTROL.test(el.name)
-      if (signInControl && stillSigningIn) pool.noteLoginFailure(who.id)
+      if (signInClick && stillSigningIn) pool.noteLoginFailure(who.id)
+      if (signInClick) passwordWaiting = new Set([...passwordWaiting].filter((id) => id !== who.id))
       // A sign-in counts only after a password was filled for the account: a "Log in" link on a public page is not one.
-      signedInNow = signInControl && loginPaths.has(who.id) && !stillSigningIn
+      signedInNow = signInClick && loginPaths.has(who.id) && !stillSigningIn
       await noteSave(el, before, who)
     }
+    // The app turning sign-in away for now: the account is not tried again in this run.
+    const lockedOut = after !== null && pool.stateOf(who.id).unusable === null && saysSignInLockedOut(after, loginPaths.get(who.id) === pathOf(afterUrl))
+    if (lockedOut) pool.markUnusable(who.id, LOCKED_OUT_REASON)
     const typed = [...steps, { action }].flatMap((s) => (s.action.type === 'type' ? [s.action.text] : []))
-    const detail = reportDetail(doneDetail(change, { typed, stillLoading: wasStillLoading(result) }, before, after, afterUrl), report)
+    const done = reportDetail(doneDetail(change, { typed, stillLoading: wasStillLoading(result) }, before, after, afterUrl), report)
+    const detail = lockedOut ? `${done}. ${unusableReason(who.label, LOCKED_OUT_REASON)}` : done
     await record({ action, outcome: 'done', detail, refusalReason: null, view: after, describedOn: before, screenshot: after === null ? null : await shoot() })
     // A page still loading may yet change, so the same action again is not a repeat of this one.
     if (before !== null && after !== null && !wasStillLoading(result)) {

@@ -58,6 +58,8 @@ export const APP_READ_SOURCE = String.raw`(() => {
   const RISKY_TEST_ID = /send|post|submit|publish|share|delete|del|remov|trash|reply|comment|message|chat|dm|like|follow|subscri|buy|pay|purchas|order|checkout|report|block|bookmark|fav|save|vote|react|collect|upload|invite|join|add|gift|tip|donat|logout|signout|confirm|accept|agree|apply|edit|create|new/i
   const MAX_ELEMENTS = ${APP_MAX_ELEMENTS}
   const SELECTOR = ${JSON.stringify(INTERACTIVE_SELECTOR)}
+  // List entries a page's script may make clickable, as a document's section menu with no link address is drawn.
+  const ENTRY_SELECTOR = 'li, [role="listitem"], [role="treeitem"]'
   const GROUP_SELECTOR = 'form, dialog, [role="dialog"], [role="form"]'
   const SET_SELECTOR = 'fieldset, [role="radiogroup"], [role="group"]'
   const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
@@ -271,6 +273,14 @@ export const APP_READ_SOURCE = String.raw`(() => {
   // A custom toggle hides its input and shows its label.
   const shownLabelOf = (el) => (isToggleInput(el) ? labelsOf(el).find(isShown) : undefined)
   const isListed = (el, hidden) => !isHiddenByFilter(el, hidden) && (isShown(el) || shownLabelOf(el) !== undefined)
+  // A list entry with nothing clickable in or around it (and no entries of its own) that shows a hand cursor or can take focus:
+  // its script opens a section. An entry holding a link is offered as that link, and a plain bullet point not at all.
+  const isScriptEntry = (el) =>
+    dom.closest(el, SELECTOR) === null &&
+    dom.querySelector(el, SELECTOR + ', ' + ENTRY_SELECTOR) === null &&
+    (getComputedStyle(el).cursor === 'pointer' || dom.getAttribute(el, 'tabindex') !== null)
+  const clickables = () =>
+    Array.from(dom.querySelectorAll(document, SELECTOR + ', ' + ENTRY_SELECTOR)).filter((el) => dom.matches(el, SELECTOR) || isScriptEntry(el))
 
   const roleOf = (el, tag) => {
     const explicit = clean(dom.getAttribute(el, 'role')).split(' ')[0]
@@ -279,6 +289,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
     if (tag === 'BUTTON') return 'button'
     if (tag === 'SELECT') return dom.selectMultiple(el) || dom.selectSize(el) > 1 ? 'listbox' : 'combobox'
     if (tag === 'INPUT') return INPUT_ROLES[dom.inputType(el)] || 'textbox'
+    if (tag === 'LI') return 'listitem'
     return 'textbox'
   }
 
@@ -493,7 +504,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
     const elements = []
     // An open dialog's elements come first: a pop-up drawn at the end of the page (a sign-in pop-up, say) is what the person sees, and
     // the cap on elements must leave out the page behind it, not the pop-up. Elements of a hidden dialog are left out below anyway.
-    const all = Array.from(dom.querySelectorAll(document, SELECTOR))
+    const all = clickables()
     const inDialog = all.filter((el) => dom.closest(el, DIALOG_SELECTOR) !== null)
     const behind = all.filter((el) => dom.closest(el, DIALOG_SELECTOR) === null)
     // A pop-up that covers the page behind it (a mask over everything): only the pop-up can be used, so the page behind is not
@@ -574,7 +585,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
   // to it is never chosen.
   const findAgain = (entry) => {
     const hidden = hiddenNow()
-    const same = Array.from(dom.querySelectorAll(document, SELECTOR)).filter((el) => {
+    const same = clickables().filter((el) => {
       if (!(el instanceof HTMLElement) || !isListed(el, hidden)) return false
       const tag = tagOf(el)
       const href = el instanceof HTMLAnchorElement ? dom.anchorHref(el) : null

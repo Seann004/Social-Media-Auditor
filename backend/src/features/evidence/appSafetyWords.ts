@@ -108,6 +108,8 @@ export const TWO_FACTOR =
   /two-factor|2-step|two-step|verification code|security code|enter the code|authenticator|code we sent|login code|log-in code|confirmation code|\d[- ]?digit code|one-time (?:code|passcode)|passcode/i
 export const SUSPICIOUS =
   /suspicious activity|unusual activity|confirm it'?s you|verify it'?s you|we noticed unusual|account (?:is |has been |was )?(?:temporarily )?(?:locked|suspended|disabled)|we (?:have )?(?:locked|suspended|disabled) your account/i
+/** The app turning sign-in away for now after too many tries ("Maximum number of attempts reached"): only read on a sign-in page. */
+export const SIGN_IN_LOCKOUT = /maximum number of (?:\w+ )?attempts|too many (?:\w+ )?attempts|try again later/i
 /** A step that asks the person to prove the account is theirs (a "Verify it's really you" step): a block on a page with a button to send the code, inside a pop-up, or next to a code field. */
 export const IDENTITY_CHECK = /verify (?:that )?it(?:'?s| is) (?:really )?you|verify your identity|enter the code (?:that )?we (?:just )?sent/i
 /** A button that sends the code of a verification step. Settings that only describe verification have none. */
