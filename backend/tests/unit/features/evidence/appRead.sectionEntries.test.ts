@@ -71,6 +71,11 @@ describe('section entries a script makes clickable', () => {
     expect(named(view, 'Hidden section')).toEqual([])
   })
 
+  it('offers a link with no address that a script opens, once, as a link under its own text', async () => {
+    const view = await readGuidelines()
+    expect(named(view, 'Youth Safety and Well-Being')).toEqual([expect.objectContaining({ role: 'link', tag: 'a', href: null })])
+  })
+
   it('offers an entry that only has a focus position, with no hand cursor', async () => {
     const view = await readGuidelines()
     expect(named(view, 'Integrity and authenticity')).toEqual([expect.objectContaining({ role: 'listitem' })])

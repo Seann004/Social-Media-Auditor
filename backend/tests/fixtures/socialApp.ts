@@ -277,10 +277,11 @@ const NAV_STYLE ='<style>nav a{margin-right:12px} article{border:1px solid #ccc;
 /**
  * A guidelines document whose section menu is drawn as list entries a script makes clickable, with no link address (as some
  * apps' community guidelines are): a hand cursor on the menu, one entry with only a focus position, one with a link inside,
- * a hidden one, a nameless one, and a "Delete my data" entry. The article has an ordinary bullet list.
+ * a hidden one, a nameless one, and a "Delete my data" entry. A second menu draws its entry as a link with no address that a
+ * script opens, inside a list item with no hand cursor. The article has an ordinary bullet list.
  */
 export function guidelinesPage(section: { title: string; html: string }): string {
-  const go = `for (const li of document.querySelectorAll('#sections li[data-go]')) li.addEventListener('click', () => { location.href = li.dataset.go })`
+  const go = `for (const el of document.querySelectorAll('[data-go]')) el.addEventListener('click', () => { location.href = el.dataset.go })`
   return page(
     `Community Guidelines: ${section.title}`,
     `<h1>Community Guidelines</h1>
@@ -292,6 +293,9 @@ export function guidelinesPage(section: { title: string; html: string }): string
       <li data-go="/guidelines/hidden" style="display:none">Hidden section</li>
       <li data-go="/guidelines/integrity" tabindex="0" style="cursor:auto">Integrity and authenticity</li>
       <li data-go="/guidelines/blank" style="display:block;width:24px;height:24px"></li>
+    </ul></nav>
+    <nav aria-label="Policies"><ul id="policies">
+      <li><a tabindex="0" style="cursor:pointer" data-go="/guidelines/youth-safety">Youth Safety and Well-Being</a></li>
     </ul></nav>
     <article><h2>${section.title}</h2>${section.html}</article>
     <script>${go}</script>`,

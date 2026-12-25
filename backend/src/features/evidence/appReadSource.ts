@@ -58,8 +58,9 @@ export const APP_READ_SOURCE = String.raw`(() => {
   const RISKY_TEST_ID = /send|post|submit|publish|share|delete|del|remov|trash|reply|comment|message|chat|dm|like|follow|subscri|buy|pay|purchas|order|checkout|report|block|bookmark|fav|save|vote|react|collect|upload|invite|join|add|gift|tip|donat|logout|signout|confirm|accept|agree|apply|edit|create|new/i
   const MAX_ELEMENTS = ${APP_MAX_ELEMENTS}
   const SELECTOR = ${JSON.stringify(INTERACTIVE_SELECTOR)}
-  // List entries a page's script may make clickable, as a document's section menu with no link address is drawn.
-  const ENTRY_SELECTOR = 'li, [role="listitem"], [role="treeitem"]'
+  // Entries a page's script may make clickable, as a document's section menu with no link address is drawn: list entries,
+  // and links with no address (one inside a list entry is offered in its place).
+  const ENTRY_SELECTOR = 'li, [role="listitem"], [role="treeitem"], a:not([href])'
   const GROUP_SELECTOR = 'form, dialog, [role="dialog"], [role="form"]'
   const SET_SELECTOR = 'fieldset, [role="radiogroup"], [role="group"]'
   const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
@@ -523,7 +524,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
       if (!(el instanceof HTMLElement) || !isListed(el, hidden)) continue
       const tag = tagOf(el)
       const ref = 'e' + (elements.length + 1)
-      const href = el instanceof HTMLAnchorElement ? dom.anchorHref(el) : null
+      const href = el instanceof HTMLAnchorElement && dom.getAttribute(el, 'href') !== null ? dom.anchorHref(el) : null
       const role = roleOf(el, tag)
       const name = nameOf(el, tag, hidden)
       const inputType = inputTypeOf(el)
@@ -588,7 +589,7 @@ export const APP_READ_SOURCE = String.raw`(() => {
     const same = clickables().filter((el) => {
       if (!(el instanceof HTMLElement) || !isListed(el, hidden)) return false
       const tag = tagOf(el)
-      const href = el instanceof HTMLAnchorElement ? dom.anchorHref(el) : null
+      const href = el instanceof HTMLAnchorElement && dom.getAttribute(el, 'href') !== null ? dom.anchorHref(el) : null
       const seen = { tag, href, role: roleOf(el, tag), name: nameOf(el, tag, hidden), inputType: inputTypeOf(el), contextText: contextOf(el, hidden, new Map()), state: stateOf(el, tag) }
       return lookOf(el, seen) === entry.look
     })

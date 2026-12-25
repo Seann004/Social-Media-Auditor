@@ -38,6 +38,12 @@ describe('clicking a section entry of a document', () => {
     expect(agent.prompts[3].view?.text).toContain(AGE_RULE)
   })
 
+  it('opens the section from a link with no address, and the next read shows its age rule', async () => {
+    const { outcome, agent } = await kit.check([...ON_GUIDELINES, on('link', 'Youth Safety and Well-Being'), FINISH])
+    expect(outcome.steps[2].line).toBe('Step 3 · Teen 15 · clicked link "Youth Safety and Well-Being" → page /guidelines/youth-safety opened')
+    expect(agent.prompts[3].view?.text).toContain(AGE_RULE)
+  })
+
   it('refuses "Delete my data" before any click, and the page stays as it was', async () => {
     const { outcome, agent } = await kit.check([...ON_GUIDELINES, on('listitem', 'Delete my data'), FINISH])
     expect(outcome.steps[2].outcome).toBe('refused')
