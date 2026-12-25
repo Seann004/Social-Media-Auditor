@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,5 +60,52 @@ describe('Export to Excel on the Guidelines page', () => {
     expect(exportMock).toHaveBeenCalledTimes(1)
     expect(screen.queryByText(/Permanently delete/)).toBeNull()
     expect(screen.queryByText('Question a?')).toBeNull()
+  })
+})
+
+describe('Export to Excel while the file is built', () => {
+  const pending = () => {
+    let finish: (fail?: boolean) => void = () => {}
+    exportMock.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      finish = (fail) => (fail ? reject(new Error('boom')) : resolve())
+    }))
+    return (fail?: boolean) => finish(fail)
+  }
+  const button = (name: string) => screen.getByRole('button', { name: `Export ${name} to Excel` })
+
+  it('disables the pressed button with "Exporting…", ignores a second press, and leaves other rows working', async () => {
+    const finish = pending()
+    const user = open('head_auditor')
+    await user.click(button('Children Code'))
+    expect(button('Children Code')).toBeDisabled()
+    expect(button('Children Code')).toHaveAttribute('title', 'Exporting…')
+    await user.click(button('Children Code'))
+    expect(exportMock).toHaveBeenCalledTimes(1)
+    expect(button('Safety Act')).toBeEnabled()
+    await user.click(button('Safety Act'))
+    expect(exportMock).toHaveBeenCalledTimes(2)
+    finish()
+  })
+
+  it('enables the button again when the export finishes', async () => {
+    const finish = pending()
+    const user = open('head_auditor')
+    await user.click(button('Children Code'))
+    finish()
+    await waitFor(() => expect(button('Children Code')).toBeEnabled())
+    expect(button('Children Code')).toHaveAttribute('title', 'Export to Excel')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows the error and enables the button when the export fails, and clears it on the next press', async () => {
+    const finish = pending()
+    const user = open('head_auditor')
+    await user.click(button('Children Code'))
+    finish(true)
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't export this guideline to Excel. Try again.")
+    expect(button('Children Code')).toBeEnabled()
+    exportMock.mockResolvedValueOnce()
+    await user.click(button('Children Code'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 })

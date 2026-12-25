@@ -10,7 +10,7 @@ import {
   GlobeIcon as Globe,
   DownloadSimpleIcon as DownloadSimple,
 } from '@phosphor-icons/react'
-import type { ChecklistItem } from '../../../types'
+import type { ChecklistItem, Guideline } from '../../../types'
 import { useStore } from '../../../store/useStore'
 import Button, { buttonClasses } from '../../../components/ui/Button'
 import ChecklistItemDetailModal from '../../audits/components/ChecklistItemDetailModal'
@@ -66,8 +66,23 @@ export default function GuidelinesPage() {
   const [itemModalTab, setItemModalTab] = useState<'help' | 'traceability'>('help')
   const [search, setSearch] = useState('')
   const [view, setView] = useState<'frameworks' | 'links'>('frameworks')
+  const [exportingIds, setExportingIds] = useState<Set<string>>(new Set())
+  const [exportError, setExportError] = useState<string | null>(null)
   const overview = useOverview()
   const notice = (useLocation().state as { notice?: string } | null)?.notice
+
+  async function handleExport(guideline: Guideline, items: ChecklistItem[]) {
+    if (exportingIds.has(guideline.id)) return
+    setExportError(null)
+    setExportingIds((prev) => new Set(prev).add(guideline.id))
+    try {
+      await exportGuidelineToExcel(guideline, items)
+    } catch {
+      setExportError("Couldn't export this guideline to Excel. Try again.")
+    } finally {
+      setExportingIds((prev) => { const next = new Set(prev); next.delete(guideline.id); return next })
+    }
+  }
 
   const currentUser = users.find((u) => u.id === currentUserId)
   const isAdmin = currentUser?.role === 'admin'
@@ -182,6 +197,7 @@ export default function GuidelinesPage() {
       </motion.div>
 
       {notice && <div className="mb-5"><ErrorNote>{notice}</ErrorNote></div>}
+      {exportError && <div className="mb-5"><ErrorNote>{exportError}</ErrorNote></div>}
 
       {isAdmin && (
         <motion.div
@@ -346,9 +362,10 @@ export default function GuidelinesPage() {
                   <div className="flex items-center gap-1 px-2 md:px-4 border-l border-slate-100 shrink-0">
                     <button
                       type="button"
-                      onClick={() => exportGuidelineToExcel(guideline, items)}
-                      className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                      title="Export to Excel"
+                      onClick={() => handleExport(guideline, items)}
+                      disabled={exportingIds.has(guideline.id)}
+                      className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 disabled:cursor-wait disabled:hover:bg-transparent disabled:hover:text-slate-400"
+                      title={exportingIds.has(guideline.id) ? 'Exporting…' : 'Export to Excel'}
                       aria-label={`Export ${guideline.name} to Excel`}
                     >
                       <DownloadSimple size={15} />

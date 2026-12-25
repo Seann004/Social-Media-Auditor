@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChecklistItem } from '../../../../../src/types'
 
 const { read, sheetToJson, getDocument } = vi.hoisted(() => ({ read: vi.fn(), sheetToJson: vi.fn(), getDocument: vi.fn() }))
 
@@ -322,29 +323,47 @@ describe('GeneratorPage Excel import reads a Severity column', () => {
 })
 
 describe('GeneratorPage Excel import of an exported guideline (round trip)', () => {
-  it('gives back the same items it was exported from', async () => {
-    const { buildExportRows } = await import('../../../../../src/features/guidelines/exportExcel')
-    const source = [
-      { id: 'a', guidelineId: 'g', category: 'SECTION 1 > Sign-up', text: 'Is age asked at sign-up?', severity: 'critical' as const, itemCode: '1.1.1', itemName: 'Age asked', helpText: '1. Open sign-up', answerOptions: 'Yes/No/Partially', reference: 'Art. 5', verbatimClauseText: 'Age must be asked.' },
-      { id: 'b', guidelineId: 'g', category: 'SECTION 1 > Sign-up', text: 'Is the age gate neutral?', severity: 'minor' as const, itemCode: '1.1.2', itemName: 'Neutral gate', helpText: '', answerOptions: 'Yes/No', reference: '', verbatimClauseText: 'The gate must be neutral.' },
-      { id: 'c', guidelineId: 'g', category: 'SECTION 2 > Profiles', text: 'Are profiles private by default?', severity: 'major' as const, itemCode: '2.1.1', itemName: 'Private profiles', helpText: 'Check settings', reference: 'Art. 6', verbatimClauseText: 'Profiles are private.' },
-    ]
-    const rows = buildExportRows(
-      { id: 'g', name: 'Round trip', shortName: 'RT', version: '1.0', description: '', source: '', categories: [], itemCount: 3, lastUpdated: '' },
-      source,
-    )
+  /** The real styled workbook, read back by the real SheetJS the importer uses (first sheet, header: 1). */
+  async function exportedRows(source: ChecklistItem[]): Promise<Row[]> {
+    const { default: ExcelJS } = await import('exceljs')
+    const { buildSheetLayout } = await import('../../../../../src/features/guidelines/exportRows')
+    const { buildWorkbook } = await import('../../../../../src/features/guidelines/exportWorkbook')
+    const realXlsx = await vi.importActual<typeof import('xlsx')>('xlsx')
+    const guideline = { id: 'g', name: 'Round trip', shortName: 'RT', version: '1.0', description: '', source: '', categories: [], itemCount: 3, lastUpdated: '' }
+    const buffer = await buildWorkbook(ExcelJS, buildSheetLayout(guideline, source)).xlsx.writeBuffer()
+    const wb = realXlsx.read(new Uint8Array(buffer as ArrayBuffer), { type: 'array' })
+    return realXlsx.utils.sheet_to_json<Row>(wb.Sheets[wb.SheetNames[0]], { header: 1 })
+  }
+
+  const source: ChecklistItem[] = [
+    { id: 'a', guidelineId: 'g', category: 'SECTION 1 > Sign-up', text: 'Is age asked at sign-up?', severity: 'critical', itemCode: '1.1.1', itemName: 'Age asked', helpText: '1. Open sign-up', answerOptions: 'Yes | No | Partially', reference: 'Art. 5', verbatimClauseText: 'Age must be asked.' },
+    { id: 'b', guidelineId: 'g', category: 'SECTION 1 > Sign-up', text: 'Is the age gate neutral?', severity: 'minor', itemCode: '1.1.2', itemName: 'Neutral gate', helpText: '', answerOptions: 'Yes | No', reference: '', verbatimClauseText: 'The gate must be neutral.' },
+    { id: 'c', guidelineId: 'g', category: 'SECTION 2 > Profiles', text: 'Are profiles private by default?', severity: 'major', itemCode: '2.1.1', itemName: 'Private profiles', helpText: 'Check settings', reference: 'Art. 6', verbatimClauseText: 'Profiles are private.' },
+  ]
+
+  it('gives back the same items it was exported from, with default options filled in', async () => {
     const { container } = mount()
-    await uploadExcel(container, rows)
+    await uploadExcel(container, await exportedRows(source))
     const items = await saveAndGetItems()
     expect(items.map((i) => ({
       text: i.text, category: i.category, helpText: i.helpText, answerOptions: i.answerOptions,
       itemCode: i.itemCode, itemName: i.itemName, severity: i.severity, reference: i.reference,
       quote: String((i as { verbatimClauseText?: string }).verbatimClauseText ?? '').split('\n').slice(1).join('\n'),
     }))).toEqual(source.map((s) => ({
-      text: s.text, category: s.category, helpText: s.helpText || undefined, answerOptions: s.answerOptions,
+      text: s.text, category: s.category, helpText: s.helpText || undefined, answerOptions: s.answerOptions ?? 'Yes | Partially | No',
       itemCode: s.itemCode, itemName: s.itemName, severity: s.severity, reference: s.reference || undefined,
       quote: s.verbatimClauseText,
     })))
+  })
+
+  it('does not turn the guide row or the summary rows into items', async () => {
+    const rows = await exportedRows(source)
+    expect(rows.some((r) => r[0] === 'COMPLIANCE SUMMARY')).toBe(true)
+    const { container } = mount()
+    await uploadExcel(container, rows)
+    const items = await saveAndGetItems()
+    expect(items).toHaveLength(3)
+    expect(items.some((i) => /Audit question|Total Auditable|COMPLIANCE/.test(i.text))).toBe(false)
   })
 })
 
