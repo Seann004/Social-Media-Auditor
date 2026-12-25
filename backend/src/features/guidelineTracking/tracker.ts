@@ -4,7 +4,8 @@ import { searchDocuments } from './deepSearch.js'
 import { suggestDocument, type DocumentLink } from './documentLinks.js'
 import { knownSourceFor } from './knownSources.js'
 import type {
-  CheckStatus, DocumentStore, Frequency, GuidelineCheck, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingMode, TrackingRepository,
+  CheckStatus, DocumentStore, Frequency, GuidelineCheck, GuidelineInfo, GuidelineSource, GuidelineVersion, PossibleVersion as Waiting, TrackingMode,
+  TrackingRepository,
 } from './repository.js'
 import { TrackingError } from './trackingError.js'
 import type { Comparison } from './types.js'
@@ -52,6 +53,8 @@ export interface GuidelineOverview {
   lastDetail: string | null
   lastCheckedAt: string | null
   unreviewed: boolean
+  /** A found PDF that may be the next edition, waiting for an admin. */
+  possible: Waiting | null
 }
 
 export type Preview =
@@ -72,7 +75,12 @@ export interface TrackerEvents {
   /** An edition that follows another one was saved. */
   newVersion(version: GuidelineVersion): void
   trouble(trouble: Trouble): void
+  /** A check found a PDF whose text is only partly like the saved version. */
+  possibleVersion?(possible: PossibleVersion): void
 }
+
+/** A possible new version, as told to the admins. */
+export type PossibleVersion = Waiting & { guidelineId: string }
 
 export interface Tracker {
   /** The library's guidelines. */
@@ -86,6 +94,8 @@ export interface Tracker {
   /** Makes a new, empty library guideline once its address works, and tracks that address. */
   trackNew(name: string, request: TrackRequest, userId: string): Promise<{ guidelineId: string; check: GuidelineCheck }>
   untrack(guidelineId: string): Promise<void>
+  /** The admin's "Not this one": forgets the possible new version. Its PDF stays seen, so it is not raised again. */
+  dismissPossible(guidelineId: string): Promise<void>
   check(guidelineId: string, trigger: GuidelineCheck['trigger']): Promise<GuidelineCheck>
   /** Checks every guideline whose time has come, one after another. Returns how many it checked. */
   runDue(): Promise<number>
@@ -148,6 +158,13 @@ function detailOf(status: keyof typeof FOUND, { asOf, because }: Seen): string {
   if (asOf === null) return FOUND[status]
   return `${FOUND[status]} ${because === 'unreachable' ? NO_ANSWER : 'The website keeps automated visits out'}, so this is the Internet Archive copy of ${dayOf(asOf)}.`
 }
+
+const POSSIBLE = 'Found a possible new version. Look at it on the Websites page.'
+const leftOutText = (label: string): string => `Found "${label}", but its text is not this guideline's, so it was left out.`
+
+/** What the check found besides the document it followed. */
+const withFindings = (detail: string, { possible, leftOut }: Pick<Found, 'possible' | 'leftOut'>): string =>
+  [detail, ...leftOut.map(leftOutText), ...(possible ? [POSSIBLE] : [])].join(' ')
 
 const STOPPED = 'Tracking was stopped during the check, so nothing was saved.'
 
@@ -258,6 +275,7 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       lastCheckedAt: null,
       lastStatus: null,
       lastDetail: null,
+      possible: null,
       createdBy: userId,
     })
     if (!found) return record(guidelineId, 'manual', 'failed', blocked?.message ?? null, null)
@@ -353,13 +371,15 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
   async function runCheck(source: GuidelineSource, trigger: GuidelineCheck['trigger']): Promise<GuidelineCheck> {
     const { guidelineId, url } = source
     try {
-      const found = await visitor.visit(source)
+      const latest = (await repo.listVersions(guidelineId))[0]
+      const found = await visitor.visit(source, latest ? (document) => shelf.share(document, latest) : undefined)
       await stillTracked(guidelineId)
       const { status, version } = await shelve(guidelineId, found, null)
       // An old copy of the page can list an older document than the one being followed by now.
       const followed = found.asOf !== null && status === 'unchanged' ? {} : { documentUrl: found.documentUrl, documentLabel: found.documentLabel }
-      await repo.patchSource(guidelineId, { ...followed, knownUrls: found.knownUrls, nextCheckAt: nextCheck(source.frequency) })
-      const detail = detailOf(status, found)
+      const waiting = waitingAfter(source, found, status)
+      await repo.patchSource(guidelineId, { ...followed, ...waiting, knownUrls: found.knownUrls, nextCheckAt: nextCheck(source.frequency) })
+      const detail = withFindings(detailOf(status, found), found)
       tellOfOldCopy(source, found, detail)
       return await record(guidelineId, trigger, status, detail, version.id)
     } catch (err) {
@@ -373,6 +393,15 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       if ((refused && waitMs === null) || failedBefore) tell((e) => e.trouble({ guidelineId, url, problem: refused ? 'refused' : 'failing', reason }))
       return record(guidelineId, trigger, 'failed', reason, null)
     }
+  }
+
+  /** The possible new version to keep after a check: a newer find replaces it, a new version saved ends it. */
+  function waitingAfter(source: GuidelineSource, found: Found, status: CheckStatus): { possible?: Waiting | null } {
+    if (status === 'new_version' || status === 'first_version') return { possible: null }
+    if (!found.possible) return {}
+    const possible: Waiting = { ...found.possible, foundAt: now().toISOString() }
+    if (source.possible?.url !== possible.url) tell((e) => e.possibleVersion?.({ ...possible, guidelineId: source.guidelineId }))
+    return { possible }
   }
 
   /** Two servers can share one database: only the one that takes hold of a due check does it. */
@@ -405,6 +434,7 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
           lastDetail: source?.lastDetail ?? null,
           lastCheckedAt: source?.lastCheckedAt ?? null,
           unreviewed: own.some((v) => v.reviewedAt === null),
+          possible: source?.possible ?? null,
         }
       })
     },
@@ -443,6 +473,12 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     },
 
     untrack: (guidelineId) => repo.deleteSource(guidelineId),
+
+    async dismissPossible(guidelineId) {
+      await guidelineOf(guidelineId)
+      if (!(await repo.getSource(guidelineId))) throw new TrackingError(409, 'This guideline is not tracked.')
+      await repo.patchSource(guidelineId, { possible: null })
+    },
 
     async check(guidelineId, trigger) {
       const source = await repo.getSource(guidelineId)

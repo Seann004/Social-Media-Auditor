@@ -93,3 +93,18 @@ describe('trouble with a website', () => {
     expect(told().filter((n) => n.kind === 'check_failed')).toHaveLength(2)
   })
 })
+
+describe('a possible new version', () => {
+  const possible = { guidelineId: G, url: 'https://regulator.test/code-v3-draft.pdf', label: 'Code version 3 draft', share: 0.32, foundAt: '2026-12-14T08:00:00.000Z' }
+  it('tells the admins once, with the PDF, its share and the Websites page', async () => {
+    await followUp.possibleVersion(possible)
+    await followUp.possibleVersion(possible)
+    expect(told().map((n) => n.userId).sort()).toEqual(['admin', 'boss'])
+    expect(told()[0]).toMatchObject({
+      kind: 'possible_version', title: 'Possible new version of Child Code', link: '/guidelines/websites',
+      body: expect.stringContaining('Code version 3 draft'),
+    })
+    expect(told()[0].body).toContain('32%')
+    expect(told()[0].body).toContain(possible.url)
+  })
+})

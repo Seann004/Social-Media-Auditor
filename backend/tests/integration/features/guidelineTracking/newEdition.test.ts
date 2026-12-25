@@ -23,8 +23,10 @@ import { pageReply, pdfReply, startRegulatorSite, type RegulatorSite } from '../
 const G = 'g-1'
 const DAY_MS = 24 * 60 * 60 * 1000
 const pdf = (...lines: string[]) => buildPdf([textPage(lines.flatMap((l) => [l, '']))])
-const OLD = pdf('1.1 Services should remove reported content within 48 hours.')
-const NEW = pdf('1.1 Services must remove reported content within 24 hours.', '1.2 Services must publish a yearly report about safety.')
+// A real new edition keeps most of the old wording: see sameDocument.ts.
+const KEPT = ['1.2 Services must give children a simple way to report harm to the service.', '1.3 Services must explain their rules to children in plain and simple language.']
+const OLD = pdf('1.1 Services should remove reported content within 48 hours.', ...KEPT)
+const NEW = pdf('1.1 Services must remove reported content within 24 hours.', ...KEPT, '1.4 Services must publish a yearly report about safety.')
 
 let site: RegulatorSite
 let claude: Server

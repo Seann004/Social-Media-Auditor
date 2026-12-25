@@ -61,7 +61,7 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
     web: createReader(env),
     library,
     // In the background: both look after their own failures.
-    events: { newVersion: (version) => void followUp.newVersion(version), trouble: (trouble) => void followUp.trouble(trouble) },
+    events: { newVersion: (version) => void followUp.newVersion(version), trouble: (trouble) => void followUp.trouble(trouble), possibleVersion: (possible) => void followUp.possibleVersion(possible) },
   })
   const review = createReview({ repo: createSupabaseReviewRepository(db), compare: tracker.compare, ask: createAskGroq(env) })
   const followUp = createFollowUp({ repo, review, people, notifier })

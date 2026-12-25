@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   findFileLikeLinks,
   mergeDocuments,
-  pickDocument,
+  rankDocuments,
   pickPagesToVisit,
   stableAddress,
   type DocumentLink,
   type PageLink,
 } from '../../../../src/features/guidelineTracking/documentLinks.js'
+
+const firstChoice = (...args: Parameters<typeof rankDocuments>) => { const { current, candidates } = rankDocuments(...args); return candidates[0] ?? current }
 
 const SITE = 'https://www.esafety.test'
 const PAGE = `${SITE}/industry/basic-online-safety-expectations`
@@ -43,7 +45,7 @@ describe('stableAddress', () => {
   })
 })
 
-describe('pickDocument with a changing v number', () => {
+describe('rankDocuments, first choice with a changing v number', () => {
   const tracked = { url: `${SITE}/files/BOSE-regulatory-guidance.pdf?v=1111111111111`, label: 'Basic Online Safety Expectations Regulatory Guidance' }
   const known = [stableAddress(tracked.url), stableAddress(`${SITE}/files/BOSE-regulatory-guidance-2023.pdf?v=1111111111111`)]
 
@@ -52,7 +54,7 @@ describe('pickDocument with a changing v number', () => {
       { url: `${SITE}/files/BOSE-regulatory-guidance-2023.pdf?v=2222222222222`, label: 'Basic Online Safety Expectations Regulatory Guidance 2023' },
       { url: `${SITE}/files/BOSE-regulatory-guidance.pdf?v=2222222222222`, label: 'BOSE regulatory guidance (updated)' },
     ]
-    expect(pickDocument(documents, tracked, known)?.url).toBe(documents[1].url)
+    expect(firstChoice(documents, tracked, known)?.url).toBe(documents[1].url)
   })
 })
 

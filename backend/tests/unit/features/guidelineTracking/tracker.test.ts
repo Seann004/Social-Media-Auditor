@@ -337,7 +337,7 @@ describe('versions', () => {
     await tracker.check(G, 'manual')
     expect(await tracker.overview()).toEqual([{
       guidelineId: G, versionCount: 2, latestVersionNo: 2, latestLabel: 'Edition 1.0', tracked: true, url: (await tracker.state(G)).source!.url, frequency: 'weekly', nextCheckAt: (await tracker.state(G)).source!.nextCheckAt,
-      lastStatus: 'new_version', lastDetail: expect.stringContaining('A new version was saved'), lastCheckedAt: now.toISOString(), unreviewed: true,
+      lastStatus: 'new_version', lastDetail: expect.stringContaining('A new version was saved'), lastCheckedAt: now.toISOString(), unreviewed: true, possible: null,
     }])
   })
 })

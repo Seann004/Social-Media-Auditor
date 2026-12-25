@@ -88,6 +88,7 @@ export const previewNewAddress = (name: string, url: string) => call<Preview>('/
 export const trackNewGuideline = (name: string, request: TrackRequest) =>
   call<Checked & { guidelineId: string }>('/guideline-tracking/guidelines', { method: 'POST', json: { name, ...request } })
 export const stopTracking = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking`, { method: 'DELETE' })
+export const dismissPossible = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking/possible`, { method: 'DELETE' })
 export const checkNow = (guidelineId: string) => call<Checked>(`${of(guidelineId)}/tracking/check`, { method: 'POST' })
 
 export function uploadVersion(guidelineId: string, { file, label, placement }: UploadRequest) {

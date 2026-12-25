@@ -1,6 +1,7 @@
 import { searchDocuments } from './deepSearch.js'
-import { pickDocument, stableAddress } from './documentLinks.js'
+import { rankDocuments, stableAddress, type DocumentLink } from './documentLinks.js'
 import type { GuidelineSource, TrackingMode } from './repository.js'
+import { judgeShare } from './sameDocument.js'
 import { TrackingError } from './trackingError.js'
 import type { ReadDocument, VersionShelf } from './versionShelf.js'
 import type { FromArchive, WebReader } from './webDocument.js'
@@ -19,13 +20,23 @@ export interface Found {
   asOf: string | null
   /** What kept the app from the website itself, when asOf is set. */
   because: NonNullable<FromArchive['because']> | null
+  /** A found PDF whose text is partly like the saved version, for an admin to decide on. */
+  possible: { url: string; label: string; share: number } | null
+  /** The names of found PDFs whose text is another document's. */
+  leftOut: readonly string[]
 }
+
+/** How much of the saved version's text a document keeps, from 0 to 1. Without a saved version, every document passes. */
+export type Judge = (document: ReadDocument) => Promise<number>
+
+/** The most found PDFs a check opens: each takes a download. */
+export const MAX_TRIED = 3
 
 type Followed = Pick<GuidelineSource, 'url' | 'mode' | 'documentUrl' | 'documentLabel' | 'knownUrls'>
 
 export interface Visitor {
-  /** Visits a tracked source again. */
-  visit(source: Followed): Promise<Found>
+  /** Visits a tracked source again. A new PDF found in link mode is followed only when the judge finds its text alike. */
+  visit(source: Followed, judge?: Judge): Promise<Found>
   /** The visit that starts the tracking. The admin chose the document, so it is not searched for. */
   first(request: { url: string; mode: TrackingMode; documentUrl?: string }): Promise<Found>
 }
@@ -39,24 +50,55 @@ export function createVisitor({ web, shelf }: { web: WebReader; shelf: Pick<Vers
     return { document: await shelf.read(opened.bytes), archivedAt: opened.archivedAt ?? null, because: opened.because ?? null }
   }
 
-  async function openLinked(picked: { url: string; label: string }, knownUrls: readonly string[], listed: FromArchive): Promise<Found> {
-    const { document, archivedAt, because } = await openPdf(picked.url)
+  type Opened = Pick<Found, 'document' | 'archivedAt' | 'because'>
+
+  function linkedFound(picked: { url: string; label: string }, { document, archivedAt, because }: Opened, knownUrls: readonly string[], listed: FromArchive): Found {
     return {
-      document, archivedAt, url: picked.url, title: null, documentUrl: picked.url, documentLabel: picked.label,
+      document, archivedAt, url: picked.url, title: null, documentUrl: picked.url, documentLabel: picked.label, possible: null, leftOut: [],
       knownUrls: [...new Set(knownUrls.map(stableAddress))], asOf: oldest([listed.archivedAt, archivedAt]), because: because ?? listed.because ?? null,
     }
   }
 
-  async function visit({ url, mode, documentUrl, documentLabel, knownUrls }: Followed): Promise<Found> {
+  const openLinked = async (picked: { url: string; label: string }, knownUrls: readonly string[], listed: FromArchive): Promise<Found> =>
+    linkedFound(picked, await openPdf(picked.url), knownUrls, listed)
+
+  /** Opens the new PDFs, the most alike first, and returns the first whose text makes it the next edition. */
+  async function tryCandidates(candidates: readonly DocumentLink[], judge: Judge) {
+    let possible: Found['possible'] = null
+    const leftOut: string[] = []
+    const unopened: string[] = []
+    for (const candidate of candidates.slice(0, MAX_TRIED)) {
+      let opened: Opened
+      try {
+        opened = await openPdf(candidate.url)
+      } catch {
+        // Not seen, so that it is tried again next time.
+        unopened.push(candidate.url)
+        continue
+      }
+      const share = await judge(opened.document)
+      const likeness = judgeShare(share)
+      if (likeness === 'new_version') return { passed: { candidate, opened }, possible, leftOut, unopened }
+      if (likeness === 'different') leftOut.push(candidate.label)
+      else if (!possible || share > possible.share) possible = { url: candidate.url, label: candidate.label, share }
+    }
+    return { passed: null, possible, leftOut, unopened }
+  }
+
+  async function visit({ url, mode, documentUrl, documentLabel, knownUrls }: Followed, judge: Judge = async () => 1): Promise<Found> {
     if (mode === 'link' && documentUrl) {
       const opened = await web.open(url)
       if (opened.kind !== 'page') throw new TrackingError(422, 'This address now opens a PDF instead of a page that links to one.')
       const { documents } = await searchDocuments(web, opened, [documentLabel ?? ''])
-      const picked = pickDocument(documents, { url: documentUrl, label: documentLabel ?? '' }, knownUrls)
-      if (!picked) throw new TrackingError(422, 'The page no longer links to a document like the one being tracked. Check the page and set up tracking again.')
-      return openLinked(picked, [...knownUrls, ...documents.map((d) => d.url)], opened)
+      const { current, candidates } = rankDocuments(documents, { url: documentUrl, label: documentLabel ?? '' }, knownUrls)
+      const tried = await tryCandidates(candidates, judge)
+      const unopened = new Set(tried.unopened.map(stableAddress))
+      const seen = [...knownUrls, ...documents.map((d) => d.url).filter((u) => !unopened.has(stableAddress(u)))]
+      if (tried.passed) return linkedFound(tried.passed.candidate, tried.passed.opened, seen, opened)
+      if (!current) throw new TrackingError(422, 'The page no longer links to a document like the one being tracked. Check the page and set up tracking again.')
+      return { ...(await openLinked(current, seen, opened)), possible: tried.possible, leftOut: tried.leftOut }
     }
-    const unlinked = { url, documentUrl: null, documentLabel: null, knownUrls: [] }
+    const unlinked = { url, documentUrl: null, documentLabel: null, knownUrls: [], possible: null, leftOut: [] }
     if (mode === 'file') {
       const { document, archivedAt, because } = await openPdf(url)
       return { ...unlinked, document, archivedAt, because, asOf: archivedAt, title: null }

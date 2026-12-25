@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { findDocuments, pickDocument, suggestDocument, type PageLink } from '../../../../src/features/guidelineTracking/documentLinks.js'
+import { findDocuments, rankDocuments, suggestDocument, type PageLink } from '../../../../src/features/guidelineTracking/documentLinks.js'
+
+const firstChoice = (...args: Parameters<typeof rankDocuments>) => { const { current, candidates } = rankDocuments(...args); return candidates[0] ?? current }
 
 const PAGE = 'https://regulator.test/codes/child-safety'
 const V1 = 'https://regulator.test/files/2022-03/guidelines_on_dark_patterns_in_social_media_en.pdf'
@@ -24,32 +26,32 @@ describe('findDocuments', () => {
   })
 })
 
-describe('pickDocument', () => {
+describe('rankDocuments, first choice', () => {
   const tracked = { url: V1, label: 'Guidelines on dark patterns in social media' }
 
   it('stays with the tracked document while the page lists nothing new', () => {
     const docs = [{ url: V1, label: tracked.label }, { url: 'https://regulator.test/other.pdf', label: 'Annual report' }]
-    expect(pickDocument(docs, tracked, docs.map((d) => d.url))?.url).toBe(V1)
+    expect(firstChoice(docs, tracked, docs.map((d) => d.url))?.url).toBe(V1)
   })
 
   it('moves to a new edition, also when the old one is still listed', () => {
     const docs = [{ url: V1, label: tracked.label }, { url: V2, label: 'Guidelines on deceptive design patterns in social media, version 2' }]
-    expect(pickDocument(docs, tracked, [V1])?.url).toBe(V2)
+    expect(firstChoice(docs, tracked, [V1])?.url).toBe(V2)
   })
 
   it('does not move to a new document about something else', () => {
     const docs = [{ url: V1, label: tracked.label }, { url: 'https://regulator.test/press.pdf', label: 'Press release on fines' }]
-    expect(pickDocument(docs, tracked, [V1])?.url).toBe(V1)
+    expect(firstChoice(docs, tracked, [V1])?.url).toBe(V1)
   })
 
   it('does not move back to another document that was there from the start', () => {
     const docs = [{ url: V2, label: 'Guidelines on patterns in social media' }, { url: V1, label: tracked.label }]
-    expect(pickDocument(docs, tracked, [V1, V2])?.url).toBe(V1)
+    expect(firstChoice(docs, tracked, [V1, V2])?.url).toBe(V1)
   })
 
   it('finds the document again when its address and date changed', () => {
     const docs = [{ url: 'https://regulator.test/files/2025/guidelines_on_dark_patterns_in_social_media_en.pdf', label: 'Read the guidelines' }]
-    expect(pickDocument(docs, tracked, [V1])?.url).toBe(docs[0].url)
+    expect(firstChoice(docs, tracked, [V1])?.url).toBe(docs[0].url)
   })
 
   it.each([
@@ -59,23 +61,23 @@ describe('pickDocument', () => {
   ])('stays with "%s" when the page adds "%s"', (label, other) => {
     const own = { url: 'https://regulator.test/a.pdf', label }
     const docs = [own, { url: 'https://regulator.test/b.pdf', label: other }]
-    expect(pickDocument(docs, own, [own.url])?.url).toBe(own.url)
+    expect(firstChoice(docs, own, [own.url])?.url).toBe(own.url)
   })
 
   it('knows a new edition by the number of the document', () => {
     const own = { url: 'https://regulator.test/a.pdf', label: 'Guidelines 05/2020 on consent under Regulation 2016/679' }
     const next = { url: 'https://regulator.test/b.pdf', label: 'Guidelines 05/2020 on consent under Regulation 2016/679, version 2.0, 4/05/2026' }
-    expect(pickDocument([own, next], own, [own.url])?.url).toBe(next.url)
+    expect(firstChoice([own, next], own, [own.url])?.url).toBe(next.url)
   })
 
   it('finds a new edition of a document with a name that says little', () => {
     const own = { url: 'https://regulator.test/1.pdf', label: 'Code of practice' }
     const next = { url: 'https://regulator.test/2.pdf', label: 'Code of practice 2027' }
-    expect(pickDocument([own, next], own, [own.url])?.url).toBe(next.url)
+    expect(firstChoice([own, next], own, [own.url])?.url).toBe(next.url)
   })
 
   it('gives nothing when the page no longer lists a document like it', () => {
-    expect(pickDocument([{ url: 'https://regulator.test/press.pdf', label: 'Press release' }], tracked, [V1])).toBeNull()
+    expect(firstChoice([{ url: 'https://regulator.test/press.pdf', label: 'Press release' }], tracked, [V1])).toBeNull()
   })
 })
 

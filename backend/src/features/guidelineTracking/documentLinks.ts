@@ -150,20 +150,33 @@ function successorOf(fresh: readonly DocumentLink[], tracked: DocumentLink): Doc
   return fresh.length === 1 && tracked.label !== '' && sameText(fresh[0].label, tracked.label) ? fresh[0] : null
 }
 
+/** What a check does with a page's documents: the one it follows now, and the new ones that may be its next edition. */
+export interface DocumentChoices {
+  /** The tracked document, or the one most like it among those seen before. Null when the page lists neither. */
+  current: DocumentLink | null
+  /** Links never there before, named like the tracked document, the most alike first. Their text decides: see sameDocument.ts. */
+  candidates: DocumentLink[]
+}
+
 /**
- * Which of a page's documents is the tracked one now. A link that was never there before and is named like the
- * tracked document is its new edition, even while the old one is still listed. Null when nothing is like it.
- * While the tracked document is still on the typed page itself, only that page can hold its new edition: the PDFs on
- * the pages it links to (letters, translations, related guidelines) are other documents. One found on a linked page,
- * as on a list of versions that each have their own page, may be followed by one on any linked page.
+ * Sorts a page's documents, on the typed page and on the pages it links to alike. A name alone does not make a new
+ * edition: a letter about a guideline is named like it too, so each candidate is opened and compared before it is followed.
  */
-export function pickDocument(documents: readonly DocumentLink[], tracked: DocumentLink, knownUrls: readonly string[]): DocumentLink | null {
+export function rankDocuments(documents: readonly DocumentLink[], tracked: DocumentLink, knownUrls: readonly string[]): DocumentChoices {
   const known = new Set(knownUrls.map(stableAddress))
   const trackedAt = stableAddress(tracked.url)
-  const current = documents.find((d) => stableAddress(d.url) === trackedAt)
-  const editionsFrom = current && !current.foundOn ? documents.filter((d) => !d.foundOn) : documents
-  const fresh = editionsFrom.filter((d) => !known.has(stableAddress(d.url)))
-  return mostAlike(fresh, tracked) ?? current ?? mostAlike(documents, tracked) ?? successorOf(fresh, tracked)
+  const isFresh = (d: DocumentLink) => !known.has(stableAddress(d.url))
+  const fresh = documents.filter(isFresh)
+  const listed = documents.find((d) => stableAddress(d.url) === trackedAt)
+  const current = listed ?? mostAlike(documents.filter((d) => !isFresh(d)), tracked)
+  const alike = fresh
+    .filter((doc) => !areNumberedApart(doc, tracked))
+    .map((doc) => ({ doc, score: nameLikeness(doc, tracked) }))
+    .filter((s) => s.score >= SAME_DOCUMENT)
+    .sort((a, b) => b.score - a.score)
+    .map((s) => s.doc)
+  const successor = alike.length === 0 && !current ? successorOf(fresh, tracked) : null
+  return { current, candidates: successor ? [successor] : alike }
 }
 
 const isWebAddress = (url: string): boolean => /^https?:$/.test(new URL(url).protocol)

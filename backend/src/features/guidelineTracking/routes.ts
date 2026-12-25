@@ -94,6 +94,11 @@ export function createTrackingRouter(tracker: Tracker, review: Review): Router {
     res.json({ state: await stateOf(req.params.guidelineId) })
   }))
 
+  router.delete(`${base}/tracking/possible`, admin, handle(async (req, res) => {
+    await tracker.dismissPossible(req.params.guidelineId)
+    res.json({ state: await stateOf(req.params.guidelineId) })
+  }))
+
   router.post(`${base}/tracking/check`, admin, handle(async (req, res) => {
     const { guidelineId } = req.params
     const check = await tracker.check(guidelineId, 'manual')

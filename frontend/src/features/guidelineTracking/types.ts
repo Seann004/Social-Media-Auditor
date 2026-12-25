@@ -76,6 +76,17 @@ export interface GuidelineOverview {
   unreviewed: boolean
   /** Checklist updates that wait for an admin. */
   pendingUpdates: number
+  /** A PDF a check found that may be the next edition, waiting for an admin. */
+  possible: PossibleVersion | null
+}
+
+/** Its text is only partly like the saved version, so an admin decides. */
+export interface PossibleVersion {
+  url: string
+  label: string
+  /** How much of the current version's text it keeps, from 0 to 1. */
+  share: number
+  foundAt: string
 }
 
 /** Where a regulator publishes a guideline this app knows. */

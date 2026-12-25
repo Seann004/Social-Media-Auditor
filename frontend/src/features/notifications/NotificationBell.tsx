@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { BellIcon, FilePlusIcon, HandPalmIcon, WarningCircleIcon } from '@phosphor-icons/react'
+import { BellIcon, FileMagnifyingGlassIcon, FilePlusIcon, HandPalmIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { shownTime } from '../guidelineTracking/format'
 import type { Notice, NoticeList } from './types'
 import { useNotifications } from './useNotifications'
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600'
-const ICONS = { new_version: FilePlusIcon, blocked: HandPalmIcon, check_failed: WarningCircleIcon } as const
+const ICONS = { new_version: FilePlusIcon, blocked: HandPalmIcon, check_failed: WarningCircleIcon, possible_version: FileMagnifyingGlassIcon } as const
 const MOST_SHOWN = 9
 
 /** News about the guidelines: new versions, and websites an admin has to look at by hand. */

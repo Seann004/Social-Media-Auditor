@@ -2,13 +2,15 @@ import type { Notifier } from '../notifications/notifier.js'
 import type { NotificationRepository } from '../notifications/repository.js'
 import type { ChangeCounts, GuidelineVersion, TrackingRepository } from './repository.js'
 import type { JudgedComparison, Review } from './review.js'
-import type { Trouble } from './tracker.js'
+import type { PossibleVersion, Trouble } from './tracker.js'
 
 export interface FollowUp {
   /** Works out what a new version means for the checklist, then tells the people concerned. Never rejects. */
   newVersion(version: GuidelineVersion): Promise<void>
   /** Reminds the admins to look at a website that the app cannot read. Never rejects. */
   trouble(trouble: Trouble): Promise<void>
+  /** Asks the admins whether a PDF found on the website is the next edition. Once per PDF. Never rejects. */
+  possibleVersion(possible: PossibleVersion): Promise<void>
   /** Finishes the follow-ups that a restart cut off. */
   catchUp(): Promise<void>
 }
@@ -118,6 +120,27 @@ export function createFollowUp({ repo, review, people, notifier, now = () => new
         })
       } catch (err) {
         console.error(`[guideline-tracking] The reminder for guideline ${guidelineId} was not sent:`, err instanceof Error ? err.message : err)
+      }
+    },
+
+    async possibleVersion({ guidelineId, url, label, share }) {
+      try {
+        const name = await nameOf(guidelineId)
+        if (name === null) return
+        await notifier.notify(await people.listAdmins(), {
+          guidelineId,
+          kind: 'possible_version',
+          title: `Possible new version of ${name}`,
+          body: lines(
+            `A check found "${label}". It keeps ${Math.round(share * 100)}% of the current version's text, so it may be the next edition, or another document.`,
+            'On the Websites page, choose Accept to follow it, or Not this one.',
+            `Address: ${url}`,
+          ),
+          link: '/guidelines/websites',
+          eventKey: `possible:${guidelineId}:${url}`,
+        })
+      } catch (err) {
+        console.error(`[guideline-tracking] The notice of a possible new version of ${guidelineId} was not sent:`, err instanceof Error ? err.message : err)
       }
     },
 

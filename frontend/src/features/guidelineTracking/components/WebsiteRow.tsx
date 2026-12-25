@@ -5,13 +5,14 @@ import Button from '../../../components/ui/Button'
 import { checkTone, FREQUENCY_LABEL, shownTime, versionTitle } from '../format'
 import { updatesPath, versionsPath } from '../paths'
 import type { GuidelineOverview } from '../types'
+import PossibleVersion from './PossibleVersion'
 import { BADGE, FOCUS } from './styles'
 
 interface WebsiteRowProps {
   guideline: { id: string; name: string }
   overview: GuidelineOverview | undefined
   /** Null for someone who can only look. */
-  actions: { onCheck: () => void; isChecking: boolean; disabled: boolean } | null
+  actions: { onCheck: () => void; isChecking: boolean; disabled: boolean; onAccept: () => void; onDismiss: () => void } | null
 }
 
 const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).host : url)
@@ -41,6 +42,7 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
         <p className="flex flex-wrap items-center gap-2">
           <Link to={versionsPath(guideline.id)} className={`text-sm font-semibold text-slate-900 hover:text-blue-700 break-words min-w-0 rounded-sm ${FOCUS}`}>{guideline.name}</Link>
           <span className={`${BADGE} ${badge}`}>{label}</span>
+          {overview?.possible && <span className={`${BADGE} bg-amber-50 text-amber-700 ring-amber-200`}>Possible new version</span>}
         </p>
         {overview?.url && (
           <a href={overview.url} target="_blank" rel="noreferrer" title={overview.url} className={`inline-flex items-center gap-1 max-w-full text-xs text-blue-600 hover:text-blue-700 mt-1 rounded-sm ${FOCUS}`}>
@@ -68,6 +70,12 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
           <Button variant="secondary" size="xs" onClick={actions.onCheck} disabled={actions.disabled} aria-label={`Check ${guideline.name} now`}>
             <ArrowsClockwiseIcon size={14} className={actions.isChecking ? 'animate-spin' : ''} aria-hidden />{actions.isChecking ? 'Checking…' : 'Check now'}
           </Button>
+        </div>
+      )}
+      {overview?.possible && (
+        <div className="col-span-full">
+          <PossibleVersion possible={overview.possible}
+            actions={actions ? { onAccept: actions.onAccept, onDismiss: actions.onDismiss, busy: actions.disabled } : null} />
         </div>
       )}
     </li>

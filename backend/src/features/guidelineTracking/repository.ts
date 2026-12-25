@@ -5,6 +5,15 @@ export type Frequency = 'daily' | 'weekly' | 'monthly' | 'manual'
 export type CheckStatus = 'first_version' | 'new_version' | 'unchanged' | 'failed'
 export type ChangeCounts = Record<ChangeType, number>
 
+/** A PDF found on the website that may be the next edition: its text is partly like the saved version. An admin decides. */
+export interface PossibleVersion {
+  url: string
+  label: string
+  /** How much of the saved version's text it keeps, from 0 to 1. */
+  share: number
+  foundAt: string
+}
+
 export interface GuidelineSource {
   guidelineId: string
   url: string
@@ -17,6 +26,8 @@ export interface GuidelineSource {
   lastCheckedAt: string | null
   lastStatus: CheckStatus | null
   lastDetail: string | null
+  /** Null when nothing waits for an admin. */
+  possible: PossibleVersion | null
   createdBy: string | null
 }
 
