@@ -15,6 +15,7 @@ import {
   WarningIcon as Warning,
   ShieldCheckIcon as ShieldCheck,
   FilePdfIcon as FilePdf,
+  InfoIcon as Info,
   XIcon,
 } from '@phosphor-icons/react'
 import { useStore } from '../../../store/useStore'
@@ -24,9 +25,11 @@ import type { Guideline, ChecklistItem, Platform, Severity } from '../../../type
 import { useIsOpen } from '../../../hooks/useIsOpen'
 import { guidelineFileTypeError } from '../fileType'
 import { keepOriginal } from '../../guidelineTracking/keepOriginal'
-import EngineChoice, { type Engine } from '../components/EngineChoice'
 import WholeDocumentStart, { WholeDocumentProgress } from '../components/WholeDocumentStart'
-import { useWholeDocumentJob } from '../useWholeDocumentJob'
+import { FALLBACK_REASONS, useWholeDocumentJob, type JobFailureReason } from '../useWholeDocumentJob'
+
+const QUICK_DRAFT_NOTE = 'the free Quick draft (Groq) was used. It reads about 100,000 characters and gives up to 12 items.'
+const FALLBACK_LABELS: Partial<Record<JobFailureReason, string>> = { credit: 'credit used up', rate: 'too many requests', failed: 'no answer' }
 import { estimateWholeDocumentCost, getWholeDocumentInfo, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
@@ -135,6 +138,8 @@ export default function GeneratorPage() {
   const navigate = useNavigate()
   const { addSyntheticGuideline } = useStore()
   const [aiErrors, setAiErrors] = useState<string[]>([])
+  // Why the free Groq Quick draft ran instead of Claude, shown above the result.
+  const [fallbackNote, setFallbackNote] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pdfInputRef = useRef<HTMLInputElement>(null)
 
@@ -156,8 +161,8 @@ export default function GeneratorPage() {
   const [selectedItemForModal, setSelectedItemForModal] = useState<ChecklistItem | null>(null)
   const [itemModalTab, setItemModalTab] = useState<'help' | 'traceability'>('help')
 
-  // "Full document": Claude reads the whole PDF in one server job, started by the admin after seeing the cost.
-  const [engine, setEngine] = useState<Engine>('quick')
+  // Claude reads the whole PDF in one server job, started by the admin after seeing the cost; the free Groq
+  // Quick draft runs instead only when Claude can't be reached.
   const [wholeInfo, setWholeInfo] = useState<WholeDocumentInfo | null>(null)
   const [pendingFull, setPendingFull] = useState<{ fileName: string; pages: number; text: string } | null>(null)
   const [wholeSummary, setWholeSummary] = useState<{ quotesNotFound: number; costUsd: number; unfoundIds: ReadonlySet<string> } | null>(null)
@@ -216,6 +221,33 @@ export default function GeneratorPage() {
     showWholeResult(wholeJob.state.result, pendingFull.fileName)
     wholeJob.reset()
     // Runs once per finished job: reset() moves the state back to idle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wholeJob.state])
+
+  const claudeReady = wholeInfo?.available === true
+  // Claude couldn't be reached: the Quick draft takes over at once, so the failure is never shown as its own screen
+  // (a screen shown for one moment and swapped out again can be left behind by the panel's switch animation).
+  const claudeUnreachable = wholeJob.state.kind === 'failed' && FALLBACK_REASONS.has(wholeJob.state.reason)
+
+  /** The free Groq Quick draft on the picked PDF's text, with a note saying why it ran. */
+  const runQuickDraft = (note: string) => {
+    if (pendingFull === null) return
+    const { text, fileName } = pendingFull
+    setFallbackNote(note)
+    setPendingFull(null)
+    wholeJob.reset()
+    const chunks = chunkText(removeTOC(text))
+    setGenerating(true)
+    setPdfStep(2)
+    setTotalChunks(chunks.length)
+    setCurrentChunkIdx(0)
+    processPdfChunks(chunks, fileName)
+  }
+
+  useEffect(() => {
+    if (wholeJob.state.kind !== 'failed' || !FALLBACK_REASONS.has(wholeJob.state.reason)) return
+    runQuickDraft(`Claude couldn't be reached (${FALLBACK_LABELS[wholeJob.state.reason] ?? 'no answer'}), so ${QUICK_DRAFT_NOTE}`)
+    // Runs once per failed job: runQuickDraft resets the job to idle.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wholeJob.state])
 
@@ -308,7 +340,8 @@ export default function GeneratorPage() {
       helpText: -1,
       clauseRef: -1,
       verbatimText: -1,
-      answerOptions: -1
+      answerOptions: -1,
+      severity: -1
     }
 
     let hasRowTypeHeader = false
@@ -329,6 +362,7 @@ export default function GeneratorPage() {
         colMap.clauseRef = rowLower.indexOf('clausereference')
         colMap.verbatimText = rowLower.findIndex((c: string) => c.includes('verbatim') || c.includes('traceability'))
         colMap.answerOptions = rowLower.indexOf('answeroptions')
+        colMap.severity = rowLower.indexOf('severity')
         break
       }
     }
@@ -395,6 +429,11 @@ export default function GeneratorPage() {
       itemCode: id || undefined,
       answerOptions: cell(row, colMap.answerOptions) || undefined,
     })
+    /** The severity a Severity column gives (critical, major or minor in any capitals), or null to keep the wording guess. */
+    const sheetSeverity = (row: any[]): Severity | null => {
+      const value = cell(row, colMap.severity).toLowerCase()
+      return value === 'critical' || value === 'major' || value === 'minor' ? value : null
+    }
 
     if (hasRowTypeHeader) {
       let activeSubsections: { id: string; name: string }[] = []
@@ -457,6 +496,7 @@ export default function GeneratorPage() {
           } else if (lowerDesc.includes('minor') || lowerDesc.includes('should not') || lowerDesc.includes('option') || lowerDesc.includes('recommended')) {
             severity = 'minor'
           }
+          severity = sheetSeverity(row) ?? severity
 
           const finalCategory = currentSubsection ? `${currentSection} > ${currentSubsection}` : currentSection
           if (finalCategory && !categories.includes(finalCategory)) {
@@ -589,12 +629,13 @@ export default function GeneratorPage() {
           colMap.helpText = row.findIndex(c => String(c).toLowerCase().replace(/\s/g, '') === 'helptext')
           colMap.clauseRef = row.findIndex(c => String(c).toLowerCase().replace(/\s/g, '') === 'clausereference')
           colMap.answerOptions = row.findIndex(c => String(c).toLowerCase().replace(/[\s_\-]/g, '') === 'answeroptions')
+          colMap.severity = row.findIndex(c => String(c).toLowerCase().replace(/\s/g, '') === 'severity')
           break
         }
       }
 
       if (headerIdx === -1) {
-        colMap = { rowType: 0, itemId: 1, itemName: 2, itemDesc: 3, helpText: 4, answerOptions: 5, clauseRef: 9, verbatimText: 10 }
+        colMap = { rowType: 0, itemId: 1, itemName: 2, itemDesc: 3, helpText: 4, answerOptions: 5, clauseRef: 9, verbatimText: 10, severity: -1 }
         headerIdx = 0
       }
 
@@ -655,6 +696,7 @@ export default function GeneratorPage() {
           } else if (lowerDesc.includes('minor') || lowerDesc.includes('should not') || lowerDesc.includes('option')) {
             severity = 'minor'
           }
+          severity = sheetSeverity(row) ?? severity
 
           const finalCategory = currentSubsection ? `${currentSection} > ${currentSubsection}` : currentSection
           if (finalCategory && !categories.includes(finalCategory)) {
@@ -725,6 +767,7 @@ export default function GeneratorPage() {
     setPdfStep(1)
     setGeneratedGuideline(null)
     setGeneratedItems([])
+    setFallbackNote(null)
     clearFullDocument()
 
     try {
@@ -745,20 +788,10 @@ export default function GeneratorPage() {
         throw new Error('No readable text found in PDF.')
       }
 
-      if (engine === 'full') {
-        // The whole text, as extracted: nothing is cut or dropped, and nothing is sent until Start.
-        setPendingFull({ fileName: file.name, pages: pdf.numPages, text: fullText })
-        setPdfStep(0)
-        setGenerating(false)
-        return
-      }
-
-      const chunks = chunkText(removeTOC(fullText))
-      setPdfStep(2)
-      setTotalChunks(chunks.length)
-      setCurrentChunkIdx(0)
-      processPdfChunks(chunks, file.name)
-
+      // The whole text, as extracted: nothing is cut or dropped, and nothing is sent until Start.
+      setPendingFull({ fileName: file.name, pages: pdf.numPages, text: fullText })
+      setPdfStep(0)
+      setGenerating(false)
     } catch (err) {
       console.error(err)
       setExcelError('Failed to extract text from PDF. Please ensure the file is not scanned/image-only.')
@@ -850,9 +883,27 @@ export default function GeneratorPage() {
         </div>
         <div>
           <h1 className="text-3xl font-bold text-slate-900 tracking-tight">Compliance Generator</h1>
-          <p className="text-slate-500 text-sm mt-1">Upload Excel tables containing derived checklists, or let Llama analyze PDF guidelines to derive a checklist.</p>
+          <p className="text-slate-500 text-sm mt-1">Upload Excel tables containing derived checklists, or let Claude read a PDF guideline to derive a checklist.</p>
         </div>
       </div>
+
+      {fallbackNote && (
+        <div className="mb-6 flex items-start gap-3 bg-blue-50 border border-blue-200 rounded-xl px-4 py-3">
+          <Info size={16} className="text-blue-500 mt-0.5 shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-blue-900">Quick draft used</p>
+            <p className="text-xs text-blue-700 mt-0.5">{fallbackNote}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFallbackNote(null)}
+            className="p-1 rounded-lg text-blue-400 hover:text-blue-600 hover:bg-blue-100 transition-colors shrink-0"
+            aria-label="Dismiss note"
+          >
+            <XIcon size={14} />
+          </button>
+        </div>
+      )}
 
       {aiErrors.length > 0 && (
         <div className="mb-6 space-y-2">
@@ -882,7 +933,7 @@ export default function GeneratorPage() {
             <div className="flex bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
-                onClick={() => { setActiveTab('excel'); setGeneratedGuideline(null); setExcelError(''); clearFullDocument() }}
+                onClick={() => { setActiveTab('excel'); setGeneratedGuideline(null); setExcelError(''); setFallbackNote(null); clearFullDocument() }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold rounded-lg transition-all ${
                   activeTab === 'excel' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -892,7 +943,7 @@ export default function GeneratorPage() {
               </button>
               <button
                 type="button"
-                onClick={() => { setActiveTab('pdf'); setGeneratedGuideline(null); setExcelError(''); clearFullDocument() }}
+                onClick={() => { setActiveTab('pdf'); setGeneratedGuideline(null); setExcelError(''); setFallbackNote(null); clearFullDocument() }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold rounded-lg transition-all ${
                   activeTab === 'pdf' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -946,16 +997,10 @@ export default function GeneratorPage() {
                 <div>
                   <h3 className="text-sm font-semibold text-slate-700 mb-2">Upload PDF Guidelines</h3>
                   <p className="text-slate-400 text-xs leading-relaxed mb-4">
-                    Select a social media child safety guideline PDF. We will extract its text via PDF.js, chunk the document, and prompt **Llama-3.3-70b** on Groq to extract and compile the checklist.
+                    Select a social media child safety guideline PDF. Claude reads the whole document and writes the checklist; if Claude can't be reached, the free Groq Quick draft is used instead.
                   </p>
                 </div>
 
-                <EngineChoice
-                  value={engine}
-                  onChange={(next) => { setEngine(next); clearFullDocument() }}
-                  fullAvailable={wholeInfo?.available === true}
-                  disabled={generating || wholeJob.state.kind === 'running'}
-                />
 
                 <div
                   onClick={() => pdfInputRef.current?.click()}
@@ -1097,9 +1142,9 @@ export default function GeneratorPage() {
                     </div>
                   )}
                 </motion.div>
-              ) : wholeJob.state.kind === 'running' ? (
+              ) : wholeJob.state.kind === 'running' || claudeUnreachable ? (
                 <motion.div key="whole-running" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col">
-                  <WholeDocumentProgress startedAt={wholeJob.state.startedAt} />
+                  <WholeDocumentProgress startedAt={wholeJob.state.kind === 'running' ? wholeJob.state.startedAt : Date.now()} />
                 </motion.div>
               ) : wholeJob.state.kind === 'failed' ? (
                 <motion.div key="whole-failed" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col items-center justify-center gap-4 py-8 text-center">
@@ -1122,7 +1167,11 @@ export default function GeneratorPage() {
                     pages={pendingFull.pages}
                     chars={pendingFull.text.length}
                     estimateUsd={estimateWholeDocumentCost(pendingFull.text.length, wholeInfo ?? { inputPerMTok: 2, outputPerMTok: 10 })}
-                    onStart={() => { void wholeJob.start(pendingFull.text, platform) }}
+                    mode={claudeReady ? 'claude' : 'quick'}
+                    onStart={() => {
+                      if (claudeReady) void wholeJob.start(pendingFull.text, platform)
+                      else runQuickDraft(`No Claude key is set on the server, so ${QUICK_DRAFT_NOTE}`)
+                    }}
                     busy={false}
                   />
                 </motion.div>
@@ -1247,7 +1296,7 @@ export default function GeneratorPage() {
                   <p className="text-slate-400 text-sm max-w-sm mt-2 leading-relaxed">
                     {activeTab === 'excel'
                       ? 'Upload an Excel checklist (.xlsx) using the box on the left to parse compliance frameworks.'
-                      : 'Upload a PDF guidelines file on the left and let Groq Llama-3.3 derive the checklist.'}
+                      : 'Upload a PDF guideline on the left: Claude reads it and derives the checklist.'}
                   </p>
                 </motion.div>
               )}

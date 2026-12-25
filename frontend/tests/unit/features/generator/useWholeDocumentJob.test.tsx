@@ -59,7 +59,7 @@ describe('useWholeDocumentJob', () => {
     const { result } = renderHook(() => useWholeDocumentJob(3000))
     await act(async () => { await result.current.start('Article 5.', 'Gaming') })
     await tick(3000)
-    expect(result.current.state).toEqual({ kind: 'failed', message: 'The reply was cut short.' })
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'The reply was cut short.', reason: 'cut_short' })
   })
 
   it('goes failed with the lost-run message on 404', async () => {
@@ -67,14 +67,14 @@ describe('useWholeDocumentJob', () => {
     const { result } = renderHook(() => useWholeDocumentJob(3000))
     await act(async () => { await result.current.start('Article 5.', 'Gaming') })
     await tick(3000)
-    expect(result.current.state).toEqual({ kind: 'failed', message: 'This run is no longer on the server. It may have restarted. Start again.' })
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'This run is no longer on the server. It may have restarted. Start again.', reason: 'failed' })
   })
 
   it('goes failed when the start is refused', async () => {
     startWholeDocument.mockRejectedValue(new Error('Claude is not set up on the server.'))
     const { result } = renderHook(() => useWholeDocumentJob(3000))
     await act(async () => { await result.current.start('Article 5.', 'Gaming') })
-    expect(result.current.state).toEqual({ kind: 'failed', message: 'Claude is not set up on the server.' })
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'Claude is not set up on the server.', reason: 'failed' })
   })
 
   it('stops polling after unmount', async () => {
@@ -95,5 +95,35 @@ describe('useWholeDocumentJob', () => {
     await tick(30_000)
     expect(getWholeDocumentJob).not.toHaveBeenCalled()
     await settle()
+  })
+
+  it.each(['credit', 'rate', 'failed', 'declined', 'cut_short', 'unreadable'] as const)('passes a job failure reason through (%s)', async (reason) => {
+    getWholeDocumentJob.mockResolvedValue({ jobId: 'job-1', status: 'failed', startedAt: STARTED, finishedAt: STARTED, reason, message: `Because ${reason}.` })
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    await tick(3000)
+    expect(result.current.state).toEqual({ kind: 'failed', message: `Because ${reason}.`, reason })
+  })
+
+  it.each([400, 413])('calls a start the server refuses with %s rejected', async (status) => {
+    startWholeDocument.mockRejectedValue(Object.assign(new Error('Too long.'), { status }))
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'Too long.', reason: 'rejected' })
+  })
+
+  it('calls a start that cannot reach the server failed', async () => {
+    startWholeDocument.mockRejectedValue(new TypeError('Failed to fetch'))
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'Failed to fetch', reason: 'failed' })
+  })
+
+  it('calls a lost job (404 while asking) failed', async () => {
+    getWholeDocumentJob.mockRejectedValue(Object.assign(new Error('Lost.'), { status: 404 }))
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.', 'Gaming') })
+    await tick(3000)
+    expect(result.current.state).toEqual({ kind: 'failed', message: 'Lost.', reason: 'failed' })
   })
 })

@@ -81,6 +81,14 @@ async function uploadPdf(container: HTMLElement, name = 'Kids Code 2024.pdf') {
   await userEvent.upload(input, file)
 }
 
+/** With no Claude key on the server, the PDF goes to the free Groq Quick draft after Start. */
+async function uploadPdfQuick(container: HTMLElement, name?: string) {
+  await uploadPdf(container, name)
+  await userEvent.click(await screen.findByRole('button', { name: 'Start (Quick draft)' }))
+}
+
+const NO_KEY = { available: false, model: 'claude-sonnet-5-5', inputPerMTok: 2, outputPerMTok: 10, maxChars: 1_500_000 }
+
 const ROW_TYPE_SHEET: Row[] = [
   ['Checklist title'],
   ['Row Type', 'Item ID', 'Item Name', 'Item Description', 'Help Text', 'Clause Reference', 'Verbatim Text'],
@@ -136,7 +144,7 @@ describe('GeneratorPage empty state', () => {
     expect(screen.getByText(/Upload an Excel checklist \(\.xlsx\)/)).toBeInTheDocument()
     expect(screen.getByText('Select Excel File')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /PDF Guidelines/ }))
-    expect(await screen.findByText(/Upload a PDF guidelines file/)).toBeInTheDocument()
+    expect(await screen.findByText(/Upload a PDF guideline on the left: Claude reads it/)).toBeInTheDocument()
     expect(screen.getByText('Select PDF Guidelines')).toBeInTheDocument()
   })
 })
@@ -279,6 +287,66 @@ async function saveAndGetItems() {
   await screen.findByText('Guidelines list')
   return vi.mocked(db.createGuideline).mock.calls[0][0].items
 }
+
+describe('GeneratorPage Excel import reads a Severity column', () => {
+  const SEVERITY_SHEET = (cells: string[]): Row[] => [
+    ['Row Type', 'Item ID', 'Item Name', 'Item Description', 'Severity'],
+    ['SECTION', '1', 'Accounts'],
+    ...cells.map((s, i) => ['ITEM', `1.${i + 1}`, `Item ${i + 1}`, `Is check ${i + 1} done?`, s]),
+  ]
+
+  it('uses a valid severity over the wording guess, in any capitals', async () => {
+    const { container } = mount()
+    await uploadExcel(container, SEVERITY_SHEET(['critical', 'MINOR']))
+    const items = await saveAndGetItems()
+    expect(items.map((i) => i.severity)).toEqual(['critical', 'minor'])
+  })
+
+  it('guesses from the wording when the cell is blank or not a severity', async () => {
+    const { container } = mount()
+    await uploadExcel(container, SEVERITY_SHEET(['', 'high']))
+    const items = await saveAndGetItems()
+    expect(items.map((i) => i.severity)).toEqual(['major', 'major'])
+  })
+
+  it('guesses as before when the sheet has no Severity column', async () => {
+    const { container } = mount()
+    await uploadExcel(container, [
+      ['Row Type', 'Item ID', 'Item Name', 'Item Description'],
+      ['SECTION', '1', 'Accounts'],
+      ['ITEM', '1.1', 'Age', 'The service must ask for age'],
+    ])
+    const items = await saveAndGetItems()
+    expect(items[0].severity).toBe('critical')
+  })
+})
+
+describe('GeneratorPage Excel import of an exported guideline (round trip)', () => {
+  it('gives back the same items it was exported from', async () => {
+    const { buildExportRows } = await import('../../../../../src/features/guidelines/exportExcel')
+    const source = [
+      { id: 'a', guidelineId: 'g', category: 'SECTION 1 > Sign-up', text: 'Is age asked at sign-up?', severity: 'critical' as const, itemCode: '1.1.1', itemName: 'Age asked', helpText: '1. Open sign-up', answerOptions: 'Yes/No/Partially', reference: 'Art. 5', verbatimClauseText: 'Age must be asked.' },
+      { id: 'b', guidelineId: 'g', category: 'SECTION 1 > Sign-up', text: 'Is the age gate neutral?', severity: 'minor' as const, itemCode: '1.1.2', itemName: 'Neutral gate', helpText: '', answerOptions: 'Yes/No', reference: '', verbatimClauseText: 'The gate must be neutral.' },
+      { id: 'c', guidelineId: 'g', category: 'SECTION 2 > Profiles', text: 'Are profiles private by default?', severity: 'major' as const, itemCode: '2.1.1', itemName: 'Private profiles', helpText: 'Check settings', reference: 'Art. 6', verbatimClauseText: 'Profiles are private.' },
+    ]
+    const rows = buildExportRows(
+      { id: 'g', name: 'Round trip', shortName: 'RT', version: '1.0', description: '', source: '', categories: [], itemCount: 3, lastUpdated: '' },
+      source,
+    )
+    const { container } = mount()
+    await uploadExcel(container, rows)
+    const items = await saveAndGetItems()
+    expect(items.map((i) => ({
+      text: i.text, category: i.category, helpText: i.helpText, answerOptions: i.answerOptions,
+      itemCode: i.itemCode, itemName: i.itemName, severity: i.severity, reference: i.reference,
+      quote: String((i as { verbatimClauseText?: string }).verbatimClauseText ?? '').split('\n').slice(1).join('\n'),
+    }))).toEqual(source.map((s) => ({
+      text: s.text, category: s.category, helpText: s.helpText || undefined, answerOptions: s.answerOptions,
+      itemCode: s.itemCode, itemName: s.itemName, severity: s.severity, reference: s.reference || undefined,
+      quote: s.verbatimClauseText,
+    })))
+  })
+})
 
 describe('GeneratorPage Excel import keeps item details', () => {
   it('shows each item\'s number and name, and saves its number, name and answer options', async () => {
@@ -459,11 +527,13 @@ describe('GeneratorPage Excel import (other layouts)', () => {
   })
 })
 
-describe('GeneratorPage PDF import', () => {
+describe('GeneratorPage PDF import (Quick draft, no Claude key)', () => {
+  beforeEach(() => { vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockResolvedValue(NO_KEY) })
+
   it('reads every page, sends each chunk to the AI with the platform, merges, and shows the result', async () => {
     getDocument.mockReturnValue(pdfOf([['Children must', 'verify age.'], ['Profiles are private.']]))
     const { container } = mount()
-    await uploadPdf(container)
+    await uploadPdfQuick(container)
     expect(await screen.findByText('1. Ask for age at sign-up')).toBeInTheDocument()
     expect(db.processTextChunk).toHaveBeenCalledTimes(1)
     expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.\nProfiles are private.\n', 'TikTok')
@@ -488,7 +558,7 @@ describe('GeneratorPage PDF import', () => {
     let answer!: (v: Awaited<ReturnType<typeof db.processTextChunk>>) => void
     vi.mocked(db.processTextChunk).mockReturnValue(new Promise((r) => { answer = r }))
     const { container } = mount()
-    await uploadPdf(container)
+    await uploadPdfQuick(container)
     expect(await screen.findByText('Processing PDF Guidelines via Llama-3.3')).toBeInTheDocument()
     expect(await screen.findByText('Analyzing text chunk 1 of 1 (Llama-3.3)...')).toBeInTheDocument()
     expect(screen.getByText('Kids Code 2024.pdf')).toBeInTheDocument()
@@ -500,7 +570,7 @@ describe('GeneratorPage PDF import', () => {
     const sentences = Array.from({ length: 300 }, (_, i) => `Sentence number ${i} is a rule.`)
     getDocument.mockReturnValue(pdfOf([sentences]))
     const { container } = mount()
-    await uploadPdf(container)
+    await uploadPdfQuick(container)
     await screen.findByText('1. Ask for age at sign-up')
     const chunks = vi.mocked(db.processTextChunk).mock.calls.map(([chunk]) => chunk)
     expect(chunks.length).toBeGreaterThan(1)
@@ -512,7 +582,7 @@ describe('GeneratorPage PDF import', () => {
   it('drops a table of contents before analysing', async () => {
     getDocument.mockReturnValue(pdfOf([['Intro text'], ['Table of Contents'], ['Age rules ..... 3'], ['Privacy    4'], ['Real rule one.'], ['Real rule two.'], ['Real rule three.']]))
     const { container } = mount()
-    await uploadPdf(container)
+    await uploadPdfQuick(container)
     await screen.findByText('1. Ask for age at sign-up')
     const [chunk] = vi.mocked(db.processTextChunk).mock.calls[0]
     expect(chunk).toContain('Intro text')
@@ -527,7 +597,7 @@ describe('GeneratorPage PDF import', () => {
   it('keeps the pages that follow a table of contents', async () => {
     getDocument.mockReturnValue(pdfOf([['Table of Contents'], ['Rules ..... 2'], ['Rule A: verify age.'], ['Rule B: private by default.'], ['Rule C: no ads.']]))
     const { container } = mount()
-    await uploadPdf(container)
+    await uploadPdfQuick(container)
     await screen.findByText('1. Ask for age at sign-up')
     const [chunk] = vi.mocked(db.processTextChunk).mock.calls[0]
     expect(chunk).toContain('Rule A: verify age.')
@@ -537,7 +607,7 @@ describe('GeneratorPage PDF import', () => {
     getDocument.mockReturnValue(pdfOf([['Some rules.']]))
     vi.mocked(db.processTextChunk).mockResolvedValue({ items: [], _aiUsed: false })
     const { container } = mount()
-    await uploadPdf(container)
+    await uploadPdfQuick(container)
     expect(await screen.findByText('AI Engine: LLM Connection Failed')).toBeInTheDocument()
     expect(screen.getByText(/a heuristic fallback was used/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
@@ -572,7 +642,7 @@ describe('GeneratorPage PDF import', () => {
     getDocument.mockReturnValue(pdfOf([['Some rules.']]))
     vi.mocked(db.processTextChunk).mockRejectedValue(new Error('Groq 500'))
     const { container } = mount()
-    await uploadPdf(container)
+    await uploadPdfQuick(container)
     expect(await screen.findByText('Error during Llama processing: Error: Groq 500')).toBeInTheDocument()
     expect(db.mergeChecklistItems).not.toHaveBeenCalled()
   })
@@ -581,7 +651,7 @@ describe('GeneratorPage PDF import', () => {
     getDocument.mockReturnValue(pdfOf([['Some rules.']]))
     vi.mocked(db.mergeChecklistItems).mockResolvedValue({ name: '', shortName: '', _aiUsed: true } as never)
     const { container } = mount()
-    await uploadPdf(container, '--a.pdf')
+    await uploadPdfQuick(container, '--a.pdf')
     expect(await screen.findByText('Framework Items')).toBeInTheDocument()
     expect(screen.getByText('Framework Items').nextElementSibling).toHaveTextContent('0')
     expect(screen.getByText('A')).toBeInTheDocument()
@@ -589,10 +659,12 @@ describe('GeneratorPage PDF import', () => {
 })
 
 describe('GeneratorPage and version history', () => {
+  beforeEach(() => { vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockResolvedValue(NO_KEY) })
+
   async function savePdf(name: string) {
     getDocument.mockImplementation(() => pdfOf([['The service must ask for the age of every user.']]))
     const { container } = mount()
-    await uploadPdf(container, name)
+    await uploadPdfQuick(container, name)
     await userEvent.click(await screen.findByRole('button', { name: /Save as Guideline/ }))
     await screen.findByText('Guidelines list')
   }
@@ -618,7 +690,7 @@ describe('GeneratorPage and version history', () => {
         </Routes>
       </MemoryRouter>,
     )
-    await uploadPdf(container, 'Kids Code 2024.pdf')
+    await uploadPdfQuick(container, 'Kids Code 2024.pdf')
     await userEvent.click(await screen.findByRole('button', { name: /Save as Guideline/ }))
     await waitFor(() => expect(uploadVersion).toHaveBeenCalled())
     await userEvent.click(screen.getByRole('link', { name: 'Leave' }))
@@ -664,8 +736,6 @@ describe('GeneratorPage Full document (Claude)', () => {
   async function chooseFullAndUpload() {
     getDocument.mockReturnValue(pdfOf(PAGES))
     const { container } = mount()
-    await userEvent.click(screen.getByRole('button', { name: /PDF Guidelines/ }))
-    await userEvent.click(await screen.findByRole('radio', { name: /Full document/ }))
     await uploadPdf(container, 'EDPB 2.0.pdf')
     return container
   }
@@ -749,11 +819,100 @@ describe('GeneratorPage Full document (Claude)', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Start' })).toBeNull())
   })
 
-  it('disables Full document when the info call fails', async () => {
-    vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockRejectedValue(new Error('offline'))
+})
+
+describe('GeneratorPage PDF: Claude first, Groq only when Claude cannot be reached', () => {
+  const STARTED = '2026-12-26T10:00:00.000Z'
+  const failedJob = (reason: 'credit' | 'rate' | 'failed' | 'declined' | 'cut_short' | 'unreadable', message: string) =>
+    ({ jobId: 'job-1', status: 'failed' as const, startedAt: STARTED, finishedAt: STARTED, reason, message })
+
+  async function uploadAndStart() {
+    getDocument.mockReturnValue(pdfOf([['Children must verify age.']]))
+    const { container } = mount()
+    await uploadPdf(container, 'Kids Code 2024.pdf')
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    return container
+  }
+
+  it('offers no engine choice and says Claude reads the whole document', async () => {
     mount()
     await userEvent.click(screen.getByRole('button', { name: /PDF Guidelines/ }))
-    await waitFor(() => expect(screen.getByRole('radio', { name: /Full document/ })).toBeDisabled())
-    expect(screen.getByRole('radio', { name: /Quick draft/ })).toBeChecked()
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.getByText(/Claude reads the whole document/)).toBeInTheDocument()
+    expect(screen.getByText(/if Claude can't be reached, the free Groq Quick draft is used instead/)).toBeInTheDocument()
+  })
+
+  it('shows the estimate and sends nothing before Start, then sends only to Claude', async () => {
+    getDocument.mockReturnValue(pdfOf([['Children must verify age.']]))
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'running', startedAt: STARTED })
+    const { container } = mount()
+    await uploadPdf(container)
+    expect(await screen.findByText(/Estimated cost: about \$/)).toBeInTheDocument()
+    expect(wholeDocumentApi.startWholeDocument).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(wholeDocumentApi.startWholeDocument).toHaveBeenCalledTimes(1)
+    expect(db.processTextChunk).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['credit', 'credit used up'],
+    ['rate', 'too many requests'],
+    ['failed', 'no answer'],
+  ] as const)('runs the Groq draft by itself when the Claude job fails with %s, and says why', async (reason, label) => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue(failedJob(reason, 'Claude said no.'))
+    await uploadAndStart()
+    expect(await screen.findByText('1. Ask for age at sign-up', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.\n', 'TikTok')
+    expect(screen.getByText(new RegExp(`Claude couldn't be reached \\(${label}\\), so the free Quick draft \\(Groq\\) was used`))).toBeInTheDocument()
+    expect(screen.queryByText('Claude said no.')).toBeNull()
+  })
+
+  it('runs the Groq draft when asking about the job cannot reach the server', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockRejectedValue(new TypeError('Failed to fetch'))
+    await uploadAndStart()
+    expect(await screen.findByText('1. Ask for age at sign-up', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByText(/Claude couldn't be reached \(no answer\)/)).toBeInTheDocument()
+  })
+
+  it.each(['declined', 'cut_short', 'unreadable'] as const)('shows the error and does not run Groq when Claude answered with %s', async (reason) => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue(failedJob(reason, `Claude answered: ${reason}.`))
+    await uploadAndStart()
+    expect(await screen.findByText(`Claude answered: ${reason}.`, {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(db.processTextChunk).not.toHaveBeenCalled()
+  })
+
+  it('shows the error and does not run Groq when the server refuses the document as too long', async () => {
+    vi.mocked(wholeDocumentApi.startWholeDocument).mockRejectedValue(Object.assign(new Error('This document is too long.'), { status: 413 }))
+    await uploadAndStart()
+    expect(await screen.findByText('This document is too long.')).toBeInTheDocument()
+    expect(db.processTextChunk).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the server has no Claude key', () => vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockResolvedValue(NO_KEY)],
+    ['the key check fails', () => vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockRejectedValue(new Error('offline'))],
+  ])('offers the Quick draft straight away when %s, and never calls Claude', async (_label, arrange) => {
+    arrange()
+    getDocument.mockReturnValue(pdfOf([['Children must verify age.']]))
+    const { container } = mount()
+    await uploadPdf(container)
+    expect(await screen.findByRole('button', { name: 'Start (Quick draft)' })).toBeInTheDocument()
+    expect(screen.queryByText(/Estimated cost/)).toBeNull()
+    expect(screen.getByText(/No Claude key is set on the server/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Start (Quick draft)' }))
+    expect(await screen.findByText('1. Ask for age at sign-up')).toBeInTheDocument()
+    expect(screen.getByText(/No Claude key is set on the server, so the free Quick draft \(Groq\) was used/)).toBeInTheDocument()
+    expect(wholeDocumentApi.startWholeDocument).not.toHaveBeenCalled()
+  })
+
+  it('leaves no fallback note or Start panel behind after switching tabs', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue(failedJob('credit', 'No credit.'))
+    await uploadAndStart()
+    await screen.findByText('1. Ask for age at sign-up', {}, { timeout: 5000 })
+    await userEvent.click(screen.getByRole('button', { name: /Excel/ }))
+    await userEvent.click(screen.getByRole('button', { name: /PDF Guidelines/ }))
+    expect(screen.queryByText(/Claude couldn't be reached/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Start/ })).toBeNull()
   })
 })

@@ -1,13 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getWholeDocumentJob, startWholeDocument, type WholeDocumentResult } from './wholeDocumentApi'
+import { getWholeDocumentJob, startWholeDocument, type FailureReason, type WholeDocumentResult } from './wholeDocumentApi'
+
+/** Why a run failed: the server's reason for a job, or 'rejected' when the server refused to start it (400, 413). */
+export type JobFailureReason = FailureReason | 'rejected'
+
+/** The reasons that mean Claude couldn't be reached, so the free Quick draft runs instead. */
+export const FALLBACK_REASONS: ReadonlySet<JobFailureReason> = new Set<JobFailureReason>(['credit', 'rate', 'failed'])
 
 export type WholeDocumentState =
   | { kind: 'idle' }
   | { kind: 'running'; startedAt: number }
   | { kind: 'done'; result: WholeDocumentResult }
-  | { kind: 'failed'; message: string }
+  | { kind: 'failed'; message: string; reason: JobFailureReason }
 
 const messageOf = (err: unknown): string => (err instanceof Error && err.message ? err.message : 'Something went wrong. Start again.')
+const REFUSED = new Set([400, 413])
+/** A thrown error: refused by the server (400, 413) is 'rejected'; anything else (no answer, 5xx, a lost job) is 'failed'. */
+const reasonOf = (err: unknown): JobFailureReason => {
+  const status = (err as { status?: unknown } | null)?.status
+  return typeof status === 'number' && REFUSED.has(status) ? 'rejected' : 'failed'
+}
+const failedFrom = (err: unknown): WholeDocumentState => ({ kind: 'failed', message: messageOf(err), reason: reasonOf(err) })
 
 /** Starts a "Full document" job and asks the server about it every few seconds until it is done or failed. */
 export function useWholeDocumentJob(pollMs = 3000) {
@@ -31,10 +44,10 @@ export function useWholeDocumentJob(pollMs = 3000) {
           const view = await getWholeDocumentJob(jobId)
           if (gen !== generation.current) return
           if (view.status === 'done') setState({ kind: 'done', result: view.result })
-          else if (view.status === 'failed') setState({ kind: 'failed', message: view.message })
+          else if (view.status === 'failed') setState({ kind: 'failed', message: view.message, reason: view.reason })
           else poll(jobId, gen)
         } catch (err) {
-          if (gen === generation.current) setState({ kind: 'failed', message: messageOf(err) })
+          if (gen === generation.current) setState(failedFrom(err))
         }
       }, pollMs)
     },
@@ -50,7 +63,7 @@ export function useWholeDocumentJob(pollMs = 3000) {
         const { jobId } = await startWholeDocument(text, platform)
         if (gen === generation.current) poll(jobId, gen)
       } catch (err) {
-        if (gen === generation.current) setState({ kind: 'failed', message: messageOf(err) })
+        if (gen === generation.current) setState(failedFrom(err))
       }
     },
     [poll, stop],

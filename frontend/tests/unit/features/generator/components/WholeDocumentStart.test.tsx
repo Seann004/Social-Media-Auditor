@@ -18,4 +18,13 @@ describe('WholeDocumentStart', () => {
     render(<WholeDocumentStart fileName="a.pdf" pages={1} chars={10} estimateUsd={0.01} onStart={vi.fn()} busy />)
     expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
   })
+
+  it('in Quick draft mode says no Claude key is set, shows no cost and starts the Quick draft', async () => {
+    const onStart = vi.fn()
+    render(<WholeDocumentStart fileName="a.pdf" pages={1} chars={10} estimateUsd={0.01} onStart={onStart} busy={false} mode="quick" />)
+    expect(screen.queryByText(/Estimated cost/)).toBeNull()
+    expect(screen.getByText(/No Claude key is set on the server/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Start (Quick draft)' }))
+    expect(onStart).toHaveBeenCalledTimes(1)
+  })
 })

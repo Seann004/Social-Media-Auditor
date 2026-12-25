@@ -8,6 +8,7 @@ import {
   MagnifyingGlassIcon as MagnifyingGlass,
   XIcon,
   GlobeIcon as Globe,
+  DownloadSimpleIcon as DownloadSimple,
 } from '@phosphor-icons/react'
 import type { ChecklistItem } from '../../../types'
 import { useStore } from '../../../store/useStore'
@@ -16,6 +17,7 @@ import ChecklistItemDetailModal from '../../audits/components/ChecklistItemDetai
 import LinkedItemsPanel from '../components/LinkedItemsPanel'
 import { ErrorNote } from '../../guidelineTracking/components/Dialog'
 import VersionsLink from '../../guidelineTracking/components/VersionsLink'
+import { exportGuidelineToExcel } from '../exportExcel'
 import { WEBSITES_PATH } from '../../guidelineTracking/paths'
 import { useOverview } from '../../guidelineTracking/useOverview'
 
@@ -342,6 +344,15 @@ export default function GuidelinesPage() {
                   </button>
 
                   <div className="flex items-center gap-1 px-2 md:px-4 border-l border-slate-100 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => exportGuidelineToExcel(guideline, items)}
+                      className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                      title="Export to Excel"
+                      aria-label={`Export ${guideline.name} to Excel`}
+                    >
+                      <DownloadSimple size={15} />
+                    </button>
                     <VersionsLink guideline={guideline} overview={overview.get(guideline.id)} />
                     {isAdmin && (
                       <button

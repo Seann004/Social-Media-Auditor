@@ -61,3 +61,13 @@ describe('the auth token', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok-main')
   })
 })
+
+describe('a failed request', () => {
+  it.each([404, 413, 503])('throws the server sentence and carries the status %s', async (status) => {
+    fetchMock.mockResolvedValueOnce(reply(status, { error: 'Server says no.' }))
+    const err = await fetchGuidelines().catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toBe('Server says no.')
+    expect((err as { status?: number }).status).toBe(status)
+  })
+})

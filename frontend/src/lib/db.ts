@@ -132,7 +132,8 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
       if (parsed?.error) message = parsed.error
     } catch {
     }
-    throw new Error(message)
+    // The status travels with the error, so a caller can tell a refused request from a server that can't answer.
+    throw Object.assign(new Error(message), { status: res.status })
   }
   return res.json()
 }

@@ -8,10 +8,12 @@ interface WholeDocumentStartProps {
   estimateUsd: number
   onStart: () => void
   busy: boolean
+  /** 'quick' when no Claude key is set: the free Groq Quick draft runs instead, so there is no cost. */
+  mode?: 'claude' | 'quick'
 }
 
 /** Before a paid "Full document" run: what will be read and roughly what it costs, with a Start button. */
-export default function WholeDocumentStart({ fileName, pages, chars, estimateUsd, onStart, busy }: WholeDocumentStartProps) {
+export default function WholeDocumentStart({ fileName, pages, chars, estimateUsd, onStart, busy, mode = 'claude' }: WholeDocumentStartProps) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-5 py-8 text-center">
       <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-red-100 bg-red-50">
@@ -22,8 +24,16 @@ export default function WholeDocumentStart({ fileName, pages, chars, estimateUsd
         <p className="mt-1 text-xs text-slate-400">
           {pages} {pages === 1 ? 'page' : 'pages'} · {chars.toLocaleString('en-US')} characters
         </p>
-        <p className="mt-3 text-sm font-medium text-slate-600">Estimated cost: about ${estimateUsd.toFixed(2)}</p>
-        <p className="mt-1 text-xs text-slate-400">Claude reads the whole document in one request. This can take several minutes.</p>
+        {mode === 'claude' ? (
+          <>
+            <p className="mt-3 text-sm font-medium text-slate-600">Estimated cost: about ${estimateUsd.toFixed(2)}</p>
+            <p className="mt-1 text-xs text-slate-400">Claude reads the whole document in one request. This can take several minutes.</p>
+          </>
+        ) : (
+          <p className="mt-3 text-xs text-slate-500">
+            No Claude key is set on the server, so the free Quick draft (Groq) will be used: it reads about 100,000 characters and gives up to 12 items.
+          </p>
+        )}
       </div>
       <button
         type="button"
@@ -32,7 +42,7 @@ export default function WholeDocumentStart({ fileName, pages, chars, estimateUsd
         className="flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
       >
         <Play size={14} weight="fill" />
-        Start
+        {mode === 'claude' ? 'Start' : 'Start (Quick draft)'}
       </button>
     </div>
   )
