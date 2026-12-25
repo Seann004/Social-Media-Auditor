@@ -11,7 +11,11 @@ const DEEPER_PDF = 'https://new-regulator.test/files/bose-regulatory-guidance.pd
 /** A typed page with no PDF of its own: the guidance is on the page it links to. */
 const DEEPER_PREVIEW = {
   kind: 'page', url: DEEPER_PAGE, title: 'Basic Online Safety Expectations', suggestedUrl: DEEPER_PDF, unopened: 1,
-  documents: [{ url: DEEPER_PDF, label: 'BOSE regulatory guidance', foundOn: { url: 'https://new-regulator.test/industry/regulatory-guidance', title: 'Regulatory guidance' } }],
+  documents: [
+    { url: DEEPER_PDF, label: 'BOSE regulatory guidance', foundOn: { url: 'https://new-regulator.test/industry/regulatory-guidance', title: 'Regulatory guidance' } },
+    // Related documents on other linked pages: more than 3, so they start folded away.
+    ...[1, 2, 3, 4, 5].map((n) => ({ url: `https://new-regulator.test/files/related-${n}.pdf`, label: `Related document ${n}`, foundOn: { url: `https://new-regulator.test/related-${n}`, title: `Related page ${n}` } })),
+  ],
 }
 
 const row = (guidelineId: string, tracked: boolean) => ({
@@ -123,6 +127,14 @@ for (const width of [390, 1440]) {
     await expect(track.getByRole('radio', { name: /BOSE regulatory guidance/ })).toBeChecked()
     await expect(track.getByText('on Regulatory guidance', { exact: true })).toBeVisible()
     await expect(track.getByText('1 linked page could not be opened.')).toBeVisible()
+    await expect(track.getByRole('radio', { name: /Related document/ })).toHaveCount(0)
+    const more = track.getByRole('button', { name: 'Show 5 more from linked pages' })
+    await expect(more).toBeVisible()
+    const box = await more.boundingBox()
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width)
+    await more.click()
+    await expect(track.getByRole('radio', { name: /Related document/ })).toHaveCount(5)
+    await expect(track.getByRole('radio', { name: /BOSE regulatory guidance/ })).toBeChecked()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     await track.getByRole('button', { name: 'Start tracking' }).click()
     await expect(page.getByRole('listitem', { name: 'BOSE guidance' })).toBeVisible()

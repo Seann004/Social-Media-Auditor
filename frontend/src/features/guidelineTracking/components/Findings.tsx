@@ -1,10 +1,13 @@
+import { useState } from 'react'
 import { ArchiveIcon, CheckCircleIcon, HandPalmIcon } from '@phosphor-icons/react'
 import { shownDate } from '../format'
 import type { GuidelineSource, Preview, TrackRequest } from '../types'
-import { LABEL } from './styles'
+import { FOCUS, LABEL } from './styles'
 
 /** The choice that stands for the page's own words, beside the addresses of the documents it links to. */
 const PAGE_TEXT = 'page'
+/** Up to this many PDFs from linked pages show without folding: a button that hides fewer saves nothing. */
+const FOLD_AFTER = 3
 
 export function firstChoice(preview: Preview, source: GuidelineSource | null): string {
   if (preview.kind !== 'page') return preview.url
@@ -66,8 +69,13 @@ function Blocked({ reason }: { reason: string }) {
 }
 
 function Documents({ formId, preview, choice, onChoose, disabled }: FindingsProps & { preview: Extract<Preview, { kind: 'page' }> }) {
+  // What was chosen when the list first showed stays in view, so choosing another PDF never hides it.
+  const [firstChosen] = useState(choice)
+  const [showAll, setShowAll] = useState(false)
+  const folded = preview.documents.filter((d) => d.foundOn && d.url !== preview.suggestedUrl && d.url !== firstChosen)
+  const hidden = showAll || folded.length <= FOLD_AFTER ? new Set<string>() : new Set(folded.map((d) => d.url))
   const choices = [
-    ...preview.documents.map((d) => ({ value: d.url, title: d.label, hint: d.url, foundOn: d.foundOn?.title || null })),
+    ...preview.documents.filter((d) => !hidden.has(d.url)).map((d) => ({ value: d.url, title: d.label, hint: d.url, foundOn: d.foundOn?.title || null })),
     { value: PAGE_TEXT, title: 'The text of this page', hint: 'For a guideline written on the page itself. The page is saved as a PDF.', foundOn: null },
   ]
   return (
@@ -87,6 +95,11 @@ function Documents({ formId, preview, choice, onChoose, disabled }: FindingsProp
           </label>
         ))}
       </div>
+      {hidden.size > 0 && (
+        <button type="button" onClick={() => setShowAll(true)} className={`mt-2 text-xs font-medium text-blue-600 hover:text-blue-700 text-left rounded ${FOCUS}`}>
+          Show {hidden.size} more from linked pages
+        </button>
+      )}
       {(preview.unopened ?? 0) > 0 && (
         <p className="mt-1.5 text-2xs text-slate-500">
           {preview.unopened} linked {preview.unopened === 1 ? 'page' : 'pages'} could not be opened.
