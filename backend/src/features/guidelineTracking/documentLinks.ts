@@ -153,12 +153,17 @@ function successorOf(fresh: readonly DocumentLink[], tracked: DocumentLink): Doc
 /**
  * Which of a page's documents is the tracked one now. A link that was never there before and is named like the
  * tracked document is its new edition, even while the old one is still listed. Null when nothing is like it.
+ * While the tracked document is still on the typed page itself, only that page can hold its new edition: the PDFs on
+ * the pages it links to (letters, translations, related guidelines) are other documents. One found on a linked page,
+ * as on a list of versions that each have their own page, may be followed by one on any linked page.
  */
 export function pickDocument(documents: readonly DocumentLink[], tracked: DocumentLink, knownUrls: readonly string[]): DocumentLink | null {
   const known = new Set(knownUrls.map(stableAddress))
   const trackedAt = stableAddress(tracked.url)
-  const fresh = documents.filter((d) => !known.has(stableAddress(d.url)))
-  return mostAlike(fresh, tracked) ?? documents.find((d) => stableAddress(d.url) === trackedAt) ?? mostAlike(documents, tracked) ?? successorOf(fresh, tracked)
+  const current = documents.find((d) => stableAddress(d.url) === trackedAt)
+  const editionsFrom = current && !current.foundOn ? documents.filter((d) => !d.foundOn) : documents
+  const fresh = editionsFrom.filter((d) => !known.has(stableAddress(d.url)))
+  return mostAlike(fresh, tracked) ?? current ?? mostAlike(documents, tracked) ?? successorOf(fresh, tracked)
 }
 
 const isWebAddress = (url: string): boolean => /^https?:$/.test(new URL(url).protocol)
