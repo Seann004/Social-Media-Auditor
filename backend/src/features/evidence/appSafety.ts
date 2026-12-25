@@ -230,7 +230,6 @@ function checkDestructive(action: AppAction, element: AppElement | null, view: A
 function checkUntouched(action: AppAction, element: AppElement | null, ctx: SafetyContext): SafetyVerdict {
   if (ctx.currentAccount?.untouched !== true) return ALLOWED
   const saves = action.type === 'click' && element !== null && SAVE_CONTROL.test(element.name)
-  if (action.type === 'type' && element !== null && isSearchBox(element)) return ALLOWED
   return CHANGING_TYPES.includes(action.type) || saves ? refuse('untouched', UNTOUCHED_REASON) : ALLOWED
 }
 

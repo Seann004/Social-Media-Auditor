@@ -35,9 +35,9 @@ describe('C2: nothing is changed on an untouched account', () => {
     refusedAsUntouched({ type: 'type', ref: 'e1', text: 'Sam' }, one('Name', { role: 'textbox', tag: 'input', inputType: 'text' }, SETTINGS))
   })
 
-  it('allows typing into a search box: a search changes no setting', () => {
-    allowed({ type: 'type', ref: 'e1', text: 'privacy' }, one('Search', { role: 'searchbox', tag: 'input', inputType: 'search' }), ON_KEPT)
-    allowed({ type: 'type', ref: 'e1', text: 'privacy' }, one('Search', { role: 'textbox', tag: 'input', inputType: 'text' }), ON_KEPT)
+  it('refuses typing even into a search box: search history belongs to the account (help pages are searched with search_help)', () => {
+    refusedAsUntouched({ type: 'type', ref: 'e1', text: 'privacy' }, one('Search', { role: 'searchbox', tag: 'input', inputType: 'search' }))
+    refusedAsUntouched({ type: 'type', ref: 'e1', text: 'privacy' }, one('Search', { role: 'textbox', tag: 'input', inputType: 'text' }))
   })
 
   it.each(['Save', 'Apply', 'Update', 'Done', 'Confirm'])('refuses pressing %s', (name) => {

@@ -268,8 +268,15 @@ async function typeSearch(page: Page, text: string, timeoutMs: number): Promise<
     const count = Math.min(await boxes.count(), 5)
     for (let i = 0; i < count; i++) {
       const box = boxes.nth(i)
-      const inPostForm = await box.evaluate((el) => (el.closest('form')?.getAttribute('method') ?? '').toLowerCase() === 'post')
-      if (inPostForm || !(await box.isVisible())) continue
+      // A POST form, or a form that sends the words to another website, is never typed into.
+      const unfit = await box.evaluate((el) => {
+        const form = el.closest('form')
+        if (form === null) return false
+        if ((form.getAttribute('method') ?? '').toLowerCase() === 'post') return true
+        const action = form.getAttribute('action')
+        return action !== null && action.trim() !== '' && new URL(action, location.href).host !== location.host
+      })
+      if (unfit || !(await box.isVisible())) continue
       const before = page.url()
       await box.fill(text, { timeout: timeoutMs })
       await box.press('Enter', { timeout: timeoutMs })

@@ -102,13 +102,16 @@ export async function searchHelp(ctx: RunCtx, input: HelpSearchInput): Promise<H
       await store(data)
       if (data.accessStatus === 'ok') results = data
     }
-    if (resultsUrl !== null) await read(ctx, [resultsUrl], keepResults)
+    // Results only on the help page's own host: a search, or a redirect, that ends on another site keeps nothing.
+    const onHostOf = (address: string) => (data: CapturedPageData) => new URL(data.finalUrl ?? data.url).host === new URL(address).host
+    if (resultsUrl !== null) {
+      const onResultsHost = onHostOf(resultsUrl)
+      await read(ctx, [resultsUrl], async (data) => (onResultsHost(data) ? keepResults(data) : undefined))
+    }
     else {
       // No GET search form: the words are typed into a start page's search box (one with no form, as some help centres have).
       for (const start of [...new Set(input.startUrls)].slice(0, MAX_START_PAGES)) {
-        // As with a form: results only on the help page's own host.
-        const ownHost = (data: CapturedPageData) => new URL(data.finalUrl ?? data.url).host === new URL(start).host
-        await read(ctx, [start], async (data) => (data.searched === true && ownHost(data) ? keepResults(data) : undefined), input.text)
+        await read(ctx, [start], async (data) => (data.searched === true && onHostOf(start)(data) ? keepResults(data) : undefined), input.text)
         if (results !== null || ctx.signal.aborted) break
       }
     }

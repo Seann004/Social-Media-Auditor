@@ -47,7 +47,11 @@ const ICONS_BODY = `<nav>
 const TEST_IDS_BODY = `<main>
   <button type="button" data-e2e="browse-more">${ICON}</button>
   <button type="button" data-testid="sendMessageBtn">${ICON}</button>
-  <button type="button" data-test-id="share_menu">${ICON}</button>
+  <button type="button" data-test-id="account_menu">${ICON}</button>
+  <button type="button" data-testid="profileTabLink">${ICON}</button>
+  <button type="button" data-testid="postcomment">${ICON}</button>
+  <button type="button" data-e2e="btn-submit">${ICON}</button>
+  <button type="button" data-test="bookmark">${ICON}</button>
   <button type="button" data-test="video.options">${ICON}</button>
   <button type="button" data-testid="like-icon" aria-label="Like">${ICON}</button>
   <button type="button" data-e2e="comment-icon">Comments</button>
@@ -63,6 +67,8 @@ function coveredCardBody(stuck: boolean): string {
   <div id="video" style="position:absolute;left:0;top:0;width:400px;height:430px;background:#ddd">A video</div>
   <button id="more" type="button" aria-haspopup="menu" aria-label="More options" style="position:absolute;right:8px;top:450px;width:40px;height:40px">…</button>
   <button id="send" type="button" style="position:absolute;left:8px;top:450px;width:120px;height:40px">Send message</button>
+  <input id="comment" aria-label="Add a comment" aria-expanded="false" aria-haspopup="listbox" style="position:absolute;left:140px;top:450px;width:100px;height:40px">
+  <form id="reply-form" onsubmit="event.preventDefault(); document.getElementById('status').textContent = 'Reply sent'"><button id="reply" type="submit" aria-haspopup="menu" aria-label="Reply options" style="position:absolute;left:250px;top:450px;width:90px;height:40px">Reply</button></form>
   <div id="cover" style="position:absolute;left:0;top:435px;width:400px;height:85px;z-index:5;background:transparent"></div>
 </div>
 <div id="menu" hidden><button type="button">Report</button> <button type="button">Not interested</button></div>
@@ -71,6 +77,7 @@ function coveredCardBody(stuck: boolean): string {
   ${reveal}
   document.getElementById('more').addEventListener('click', () => { document.getElementById('menu').hidden = false; document.getElementById('status').textContent = 'Menu open' })
   document.getElementById('send').addEventListener('click', () => { document.getElementById('status').textContent = 'Sent' })
+  document.getElementById('comment').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('status').textContent = 'Comment posted' })
 </script>`
 }
 /** How long /slow takes to answer. */

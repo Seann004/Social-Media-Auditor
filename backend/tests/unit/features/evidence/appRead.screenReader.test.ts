@@ -83,12 +83,18 @@ describe('names from the test id an app leaves on a button', () => {
   })
 
   it('splits a test id written as joined words', async () => {
-    expect(await readTestIds()).toContain('send message btn')
+    expect(await readTestIds()).toContain('profile tab link')
   })
 
   it('reads each of the four test-id attributes', async () => {
     const names = await readTestIds()
-    expect(names).toEqual(expect.arrayContaining(['browse more', 'send message btn', 'share menu', 'video options']))
+    expect(names).toEqual(expect.arrayContaining(['browse more', 'profile tab link', 'account menu', 'video options']))
+  })
+
+  it('never takes a name from a test id that hints at sending, posting, deleting or saving, so the button stays nameless', async () => {
+    const names = await readTestIds()
+    for (const risky of ['send message btn', 'postcomment', 'btn submit', 'bookmark']) expect(names).not.toContain(risky)
+    expect(names.filter((n) => n === '').length).toBe(5)
   })
 
   it('keeps a name of the button\'s own over its test id', async () => {

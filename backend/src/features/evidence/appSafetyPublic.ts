@@ -2,6 +2,9 @@
 import type { AppElement, AppView } from './appTypes.js'
 import { AUDIENCE_CONTROL, FINAL_ACTION, PUBLIC_AUDIENCE, PERSON_ACTION, PUBLIC_REPLY, PUBLISH_ACTION, SAFE_NAVIGATION } from './appSafetyWords.js'
 import { isSectionOpener, isSettingsLink } from './appSafetyNav.js'
+
+/** Controls that can open a menu or a section; a text field marked as expandable (a mention pop-up) is not one. */
+const MENU_LIKE_ROLES = new Set(['button', 'menuitem', 'listitem', 'tab', 'treeitem'])
 import { isAuthForm, isComposerSubmit, isDirectThread, isMediaInput, isPrivateOption, isTextBox, sameGroup, type TargetContext } from './appSafetyTargets.js'
 
 /** Only controls that say they are the audience (or the options of one) count as proof of privacy. */
@@ -56,7 +59,7 @@ export function checkPublishing(name: string, element: AppElement, view: AppView
     return isPrivate ? { ok: true } : { ok: false, reason: 'This could publish something, and the audience is not clearly private.' }
   }
   // A nameless control the page marks as opening a menu or a section only shows more choices; each is checked when it is picked.
-  const opensMore = element.state.opensPopup === true || element.state.expanded !== undefined
+  const opensMore = MENU_LIKE_ROLES.has(element.role) && (element.state.opensPopup === true || element.state.expanded !== undefined)
   const final = (name.trim() === '' && !opensMore) || FINAL_ACTION.test(name) || (submit && !PERSON_ACTION.test(name))
   if (!final || isAuthForm(view, element)) return { ok: true }
   if (element.groupId === null) return { ok: false, reason: 'Cannot tell what this button submits, so it is not pressed.' }

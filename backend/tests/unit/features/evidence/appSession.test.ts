@@ -285,6 +285,20 @@ describe('actions', () => {
     expect(await session.page.textContent('#status')).toBe('')
   })
 
+  it.each([
+    ['textbox', 'Add a comment'],
+    ['button', 'Reply options'],
+  ])('a covered %s "%s" marked as opening a pop-up is never pressed by keyboard', async (role, name) => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-card?stuck=1`)
+
+    const result = await session.execute({ type: 'click', ref: find(await session.read(), role, name).ref })
+
+    expect(result).toEqual({ ok: false, detail: COVERED })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await session.page.textContent('#status')).toBe('')
+  })
+
   it('a button gone from the page still fails as covered after every try', async () => {
     const session = await teenSignedIn()
     await session.gotoInApp(`${world.social.url}/covered-card?stuck=1`)

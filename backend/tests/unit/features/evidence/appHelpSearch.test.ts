@@ -8,7 +8,7 @@ import { createMemoryAppRepository } from '../../../../src/features/evidence/mem
 import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
 import type { ResolvedDeps, RunCtx } from '../../../../src/features/evidence/runnerShared.js'
 import { createUrlGuard } from '../../../../src/features/evidence/urlGuard.js'
-import { startHelpSite, type HelpSite } from '../../../fixtures/helpSite.js'
+import { startHelpSite, type HelpSite, type HelpSiteOptions } from '../../../fixtures/helpSite.js'
 import { quietLogUnlessTestFails, TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { fakeAudit } from '../../../fixtures/runnerWorld.js'
 
@@ -63,16 +63,16 @@ describe('searchHelp', () => {
   let help: HelpSite
   let repo: ReturnType<typeof createMemoryRepository>
 
-  async function setUp(): Promise<RunCtx> {
+  async function setUp(site: HelpSiteOptions = {}, alsoAllowed: string[] = []): Promise<RunCtx> {
     quietLogUnlessTestFails()
-    help = await startHelpSite({ search: true })
+    help = await startHelpSite({ search: true, ...site })
     repo = createMemoryRepository()
     const run = await repo.createRun({ projectId: 'p1', startedBy: null, scope: 'all', source: 'app' })
     const deps: ResolvedDeps = {
       repo,
       screenshots: repo,
       audit: fakeAudit([ITEM]),
-      guard: createUrlGuard({ allowedPrivateHosts: [help.host] }),
+      guard: createUrlGuard({ allowedPrivateHosts: [help.host, ...alsoAllowed] }),
       apiKey: 'gsk_test_key',
       model: 'test-model',
       browserProvider: getBrowser,
@@ -113,6 +113,30 @@ describe('searchHelp', () => {
     const ctx = await setUp()
     const { read } = await searchHelp(ctx, { text: 'private account', startUrls: [`${help.url}/support-away`] })
     expect(read).toEqual([])
+  })
+
+  it('does not type into a search box whose form sends the search to another website', async () => {
+    const other = await startHelpSite({ search: true })
+    try {
+      const ctx = await setUp({ awayFormSite: other.url }, [other.host])
+      const { read } = await searchHelp(ctx, { text: 'private account', startUrls: [`${help.url}/support-form-away`] })
+      expect(read).toEqual([])
+      expect(other.requests()).not.toContain('/search')
+    } finally {
+      await other.close()
+    }
+  })
+
+  it('keeps nothing when the results page redirects to another website', async () => {
+    const other = await startHelpSite({ search: true })
+    try {
+      const ctx = await setUp({ searchRedirectSite: other.url }, [other.host])
+      const { read } = await searchHelp(ctx, { text: 'private account', startUrls: [`${help.url}/`] })
+      expect(read.some((r) => r.url.startsWith(other.url))).toBe(false)
+      expect(other.requests()).not.toContain('/private-account')
+    } finally {
+      await other.close()
+    }
   })
 
   it('never opens a link on another site', async () => {

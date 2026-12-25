@@ -13,6 +13,11 @@ describe('a button with no name', () => {
     allowed(CLICK, one('', { state: { expanded } }, HOME))
   })
 
+  it.each(['textbox', 'combobox', 'searchbox'])('is refused when it is a nameless %s, even if marked as expandable', (role) => {
+    expect(checkAction(CLICK, one('', { role, state: { expanded: false } }, HOME), CTX).allowed).toBe(false)
+    expect(checkAction(CLICK, one('', { role, state: { opensPopup: true } }, HOME), CTX).allowed).toBe(false)
+  })
+
   it('is still refused as a plain button', () => {
     const verdict = checkAction(CLICK, one('', {}, HOME), CTX)
     expect(verdict).toMatchObject({ allowed: false })

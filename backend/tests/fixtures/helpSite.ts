@@ -30,6 +30,10 @@ export interface HelpSiteOptions {
    * only a POST form, and /careers no form.
    */
   search?: boolean
+  /** Another site's address: /support-form-away has a search box whose GET form submits to that site's /search. */
+  awayFormSite?: string
+  /** Another site's address: /search answers with a redirect to that site's /search. */
+  searchRedirectSite?: string
 }
 
 export interface HelpSite {
@@ -84,6 +88,10 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
       'Support',
       `<h1>Support</h1><input type="search" aria-label="Search" onkeydown="if (event.key === 'Enter') location.href = 'http://elsewhere.invalid/search?q=' + encodeURIComponent(this.value)">`,
     ),
+    '/support-form-away': html(
+      'Support',
+      `<h1>Support</h1><form action="${opts.awayFormSite ?? 'http://elsewhere.invalid'}/search" method="get"><input type="search" name="q" aria-label="Search help"></form>`,
+    ),
     '/contact': html('Contact', '<form action="/contact" method="post"><input type="search" name="q"><button>Send</button></form>'),
     '/careers': html('Careers', '<h1>Careers</h1><p>We are hiring engineers.</p>'),
     '/post/@safefamily/1': html('A post', '<p>Beach day.</p>'),
@@ -96,6 +104,7 @@ export async function startHelpSite(opts: HelpSiteOptions = {}): Promise<HelpSit
     requests.push(path)
     if (opts.down) return void req.socket.destroy()
     if (path === '/robots.txt') return void res.writeHead(200, { 'content-type': 'text/plain' }).end(robots)
+    if (path === '/search' && opts.searchRedirectSite) return void res.writeHead(302, { location: `${opts.searchRedirectSite}/search` }).end()
     const page = pages[path]
     if (page === undefined) return void res.writeHead(404, { 'content-type': 'text/html' }).end(html('Not found', '<p>Not found.</p>'))
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page)

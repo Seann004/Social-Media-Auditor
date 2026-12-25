@@ -54,6 +54,8 @@ export const APP_READ_SOURCE = String.raw`(() => {
   const CONTEXT_CHARS = ${APP_CONTEXT_TEXT_CHARS}
   const CONTEXT_RAW_LIMIT = ${CONTEXT_RAW_LIMIT}
   const CONTEXT_LEVELS = 5
+  // Words in a test id (run together, any case) that hint at an action with an effect; such an id gives no name.
+  const RISKY_TEST_ID = /send|post|submit|publish|share|delete|del|remov|trash|reply|comment|message|chat|dm|like|follow|subscri|buy|pay|purchas|order|checkout|report|block|bookmark|fav|save|vote|react|collect|upload|invite|join|add|gift|tip|donat|logout|signout|confirm|accept|agree|apply|edit|create|new/i
   const MAX_ELEMENTS = ${APP_MAX_ELEMENTS}
   const SELECTOR = ${JSON.stringify(INTERACTIVE_SELECTOR)}
   const GROUP_SELECTOR = 'form, dialog, [role="dialog"], [role="form"]'
@@ -333,10 +335,12 @@ export const APP_READ_SOURCE = String.raw`(() => {
       return ''
     }
     // Last of all: the test id an app leaves on a control for its own tests, as plain words ("browse-more" reads "browse more").
-    // The safety rules judge that name like any other, so a test id that says send or delete is still refused.
+    // A test id that hints at an action with an effect (even run together, as "postcomment") gives no name: the button stays
+    // nameless, and the safety rules refuse it. Other test ids are judged by the safety rules like any name.
     const testIdName = () => {
       for (const attribute of ['data-testid', 'data-test-id', 'data-test', 'data-e2e']) {
         const id = clean(dom.getAttribute(el, attribute))
+        if (id && RISKY_TEST_ID.test(id.replace(/[^a-z]/gi, ''))) return ''
         if (id) return id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_.\s]+/g, ' ').toLowerCase()
       }
       return ''
@@ -633,7 +637,10 @@ export const APP_READ_SOURCE = String.raw`(() => {
     if (!entry) return false
     const popup = clean(dom.getAttribute(entry.el, 'aria-haspopup')).toLowerCase()
     const opensMore = (popup !== '' && popup !== 'false') || dom.getAttribute(entry.el, 'aria-expanded') !== null
-    if (!opensMore) return false
+    const editable =
+      dom.matches(entry.el, 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [type="submit"], form *') ||
+      ['textbox', 'combobox', 'searchbox'].includes(clean(dom.getAttribute(entry.el, 'role')).toLowerCase())
+    if (!opensMore || editable) return false
     dom.focus(entry.el)
     return dom.activeElement(document) === entry.el
   }
