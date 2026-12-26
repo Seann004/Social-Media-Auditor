@@ -4,7 +4,7 @@
  * back. A re-assess judges the recorded steps again without a browser. Like a pages run, it never
  * changes an answer or the score.
  */
-import { createPasswordGate } from './appConnection.js'
+import { ALL_NEED_RECONNECTING, createPasswordGate } from './appConnection.js'
 import { createSignInStore } from './appSignIn.js'
 import { decideStep as groqDecideStep } from './appAgent.js'
 import { runCheck, type CheckDeps } from './appCheck.js'
@@ -32,7 +32,7 @@ import type { TokenMeter } from './runnerAssess.js'
 import {
   createMeter,
   isGroqLimit,
-  isRunGone,  loadChecklist,
+  isRunGone, loadChecklist,
   logRunProblem,
   RunFailure,
   RunGoneError,
@@ -55,7 +55,6 @@ export type { AppRunnerDeps } from './runnerShared.js'
 
 const NOT_CONFIGURED = "Checking inside the app isn't configured on this server."
 const SETUP_REMOVED = 'The app address or test accounts were removed before the run started.'
-const ALL_NEED_RECONNECTING = 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.'
 const NEEDS_RECONNECTING = 'it needs reconnecting'
 
 /** What a capture run checks with: the app, its accounts and an open session pool. */

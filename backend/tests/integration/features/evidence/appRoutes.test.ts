@@ -107,6 +107,8 @@ const ENDPOINTS: Endpoint[] = [
   { name: 'add account', method: 'post', path: () => `/api/projects/${P1}/test-accounts`, body: ACCOUNT, ok: 201 },
   { name: 'edit account', method: 'patch', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}`, body: { label: 'Adult 31' }, ok: 200 },
   { name: 'remove account', method: 'delete', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}`, ok: 204 },
+  // Its account was never connected, so there is nothing to check yet.
+  { name: 'check account', method: 'post', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}/check`, ok: 409 },
   { name: 'start app run', method: 'post', path: () => `/api/projects/${P1}/app-runs`, body: { itemIds: ['item-1'] }, ok: 202 },
   { name: 'run app changes', method: 'get', path: (s) => `/api/projects/${P1}/evidence-runs/${s.runId}/app-changes`, ok: 200 },
   { name: 'suggestion steps', method: 'get', path: (s) => `/api/suggestions/${s.suggestionId}/steps`, ok: 200 },
@@ -208,7 +210,7 @@ describe('secrets stay secret', () => {
     const { world } = await setup()
     const res = await addAccount(world)
     expect(Object.keys(res.body.account).sort()).toEqual(
-      ['age', 'ageGroup', 'handles', 'hasPassword', 'id', 'label', 'loginName', 'untouched', 'updatedAt'].sort(),
+      ['age', 'ageGroup', 'connection', 'connectionCheckedAt', 'connectionNote', 'handles', 'hasPassword', 'id', 'label', 'loginName', 'untouched', 'updatedAt'].sort(),
     )
   })
 })
@@ -555,7 +557,7 @@ describe('app runs', () => {
     await vi.waitFor(() => expect(calls).toBe(1))
     const second = await request(world.app).post(`/api/projects/${P1}/app-runs`).set(auth).send({ itemIds: ['item-1'] })
     expect(second.status).toBe(409)
-    expect(second.body).toEqual({ error: 'A run is already being started for this project.' })
+    expect(second.body).toEqual({ error: 'Something else is starting on this project. Try again in a moment.' })
     open()
     expect((await first).status).toBe(202)
     expect(world.enqueued).toHaveLength(1)

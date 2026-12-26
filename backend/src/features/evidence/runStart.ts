@@ -38,6 +38,8 @@ export type StartOutcome =
 
 const STALE_ERROR = 'This run was lost: the server stopped hearing from it. Start a new run.'
 const RUN_IN_PROGRESS = 'A run is already in progress for this project.'
+/** The project's lock is held: by another start, or by a sign-in that is opened or checked. */
+export const PROJECT_BUSY = 'Something else is starting on this project. Try again in a moment.'
 const NOTHING_UNFINISHED = 'Nothing is unfinished.'
 const NEVER_OPENED = 'The unchecked items were never opened in the app; start a new app run to check them.'
 const APP_NOT_CONFIGURED = "Checking inside the app isn't configured on this server."
@@ -88,7 +90,7 @@ export type Prepared =
 /** The checks shared by a new run and a re-assess, then the run itself, all under the project's lock. */
 export async function createAndQueue(deps: RunStartDeps, plan: NewRunPlan, prepare: () => Promise<Prepared>): Promise<StartOutcome> {
   const release = deps.acquire(plan.projectId)
-  if (!release) return refuse(409, 'A run is already being started for this project.')
+  if (!release) return refuse(409, PROJECT_BUSY)
   try {
     const submission = await deps.audit.getSubmissionStatus(plan.projectId)
     if (submission === null) return refuse(404, 'The project no longer exists.')

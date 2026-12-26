@@ -1,6 +1,6 @@
 /** What the browser is shown of app evidence. A test account's view never carries its password or ciphertext. */
 import { isLookFurtherHint, LOOK_FURTHER } from './appSteps.js'
-import type { AgeGroup, AppChange, AppSource, AppStep, AppStepOutcome, TestAccount } from './appTypes.js'
+import type { AccountConnection, AgeGroup, AppChange, AppSource, AppStep, AppStepOutcome, TestAccount } from './appTypes.js'
 import type { PageSummary } from './types.js'
 
 export interface TestAccountView {
@@ -13,6 +13,11 @@ export interface TestAccountView {
   untouched: boolean
   /** Always true: an account cannot be saved without one. The password itself is write-only. */
   hasPassword: true
+  connection: AccountConnection
+  /** Why the account needs a person, or that a person confirmed its sign-in. */
+  connectionNote: string | null
+  /** When the account was last seen signed in. */
+  connectionCheckedAt: string | null
   updatedAt: string
 }
 
@@ -60,6 +65,9 @@ export function toTestAccountView(account: TestAccount): TestAccountView {
     handles: [...account.handles],
     untouched: account.untouched,
     hasPassword: true,
+    connection: account.connection,
+    connectionNote: account.connectionNote,
+    connectionCheckedAt: account.connectionCheckedAt,
     updatedAt: account.updatedAt,
   }
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SubmissionStatus } from '../../../../src/types/index.js'
 import { startAppRun } from '../../../../src/features/evidence/appRunStart.js'
 import { unfinishedAppItems } from '../../../../src/features/evidence/appRunPlan.js'
@@ -10,6 +10,12 @@ import { createProjectLock } from '../../../../src/features/evidence/routeSuppor
 import { startReassess, startRun, type RunStartDeps } from '../../../../src/features/evidence/runStart.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { item } from '../../../fixtures/runnerWorld.js'
+
+const windows = vi.hoisted(() => ({ open: false }))
+vi.mock('../../../../src/features/evidence/appSignInLive.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/features/evidence/appSignInLive.js')>()),
+  hasSignInWindow: () => windows.open,
+}))
 
 const PROJECT = 'project-1'
 const ITEMS = [
@@ -28,6 +34,7 @@ let queued: string[]
 let deps: Deps
 
 beforeEach(async () => {
+  windows.open = false
   repo = createMemoryRepository()
   appRepo = createMemoryAppRepository()
   submission = 'not_submitted'
@@ -135,9 +142,27 @@ describe('startAppRun', () => {
     expect(await startAppRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error: 'A run is already in progress for this project.' })
   })
 
+  it('refuses while a sign-in window is open, also one that opened just before this start got its turn', async () => {
+    const acquire = (): (() => void) => {
+      windows.open = true
+      return () => undefined
+    }
+    const error = 'A sign-in window is open on this project. Finish or cancel it first.'
+    expect(await startAppRun({ ...deps, acquire }, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
+    expect(queued).toEqual([])
+  })
+
+  it('refuses when every account needs reconnecting, and starts while one of them does not', async () => {
+    await appRepo.updateTestAccount('acc-teen', { connection: 'needs_reconnect' })
+    const error = 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.'
+    expect(await startAppRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
+    await appRepo.addTestAccount({ id: 'acc-adult', projectId: PROJECT, label: 'Adult 30', ageGroup: 'adult', age: 30, loginName: 'adult.login@example.test', handles: [], passwordCiphertext: 'cipher', createdBy: null })
+    expect((await startAppRun(deps, PROJECT, 'u1', ['i1'])).ok).toBe(true)
+  })
+
   it('shares the project lock and the daily cap with page runs', async () => {
     const release = deps.acquire(PROJECT)
-    expect(await startAppRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error: 'A run is already being started for this project.' })
+    expect(await startAppRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error: 'Something else is starting on this project. Try again in a moment.' })
     release?.()
 
     await repo.saveSource(PROJECT, ['https://p.test/'], 'u1')

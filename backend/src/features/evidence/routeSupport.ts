@@ -3,6 +3,12 @@ import type { ErrorRequestHandler, NextFunction, Request, RequestHandler, Respon
 import { API_RATE_WINDOW_MS, MAX_ROUTE_PARAM_LENGTH, ROUTE_ID_PATTERN } from './config.js'
 import type { AuditData, ProjectAccess } from './auditData.js'
 
+export const fail = (res: Response, status: number, error: string): void => {
+  res.status(status).json({ error })
+}
+export const invalid = (res: Response): void => fail(res, 400, 'Invalid request')
+export const notFound = (res: Response, error = 'Not found'): void => fail(res, 404, error)
+
 export type AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<void>
 
 /** Express 4 does not catch a rejected promise, so every async handler goes through here. */

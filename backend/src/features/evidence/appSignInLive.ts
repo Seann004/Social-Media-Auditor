@@ -1,15 +1,16 @@
 /**
  * Sign-in windows: an auditor signs a test account in once, by hand, in SafetyAudit's own server browser, shown
- * in the website as a live picture. Done keeps that account's sign-in (sealed, as runs keep it), so later runs
- * start signed in; Cancel, or no input for a while, closes the browser and keeps nothing. SafetyAudit never types,
- * clicks or solves anything here itself: only the auditor's own inputs reach the page. One window per project,
- * kept in this process's memory, like the live-run register.
+ * in the website as a live picture. Done looks whether the account really is signed in, and only then keeps that
+ * account's sign-in (sealed, as runs keep it), so later runs start signed in; Cancel, or no input for a while,
+ * closes the browser and keeps nothing. SafetyAudit never types, clicks or solves anything here itself: only the
+ * auditor's own inputs reach the page. One window per project, kept in this process's memory, like the live-run register.
  */
 import { randomUUID } from 'node:crypto'
 import type { Browser, Page } from 'playwright'
-import { liveClick, liveDrag, liveKeys, type DragPoint, type LiveKey } from './appLiveInput.js'
+import type { ConfirmedSignIn } from './appConnectionCheck.js'
+import { replayLiveInput, type LiveInput } from './appLiveInput.js'
 import { createSessionPool, type AppSession, type AppSessionPool } from './appSession.js'
-import type { SavedSignInStore } from './appSignIn.js'
+import type { SavedSignIn, SavedSignInStore } from './appSignIn.js'
 import type { AppSource, TestAccount } from './appTypes.js'
 import type { LivePicture } from './liveRun.js'
 import type { UrlGuard } from './urlGuard.js'
@@ -17,7 +18,13 @@ import type { UrlGuard } from './urlGuard.js'
 /** A window with no input for this long closes by itself, keeping nothing. */
 export const SIGN_IN_WINDOW_IDLE_MS = 10 * 60_000
 
-export type SignInInput = { kind: 'click'; x: number; y: number } | { kind: 'keys'; text?: string; key?: LiveKey } | { kind: 'drag'; path: DragPoint[] }
+export const WINDOW_OPEN = 'A sign-in window is open on this project. Finish or cancel it first.'
+export const WINDOW_GONE = 'This sign-in window has closed. Open a new one.'
+export const INPUT_FAILED = 'The page could not take that input. Try again.'
+const NOBODY_YET = 'Nobody is signed in yet. Sign in on the picture, then press Done.'
+const STILL_ASKS = 'The app still asks for a log-in. Finish signing in, then press Done.'
+const NOT_SAVED = "The sign-in couldn't be saved. Press Done again."
+const KEPT_BY_HAND = "Confirmed by a person. SafetyAudit couldn't check it itself."
 
 export interface SignInWindowInput {
   projectId: string
@@ -27,7 +34,21 @@ export interface SignInWindowInput {
   baseGuard: UrlGuard
   secretKey: Buffer
   signIns: SavedSignInStore
+  /** Opens the app with this sign-in in a fresh session and says whether the account is signed in there. */
+  confirm(signIn: SavedSignIn): Promise<ConfirmedSignIn>
+  /** The account's sign-in is kept: writes down that it is connected. `note`: set when only a person could tell. */
+  onConnected(note: string | null): Promise<void>
   idleMs?: number
+}
+
+/**
+ * What Done answers. Unless the account is connected, the window stays open and `note` says why. `canKeep`: SafetyAudit
+ * can't tell, so a person may say that the account is signed in.
+ */
+export interface DoneAnswer {
+  connected: boolean
+  canKeep: boolean
+  note: string | null
 }
 
 export interface SignInWindow {
@@ -37,9 +58,12 @@ export interface SignInWindow {
   page(): Page
   picture(): Promise<LivePicture | null>
   /** One input of the auditor's, after any still under way. Typed text is never logged. */
-  input(input: SignInInput): Promise<void>
-  /** Keeps the account's sign-in and closes the browser. */
-  done(): Promise<void>
+  input(input: LiveInput): Promise<void>
+  /**
+   * Checks the sign-in; one that works is kept, and the window closes. `keep`: keeps one that SafetyAudit can't tell about
+   * too. Pressed again meanwhile, it answers the same.
+   */
+  done(opts?: { keep?: boolean }): Promise<DoneAnswer>
   /** Closes the browser and keeps nothing. */
   cancel(): Promise<void>
 }
@@ -56,6 +80,8 @@ let windows: ReadonlyMap<string, SignInWindow> = new Map()
 let projects: ReadonlySet<string> = new Set()
 
 const without = <K, V>(map: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> => new Map([...map].filter(([k]) => k !== key))
+const refuse = (note: string, canKeep = false): DoneAnswer => ({ connected: false, canKeep, note })
+const kindOf = (err: unknown): string => (err instanceof Error ? err.name : 'unknown')
 
 export function signInWindowOf(id: string): SignInWindow | null {
   return windows.get(id) ?? null
@@ -84,6 +110,7 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
     secretKey: input.secretKey,
     signal: abort.signal,
     aborted: new Promise((resolve) => abort.signal.addEventListener('abort', () => resolve(null), { once: true })),
+    // The account's earlier sign-in, to start from. Nothing here is noted as signed in, so the pool itself saves nothing.
     signIns: input.signIns,
     // A sign-in made in the audit Chrome's own profile would never be saved.
     borrowProfile: false,
@@ -103,19 +130,22 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
   let idleTimer: ReturnType<typeof setTimeout> | undefined
   let queue: Promise<void> = Promise.resolve()
   let closing: Promise<void> | null = null
+  let checking: Promise<DoneAnswer> | null = null
+  /** How many clicks and keys the page got. */
+  let uses = 0
+  /** The sign-in the last check couldn't tell about, and the uses of the page before that check. */
+  let untold: { signIn: SavedSignIn; uses: number } | null = null
 
-  const close = (save: boolean): Promise<void> => {
+  const close = (): Promise<void> => {
     if (closing !== null) return closing
     clearTimeout(idleTimer)
-    // Only an account seen signed in is saved as the sessions close, so without Done nothing is kept.
-    if (save) pool.noteSignedIn(input.account.id, true)
     windows = without(windows, id)
     closing = (async () => {
       try {
         await queue.catch(() => undefined)
         await pool.closeAll()
       } catch (err) {
-        console.error('Could not close a sign-in window', { projectId: input.projectId, error: err instanceof Error ? err.name : 'unknown' })
+        console.error('Could not close a sign-in window', { projectId: input.projectId, error: kindOf(err) })
       } finally {
         abort.abort()
         projects = new Set([...projects].filter((p) => p !== input.projectId))
@@ -123,9 +153,39 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
     })()
     return closing
   }
+  /** The idle limit counts from now. It doesn't count while a sign-in is checked. */
   const resetIdle = (): void => {
     clearTimeout(idleTimer)
-    idleTimer = setTimeout(() => void close(false), idleMs)
+    if (checking === null && closing === null) idleTimer = setTimeout(() => void close(), idleMs)
+  }
+
+  async function keepSignIn(signIn: SavedSignIn, note: string | null): Promise<DoneAnswer> {
+    // Cancelled while it was checked.
+    if (closing !== null) return refuse(WINDOW_GONE)
+    try {
+      if (!(await input.signIns.save(input.account.id, signIn))) return refuse(NOT_SAVED)
+      await input.onConnected(note)
+    } catch (err) {
+      // Only the kind of error: its message could hold a login name.
+      console.error('Could not record a sign-in', { accountId: input.account.id, error: kindOf(err) })
+      return refuse(NOT_SAVED)
+    }
+    await close()
+    return { connected: true, canKeep: false, note }
+  }
+
+  async function check(keep: boolean): Promise<DoneAnswer> {
+    // A page used since then may hold another sign-in by now, which is checked first.
+    if (keep && untold?.uses === uses) return keepSignIn(untold.signIn, KEPT_BY_HAND)
+    const usesBefore = uses
+    const signIn = await pool.signInOf(input.account.id)
+    if (signIn === null) return refuse(NOT_SAVED)
+    if (signIn.cookies.length === 0 && signIn.origins.length === 0) return refuse(NOBODY_YET)
+    const seen = await input.confirm(signIn)
+    if (seen.state === 'signed_out' || seen.signIn === null) return refuse(STILL_ASKS)
+    if (seen.state === 'connected') return keepSignIn(seen.signIn, null)
+    untold = { signIn: seen.signIn, uses: usesBefore }
+    return keep ? keepSignIn(seen.signIn, KEPT_BY_HAND) : refuse(seen.note ?? '', true)
   }
 
   const window: SignInWindow = {
@@ -135,18 +195,22 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
     page: () => session.page,
     picture: () => session.livePicture(),
     input(next) {
+      uses += 1
       resetIdle()
-      const page = session.page
-      const turn = queue.then(async () => {
-        if (next.kind === 'click') await liveClick(page, next.x, next.y)
-        else if (next.kind === 'drag') await liveDrag(page, next.path)
-        else await liveKeys(page, { text: next.text, key: next.key })
-      })
+      const turn = queue.then(() => replayLiveInput(session.page, next))
       queue = turn.catch(() => undefined)
       return turn
     },
-    done: () => close(true),
-    cancel: () => close(false),
+    done({ keep = false } = {}) {
+      if (checking !== null) return checking
+      clearTimeout(idleTimer)
+      checking = check(keep).finally(() => {
+        checking = null
+        resetIdle()
+      })
+      return checking
+    },
+    cancel: close,
   }
   windows = new Map(windows).set(id, window)
   resetIdle()

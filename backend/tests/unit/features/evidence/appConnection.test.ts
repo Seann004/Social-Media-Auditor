@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { looksSignedIn, recordConnection, showsSignInForm, signInAnswer, signInOffers } from '../../../../src/features/evidence/appConnection.js'
+import { isAccountInUse, looksSignedIn, recordConnection, showsSignInForm, signInAnswer, signInOffers } from '../../../../src/features/evidence/appConnection.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
+import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { button, control, link, passwordField, view } from '../../../fixtures/appViews.js'
 
 /** Whether an account is signed in is read from two pages: the app's start page as a visitor sees it, and as the account does. */
@@ -170,5 +171,18 @@ describe('recordConnection', () => {
     const { repo, id } = await storedAccount()
     await recordConnection(repo, id, { connection, note: 'The app asks this account to log in.', at: NOW })
     expect(await repo.getTestAccount(id)).toMatchObject({ connection, connectionNote: 'The app asks this account to log in.', connectionCheckedAt: GOOD, passwordTriedAt: TRIED })
+  })
+})
+
+describe('isAccountInUse', () => {
+  const run = { id: 'run-1', source: 'app', status: 'capturing' } as EvidenceRun
+
+  it.each(['not_connected', 'connected'] as const)('%s: in use while anything runs', (connection) => {
+    expect(isAccountInUse({ connection }, [run])).toBe(true)
+    expect(isAccountInUse({ connection }, [])).toBe(false)
+  })
+
+  it('one that needs reconnecting never is: a run has stopped using it', () => {
+    expect(isAccountInUse({ connection: 'needs_reconnect' }, [run])).toBe(false)
   })
 })

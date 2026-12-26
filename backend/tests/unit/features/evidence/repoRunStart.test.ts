@@ -89,7 +89,7 @@ describe('startRepoRun', () => {
 
   it('shares the project lock and the daily cap with page runs', async () => {
     const release = deps.acquire(PROJECT)
-    expect(await startRepoRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error: 'A run is already being started for this project.' })
+    expect(await startRepoRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error: 'Something else is starting on this project. Try again in a moment.' })
     release?.()
 
     await repo.saveSource(PROJECT, ['https://p.test/'], 'u1')

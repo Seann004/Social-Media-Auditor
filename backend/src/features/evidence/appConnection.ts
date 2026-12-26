@@ -9,6 +9,7 @@ import { LOGIN_PATH } from './appSafetyWords.js'
 import type { AppRepository } from './appRepository.js'
 import type { AccountConnection, AppElement, AppView, TestAccount } from './appTypes.js'
 import { PASSWORD_TRY_EVERY_MS } from './config.js'
+import type { EvidenceRun } from './types.js'
 
 export type SignInState = 'connected' | 'signed_out' | 'unsure'
 
@@ -111,6 +112,15 @@ export async function recordConnection(
   return appRepo.updateTestAccount(accountId, { connection, connectionNote: note, ...(connection === 'connected' ? { connectionCheckedAt: at } : {}) })
 }
 
+/**
+ * Whether the account can't be signed in or checked now. `active`: the runs still going where it is used. A run has stopped
+ * using an account that needs reconnecting, so that one can be reconnected at any time.
+ */
+export function isAccountInUse(account: Pick<TestAccount, 'connection'>, active: readonly EvidenceRun[]): boolean {
+  return active.length > 0 && account.connection !== 'needs_reconnect'
+}
+
+export const ALL_NEED_RECONNECTING = 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.'
 const NEEDS_RECONNECTING = 'This account needs reconnecting.'
 const TYPED_TODAY = 'The app asks this account to log in again, and SafetyAudit types a password at most once a day.'
 const TYPED_ELSEWHERE = 'Another check is signing this account in right now.'

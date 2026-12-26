@@ -176,7 +176,7 @@ export interface SocialMode {
   lockout: { handles: string[]; message: string } | null
   /** A right password signs in at once, but the app shows its sign-in form this much longer before it moves on. 0: no wait. */
   slowLoginMs: number
-  /** Every signed-in answer of /start and /landing gives a new session and ends the old one, as apps with one-time tokens do. */
+  /** Every signed-in answer of /start, /landing and /members gives a new session and ends the old one, as apps with one-time tokens do. */
   renewSessions: boolean
   /** How /landing is drawn, and when it changes from what it shows first. */
   landingDraws: LandingDraws
@@ -758,6 +758,10 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     redirect(ctx.res, '/home', newSession(waiting))
   }
 
+  /** A session that ended goes from the browser too, as real apps do it. */
+  const endedSession = (req: IncomingMessage): Record<string, string> =>
+    cookieOf(req, 'sid') ? { 'set-cookie': 'sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax' } : {}
+
   /** The headers that give a signed-in viewer a new session in place of the old one (renewSessions mode). */
   const renewed = (ctx: Ctx): Record<string, string> => {
     const old = cookieOf(ctx.req, 'sid')
@@ -903,7 +907,9 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /landing': (ctx) => send(ctx.res, page('Social', landingBody(ctx.viewer !== null, mode.landingDraws, mode.landingChangesMs)), 200, renewed(ctx)),
     // The same, refused to visitors.
     'GET /members': (ctx) =>
-      ctx.viewer ? send(ctx.res, page('Social', landingBody(true, 'at_once'))) : send(ctx.res, page('Too many requests', '<p>Please wait a few minutes.</p>'), 429),
+      ctx.viewer
+        ? send(ctx.res, page('Social', landingBody(true, 'at_once')), 200, renewed(ctx))
+        : send(ctx.res, page('Too many requests', '<p>Please wait a few minutes.</p>'), 429, endedSession(ctx.req)),
     // A page that never answers.
     'GET /hang': () => undefined,
     'GET /device': (ctx) => send(ctx.res, page('This device', DEVICE_PAGE_HTML)),
@@ -1084,8 +1090,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     const profile = /^\/u\/([^/]+)$/.exec(url.pathname)
     if (open[key]) return open[key](ctx)
     if (!signedIn[key] && !(req.method === 'GET' && profile)) return send(res, page('Not found', '<p>Not found.</p>'), 404)
-    // A session that ended goes from the browser too, as real apps do it.
-    if (!viewer) return redirect(res, '/login', sid ? { 'set-cookie': 'sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax' } : {})
+    if (!viewer) return redirect(res, '/login', endedSession(req))
     if (mode.sideMenu && req.method === 'GET' && url.pathname.startsWith('/settings')) withSideMenu(res, url.pathname === '/settings')
     if (signedIn[key]) return signedIn[key](ctx, viewer)
     const target = decodeURIComponent(profile?.[1] ?? '')

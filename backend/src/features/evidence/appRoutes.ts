@@ -8,13 +8,13 @@ import express, { Router, type RequestHandler, type Response } from 'express'
 import type { Browser } from 'playwright'
 import { z } from 'zod'
 import { requireSession, type Sessions } from '../auth/session.js'
+import { addConnectRoutes, whyAccountIsBusy } from './appConnectRoutes.js'
+import type { ConfirmInput } from './appConnectionCheck.js'
 import { checkLoginDomains, isPublicSuffix } from './appLoginDomains.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
-import { LIVE_KEYS, liveClick, liveDrag, liveKeys } from './appLiveInput.js'
+import { insidePage, liveClickBody, liveDragBody, liveKeysBody, replayLiveInput, type LiveInput } from './appLiveInput.js'
 import { startAppRun } from './appRunStart.js'
-import { createSignInStore } from './appSignIn.js'
-import { hasSignInWindow, openSignInWindow, SignInWindowBusyError, signInWindowOf, type SignInWindow } from './appSignInLive.js'
-import { getBrowser } from './browser.js'
+import { INPUT_FAILED } from './appSignInLive.js'
 import type { AgeGroup, TestAccount, TestAccountPatch } from './appTypes.js'
 import { toAppChangeView, toAppSourceView, toAppStepView, toTestAccountView } from './appViews.js'
 import type { AuditData, ProjectAccess } from './auditData.js'
@@ -22,19 +22,17 @@ import {
   API_REQUESTS_PER_MINUTE,
   APP_MAX_HANDLES,
   APP_MAX_TEST_ACCOUNTS,
-  LIVE_DRAG_MAX_MS,
-  LIVE_DRAG_MAX_POINTS,
   LIVE_REQUESTS_PER_MINUTE,
-  LIVE_TEXT_MAX,
   MAX_BODY_SIZE,
   MAX_ROUTE_PARAM_LENGTH,
   MAX_URL_LENGTH,
   ROUTE_ID_PATTERN,
 } from './config.js'
+import type { EvidenceNotices } from './evidenceNotices.js'
 import type { RunQueue } from './queue.js'
 import type { EvidenceRepository } from './repository.js'
-import { createProjectQueue, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
-import { sweepStaleRuns, type RunStartDeps, type StartOutcome } from './runStart.js'
+import { createProjectQueue, fail, invalid, jsonErrorHandler, notFound, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
+import { PROJECT_BUSY, sweepStaleRuns, type RunStartDeps, type StartOutcome } from './runStart.js'
 import { encryptSecret, secretAad } from './secrets.js'
 import { liveRunOf, liveState, noteInput, noteWatched, type LiveRun } from './liveRun.js'
 import type { PageSummary } from './types.js'
@@ -56,8 +54,12 @@ export interface AppRouterDeps {
   /** Null when EVIDENCE_SECRET_KEY is not set: no password can be saved and app runs cannot start. Removing an account still works. */
   secretKey: Buffer | null
   requestsPerMinute?: number
-  /** The browser a sign-in window opens in. Default: the server's shared browser, the one runs use. */
+  /** The browser a sign-in window opens in, and a sign-in is checked in. Default: the server's shared browser, the one runs use. */
   signInBrowser?: () => Promise<Browser>
+  /** Tells people when an account needs one of them. Without it, the account only shows it on the website. */
+  notices?: Pick<EvidenceNotices, 'tellReconnect'>
+  /** For tests. Defaults as confirmSignedIn says. */
+  connectionCheck?: Pick<ConfirmInput, 'secondLookMs' | 'timeoutMs'>
 }
 
 export const APP_NOT_CONFIGURED = "Checking inside the app isn't configured: set EVIDENCE_SECRET_KEY (32 random bytes, base64)."
@@ -74,12 +76,9 @@ const TOO_MANY_ACCOUNTS = `This project already has ${APP_MAX_TEST_ACCOUNTS} tes
 const LABEL_TAKEN = 'A test account with this label already exists.'
 const RUN_IN_PROGRESS = "Test accounts can't be removed while a run is in progress."
 const NO_STEPS = 'This suggestion has no recorded steps.'
-export const RUN_ACTIVE_NO_WINDOW = "A check is running on this project: sign in once it's finished."
-export const WINDOW_OPEN = 'A sign-in window is open on this project. Finish or cancel it first.'
-const NO_APP_ADDRESS = "Save the app's address first."
-const WINDOW_GONE = 'This sign-in window has closed. Open a new one.'
+/** What a new password or login name makes of an account: it has to be connected again, and one try at the password is allowed. */
+const NOT_CONNECTED: TestAccountPatch = Object.freeze({ connection: 'not_connected', connectionNote: null, connectionCheckedAt: null, passwordTriedAt: null })
 export const NOT_WAITING = 'The run is not waiting at a check.'
-const INPUT_FAILED = 'The page could not take that input. Try again.'
 /** Far above the per-run item limit, which startAppRun answers with its own sentence. */
 const MAX_ITEM_IDS_IN_BODY = 100
 
@@ -110,12 +109,6 @@ const appSourceBody = z.object({
 const appRunBody = z.object({
   itemIds: z.array(z.string().min(1).max(MAX_ROUTE_PARAM_LENGTH).regex(ROUTE_ID_PATTERN)).max(MAX_ITEM_IDS_IN_BODY),
 })
-
-const fail = (res: Response, status: number, error: string): void => {
-  res.status(status).json({ error })
-}
-const invalid = (res: Response): void => fail(res, 400, 'Invalid request')
-const notFound = (res: Response, error = 'Not found'): void => fail(res, 404, error)
 
 /**
  * A repository error made safe to log: its message with every secret cut out. The original is kept as
@@ -167,25 +160,6 @@ async function appUrlRefusal(guard: UrlGuard, url: string): Promise<string | nul
   return (await guard.check(url)).allowed ? null : PUBLIC_APP_ADDRESS
 }
 
-const finite = z.number().finite().min(0)
-const liveClickBody = z.object({ x: finite, y: finite }).strict()
-const liveKeysBody = z
-  .object({ text: z.string().min(1).max(LIVE_TEXT_MAX).optional(), key: z.enum(LIVE_KEYS as [string, ...string[]]).optional() })
-  .strict()
-  .refine((b) => (b.text === undefined) !== (b.key === undefined))
-const liveDragBody = z
-  .object({ path: z.array(z.object({ x: finite, y: finite, t: finite.max(LIVE_DRAG_MAX_MS) }).strict()).min(2).max(LIVE_DRAG_MAX_POINTS) })
-  .strict()
-  .refine((b) => b.path.every((p, i) => i === 0 || p.t >= b.path[i - 1].t))
-
-type LiveInput = { kind: 'click'; x: number; y: number } | { kind: 'keys'; text?: string; key?: string } | { kind: 'drag'; path: { x: number; y: number; t: number }[] }
-
-/** Every point of the input lies on the page as the live picture shows it. */
-function insidePage(input: LiveInput, size: { width: number; height: number }): boolean {
-  const points = input.kind === 'click' ? [input] : input.kind === 'drag' ? input.path : []
-  return points.every((p) => p.x <= size.width && p.y <= size.height)
-}
-
 export function createAppRouter(deps: AppRouterDeps): Router {
   const router = Router()
   const { repo, appRepo } = deps
@@ -220,6 +194,26 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       if (!(err instanceof TestAccountLabelTakenError)) throw err
       fail(res, 409, LABEL_TAKEN)
       return null
+    }
+  }
+
+  /**
+   * Gives an account another password or login name: refused while anything uses the old one, and under the run lock, so that
+   * nothing starts to meanwhile. The saved sign-in belongs to the old login, so it is cleared first: a store that fails then
+   * leaves the account unchanged rather than holding the old login's sign-in.
+   */
+  async function withNewLogin(res: Response, account: TestAccount, save: () => Promise<TestAccount | null>): Promise<TestAccount | null> {
+    const release = deps.acquire(account.projectId)
+    try {
+      const busy = release === null ? PROJECT_BUSY : await whyAccountIsBusy(runDeps, account)
+      if (busy !== null) {
+        fail(res, 409, busy)
+        return null
+      }
+      await appRepo.setSavedSignIn(account.id, null)
+      return await save()
+    } finally {
+      release?.()
     }
   }
 
@@ -325,13 +319,9 @@ export function createAppRouter(deps: AppRouterDeps): Router {
         // Without a new password the stored ciphertext is left as it is.
         const passwordCiphertext = password === undefined ? undefined : encryptSecret(password, keyOf(), secretAad(projectId, current.id))
         const patch: TestAccountPatch = { ...fields, ...(passwordCiphertext ? { passwordCiphertext } : {}) }
-        // A saved sign-in belongs to the login it was made with: a new password or login name makes it stale. It is
-        // cleared first, so a store that fails leaves the account unchanged rather than holding the old login's sign-in.
-        const loginChanged = fields.loginName !== undefined && fields.loginName !== current.loginName
-        if (password !== undefined || loginChanged) await appRepo.setSavedSignIn(current.id, null)
-        const account = await saveOrLabelTaken(res, [password ?? '', passwordCiphertext ?? ''], () =>
-          appRepo.updateTestAccount(current.id, patch),
-        )
+        const save = (changes: TestAccountPatch) => saveOrLabelTaken(res, [password ?? '', passwordCiphertext ?? ''], () => appRepo.updateTestAccount(current.id, changes))
+        const isNewLogin = password !== undefined || (fields.loginName !== undefined && fields.loginName !== current.loginName)
+        const account = isNewLogin ? await withNewLogin(res, current, () => save({ ...patch, ...NOT_CONNECTED })) : await save(patch)
         if (account) res.json({ account: toTestAccountView(account) })
       })
     }),
@@ -348,7 +338,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       if (!account) return
       // Under the run lock, so that no run starts between the check and the removal.
       const release = deps.acquire(projectId)
-      if (!release) return fail(res, 409, RUN_IN_PROGRESS)
+      if (!release) return fail(res, 409, PROJECT_BUSY)
       try {
         if (await sweepStaleRuns(runDeps, projectId)) return fail(res, 409, RUN_IN_PROGRESS)
         await appRepo.deleteTestAccount(account.id)
@@ -367,8 +357,6 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     route(async (req, res) => {
       if (!deps.aiConfigured) return fail(res, 503, AI_NOT_CONFIGURED)
       if (!deps.secretKey) return fail(res, 503, APP_NOT_CONFIGURED)
-      // One browser session per project: a run waits until the sign-in window is closed.
-      if (hasSignInWindow(req.params.id)) return fail(res, 409, WINDOW_OPEN)
       const body = appRunBody.safeParse(req.body)
       if (!body.success) return invalid(res)
       answerStart(res, await startAppRun(runDeps, req.params.id, sessionOf(res).userId, body.data.itemIds))
@@ -437,9 +425,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       // An input queued behind another may find the wait over by its turn: the AI is working again, so it is dropped.
       stillWaiting = liveRunOf(runId)?.wait != null
       if (!stillWaiting) return
-      if (input.kind === 'click') await liveClick(page, input.x, input.y)
-      else if (input.kind === 'drag') await liveDrag(page, input.path)
-      else await liveKeys(page, { text: input.text, key: input.key as (typeof LIVE_KEYS)[number] | undefined })
+      await replayLiveInput(page, input)
     })
     inputQueues.set(runId, turn.catch(() => undefined))
     try {
@@ -524,167 +510,8 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     }),
   )
 
-  addSignInWindowRoutes(router, { deps, live, json, onProject, needsKey, keyOf })
+  addConnectRoutes(router, { deps, common, live, json, onProject, needsKey, keyOf })
 
   router.use(jsonErrorHandler)
   return router
 }
-
-interface SignInRouteCtx {
-  deps: AppRouterDeps
-  live: RequestHandler[]
-  json: RequestHandler
-  onProject: ReturnType<typeof projectGate>['onProject']
-  needsKey: RequestHandler
-  keyOf: () => Buffer
-}
-
-/**
- * The sign-in window: an auditor signs a test account in by hand in the server's browser, shown as a live picture.
- * Only their own clicks and keys reach the page; Done keeps the sign-in, Cancel keeps nothing. Typed text is never logged.
- */
-function addSignInWindowRoutes(router: Router, ctx: SignInRouteCtx): void {
-  const { deps, live, json, onProject, needsKey, keyOf } = ctx
-  const { repo, appRepo } = deps
-
-  /** The window in `:windowId`, when it is open on the project in `:id`. Answers 404 itself otherwise. */
-  const windowIn = (res: Response, projectId: string, windowId: string): SignInWindow | null => {
-    const window = signInWindowOf(windowId)
-    if (window && window.projectId === projectId) return window
-    notFound(res, WINDOW_GONE)
-    return null
-  }
-
-  router.post(
-    '/projects/:id/test-accounts/:accountId/sign-in',
-    ...live,
-    json,
-    onProject(BOTH),
-    needsKey,
-    route(async (req, res) => {
-      const projectId = req.params.id
-      const account = await appRepo.getTestAccount(req.params.accountId)
-      if (!account || account.projectId !== projectId) return notFound(res)
-      if (hasSignInWindow(projectId)) return fail(res, 409, WINDOW_OPEN)
-      if ((await repo.activeRun(projectId)) !== null) return fail(res, 409, RUN_ACTIVE_NO_WINDOW)
-      const source = await appRepo.getAppSource(projectId)
-      if (!source) return fail(res, 409, NO_APP_ADDRESS)
-      try {
-        const window = await openSignInWindow({
-          projectId,
-          account,
-          app: source,
-          browser: await (deps.signInBrowser ?? getBrowser)(),
-          baseGuard: deps.guard(),
-          secretKey: keyOf(),
-          signIns: createSignInStore({ repo: appRepo, key: keyOf(), projectId, app: source }),
-        })
-        res.status(201).json({ windowId: window.id })
-      } catch (err) {
-        if (err instanceof SignInWindowBusyError) return fail(res, 409, WINDOW_OPEN)
-        throw err
-      }
-    }),
-  )
-
-  router.get(
-    '/projects/:id/sign-in-windows/:windowId/picture',
-    ...live,
-    onProject(BOTH),
-    route(async (req, res) => {
-      const window = windowIn(res, req.params.id, req.params.windowId)
-      if (!window) return
-      const picture = await window.picture()
-      if (!picture) {
-        res.status(204).end()
-        return
-      }
-      res.set({
-        'Content-Type': 'image/jpeg',
-        'Cache-Control': 'no-store',
-        'X-Page-Width': String(picture.width),
-        'X-Page-Height': String(picture.height),
-        'Access-Control-Expose-Headers': 'X-Page-Width, X-Page-Height',
-      })
-      res.send(picture.jpeg)
-    }),
-  )
-
-  /** One checked input on the window's page. */
-  async function sendInput(res: Response, projectId: string, windowId: string, input: LiveInput): Promise<void> {
-    const window = windowIn(res, projectId, windowId)
-    if (!window) return
-    const size = window.page().viewportSize()
-    if (size === null || !insidePage(input, size)) return invalid(res)
-    try {
-      if (input.kind === 'keys') await window.input({ kind: 'keys', text: input.text, key: input.key as (typeof LIVE_KEYS)[number] | undefined })
-      else await window.input(input)
-    } catch (err) {
-      console.error('Sign-in window input failed', { windowId, kind: input.kind, error: err instanceof Error ? err.name : 'unknown' })
-      return fail(res, 409, INPUT_FAILED)
-    }
-    res.status(204).end()
-  }
-
-  router.post(
-    '/projects/:id/sign-in-windows/:windowId/click',
-    ...live,
-    json,
-    onProject(BOTH),
-    route(async (req, res) => {
-      const body = liveClickBody.safeParse(req.body)
-      if (!body.success) return invalid(res)
-      await sendInput(res, req.params.id, req.params.windowId, { kind: 'click', ...body.data })
-    }),
-  )
-
-  router.post(
-    '/projects/:id/sign-in-windows/:windowId/keys',
-    ...live,
-    json,
-    onProject(BOTH),
-    route(async (req, res) => {
-      const body = liveKeysBody.safeParse(req.body)
-      if (!body.success) return invalid(res)
-      await sendInput(res, req.params.id, req.params.windowId, { kind: 'keys', ...body.data })
-    }),
-  )
-
-  router.post(
-    '/projects/:id/sign-in-windows/:windowId/drag',
-    ...live,
-    json,
-    onProject(BOTH),
-    route(async (req, res) => {
-      const body = liveDragBody.safeParse(req.body)
-      if (!body.success) return invalid(res)
-      await sendInput(res, req.params.id, req.params.windowId, { kind: 'drag', path: body.data.path })
-    }),
-  )
-
-  router.post(
-    '/projects/:id/sign-in-windows/:windowId/done',
-    ...live,
-    json,
-    onProject(BOTH),
-    route(async (req, res) => {
-      const window = windowIn(res, req.params.id, req.params.windowId)
-      if (!window) return
-      await window.done()
-      res.status(204).end()
-    }),
-  )
-
-  router.delete(
-    '/projects/:id/sign-in-windows/:windowId',
-    ...live,
-    onProject(BOTH),
-    route(async (req, res) => {
-      const window = windowIn(res, req.params.id, req.params.windowId)
-      if (!window) return
-      await window.cancel()
-      res.status(204).end()
-    }),
-  )
-}
-

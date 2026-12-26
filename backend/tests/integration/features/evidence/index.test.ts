@@ -68,6 +68,23 @@ describe('createEvidenceModule', () => {
     expect((await request(app).post('/api/auth/login').send({})).status).toBe(404)
   })
 
+  it.each([
+    ['post', 'test-accounts/a-1/sign-in'],
+    ['post', 'test-accounts/a-1/check'],
+    ['get', 'sign-in-windows/w-1/picture'],
+    ['post', 'sign-in-windows/w-1/click'],
+    ['post', 'sign-in-windows/w-1/keys'],
+    ['post', 'sign-in-windows/w-1/drag'],
+    ['post', 'sign-in-windows/w-1/done'],
+    ['delete', 'sign-in-windows/w-1'],
+  ] as const)('answers 503 on %s %s too when the server is not set up', async (method, path) => {
+    const app = express()
+    app.use('/api', ...createEvidenceModule({ ...CONFIGURED, JWT_SECRET: 'short' }, { admin }).routers)
+    const res = await request(app)[method](`/api/projects/p-1/${path}`)
+    expect(res.status).toBe(503)
+    expect(res.body.error).toBe(NOT_CONFIGURED_MESSAGE)
+  })
+
   it('is off when the service client cannot be built', () => {
     const m = createEvidenceModule(CONFIGURED, { admin: () => null })
     expect(m.routers).toHaveLength(1)

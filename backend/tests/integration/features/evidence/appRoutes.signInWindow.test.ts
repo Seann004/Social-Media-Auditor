@@ -17,8 +17,9 @@ let logs: MockInstance[]
 beforeEach(async () => {
   logs = [vi.spyOn(console, 'error').mockImplementation(() => undefined)]
   app = await startAppWorld()
-  world = makeWorld({ appDeps: { guard: () => app.baseGuard, signInBrowser: async () => app.browser } })
-  await world.appRepo.saveAppSource(P1, { appUrl: app.app.appUrl, loginDomains: [] }, USERS.auditor.userId)
+  world = makeWorld({ appDeps: { guard: () => app.baseGuard, signInBrowser: async () => app.browser, connectionCheck: { secondLookMs: 0 } } })
+  // Its visitors get the sign-in form there, and an account its home page.
+  await world.appRepo.saveAppSource(P1, { appUrl: `${app.social.url}/start`, loginDomains: [] }, USERS.auditor.userId)
   const added = await request(world.app)
     .post(`/api/projects/${P1}/test-accounts`)
     .set(world.auth(USERS.auditor))
@@ -55,7 +56,7 @@ async function openAndSignIn(): Promise<string> {
   expect((await post('click', await centre('input[type="password"]'))).status).toBe(204)
   expect((await post('keys', { text: TEEN_PASSWORD })).status).toBe(204)
   expect((await post('keys', { key: 'Enter' })).status).toBe(204)
-  await page.waitForURL((url) => url.pathname !== '/login', { timeout: TEST_TIMEOUT_MS })
+  await page.getByRole('link', { name: 'Messages' }).waitFor({ timeout: TEST_TIMEOUT_MS })
   return windowId
 }
 
@@ -69,7 +70,8 @@ describe('opening a sign-in window and signing in through it', () => {
     expect(picture.status).toBe(200)
     expect(picture.headers['content-type']).toBe('image/jpeg')
     const done = await request(world.app).post(`${windowPath(windowId)}/done`).set(as('auditor')).send({})
-    expect(done.status).toBe(204)
+    expect(done.status).toBe(200)
+    expect(done.body).toEqual({ connected: true, canKeep: false, note: null })
     expect(signInWindowOf(windowId)).toBeNull()
     const after = await setup()
     expect(after.accounts[0].hasSavedSignIn).toBe(true)
@@ -110,8 +112,9 @@ describe('refusals', () => {
   it("another project's window, or a closed one, is not found", async () => {
     const windowId = (await open()).body.windowId as string
     expect((await request(world.app).get(`${windowPath(windowId, P2)}/picture`).set(as('auditorP2'))).status).toBe(404)
-    await request(world.app).post(`${windowPath(windowId)}/done`).set(as('auditor')).send({})
+    await request(world.app).delete(windowPath(windowId)).set(as('auditor'))
     expect((await request(world.app).get(`${windowPath(windowId)}/picture`).set(as('auditor'))).status).toBe(404)
+    expect((await request(world.app).post(`${windowPath(windowId)}/done`).set(as('auditor')).send({})).status).toBe(404)
   })
 
   it('a user who is not on the project is refused', async () => {
