@@ -16,6 +16,8 @@ import type { SubmissionStatus } from '../../types/index.js'
 export const SECRET = 'a-test-secret-that-is-at-least-32-chars-long'
 export const P1 = 'p-1'
 export const P2 = 'p-2'
+/** Another project of P1's head auditor, on the same platform. Its auditor isn't on P1. */
+export const P3 = 'p-3'
 /** The 32-byte key the test routers encrypt test-account passwords with. */
 export const TEST_SECRET_KEY = Buffer.alloc(32, 7)
 
@@ -28,6 +30,7 @@ export const USERS = {
   head: { userId: 'u-head', role: 'head_auditor' },
   auditor: { userId: 'u-aud', role: 'auditor' },
   auditorP2: { userId: 'u-aud2', role: 'auditor' },
+  auditorP3: { userId: 'u-aud3', role: 'auditor' },
   headP2: { userId: 'u-head2', role: 'head_auditor' },
   admin: { userId: 'u-admin', role: 'admin' },
   stranger: { userId: 'u-stranger', role: 'auditor' },
@@ -38,6 +41,8 @@ const ACCESS = new Map<string, ProjectAccess>([
   [`u-aud|${P1}`, 'auditor'],
   [`u-aud2|${P2}`, 'auditor'],
   [`u-head2|${P2}`, 'head_auditor'],
+  [`u-head|${P3}`, 'head_auditor'],
+  [`u-aud3|${P3}`, 'auditor'],
 ])
 
 export interface FakeAudit extends AuditData {
@@ -50,11 +55,13 @@ export function makeAudit(): FakeAudit {
   const submission = new Map<string, SubmissionStatus | null>([
     [P1, 'not_submitted'],
     [P2, 'not_submitted'],
+    [P3, 'not_submitted'],
   ])
   const applied: unknown[] = []
   const projects: ProjectInfo[] = [
     { projectId: P1, title: 'Audit one', platform: 'Example', headAuditorId: USERS.head.userId },
     { projectId: P2, title: 'Audit two', platform: 'Example', headAuditorId: USERS.headP2.userId },
+    { projectId: P3, title: 'Audit three', platform: 'Example', headAuditorId: USERS.head.userId },
   ]
   return {
     submission,

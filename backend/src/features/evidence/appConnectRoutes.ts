@@ -8,7 +8,7 @@ import type { Browser } from 'playwright'
 import { z } from 'zod'
 import type { AppRepository } from './appRepository.js'
 import type { AppRouterDeps } from './appRoutes.js'
-import { isAccountInUse, recordConnection } from './appConnection.js'
+import { isAccountInUse, recordConnection, usesAccounts } from './appConnection.js'
 import { confirmSignedIn, type ConfirmedSignIn } from './appConnectionCheck.js'
 import { insidePage, liveClickBody, liveDragBody, liveKeysBody, type LiveInput } from './appLiveInput.js'
 import { createSignInStore, type SavedSignIn, type SavedSignInStore } from './appSignIn.js'
@@ -21,8 +21,10 @@ import { logCaptureFailure } from './captureLog.js'
 import { fail, invalid, notFound, route, type ProjectGate } from './routeSupport.js'
 import { PROJECT_BUSY, sweepStaleRuns, type RunStartDeps } from './runStart.js'
 import { redactUrl } from './secrets.js'
+import type { EvidenceRun } from './types.js'
 
-const RUN_ACTIVE = "A check is running on this project. Try again once it's finished."
+export const RUN_ACTIVE = "A check is running on this project. Try again once it's finished."
+export const IN_USE_ELSEWHERE = "A check on another project is using the test accounts. Try again once it's finished."
 const NO_APP_ADDRESS = "Save the app's address first."
 const NEVER_CONNECTED = 'Connect this account first.'
 const NOT_OPENED = "The app's page couldn't be opened on this server. Try again in a few minutes."
@@ -41,11 +43,21 @@ export interface ConnectRouteCtx {
   keyOf: () => Buffer
 }
 
+type BusyDeps = Pick<RunStartDeps, 'repo' | 'now'> & { appRepo: AppRepository }
+
+/** The checks that other projects run with the test accounts of this one. */
+export async function checksElsewhere(deps: BusyDeps, holderProjectId: string): Promise<EvidenceRun[]> {
+  const projects = await deps.appRepo.listSharingProjects(holderProjectId)
+  const active = await Promise.all(projects.map((id) => sweepStaleRuns(deps, id)))
+  return active.flatMap((run) => (run !== null && usesAccounts(run) ? [run] : []))
+}
+
 /** Why the account can't be signed in, checked or given another login now, as a sentence, or null. Ask it under the project's lock. */
-export async function whyAccountIsBusy(deps: Pick<RunStartDeps, 'repo' | 'now'>, account: TestAccount): Promise<string | null> {
+export async function whyAccountIsBusy(deps: BusyDeps, account: TestAccount): Promise<string | null> {
   if (hasSignInWindow(account.projectId)) return WINDOW_OPEN
   const active = await sweepStaleRuns(deps, account.projectId)
-  return isAccountInUse(account, active === null ? [] : [active]) ? RUN_ACTIVE : null
+  if (isAccountInUse(account, active === null ? [] : [active])) return RUN_ACTIVE
+  return isAccountInUse(account, await checksElsewhere(deps, account.projectId)) ? IN_USE_ELSEWHERE : null
 }
 
 interface FreeAccount {

@@ -175,11 +175,19 @@ describe('recordConnection', () => {
 })
 
 describe('isAccountInUse', () => {
-  const run = { id: 'run-1', source: 'app', status: 'capturing' } as EvidenceRun
+  const run = { id: 'run-1', capturedInRunId: 'run-1', source: 'app', status: 'capturing' } as EvidenceRun
 
-  it.each(['not_connected', 'connected'] as const)('%s: in use while anything runs', (connection) => {
+  it.each(['not_connected', 'connected'] as const)('%s: in use while a check runs in the app', (connection) => {
     expect(isAccountInUse({ connection }, [run])).toBe(true)
     expect(isAccountInUse({ connection }, [])).toBe(false)
+  })
+
+  it.each([
+    ['a check of public pages', { source: 'pages' }],
+    ['a check of the code', { source: 'repo' }],
+    ['saved steps judged again', { capturedInRunId: 'run-0' }],
+  ] as const)('not by %s', (_what, over) => {
+    expect(isAccountInUse({ connection: 'connected' }, [{ ...run, ...over }])).toBe(false)
   })
 
   it('one that needs reconnecting never is: a run has stopped using it', () => {

@@ -8,15 +8,17 @@ import express, { Router, type RequestHandler, type Response } from 'express'
 import type { Browser } from 'playwright'
 import { z } from 'zod'
 import { requireSession, type Sessions } from '../auth/session.js'
-import { addConnectRoutes, whyAccountIsBusy } from './appConnectRoutes.js'
+import { usesAccounts } from './appConnection.js'
+import { addConnectRoutes, checksElsewhere, IN_USE_ELSEWHERE, RUN_ACTIVE, whyAccountIsBusy } from './appConnectRoutes.js'
 import type { ConfirmInput } from './appConnectionCheck.js'
 import { checkLoginDomains, isPublicSuffix } from './appLoginDomains.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
 import { insidePage, liveClickBody, liveDragBody, liveKeysBody, replayLiveInput, type LiveInput } from './appLiveInput.js'
 import { startAppRun } from './appRunStart.js'
+import { setupProjectOf, takeOverAddress, type SharedSetupDeps } from './appSharedSetup.js'
 import { INPUT_FAILED } from './appSignInLive.js'
 import type { AgeGroup, TestAccount, TestAccountPatch } from './appTypes.js'
-import { toAppChangeView, toAppSourceView, toAppStepView, toTestAccountView } from './appViews.js'
+import { toAppChangeView, toAppSourceView, toAppStepView, toSharedAccountView, toTestAccountView, type SharedFromView } from './appViews.js'
 import type { AuditData, ProjectAccess } from './auditData.js'
 import {
   API_REQUESTS_PER_MINUTE,
@@ -166,7 +168,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   const common = [requireSession(deps.sessions), userLimiter(deps.requestsPerMinute ?? API_REQUESTS_PER_MINUTE), validParams]
   const json = express.json({ limit: MAX_BODY_SIZE })
   const { authorise, onProject } = projectGate(deps.audit)
-  const runDeps: RunStartDeps & { appRepo: AppRepository } = { repo, audit: deps.audit, queue: deps.queue, acquire: deps.acquire, appRepo }
+  const runDeps: RunStartDeps & SharedSetupDeps = { repo, audit: deps.audit, queue: deps.queue, acquire: deps.acquire, appRepo }
   // Account writes of a project one at a time, so the 6-account and label checks hold. Separate from
   // the run lock: a write waits its turn instead of being refused while a run starts.
   const oneAtATime = createProjectQueue()
@@ -217,6 +219,37 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     }
   }
 
+  /**
+   * Work that gives the project an app address or a first account of its own, which ends its use of another project's accounts.
+   * Refused while a check of this project uses those, because their own project would no longer see that they are in use.
+   */
+  async function endingSharing<T>(res: Response, projectId: string, work: () => Promise<T>): Promise<T | null> {
+    const release = deps.acquire(projectId)
+    if (release === null) {
+      fail(res, 409, PROJECT_BUSY)
+      return null
+    }
+    try {
+      const isLinked = ((await appRepo.getAppSource(projectId))?.sharedFromProjectId ?? null) !== null
+      const active = isLinked ? await sweepStaleRuns(runDeps, projectId) : null
+      if (active !== null && usesAccounts(active)) {
+        fail(res, 409, RUN_ACTIVE)
+        return null
+      }
+      return await work()
+    } finally {
+      release()
+    }
+  }
+
+  /** The project holding the accounts, by name only for someone who can open it. */
+  async function sharedFrom(res: Response, holderProjectId: string): Promise<SharedFromView> {
+    const { userId, role } = sessionOf(res)
+    const access = await deps.audit.getProjectAccess(holderProjectId, userId, role)
+    const holder = access === null ? null : await deps.audit.getProjectInfo(holderProjectId)
+    return { projectId: holder?.projectId ?? null, title: holder?.title ?? null }
+  }
+
   const answerStart = (res: Response, outcome: StartOutcome): void => {
     if (outcome.ok) res.status(202).json({ run: toRunView(outcome.run) })
     else fail(res, outcome.status, outcome.error)
@@ -227,12 +260,19 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     ...common,
     onProject(BOTH),
     route(async (req, res) => {
-      const [app, accounts] = await Promise.all([appRepo.getAppSource(req.params.id), appRepo.listTestAccounts(req.params.id)])
+      const setup = await setupProjectOf(runDeps, req.params.id)
+      const isShared = setup?.shared ?? false
+      const app = setup?.source ?? (await appRepo.getAppSource(req.params.id))
+      const accounts = setup?.accounts ?? (await appRepo.listTestAccounts(req.params.id))
+      const toView = isShared ? toSharedAccountView : toTestAccountView
       // Whether each account has a saved sign-in, never the sign-in itself.
-      const views = await Promise.all(
-        accounts.map(async (a) => ({ ...toTestAccountView(a), hasSavedSignIn: (await appRepo.getSavedSignIn(a.id)) !== null })),
-      )
-      res.json({ app: app ? toAppSourceView(app) : null, accounts: views, secretKeyConfigured: deps.secretKey !== null })
+      const views = await Promise.all(accounts.map(async (a) => ({ ...toView(a), hasSavedSignIn: (await appRepo.getSavedSignIn(a.id)) !== null })))
+      res.json({
+        app: app ? toAppSourceView(app) : null,
+        accounts: views,
+        sharedFrom: setup !== null && isShared ? await sharedFrom(res, setup.source.projectId) : null,
+        secretKeyConfigured: deps.secretKey !== null,
+      })
     }),
   )
 
@@ -249,8 +289,8 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       const domains = checkLoginDomains(body.data.loginDomains)
       if (!domains.ok) return fail(res, 400, domains.error)
       const input = { appUrl: body.data.appUrl, loginDomains: domains.domains }
-      const app = await appRepo.saveAppSource(req.params.id, input, sessionOf(res).userId)
-      res.json({ app: toAppSourceView(app) })
+      const app = await endingSharing(res, req.params.id, () => appRepo.saveAppSource(req.params.id, input, sessionOf(res).userId))
+      if (app) res.json({ app: toAppSourceView(app) })
     }),
   )
 
@@ -273,19 +313,26 @@ export function createAppRouter(deps: AppRouterDeps): Router {
         // The id is made first: it is part of what the ciphertext is bound to.
         const id = randomUUID()
         const passwordCiphertext = encryptSecret(password, keyOf(), secretAad(projectId, id))
-        const account = await saveOrLabelTaken(res, [password, passwordCiphertext], () =>
-          appRepo.addTestAccount({
-            ...fields,
-            id,
-            projectId,
-            age: fields.age ?? null,
-            // Never the login name: with no handle, actions toward this account are refused.
-            handles: fields.handles ?? [],
-            untouched: fields.untouched ?? false,
-            passwordCiphertext,
-            createdBy: sessionOf(res).userId,
-          }),
-        )
+        const { userId } = sessionOf(res)
+        const add = () =>
+          saveOrLabelTaken(res, [password, passwordCiphertext], () =>
+            appRepo.addTestAccount({
+              ...fields,
+              id,
+              projectId,
+              age: fields.age ?? null,
+              // Never the login name: with no handle, actions toward this account are refused.
+              handles: fields.handles ?? [],
+              untouched: fields.untouched ?? false,
+              passwordCiphertext,
+              createdBy: userId,
+            }),
+          )
+        const addFirst = async () => {
+          await takeOverAddress(runDeps, projectId, userId)
+          return add()
+        }
+        const account = existing.length > 0 ? await add() : await endingSharing(res, projectId, addFirst)
         if (account) res.status(201).json({ account: toTestAccountView(account) })
       })
     }),
@@ -341,6 +388,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       if (!release) return fail(res, 409, PROJECT_BUSY)
       try {
         if (await sweepStaleRuns(runDeps, projectId)) return fail(res, 409, RUN_IN_PROGRESS)
+        if ((await checksElsewhere(runDeps, projectId)).length > 0) return fail(res, 409, IN_USE_ELSEWHERE)
         await appRepo.deleteTestAccount(account.id)
         res.status(204).end()
       } finally {

@@ -8,7 +8,8 @@ export interface TestAccountView {
   label: string
   ageGroup: AgeGroup
   age: number | null
-  loginName: string
+  /** Null for an account of another project: whoever only uses it doesn't see its login name. */
+  loginName: string | null
   handles: string[]
   untouched: boolean
   /** Always true: an account cannot be saved without one. The password itself is write-only. */
@@ -19,6 +20,12 @@ export interface TestAccountView {
   /** When the account was last seen signed in. */
   connectionCheckedAt: string | null
   updatedAt: string
+}
+
+/** The project holding the test accounts in use. Both null for someone who can't open that project. */
+export interface SharedFromView {
+  projectId: string | null
+  title: string | null
 }
 
 export interface AppSourceView {
@@ -70,6 +77,10 @@ export function toTestAccountView(account: TestAccount): TestAccountView {
     connectionCheckedAt: account.connectionCheckedAt,
     updatedAt: account.updatedAt,
   }
+}
+
+export function toSharedAccountView(account: TestAccount): TestAccountView {
+  return { ...toTestAccountView(account), loginName: null }
 }
 
 export function toAppSourceView(source: AppSource): AppSourceView {

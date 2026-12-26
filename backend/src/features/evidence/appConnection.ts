@@ -112,15 +112,19 @@ export async function recordConnection(
   return appRepo.updateTestAccount(accountId, { connection, connectionNote: note, ...(connection === 'connected' ? { connectionCheckedAt: at } : {}) })
 }
 
+/** Whether the run signs test accounts in. Judging saved steps again doesn't, nor do checks of public pages or code. */
+export const usesAccounts = (run: EvidenceRun): boolean => run.source === 'app' && run.capturedInRunId === run.id
+
 /**
  * Whether the account can't be signed in or checked now. `active`: the runs still going where it is used. A run has stopped
  * using an account that needs reconnecting, so that one can be reconnected at any time.
  */
 export function isAccountInUse(account: Pick<TestAccount, 'connection'>, active: readonly EvidenceRun[]): boolean {
-  return active.length > 0 && account.connection !== 'needs_reconnect'
+  return account.connection !== 'needs_reconnect' && active.some(usesAccounts)
 }
 
 export const ALL_NEED_RECONNECTING = 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.'
+export const ALL_NEED_RECONNECTING_ELSEWHERE = 'Every test account needs reconnecting. Press Reconnect in the project they belong to, then start the check again.'
 const NEEDS_RECONNECTING = 'This account needs reconnecting.'
 const TYPED_TODAY = 'The app asks this account to log in again, and SafetyAudit types a password at most once a day.'
 const TYPED_ELSEWHERE = 'Another check is signing this account in right now.'

@@ -4,7 +4,8 @@
  * back. A re-assess judges the recorded steps again without a browser. Like a pages run, it never
  * changes an answer or the score.
  */
-import { ALL_NEED_RECONNECTING, createPasswordGate } from './appConnection.js'
+import { createPasswordGate } from './appConnection.js'
+import { setupProjectOf, whyNobodyCanBeUsed, type ProjectSetup } from './appSharedSetup.js'
 import { createSignInStore } from './appSignIn.js'
 import { decideStep as groqDecideStep } from './appAgent.js'
 import { runCheck, type CheckDeps } from './appCheck.js'
@@ -19,7 +20,7 @@ import { unfinishedAppItems } from './appRunPlan.js'
 import type { SafetyContext } from './appSafety.js'
 import { createSessionPool, type AppSessionPool } from './appSession.js'
 import { isAiFinish, recordStep, SYSTEM_STEP } from './appSteps.js'
-import type { AgentAccount, AppChange, AppSource, AppStep, StoppedBy, TestAccount } from './appTypes.js'
+import type { AgentAccount, AppChange, AppSource, AppStep, StoppedBy } from './appTypes.js'
 import type { AssessItem } from './assess.js'
 import type { HelpLink } from './appHelpLinks.js'
 import { isOwnChrome } from './browser.js'
@@ -377,11 +378,15 @@ function configuredApp(ctx: RunCtx): AppRunnerDeps {
   return ctx.deps.app
 }
 
-async function loadAppSetup(ctx: RunCtx, appRepo: AppRepository): Promise<{ source: AppSource; accounts: TestAccount[] }> {
-  const source = await appRepo.getAppSource(ctx.run.projectId)
-  const accounts = await appRepo.listTestAccounts(ctx.run.projectId)
-  if (source === null || accounts.length === 0) throw new RunFailure(SETUP_REMOVED)
-  return { source, accounts }
+/** The app address and accounts the run uses, which another project may hold. */
+const setupOf = (ctx: RunCtx, appRepo: AppRepository): Promise<ProjectSetup | null> => setupProjectOf({ appRepo, audit: ctx.deps.audit }, ctx.run.projectId)
+
+async function loadAppSetup(ctx: RunCtx, appRepo: AppRepository): Promise<ProjectSetup> {
+  const setup = await setupOf(ctx, appRepo)
+  if (setup === null) throw new RunFailure(SETUP_REMOVED)
+  const why = whyNobodyCanBeUsed(setup)
+  if (why !== null) throw new RunFailure(why)
+  return setup
 }
 
 async function closePool(ctx: RunCtx, pool: AppSessionPool): Promise<void> {
@@ -398,7 +403,6 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   if (secretKey === null) throw new RunFailure(NOT_CONFIGURED)
   const { source, accounts } = await loadAppSetup(ctx, app.appRepo)
   const waitingForPerson = accounts.filter((a) => a.connection === 'needs_reconnect')
-  if (waitingForPerson.length === accounts.length) throw new RunFailure(ALL_NEED_RECONNECTING)
   const { items, platform } = await loadChecklist(ctx)
   const checked = pickedItems(items, ctx.run.checkedItemIds)
   await updateRun(ctx, { categoriesTotal: checked.length })
@@ -407,8 +411,9 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   // The sessions outlive the run's timeout, so that its changes can still be put back (ruling A22).
   // They end when a restore's grace runs out, and in any case when the pool is closed.
   const sessions = new AbortController()
-  // Each account keeps its own sealed sign-in between runs, so an app that asks a new device for a code asks once.
-  const signIns = createSignInStore({ repo: app.appRepo, key: secretKey, projectId: ctx.run.projectId, app: source })
+  // Each account keeps its own sealed sign-in between runs, so an app that asks a new device for a code asks once. It is
+  // sealed for the project holding the account, whichever project the run belongs to.
+  const signIns = createSignInStore({ repo: app.appRepo, key: secretKey, projectId: source.projectId, app: source })
   const pool = createSessionPool({ browser, baseGuard: ctx.deps.guard, app: source, accounts, secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), signIns })
   for (const account of waitingForPerson) pool.markUnusable(account.id, NEEDS_RECONNECTING)
   // One gate for the whole run: a password typed in one item isn't typed again in the next.
@@ -494,7 +499,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
   const meter = createMeter()
   const runCap = runTokenCap(targets.size)
   const helpPages = await helpPagesOf(ctx, appRepo)
-  const accounts = (await appRepo.listTestAccounts(ctx.run.projectId)).map(agentAccountOf)
+  const accounts = ((await setupOf(ctx, appRepo))?.accounts ?? []).map(agentAccountOf)
   let progress: Progress = { done: 0, stop: null, created: [] }
   // The run memory, as the capture run built it: each item is judged with the pages the items before it opened.
   let memory: AppStep[] = []

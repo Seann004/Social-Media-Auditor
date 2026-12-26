@@ -93,7 +93,7 @@ describe('refusals', () => {
   })
 
   it('a window is refused while an app run is going on the project', async () => {
-    vi.spyOn(world.repo, 'activeRun').mockResolvedValue({ id: 'run-1' } as never)
+    vi.spyOn(world.repo, 'activeRun').mockResolvedValue({ id: 'run-1', capturedInRunId: 'run-1', source: 'app' } as never)
     expect((await open()).status).toBe(409)
   })
 

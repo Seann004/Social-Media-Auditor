@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SubmissionStatus } from '../../../../src/types/index.js'
 import { startAppRun } from '../../../../src/features/evidence/appRunStart.js'
 import { unfinishedAppItems } from '../../../../src/features/evidence/appRunPlan.js'
+import type { SharedSetupDeps } from '../../../../src/features/evidence/appSharedSetup.js'
+import type { ProjectInfo } from '../../../../src/features/evidence/auditData.js'
 import { APP_PROMPT_VERSION, MAX_RUNS_PER_PROJECT_PER_DAY, PROMPT_VERSION } from '../../../../src/features/evidence/config.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
@@ -11,20 +13,23 @@ import { startReassess, startRun, type RunStartDeps } from '../../../../src/feat
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { item } from '../../../fixtures/runnerWorld.js'
 
-const windows = vi.hoisted(() => ({ open: false }))
+const windows = vi.hoisted(() => ({ openOn: null as string | null }))
 vi.mock('../../../../src/features/evidence/appSignInLive.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/features/evidence/appSignInLive.js')>()),
-  hasSignInWindow: () => windows.open,
+  hasSignInWindow: (projectId: string) => windows.openOn === projectId,
 }))
 
 const PROJECT = 'project-1'
+/** A later project of the same head auditor on the same app. */
+const NEW_PROJECT = 'project-2'
+const info = (projectId: string): ProjectInfo => ({ projectId, title: 'An audit', platform: 'Example', headAuditorId: 'u1' })
 const ITEMS = [
   item('i1', 'Privacy', 'Are teen accounts private by default?'),
   item('i2', 'Privacy', 'Can teens hide their activity status?'),
   item('i3', 'Messaging', 'Can an adult stranger message a teen account?'),
 ]
 
-type Deps = RunStartDeps & { appRepo: ReturnType<typeof createMemoryAppRepository> }
+type Deps = RunStartDeps & SharedSetupDeps
 
 let repo: ReturnType<typeof createMemoryRepository>
 let appRepo: ReturnType<typeof createMemoryAppRepository>
@@ -34,7 +39,7 @@ let queued: string[]
 let deps: Deps
 
 beforeEach(async () => {
-  windows.open = false
+  windows.openOn = null
   repo = createMemoryRepository()
   appRepo = createMemoryAppRepository()
   submission = 'not_submitted'
@@ -44,7 +49,12 @@ beforeEach(async () => {
   deps = {
     repo,
     appRepo,
-    audit: { getSubmissionStatus: async () => submission, listChecklistItems: async () => [...checklist] },
+    audit: {
+      getSubmissionStatus: async () => submission,
+      listChecklistItems: async () => [...checklist],
+      getProjectInfo: async (id) => info(id),
+      listSiblingProjects: async () => [info(PROJECT), info(NEW_PROJECT)],
+    },
     queue,
     acquire: createProjectLock(),
   }
@@ -144,7 +154,7 @@ describe('startAppRun', () => {
 
   it('refuses while a sign-in window is open, also one that opened just before this start got its turn', async () => {
     const acquire = (): (() => void) => {
-      windows.open = true
+      windows.openOn = PROJECT
       return () => undefined
     }
     const error = 'A sign-in window is open on this project. Finish or cancel it first.'
@@ -177,6 +187,42 @@ describe('startAppRun', () => {
     const refusal = `This project has used its ${MAX_RUNS_PER_PROJECT_PER_DAY} runs for today. Try again tomorrow.`
     expect(await startAppRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 429, error: refusal })
     expect(await startRun(deps, PROJECT, 'u1')).toEqual({ ok: false, status: 429, error: refusal })
+  })
+})
+
+describe("startAppRun with another project's accounts", () => {
+  beforeEach(async () => {
+    await appRepo.updateTestAccount('acc-teen', { connection: 'connected', connectionCheckedAt: '2026-12-26T08:00:00.000Z' })
+  })
+
+  it('links the project to the one holding them before the run is made, and leaves both free again', async () => {
+    let linkedTo: string | null | undefined
+    const createRun: typeof repo.createRun = async (run) => {
+      linkedTo = (await appRepo.getAppSource(NEW_PROJECT))?.sharedFromProjectId
+      return repo.createRun(run)
+    }
+    const outcome = await startAppRun({ ...deps, repo: { ...repo, createRun } }, NEW_PROJECT, 'u1', ['i1'])
+    expect(outcome).toMatchObject({ ok: true, run: { projectId: NEW_PROJECT } })
+    expect(linkedTo).toBe(PROJECT)
+    expect(deps.acquire(PROJECT)).not.toBeNull()
+    expect(deps.acquire(NEW_PROJECT)).not.toBeNull()
+  })
+
+  it('refuses while the project holding them is busy, or signs one of them in', async () => {
+    const release = deps.acquire(PROJECT)
+    expect(await startAppRun(deps, NEW_PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error: 'Something else is starting on this project. Try again in a moment.' })
+    release?.()
+    windows.openOn = PROJECT
+    const error = 'A sign-in window is open on the project these test accounts belong to. Finish or cancel it there first.'
+    expect(await startAppRun(deps, NEW_PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
+    expect(queued).toEqual([])
+  })
+
+  it('says where to reconnect them when every one needs it', async () => {
+    await appRepo.linkAppSource(NEW_PROJECT, (await appRepo.getAppSource(PROJECT))!, 'u1')
+    await appRepo.updateTestAccount('acc-teen', { connection: 'needs_reconnect' })
+    const error = 'Every test account needs reconnecting. Press Reconnect in the project they belong to, then start the check again.'
+    expect(await startAppRun(deps, NEW_PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
   })
 })
 

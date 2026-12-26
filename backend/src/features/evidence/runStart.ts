@@ -92,33 +92,38 @@ export async function createAndQueue(deps: RunStartDeps, plan: NewRunPlan, prepa
   const release = deps.acquire(plan.projectId)
   if (!release) return refuse(409, PROJECT_BUSY)
   try {
-    const submission = await deps.audit.getSubmissionStatus(plan.projectId)
-    if (submission === null) return refuse(404, 'The project no longer exists.')
-    if (LOCKED_SUBMISSION_STATUSES.includes(submission)) {
-      return refuse(409, 'The audit has been submitted, so its answers can no longer change.')
-    }
-    const prepared = await prepare()
-    if (prepared.refusal) return prepared.refusal
-    if (await sweepStaleRuns(deps, plan.projectId)) return refuse(409, RUN_IN_PROGRESS)
-    const since = new Date((deps.now ?? Date.now)() - RUNS_WINDOW_MS).toISOString()
-    const dailyLimit = maxRunsPerProjectPerDay()
-    if ((await deps.repo.countRunsSince(plan.projectId, since)) >= dailyLimit) {
-      return refuse(429, `This project has used its ${dailyLimit} runs for today. Try again tomorrow.`)
-    }
-    const run = await deps.repo.createRun({
-      projectId: plan.projectId,
-      startedBy: plan.userId,
-      scope: plan.scope,
-      ...(prepared.capturedInRunId ? { capturedInRunId: prepared.capturedInRunId } : {}),
-      ...(prepared.source ? { source: prepared.source } : {}),
-      ...(prepared.checkedItemIds ? { checkedItemIds: prepared.checkedItemIds } : {}),
-      ...(prepared.promptVersion ? { promptVersion: prepared.promptVersion } : {}),
-    })
-    deps.queue.enqueue(run.id)
-    return { ok: true, run }
+    return await createUnderLock(deps, plan, prepare)
   } finally {
     release()
   }
+}
+
+/** The same for a caller that holds the project's lock. */
+export async function createUnderLock(deps: RunStartDeps, plan: NewRunPlan, prepare: () => Promise<Prepared>): Promise<StartOutcome> {
+  const submission = await deps.audit.getSubmissionStatus(plan.projectId)
+  if (submission === null) return refuse(404, 'The project no longer exists.')
+  if (LOCKED_SUBMISSION_STATUSES.includes(submission)) {
+    return refuse(409, 'The audit has been submitted, so its answers can no longer change.')
+  }
+  const prepared = await prepare()
+  if (prepared.refusal) return prepared.refusal
+  if (await sweepStaleRuns(deps, plan.projectId)) return refuse(409, RUN_IN_PROGRESS)
+  const since = new Date((deps.now ?? Date.now)() - RUNS_WINDOW_MS).toISOString()
+  const dailyLimit = maxRunsPerProjectPerDay()
+  if ((await deps.repo.countRunsSince(plan.projectId, since)) >= dailyLimit) {
+    return refuse(429, `This project has used its ${dailyLimit} runs for today. Try again tomorrow.`)
+  }
+  const run = await deps.repo.createRun({
+    projectId: plan.projectId,
+    startedBy: plan.userId,
+    scope: plan.scope,
+    ...(prepared.capturedInRunId ? { capturedInRunId: prepared.capturedInRunId } : {}),
+    ...(prepared.source ? { source: prepared.source } : {}),
+    ...(prepared.checkedItemIds ? { checkedItemIds: prepared.checkedItemIds } : {}),
+    ...(prepared.promptVersion ? { promptVersion: prepared.promptVersion } : {}),
+  })
+  deps.queue.enqueue(run.id)
+  return { ok: true, run }
 }
 
 /** A run that captures pages from the saved addresses, then assesses every category. */
