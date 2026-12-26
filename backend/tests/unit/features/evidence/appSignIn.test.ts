@@ -3,11 +3,15 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   appCookies,
   createSignInStore,
+  inAppScope,
   openSignIn,
   sealSignIn,
   type SavedCookie,
+  type SavedOrigin,
+  type SavedSignIn,
   type SignInRepo,
 } from '../../../../src/features/evidence/appSignIn.js'
+import { SIGN_IN_MAX_BYTES } from '../../../../src/features/evidence/config.js'
 import { encryptSecret, secretAad } from '../../../../src/features/evidence/secrets.js'
 import type { AppSource } from '../../../../src/features/evidence/appTypes.js'
 
@@ -25,6 +29,7 @@ const app: AppSource = {
   projectId: PROJECT,
   appUrl: 'https://www.app.test/',
   loginDomains: ['login.app.test'],
+  sharedFromProjectId: null,
   updatedBy: null,
   updatedAt: '2026-12-12T00:00:00Z',
 }
@@ -32,6 +37,14 @@ const app: AppSource = {
 const SID = cookie('sid', '.app.test', 'session-123')
 const LOGIN = cookie('auth', 'login.app.test')
 const TRACKER = cookie('track', '.ads.example')
+
+const stored = (origin: string, value = 'v'): SavedOrigin => ({ origin, localStorage: [{ name: 'key', value }] })
+const APP_STORAGE: SavedOrigin = { ...stored('https://www.app.test', 'token-456'), indexedDB: [{ name: 'auth', version: 1, stores: [] }] }
+const LOGIN_STORAGE = stored('https://login.app.test')
+const AD_STORAGE = stored('https://cdn.ads.example')
+/** A whole sign-in: the app's cookies, and what the app and its log-in address stored in the browser. */
+const SIGN_IN: SavedSignIn = { cookies: [SID, LOGIN], origins: [APP_STORAGE, LOGIN_STORAGE] }
+const SIGN_IN_LABEL = `${secretAad(PROJECT, ACCOUNT)}#sign-in`
 
 /** An in-memory repo; `fail` makes every call throw. */
 function memoryRepo(fail = false): SignInRepo & { blobs: Map<string, string | null> } {
@@ -61,14 +74,34 @@ describe('appCookies', () => {
   })
 })
 
+describe('inAppScope', () => {
+  it("keeps the cookies and storage of the app and its log-in address, and drops other sites'", () => {
+    const all: SavedSignIn = { cookies: [SID, TRACKER, LOGIN], origins: [AD_STORAGE, APP_STORAGE, LOGIN_STORAGE] }
+    expect(inAppScope(all, app.appUrl, app.loginDomains)).toEqual(SIGN_IN)
+  })
+})
+
 describe('sealSignIn and openSignIn', () => {
-  it('round trips the cookies for the same key, project and account', () => {
-    const blob = sealSignIn([SID, LOGIN], KEY, PROJECT, ACCOUNT)
-    expect(openSignIn(blob, KEY, PROJECT, ACCOUNT)).toEqual([SID, LOGIN])
+  it('round trips a whole sign-in for the same key, project and account', () => {
+    const blob = sealSignIn(SIGN_IN, KEY, PROJECT, ACCOUNT)
+    expect(openSignIn(blob, KEY, PROJECT, ACCOUNT)).toEqual(SIGN_IN)
   })
 
-  it('does not hold the cookie values in clear', () => {
-    expect(sealSignIn([SID], KEY, PROJECT, ACCOUNT)).not.toContain('session-123')
+  it('still opens a sign-in saved before storage was kept: a plain list of cookies', () => {
+    const blob = encryptSecret(JSON.stringify([SID, LOGIN]), KEY, SIGN_IN_LABEL)
+    expect(openSignIn(blob, KEY, PROJECT, ACCOUNT)).toEqual({ cookies: [SID, LOGIN], origins: [] })
+  })
+
+  it("keeps a partitioned cookie's partition, without which the browser would treat it as another cookie", () => {
+    const partitioned: SavedCookie = { ...SID, partitionKey: 'https://app.test', _crHasCrossSiteAncestor: false }
+    const blob = sealSignIn({ cookies: [partitioned], origins: [] }, KEY, PROJECT, ACCOUNT)
+    expect(openSignIn(blob, KEY, PROJECT, ACCOUNT)?.cookies).toEqual([partitioned])
+  })
+
+  it('does not hold cookie or storage values in clear', () => {
+    const blob = sealSignIn(SIGN_IN, KEY, PROJECT, ACCOUNT)
+    expect(blob).not.toContain('session-123')
+    expect(blob).not.toContain('token-456')
   })
 
   it.each([
@@ -76,7 +109,7 @@ describe('sealSignIn and openSignIn', () => {
     ['another project', KEY, 'project-2', ACCOUNT],
     ['another account', KEY, PROJECT, 'account-2'],
   ])('gives nothing for %s', (_label, key, project, account) => {
-    const blob = sealSignIn([SID], KEY, PROJECT, ACCOUNT)
+    const blob = sealSignIn(SIGN_IN, KEY, PROJECT, ACCOUNT)
     expect(openSignIn(blob, key, project, account)).toBeNull()
   })
 
@@ -86,30 +119,53 @@ describe('sealSignIn and openSignIn', () => {
   })
 
   it('gives nothing for damaged data', () => {
-    const blob = sealSignIn([SID], KEY, PROJECT, ACCOUNT)
+    const blob = sealSignIn(SIGN_IN, KEY, PROJECT, ACCOUNT)
     expect(openSignIn(blob.slice(0, -6), KEY, PROJECT, ACCOUNT)).toBeNull()
     expect(openSignIn('garbage', KEY, PROJECT, ACCOUNT)).toBeNull()
   })
 
-  it('gives nothing when the sealed text is not a cookie list', () => {
-    const blob = encryptSecret('{"not":"cookies"}', KEY, `${secretAad(PROJECT, ACCOUNT)}#sign-in`)
+  it.each([
+    ['is something else', { not: 'cookies' }],
+    ['has a version this server does not know', { v: 3, cookies: [], origins: [] }],
+    ['has storage of the wrong shape', { v: 2, cookies: [], origins: [{ origin: 'https://www.app.test' }] }],
+  ])('gives nothing when the sealed text %s', (_label, content) => {
+    const blob = encryptSecret(JSON.stringify(content), KEY, SIGN_IN_LABEL)
     expect(openSignIn(blob, KEY, PROJECT, ACCOUNT)).toBeNull()
   })
 })
 
-describe('createSignInStore', () => {
-  it('saves only the app cookies and loads them back', async () => {
-    const repo = memoryRepo()
-    const store = createSignInStore({ repo, key: KEY, projectId: PROJECT, app })
-    await store.save(ACCOUNT, [SID, TRACKER])
-    expect(await store.load(ACCOUNT)).toEqual([SID])
+describe('a sign-in too big to keep whole', () => {
+  const big = 'x'.repeat(SIGN_IN_MAX_BYTES)
+  const reopened = (signIn: SavedSignIn): SavedSignIn | null => openSignIn(sealSignIn(signIn, KEY, PROJECT, ACCOUNT), KEY, PROJECT, ACCOUNT)
+
+  it("leaves out the app's browser database first", () => {
+    const signIn: SavedSignIn = { cookies: [SID], origins: [{ ...APP_STORAGE, indexedDB: [{ name: 'cache', version: 1, stores: [big] }] }] }
+    expect(reopened(signIn)).toEqual({ cookies: [SID], origins: [{ origin: APP_STORAGE.origin, localStorage: APP_STORAGE.localStorage }] })
   })
 
-  it('clears the saved sign-in when no app cookie is left', async () => {
+  it('then leaves out local storage, and always keeps the cookies', () => {
+    const signIn: SavedSignIn = { cookies: [SID], origins: [{ ...APP_STORAGE, localStorage: [{ name: 'cache', value: big }] }] }
+    expect(reopened(signIn)).toEqual({ cookies: [SID], origins: [] })
+  })
+
+  it('stays within the limit once storage is left out', () => {
+    const signIn: SavedSignIn = { cookies: [SID], origins: [{ ...APP_STORAGE, localStorage: [{ name: 'cache', value: big }] }] }
+    expect(sealSignIn(signIn, KEY, PROJECT, ACCOUNT).length).toBeLessThan(SIGN_IN_MAX_BYTES)
+  })
+})
+
+describe('createSignInStore', () => {
+  it("saves only what is the app's, says so, and loads it back", async () => {
+    const store = createSignInStore({ repo: memoryRepo(), key: KEY, projectId: PROJECT, app })
+    expect(await store.save(ACCOUNT, { cookies: [SID, TRACKER], origins: [APP_STORAGE, AD_STORAGE] })).toBe(true)
+    expect(await store.load(ACCOUNT)).toEqual({ cookies: [SID], origins: [APP_STORAGE] })
+  })
+
+  it('clears the saved sign-in when nothing of the app is left in it', async () => {
     const repo = memoryRepo()
-    repo.blobs.set(ACCOUNT, sealSignIn([SID], KEY, PROJECT, ACCOUNT))
+    repo.blobs.set(ACCOUNT, sealSignIn(SIGN_IN, KEY, PROJECT, ACCOUNT))
     const store = createSignInStore({ repo, key: KEY, projectId: PROJECT, app })
-    await store.save(ACCOUNT, [TRACKER])
+    expect(await store.save(ACCOUNT, { cookies: [TRACKER], origins: [AD_STORAGE] })).toBe(true)
     expect(repo.blobs.get(ACCOUNT)).toBeNull()
     expect(await store.load(ACCOUNT)).toBeNull()
   })
@@ -119,12 +175,15 @@ describe('createSignInStore', () => {
     expect(await store.load(ACCOUNT)).toBeNull()
   })
 
-  it('never throws when the repo fails, and logs no cookie value', async () => {
+  it("says so when the database refuses, never throws, and logs only the kind of error", async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const store = createSignInStore({ repo: memoryRepo(true), key: KEY, projectId: PROJECT, app })
-    await expect(store.save(ACCOUNT, [SID])).resolves.toBeUndefined()
+    await expect(store.save(ACCOUNT, SIGN_IN)).resolves.toBe(false)
     await expect(store.load(ACCOUNT)).resolves.toBeNull()
-    expect(error.mock.calls.flat().join(' ')).not.toContain('session-123')
+    const logged = JSON.stringify(error.mock.calls)
+    expect(error).toHaveBeenCalledTimes(2)
+    expect(logged).toContain('Error')
+    for (const secret of ['session-123', 'token-456', 'db down']) expect(logged).not.toContain(secret)
     error.mockRestore()
   })
 })

@@ -777,10 +777,14 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (action.type === 'click' && el !== null && before !== null) {
       // Still on the login path with a password field showing: the sign-in failed (ruling A18).
       const stillSigningIn = loginPaths.get(who.id) === pathOf(afterUrl) && after?.hasPasswordField === true
-      if (signInClick && stillSigningIn) pool.noteLoginFailure(who.id)
+      if (signInClick && stillSigningIn) {
+        pool.noteLoginFailure(who.id)
+        pool.noteSignedIn(who.id, false)
+      }
       if (signInClick) passwordWaiting = new Set([...passwordWaiting].filter((id) => id !== who.id))
       // A sign-in counts only after a password was filled for the account: a "Log in" link on a public page is not one.
       signedInNow = signInClick && loginPaths.has(who.id) && !stillSigningIn
+      if (signedInNow) pool.noteSignedIn(who.id, true)
       await noteSave(el, before, who)
     }
     // The app turning sign-in away for now: the account is not tried again in this run.

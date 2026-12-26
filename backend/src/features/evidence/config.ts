@@ -204,6 +204,10 @@ export const APP_MAX_HANDLES = 5
 
 // Giving up
 export const APP_LOGIN_FAILURES_BEFORE_UNUSABLE = 2
+/** A test account's saved sign-in, sealed. A bigger one leaves out what the app stored in the browser; its cookies always stay. */
+export const SIGN_IN_MAX_BYTES = 2_000_000
+/** How long reading an app's browser databases may take before a sign-in is kept without them. */
+export const SIGN_IN_DATABASES_MS = 10_000
 export const APP_UNREADABLE_REPLIES_BEFORE_STOP = 3
 /** Refused or failed steps in a row after which a check stops: the AI is stuck, and each further step costs tokens for nothing. */
 export const APP_STALLED_STEPS_BEFORE_STOP = 4

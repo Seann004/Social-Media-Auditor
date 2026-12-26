@@ -1,13 +1,16 @@
 /**
- * A test account's saved sign-in: the app's cookies at the end of a run, sealed with the same key as the account's
- * password, so the next run's fresh session for that account starts signed in. Some apps ask a new
- * device to prove who it is; with the sign-in kept, that is asked once per account instead of every run. Accounts
- * never share cookies: each one has its own. Saving and loading never stop a run.
+ * A test account's saved sign-in: the app's cookies and what the app stored in the browser (local storage and browser
+ * databases), sealed with the same key as the account's password, so the next run's fresh session for that account starts
+ * signed in. Some apps ask a new device to prove who it is; with the sign-in kept, that is asked once per account instead of
+ * every run. Accounts never share a sign-in: each one has its own. Saving and loading never stop a run.
  */
+import type { BrowserContext } from 'playwright'
 import { z } from 'zod'
 import { isInAppScope } from './appGuard.js'
 import type { AppSource } from './appTypes.js'
+import { withinTimeout } from './browser.js'
 import { logCaptureFailure } from './captureLog.js'
+import { SIGN_IN_DATABASES_MS, SIGN_IN_MAX_BYTES } from './config.js'
 import { decryptSecret, encryptSecret, secretAad } from './secrets.js'
 
 export interface SavedCookie {
@@ -19,6 +22,22 @@ export interface SavedCookie {
   httpOnly: boolean
   secure: boolean
   sameSite: 'Strict' | 'Lax' | 'None'
+  /** A cookie kept apart per top-level site. Without its partition it would go back as another cookie. */
+  partitionKey?: string
+  _crHasCrossSiteAncestor?: boolean
+}
+
+/** What one address stored in the browser besides cookies. */
+export interface SavedOrigin {
+  origin: string
+  localStorage: { name: string; value: string }[]
+  /** Browser databases, as the browser gave them. */
+  indexedDB?: unknown[]
+}
+
+export interface SavedSignIn {
+  cookies: SavedCookie[]
+  origins: SavedOrigin[]
 }
 
 /** Where sealed sign-ins are kept: one per test account, null when there is none. */
@@ -28,10 +47,10 @@ export interface SignInRepo {
 }
 
 export interface SavedSignInStore {
-  /** The account's saved app cookies, or null when there are none or they cannot be read. Never throws. */
-  load(accountId: string): Promise<SavedCookie[] | null>
-  /** Keeps the app's cookies among these (none left clears it). Never throws. */
-  save(accountId: string, cookies: readonly SavedCookie[]): Promise<void>
+  /** The account's saved sign-in, or null when there is none or it cannot be read. Never throws. */
+  load(accountId: string): Promise<SavedSignIn | null>
+  /** Keeps the app's part of this sign-in (nothing left clears it). False when it could not be stored. Never throws. */
+  save(accountId: string, signIn: SavedSignIn): Promise<boolean>
 }
 
 const cookieSchema = z.object({
@@ -43,8 +62,26 @@ const cookieSchema = z.object({
   httpOnly: z.boolean(),
   secure: z.boolean(),
   sameSite: z.enum(['Strict', 'Lax', 'None']),
+  partitionKey: z.string().optional(),
+  _crHasCrossSiteAncestor: z.boolean().optional(),
 })
 const cookiesSchema = z.array(cookieSchema)
+const signInSchema = z.object({
+  cookies: cookiesSchema,
+  origins: z.array(
+    z.object({
+      origin: z.string(),
+      localStorage: z.array(z.object({ name: z.string(), value: z.string() })),
+      indexedDB: z.array(z.unknown()).optional(),
+    }),
+  ),
+})
+const SEALED_VERSION = 2
+/** What a blob holds. One sealed before the app's storage was kept too is a plain list of cookies. */
+const sealedSchema = z.union([
+  cookiesSchema.transform((cookies): SavedSignIn => ({ cookies, origins: [] })),
+  signInSchema.extend({ v: z.literal(SEALED_VERSION) }).transform(({ cookies, origins }): SavedSignIn => ({ cookies, origins })),
+])
 
 /** A label of its own, so a sealed password never opens as a sign-in, nor a sign-in as a password. */
 function signInAad(projectId: string, accountId: string): string {
@@ -63,21 +100,50 @@ export function appCookies(cookies: readonly SavedCookie[], appUrl: string, logi
   })
 }
 
-export function sealSignIn(cookies: readonly SavedCookie[], key: Buffer, projectId: string, accountId: string): string {
-  return encryptSecret(JSON.stringify(cookies), key, signInAad(projectId, accountId))
+/** The app's part of a sign-in: its cookies, and what the app's own addresses and its sign-in domains stored. */
+export function inAppScope(signIn: SavedSignIn, appUrl: string, loginDomains: string[]): SavedSignIn {
+  return {
+    cookies: appCookies(signIn.cookies, appUrl, loginDomains),
+    origins: signIn.origins.filter((stored) => isInAppScope(stored.origin, appUrl, loginDomains)),
+  }
 }
 
-/** The sealed cookies, or null for another key, project or account, a password, or damaged data. */
-export function openSignIn(blob: string, key: Buffer, projectId: string, accountId: string): SavedCookie[] | null {
+function withoutDatabases(signIn: SavedSignIn): SavedSignIn {
+  return { cookies: signIn.cookies, origins: signIn.origins.map(({ origin, localStorage }) => ({ origin, localStorage })) }
+}
+
+/** The sealed sign-in, of at most SIGN_IN_MAX_BYTES: too big, it leaves out the browser databases, then local storage. */
+export function sealSignIn(signIn: SavedSignIn, key: Buffer, projectId: string, accountId: string): string {
+  const seal = ({ cookies, origins }: SavedSignIn): string =>
+    encryptSecret(JSON.stringify({ v: SEALED_VERSION, cookies, origins }), key, signInAad(projectId, accountId))
+  const whole = seal(signIn)
+  if (whole.length <= SIGN_IN_MAX_BYTES) return whole
+  const smaller = seal(withoutDatabases(signIn))
+  return smaller.length <= SIGN_IN_MAX_BYTES ? smaller : seal({ cookies: signIn.cookies, origins: [] })
+}
+
+/** The sealed sign-in, or null for another key, project or account, a password, or damaged data. */
+export function openSignIn(blob: string, key: Buffer, projectId: string, accountId: string): SavedSignIn | null {
   try {
-    const parsed = cookiesSchema.safeParse(JSON.parse(decryptSecret(blob, key, signInAad(projectId, accountId))))
+    const parsed = sealedSchema.safeParse(JSON.parse(decryptSecret(blob, key, signInAad(projectId, accountId))))
     return parsed.success ? parsed.data : null
   } catch {
     return null
   }
 }
 
-/** Only the kind of error reaches the log: its message could hold a cookie. */
+/** The whole sign-in of a browser context. Browser databases that can't be read, or not in time, are left out. */
+export async function takeSignIn(context: BrowserContext, databasesMs = SIGN_IN_DATABASES_MS): Promise<SavedSignIn> {
+  const whole = withinTimeout(context.storageState({ indexedDB: true }), databasesMs, 'Reading the browser databases')
+  return signInSchema.parse(await whole.catch(() => context.storageState()))
+}
+
+/** Puts a saved sign-in into a fresh context, before its first page. Browser databases that can't be put back are left out. */
+export async function putSignIn(context: BrowserContext, signIn: SavedSignIn): Promise<void> {
+  await context.setStorageState(signIn).catch(() => context.setStorageState(withoutDatabases(signIn)))
+}
+
+/** Only the kind of error reaches the log: its message could hold a cookie or a stored value. */
 function logFailure(what: string, appUrl: string, err: unknown): void {
   logCaptureFailure(what, appUrl, err instanceof Error ? err.name : 'error')
 }
@@ -94,12 +160,15 @@ export function createSignInStore(opts: { repo: SignInRepo; key: Buffer; project
         return null
       }
     },
-    async save(accountId, cookies) {
+    async save(accountId, signIn) {
       try {
-        const kept = appCookies(cookies, app.appUrl, app.loginDomains)
-        await repo.setSavedSignIn(accountId, kept.length === 0 ? null : sealSignIn(kept, key, projectId, accountId))
+        const kept = inAppScope(signIn, app.appUrl, app.loginDomains)
+        const empty = kept.cookies.length === 0 && kept.origins.length === 0
+        await repo.setSavedSignIn(accountId, empty ? null : sealSignIn(kept, key, projectId, accountId))
+        return true
       } catch (err) {
         logFailure('Could not save a sign-in', app.appUrl, err)
+        return false
       }
     },
   }

@@ -76,12 +76,6 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
   // Held before the first wait, so two opens at once cannot both pass the check.
   projects = new Set(projects).add(input.projectId)
   const abort = new AbortController()
-  let keep = false
-  // Loads as runs do; saves only once Done was pressed.
-  const signIns: SavedSignInStore = {
-    load: (accountId) => input.signIns.load(accountId),
-    save: (accountId, cookies) => (keep ? input.signIns.save(accountId, cookies) : Promise.resolve()),
-  }
   const pool: AppSessionPool = createSessionPool({
     browser: input.browser,
     baseGuard: input.baseGuard,
@@ -90,7 +84,9 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
     secretKey: input.secretKey,
     signal: abort.signal,
     aborted: new Promise((resolve) => abort.signal.addEventListener('abort', () => resolve(null), { once: true })),
-    signIns,
+    signIns: input.signIns,
+    // A sign-in made in the audit Chrome's own profile would never be saved.
+    borrowProfile: false,
   })
   let session: AppSession
   try {
@@ -111,7 +107,8 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
   const close = (save: boolean): Promise<void> => {
     if (closing !== null) return closing
     clearTimeout(idleTimer)
-    keep = save
+    // Only an account seen signed in is saved as the sessions close, so without Done nothing is kept.
+    if (save) pool.noteSignedIn(input.account.id, true)
     windows = without(windows, id)
     closing = (async () => {
       try {

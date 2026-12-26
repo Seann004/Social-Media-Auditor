@@ -3,28 +3,41 @@ import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { createSessionPool, type AppSession, type AppSessionPool } from '../../../../src/features/evidence/appSession.js'
-import type { SavedCookie, SavedSignInStore } from '../../../../src/features/evidence/appSignIn.js'
-import type { AppElement, AppView } from '../../../../src/features/evidence/appTypes.js'
+import { takeSignIn, type SavedSignIn, type SavedSignInStore } from '../../../../src/features/evidence/appSignIn.js'
+import type { AppElement, AppView, TestAccount } from '../../../../src/features/evidence/appTypes.js'
 
-/** Each test account keeps its own sign-in between runs: saved when the run's sessions close, loaded when the next run opens them. */
+/**
+ * Each test account keeps its own sign-in between runs: saved during the run and when its sessions close, but only while the
+ * account was seen signed in, and loaded when the next run opens it.
+ */
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS })
 
 interface FakeStore extends SavedSignInStore {
-  saved: ReadonlyMap<string, SavedCookie[]>
+  saved: ReadonlyMap<string, SavedSignIn>
   loads: string[]
+  /** The accounts saved, in order. */
+  saves: string[]
 }
 
-function fakeStore(failLoad = false): FakeStore {
+/** `refuses`: how many saves the store turns down before it takes one. */
+function fakeStore(opts: { failLoad?: boolean; refuses?: number } = {}): FakeStore {
+  let refusals = opts.refuses ?? 0
   const store: FakeStore = {
     saved: new Map(),
     loads: [],
+    saves: [],
     async load(accountId) {
       store.loads = [...store.loads, accountId]
-      if (failLoad) return null
-      return store.saved.get(accountId) ?? null
+      return opts.failLoad ? null : (store.saved.get(accountId) ?? null)
     },
-    async save(accountId, cookies) {
-      store.saved = new Map(store.saved).set(accountId, [...cookies])
+    async save(accountId, signIn) {
+      store.saves = [...store.saves, accountId]
+      if (refusals > 0) {
+        refusals -= 1
+        return false
+      }
+      store.saved = new Map(store.saved).set(accountId, signIn)
+      return true
     },
   }
   return store
@@ -33,11 +46,11 @@ function fakeStore(failLoad = false): FakeStore {
 let world: AppWorld
 let pools: AppSessionPool[] = []
 
-function poolWith(signIns?: SavedSignInStore): AppSessionPool {
+function poolWith(signIns?: SavedSignInStore, appPath = '/login'): AppSessionPool {
   const pool = createSessionPool({
     browser: world.browser,
     baseGuard: world.baseGuard,
-    app: world.app,
+    app: { ...world.app, appUrl: `${world.social.url}${appPath}` },
     accounts: [world.teen, world.adult],
     secretKey: world.secretKey,
     signal: world.abort.signal,
@@ -84,20 +97,29 @@ async function isSignedIn(session: AppSession): Promise<boolean> {
   return view.elements.some((el) => el.role === 'link' && el.name === 'Messages')
 }
 
+/** Opens the account and signs it in, as a run does that then sees it signed in. */
+async function signedInSession(pool: AppSessionPool, account: TestAccount): Promise<AppSession> {
+  const session = await pool.open(account.id)
+  await signIn(session)
+  pool.noteSignedIn(account.id, true)
+  return session
+}
+
+const cookieNames = (signIn: SavedSignIn | null | undefined): string[] => (signIn?.cookies ?? []).map((c) => c.name)
+
 describe('saved sign-in per test account', () => {
   it("saves the account's sign-in when the run's sessions close", async () => {
     const store = fakeStore()
     const pool = poolWith(store)
-    await signIn(await pool.open(world.teen.id))
+    await signedInSession(pool, world.teen)
     await pool.closeAll()
-    const cookies = store.saved.get(world.teen.id) ?? []
-    expect(cookies.map((c) => c.name)).toContain('sid')
+    expect(cookieNames(store.saved.get(world.teen.id))).toContain('sid')
   })
 
   it('opens the account already signed in next run, with no new login attempt', async () => {
     const store = fakeStore()
     const first = poolWith(store)
-    await signIn(await first.open(world.teen.id))
+    await signedInSession(first, world.teen)
     await first.closeAll()
     const attemptsBefore = world.social.state().loginAttempts.length
 
@@ -110,7 +132,7 @@ describe('saved sign-in per test account', () => {
   it("never loads one account's sign-in into another account's session", async () => {
     const store = fakeStore()
     const first = poolWith(store)
-    await signIn(await first.open(world.teen.id))
+    await signedInSession(first, world.teen)
     await first.closeAll()
 
     const second = poolWith(store)
@@ -120,15 +142,14 @@ describe('saved sign-in per test account', () => {
   })
 
   it('opens signed out, and can still sign in, when loading gives nothing', async () => {
-    const store = fakeStore(true)
-    const pool = poolWith(store)
+    const pool = poolWith(fakeStore({ failLoad: true }))
     const session = await pool.open(world.teen.id)
     expect(await isSignedIn(session)).toBe(false)
     await signIn(session)
     expect(await isSignedIn(session)).toBe(true)
   })
 
-  it('opens signed out when the store throws while loading', async () => {
+  it('opens signed out when the store throws while loading, and closes when it throws while saving', async () => {
     const store: SavedSignInStore = {
       load: () => Promise.reject(new Error('store down')),
       save: () => Promise.reject(new Error('store down')),
@@ -137,14 +158,151 @@ describe('saved sign-in per test account', () => {
     const session = await pool.open(world.teen.id)
     expect(await isSignedIn(session)).toBe(false)
     await signIn(session)
+    pool.noteSignedIn(world.teen.id, true)
+    await expect(pool.saveSignIns()).resolves.toBeUndefined()
     await expect(pool.closeAll()).resolves.toBeUndefined()
   })
 
   it('behaves as before with no store: each run signs in again', async () => {
     const first = poolWith()
-    await signIn(await first.open(world.teen.id))
+    await signedInSession(first, world.teen)
     await first.closeAll()
     const second = poolWith()
     expect(await isSignedIn(await second.open(world.teen.id))).toBe(false)
+  })
+})
+
+describe('only a sign-in that was seen working is saved', () => {
+  const earlier: SavedSignIn = { cookies: [], origins: [{ origin: 'https://earlier.test', localStorage: [] }] }
+
+  it('saves nothing for an account nobody saw signed in, so an earlier good sign-in stays', async () => {
+    const store = fakeStore()
+    store.saved = new Map([[world.teen.id, earlier]])
+    const pool = poolWith(store)
+    await signIn(await pool.open(world.teen.id))
+    await pool.closeAll()
+    expect(store.saves).toEqual([])
+    expect(store.saved.get(world.teen.id)).toBe(earlier)
+  })
+
+  it('saves nothing at the end for an account that was signed in and then signed out', async () => {
+    const store = fakeStore()
+    store.saved = new Map([[world.teen.id, earlier]])
+    const pool = poolWith(store)
+    await signedInSession(pool, world.teen)
+    pool.noteSignedIn(world.teen.id, false)
+    await pool.closeAll()
+    expect(store.saves).toEqual([])
+    expect(store.saved.get(world.teen.id)).toBe(earlier)
+  })
+})
+
+describe('saving during the run', () => {
+  it('writes the sign-in at once, and again only when it changed', async () => {
+    const store = fakeStore()
+    const pool = poolWith(store)
+    const session = await signedInSession(pool, world.teen)
+    await pool.saveSignIns()
+    await pool.saveSignIns()
+    expect(store.saves).toEqual([world.teen.id])
+    await session.page.evaluate(() => localStorage.setItem('theme', 'dark'))
+    await pool.saveSignIns()
+    expect(store.saves).toEqual([world.teen.id, world.teen.id])
+    expect(store.saved.get(world.teen.id)?.origins[0]?.localStorage).toEqual([{ name: 'theme', value: 'dark' }])
+  })
+
+  it('tries again when the store did not take it', async () => {
+    const store = fakeStore({ refuses: 1 })
+    const pool = poolWith(store)
+    await signedInSession(pool, world.teen)
+    await pool.saveSignIns()
+    expect(store.saved.size).toBe(0)
+    await pool.saveSignIns()
+    expect(cookieNames(store.saved.get(world.teen.id))).toContain('sid')
+  })
+})
+
+describe('what an app keeps in the browser besides cookies', () => {
+  const pageText = async (session: AppSession): Promise<string> => (await session.read()).text
+
+  /** Run 1: the app's page stores its device token, and the run ends with the account signed in. */
+  async function rememberDevice(store: SavedSignInStore): Promise<AppSession> {
+    const first = poolWith(store, '/device')
+    const session = await first.open(world.teen.id)
+    expect(await pageText(session)).toContain('Local storage: nothing')
+    expect(await pageText(session)).toContain('Browser database: nothing')
+    await session.page.getByRole('button', { name: 'Remember this device' }).click()
+    await session.page.getByRole('button', { name: 'Remembered', exact: true }).waitFor()
+    first.noteSignedIn(world.teen.id, true)
+    return session
+  }
+
+  it.each(['Local storage: token-local', 'Browser database: token-database'])('is there when the next run opens its first page (%s)', async (expected) => {
+    const store = fakeStore()
+    await rememberDevice(store)
+    await pools[0].closeAll()
+    const session = await poolWith(store, '/device').open(world.teen.id)
+    expect(await pageText(session)).toContain(expected)
+  })
+
+  it("a browser database that can't be put back doesn't cost the cookies and local storage", async () => {
+    const store = fakeStore()
+    const session = await rememberDevice(store)
+    await session.page.context().addCookies([{ name: 'device', value: 'c-1', url: world.social.url }])
+    // The browser gives a record under the key 0 back without its key, and then can't store it again.
+    await session.page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const opening = indexedDB.open('auth', 1)
+          opening.onerror = () => reject(new Error('open'))
+          opening.onsuccess = () => {
+            const put = opening.result.transaction('tokens', 'readwrite').objectStore('tokens').put('first', 0)
+            put.onerror = () => reject(new Error('put'))
+            put.onsuccess = () => {
+              opening.result.close()
+              resolve()
+            }
+          }
+        }),
+    )
+    await pools[0].closeAll()
+    const next = await poolWith(store, '/device').open(world.teen.id)
+    expect(await pageText(next)).toContain('Local storage: token-local')
+    expect((await next.page.context().cookies()).map((c) => c.name)).toContain('device')
+  })
+})
+
+describe('reading the sign-in of an open session', () => {
+  it("leaves out browser databases that don't answer in time, and keeps the rest", async () => {
+    const session = await poolWith(fakeStore(), '/device').open(world.teen.id)
+    // A page that keeps its database open while it is being deleted holds up everyone who opens it after that.
+    await session.page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          localStorage.setItem('device', 'token-local')
+          const opening = indexedDB.open('held', 1)
+          opening.onsuccess = () => {
+            const deleting = indexedDB.deleteDatabase('held')
+            deleting.onblocked = () => resolve()
+          }
+        }),
+    )
+    const signIn = await takeSignIn(session.page.context(), 500)
+    expect(signIn.origins).toEqual([{ origin: world.social.url, localStorage: [{ name: 'device', value: 'token-local' }] }])
+  })
+
+  it("gives what is the app's, and nothing of other sites", async () => {
+    const pool = poolWith(fakeStore())
+    const session = await signedInSession(pool, world.teen)
+    await session.page.context().addCookies([{ name: 'track', value: '1', domain: '.ads.example', path: '/' }])
+    expect(cookieNames(await pool.signInOf(world.teen.id))).toEqual(['sid'])
+  })
+
+  it('gives nothing for an account that is not open, or whose browser is gone', async () => {
+    const pool = poolWith(fakeStore())
+    await signedInSession(pool, world.teen)
+    expect(await pool.signInOf(world.adult.id)).toBeNull()
+    world.abort.abort()
+    expect(await pool.signInOf(world.teen.id)).toBeNull()
   })
 })

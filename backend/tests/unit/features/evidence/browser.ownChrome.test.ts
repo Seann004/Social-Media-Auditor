@@ -5,8 +5,10 @@ import { startFixtureSite, unusedPort, type FixtureSite } from '../../../fixture
 import { createGuardedContext, gotoGuarded, isOwnChrome, openRunContext } from '../../../../src/features/evidence/browser.js'
 import { USER_AGENT } from '../../../../src/features/evidence/config.js'
 import { createUrlGuard, type UrlGuard } from '../../../../src/features/evidence/urlGuard.js'
-import { createSessionPool } from '../../../../src/features/evidence/appSession.js'
-import { startAppWorld } from '../../../fixtures/appWorld.js'
+import { createSessionPool, type SessionPoolOptions } from '../../../../src/features/evidence/appSession.js'
+import type { SavedSignIn, SavedSignInStore } from '../../../../src/features/evidence/appSignIn.js'
+import { openSignInWindow } from '../../../../src/features/evidence/appSignInLive.js'
+import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 
 /**
  * Own-Chrome mode: the audit drives a Chrome the auditor started, which loads pages itself on the
@@ -154,11 +156,15 @@ describe("a single account's own-Chrome run and saved sign-ins", () => {
         },
         save: async (id) => {
           calls.push(`save ${id}`)
+          return true
         },
       },
     })
     try {
       await pool.open(world.teen.id)
+      pool.noteSignedIn(world.teen.id, true)
+      // The auditor's own profile is never read as an account's sign-in.
+      expect(await pool.signInOf(world.teen.id)).toBeNull()
       await pool.closeAll()
       expect(calls).toEqual([])
     } finally {
@@ -279,14 +285,15 @@ describe('the app audit session in own-Chrome mode', () => {
     else process.env.BROWSER_OWN_CHROME = saved.own
   })
 
+  const useOwnChrome = (): void => {
+    process.env.BROWSER_WS_ENDPOINT = 'http://127.0.0.1:1'
+    process.env.BROWSER_OWN_CHROME = 'on'
+  }
+
   async function poolWith(own: boolean, accounts: 'one' | 'two') {
     const world = await startAppWorld()
-    if (own) {
-      process.env.BROWSER_WS_ENDPOINT = 'http://127.0.0.1:1'
-      process.env.BROWSER_OWN_CHROME = 'on'
-    } else {
-      delete process.env.BROWSER_OWN_CHROME
-    }
+    if (own) useOwnChrome()
+    else delete process.env.BROWSER_OWN_CHROME
     const pool = createSessionPool({
       browser: connected,
       baseGuard: world.baseGuard,
@@ -309,6 +316,78 @@ describe('the app audit session in own-Chrome mode', () => {
       await world.close()
     }
     expect(connected.isConnected()).toBe(true)
+  })
+
+  /** A sign-in kept earlier: a cookie, and a value the app stored in the browser. */
+  const kept = (world: AppWorld): SavedSignIn => ({
+    cookies: [{ name: 'device', value: 'c-1', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }],
+    origins: [{ origin: world.social.url, localStorage: [{ name: 'device', value: 'token-local' }] }],
+  })
+
+  function storeWith(signIn: SavedSignIn): SavedSignInStore & { saved: SavedSignIn[] } {
+    const store = {
+      saved: [] as SavedSignIn[],
+      load: async () => signIn,
+      save: async (_id: string, next: SavedSignIn) => {
+        store.saved = [...store.saved, next]
+        return true
+      },
+    }
+    return store
+  }
+
+  it.each<[string, (world: AppWorld) => Partial<SessionPoolOptions>]>([
+    ['the account is connected', (world) => ({ accounts: [{ ...world.teen, connection: 'connected' }] })],
+    ['the caller wants a session of its own', () => ({ borrowProfile: false })],
+  ])("with one test account, opens a fresh session with its saved sign-in when %s", async (_when, options) => {
+    const world = await startAppWorld()
+    useOwnChrome()
+    const store = storeWith(kept(world))
+    const pool = createSessionPool({
+      browser: connected,
+      baseGuard: world.baseGuard,
+      app: world.app,
+      accounts: [world.teen],
+      secretKey: world.secretKey,
+      signal: world.abort.signal,
+      aborted: world.aborted,
+      signIns: store,
+      ...options(world),
+    })
+    try {
+      const session = await pool.open(world.teen.id)
+      const own = connected.contexts()[0]
+      expect(session.page.context()).not.toBe(own)
+      expect((await session.page.context().cookies()).map((c) => c.name)).toEqual(['device'])
+      expect(await session.page.evaluate(() => localStorage.getItem('device'))).toBe('token-local')
+      expect(await own.cookies()).toEqual([])
+      pool.noteSignedIn(world.teen.id, true)
+      await pool.closeAll()
+      expect(store.saved[0]?.cookies.map((c) => c.name)).toEqual(['device'])
+    } finally {
+      await pool.closeAll()
+      await world.close()
+    }
+  })
+
+  it("a sign-in window opens a session of its own, not Chrome's own profile, whose sign-in is never saved", async () => {
+    const world = await startAppWorld()
+    useOwnChrome()
+    const window = await openSignInWindow({
+      projectId: world.teen.projectId,
+      account: world.teen,
+      app: world.app,
+      browser: connected,
+      baseGuard: world.baseGuard,
+      secretKey: world.secretKey,
+      signIns: storeWith({ cookies: [], origins: [] }),
+    })
+    try {
+      expect(window.page().context()).not.toBe(connected.contexts()[0])
+    } finally {
+      await window.cancel()
+      await world.close()
+    }
   })
 
   it('with two test accounts, gives each a fresh session of its own', async () => {

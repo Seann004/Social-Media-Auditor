@@ -36,8 +36,8 @@ describe('saved sign-in across app runs', () => {
     expect(run.status).toBe('completed')
     const blob = await kit.appRepo.getSavedSignIn(world.teen.id)
     expect(blob).not.toBeNull()
-    const cookies = openSignIn(blob as string, world.secretKey, PROJECT_ID, world.teen.id)
-    expect(cookies?.map((c) => c.name)).toContain('sid')
+    const signIn = openSignIn(blob as string, world.secretKey, PROJECT_ID, world.teen.id)
+    expect(signIn?.cookies.map((c) => c.name)).toContain('sid')
     // Sealed for the teen only: the adult's key label cannot open it.
     expect(openSignIn(blob as string, world.secretKey, PROJECT_ID, world.adult.id)).toBeNull()
   })

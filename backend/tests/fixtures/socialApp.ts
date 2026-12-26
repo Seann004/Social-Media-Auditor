@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import {
   applyStatePatch,
+  DEVICE_PAGE_HTML,
   PRIVATE_BANNER_HTML,
   SETTINGS_MENU_HTML,
   SIDE_MENU_HTML,
@@ -859,6 +860,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /start': (ctx) => send(ctx.res, ctx.viewer ? homePage(ctx.viewer, mode.privateBanner) : loginPage(null, '/start')),
     'POST /start': (ctx) => signIn(ctx, '/start', '/start'),
     'GET /find': (ctx) => send(ctx.res, findPage()),
+    'GET /device': (ctx) => send(ctx.res, page('This device', DEVICE_PAGE_HTML)),
     // A sign-in form whose error repeats the login name that was typed, as some platforms do.
     'GET /login-echo': (ctx) => send(ctx.res, loginPage(null, '/login-echo')),
     'POST /login-echo': (ctx) => signIn(ctx, '/login-echo', '/home', true),
