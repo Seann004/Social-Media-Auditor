@@ -41,6 +41,10 @@ export function makeAccount(
 ): TestAccount {
   return {
     untouched: false,
+    connection: 'not_connected',
+    connectionNote: null,
+    connectionCheckedAt: null,
+    passwordTriedAt: null,
     ...fields,
     projectId: PROJECT_ID,
     passwordCiphertext: encryptSecret(password, key, secretAad(PROJECT_ID, fields.id)),
@@ -62,6 +66,7 @@ export async function startAppWorld(opts: AppWorldOptions = {}): Promise<AppWorl
     projectId: PROJECT_ID,
     appUrl: `${social.url}/login`,
     loginDomains: [],
+    sharedFromProjectId: null,
     updatedBy: null,
     updatedAt: '2026-01-01T00:00:00.000Z',
   }

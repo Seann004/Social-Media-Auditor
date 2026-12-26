@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { byLabel } from './accountOrder.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
-import type { AppChange, AppSource, AppStep, TestAccount } from './appTypes.js'
+import type { AccountConnectionState, AppChange, AppSource, AppStep, TestAccount } from './appTypes.js'
 
 const copy = <T>(v: T): T => structuredClone(v)
 /** Defined keys only, as the Supabase client sends. */
 const defined = <T extends object>(patch: T): Partial<T> =>
   Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>
 
+/** As the defaults of migration 017. */
+const NEW_CONNECTION: AccountConnectionState = { connection: 'not_connected', connectionNote: null, connectionCheckedAt: null, passwordTriedAt: null }
 
 /** In-memory app repository for tests. Every result is a copy. */
 export function createMemoryAppRepository(): AppRepository {
@@ -21,28 +23,35 @@ export function createMemoryAppRepository(): AppRepository {
   const labelTaken = (projectId: string, label: string, exceptId?: string): boolean =>
     accounts.some((a) => a.projectId === projectId && a.label === label && a.id !== exceptId)
 
+  /** The project's one row, new or replaced. */
+  const putSource = (projectId: string, fields: Pick<AppSource, 'appUrl' | 'loginDomains' | 'sharedFromProjectId' | 'updatedBy'>): AppSource => {
+    const index = sources.findIndex((s) => s.projectId === projectId)
+    const row: AppSource = { id: index >= 0 ? sources[index].id : randomUUID(), projectId, ...copy(fields), updatedAt: new Date().toISOString() }
+    if (index >= 0) sources[index] = row
+    else sources.push(row)
+    return copy(row)
+  }
+
   return {
     async getAppSource(projectId) {
       const row = sources.find((s) => s.projectId === projectId)
       return row ? copy(row) : null
     },
     async saveAppSource(projectId, input, userId) {
-      const index = sources.findIndex((s) => s.projectId === projectId)
-      const row: AppSource = {
-        id: index >= 0 ? sources[index].id : randomUUID(),
-        projectId,
-        appUrl: input.appUrl,
-        loginDomains: [...input.loginDomains],
-        updatedBy: userId,
-        updatedAt: new Date().toISOString(),
-      }
-      if (index >= 0) sources[index] = row
-      else sources.push(row)
-      return copy(row)
+      return putSource(projectId, { appUrl: input.appUrl, loginDomains: input.loginDomains, sharedFromProjectId: null, updatedBy: userId })
+    },
+    async linkAppSource(projectId, holder, userId) {
+      return putSource(projectId, { appUrl: holder.appUrl, loginDomains: holder.loginDomains, sharedFromProjectId: holder.projectId, updatedBy: userId })
+    },
+    async listSharingProjects(holderProjectId) {
+      return sources.filter((s) => s.sharedFromProjectId === holderProjectId).map((s) => s.projectId)
     },
 
     async listTestAccounts(projectId) {
       return copy(accounts.filter((a) => a.projectId === projectId).sort(byLabel))
+    },
+    async listAccountsOfProjects(projectIds) {
+      return copy(accounts.filter((a) => projectIds.includes(a.projectId)).sort(byLabel))
     },
     async getTestAccount(id) {
       const row = accounts.find((a) => a.id === id)
@@ -53,7 +62,7 @@ export function createMemoryAppRepository(): AppRepository {
         throw new TestAccountLabelTakenError('addTestAccount')
       }
       const now = new Date().toISOString()
-      const row: TestAccount = { ...copy(input), createdAt: now, updatedAt: now }
+      const row: TestAccount = { ...copy(input), ...NEW_CONNECTION, createdAt: now, updatedAt: now }
       accounts.push(row)
       return copy(row)
     },
@@ -75,6 +84,13 @@ export function createMemoryAppRepository(): AppRepository {
       // As the foreign keys of migration 002 do: on delete set null.
       steps.forEach((s, i) => { if (s.accountId === id) steps[i] = { ...s, accountId: null } })
       changes.forEach((c, i) => { if (c.accountId === id) changes[i] = { ...c, accountId: null } })
+    },
+
+    async claimPasswordTry(accountId, before, at) {
+      const index = accounts.findIndex((a) => a.id === accountId)
+      if (index < 0 || accounts[index].passwordTriedAt !== before) return false
+      accounts[index] = { ...accounts[index], passwordTriedAt: at }
+      return true
     },
 
     async getSavedSignIn(accountId) {

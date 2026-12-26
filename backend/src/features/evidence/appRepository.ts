@@ -30,17 +30,26 @@ export interface AppChangePatch {
 
 export interface AppRepository {
   getAppSource(projectId: string): Promise<AppSource | null>
-  /** One row per project: saving again replaces it. */
+  /** One row per project: saving again replaces it. An address of its own ends a link to another project's accounts. */
   saveAppSource(projectId: string, input: AppSourceInput, userId: string | null): Promise<AppSource>
+  /** Links the project to the one holding its test accounts, with that project's address. */
+  linkAppSource(projectId: string, holder: AppSource, userId: string | null): Promise<AppSource>
+  /** The projects linked to this one. */
+  listSharingProjects(holderProjectId: string): Promise<string[]>
 
   /** In label order. */
   listTestAccounts(projectId: string): Promise<TestAccount[]>
+  /** Every account of these projects, in label order. */
+  listAccountsOfProjects(projectIds: readonly string[]): Promise<TestAccount[]>
   getTestAccount(id: string): Promise<TestAccount | null>
   /** Throws TestAccountLabelTakenError when the project already has an account with the label. */
   addTestAccount(input: NewTestAccount): Promise<TestAccount>
   /** Throws TestAccountLabelTakenError when the new label is taken. */
   updateTestAccount(id: string, patch: TestAccountPatch): Promise<TestAccount>
   deleteTestAccount(id: string): Promise<void>
+  /** Writes down that the password is about to be typed. False when `before` is no longer the stored time: another server
+   *  did so meanwhile, and only that one may type. */
+  claimPasswordTry(accountId: string, before: string | null, at: string): Promise<boolean>
   /** The account's sealed sign-in (see appSignIn.ts), or null. Kept apart from TestAccount so no view can show it. */
   getSavedSignIn(accountId: string): Promise<string | null>
   /** Stores or (null) clears the account's sealed sign-in. */

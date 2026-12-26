@@ -142,6 +142,12 @@ class FakeQuery implements PromiseLike<{ data: any; error: any; count?: number }
     return !!keys && rows.some((e) => keys.every((k) => e[k] === row[k]))
   }
 
+  /** The rows a write changed; one row, or an error, when a single one was asked for. */
+  private answer(changed: Row[]): { data: any; error: any } {
+    if (!this.wantsOne) return { data: changed, error: null }
+    return { data: changed[0] ?? null, error: changed.length === 0 && !this.lenient ? { code: 'PGRST116', message: 'no single row' } : null }
+  }
+
   private run(): { data: any; error: any; count?: number } {
     const failure = failures.findIndex((f) => f.table === this.table && (f.op === 'any' || f.op === this.op))
     if (failure >= 0) {
@@ -172,12 +178,12 @@ class FakeQuery implements PromiseLike<{ data: any; error: any; count?: number }
         rows.push(row)
         changed.push(row)
       }
-      return { data: changed, error: null }
+      return this.answer(changed)
     }
     if (this.op === 'update') {
       const hit = this.matching()
       hit.forEach((r) => Object.assign(r, this.payload))
-      return { data: hit, error: null }
+      return this.answer(hit)
     }
     if (this.op === 'delete') {
       const hit = this.matching()

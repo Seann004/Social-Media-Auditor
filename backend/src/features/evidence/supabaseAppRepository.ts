@@ -42,6 +42,7 @@ function required<T>(op: string, res: DbResult<T>, secrets: string[] = []): NonN
 const toSource = (row: Row): AppSource => ({
   ...(row as AppSource),
   loginDomains: row.loginDomains ?? [],
+  sharedFromProjectId: row.sharedFromProjectId ?? null,
   updatedBy: row.updatedBy ?? null,
 })
 
@@ -52,6 +53,10 @@ const toAccount = ({ signInCiphertext: _signIn, ...row }: Row): TestAccount => (
   handles: row.handles ?? [],
   createdBy: row.createdBy ?? null,
   untouched: row.untouched === true,
+  connection: row.connection ?? 'not_connected',
+  connectionNote: row.connectionNote ?? null,
+  connectionCheckedAt: row.connectionCheckedAt ?? null,
+  passwordTriedAt: row.passwordTriedAt ?? null,
 })
 
 const toStep = (row: Row): AppStep => ({
@@ -70,6 +75,16 @@ const toChange = (row: Row): AppChange => ({
 })
 
 export function createSupabaseAppRepository(admin: SupabaseClient): AppRepository {
+  /** The project's one row, new or replaced. */
+  async function putSource(op: string, projectId: string, row: Pick<AppSource, 'appUrl' | 'loginDomains' | 'sharedFromProjectId' | 'updatedBy'>): Promise<AppSource> {
+    const saved = await admin
+      .from('Evidence_App_Source')
+      .upsert({ projectId, ...row, updatedAt: new Date().toISOString() }, { onConflict: 'projectId' })
+      .select('*')
+      .single()
+    return toSource(required(op, saved))
+  }
+
   return {
     async getAppSource(projectId) {
       const row = unwrap(
@@ -79,18 +94,22 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
       return row ? toSource(row) : null
     },
     async saveAppSource(projectId, input, userId) {
-      const row = required(
-        'saveAppSource',
-        await admin
-          .from('Evidence_App_Source')
-          .upsert(
-            { projectId, appUrl: input.appUrl, loginDomains: input.loginDomains, updatedBy: userId, updatedAt: new Date().toISOString() },
-            { onConflict: 'projectId' },
-          )
-          .select('*')
-          .single(),
+      return putSource('saveAppSource', projectId, { appUrl: input.appUrl, loginDomains: input.loginDomains, sharedFromProjectId: null, updatedBy: userId })
+    },
+    async linkAppSource(projectId, holder, userId) {
+      return putSource('linkAppSource', projectId, {
+        appUrl: holder.appUrl,
+        loginDomains: holder.loginDomains,
+        sharedFromProjectId: holder.projectId,
+        updatedBy: userId,
+      })
+    },
+    async listSharingProjects(holderProjectId) {
+      const rows = unwrap(
+        'listSharingProjects',
+        await admin.from('Evidence_App_Source').select('projectId').eq('sharedFromProjectId', holderProjectId),
       )
-      return toSource(row)
+      return (rows ?? []).map((row: Row) => row.projectId as string)
     },
 
     async listTestAccounts(projectId) {
@@ -98,6 +117,11 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
         'listTestAccounts',
         await admin.from('Evidence_Test_Account').select('*').eq('projectId', projectId).order('label', { ascending: true }),
       )
+      return (rows ?? []).map(toAccount).sort(byLabel)
+    },
+    async listAccountsOfProjects(projectIds) {
+      if (projectIds.length === 0) return []
+      const rows = unwrap('listAccountsOfProjects', await admin.from('Evidence_Test_Account').select('*').in('projectId', [...projectIds]))
       return (rows ?? []).map(toAccount).sort(byLabel)
     },
     async getTestAccount(id) {
@@ -132,6 +156,11 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
     },
     async deleteTestAccount(id) {
       unwrap('deleteTestAccount', await admin.from('Evidence_Test_Account').delete().eq('id', id))
+    },
+    async claimPasswordTry(accountId, before, at) {
+      const mine = admin.from('Evidence_Test_Account').update({ passwordTriedAt: at }).eq('id', accountId)
+      const unchanged = before === null ? mine.is('passwordTriedAt', null) : mine.eq('passwordTriedAt', before)
+      return (unwrap('claimPasswordTry', await unchanged.select('id')) ?? []).length > 0
     },
     async getSavedSignIn(accountId) {
       const res = await admin.from('Evidence_Test_Account').select('signInCiphertext').eq('id', accountId).maybeSingle()

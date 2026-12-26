@@ -10,11 +10,28 @@ export interface AppSource {
   projectId: string
   appUrl: string
   loginDomains: string[]
+  /** The project whose test accounts this one uses, or null when it has its own. */
+  sharedFromProjectId: string | null
   updatedBy: string | null
   updatedAt: string
 }
 
-export interface TestAccount {
+/** Is a test account signed in? `not_connected` until a person signs it in on the website; `needs_reconnect` when the app
+ *  signed it out and SafetyAudit can't sign it in again by itself. */
+export type AccountConnection = 'not_connected' | 'connected' | 'needs_reconnect'
+
+/** What is known about an account's sign-in. A new account starts not connected, with the rest null. */
+export interface AccountConnectionState {
+  connection: AccountConnection
+  /** Why it isn't connected, or what a person should know about it. */
+  connectionNote: string | null
+  /** The last time it was seen signed in. */
+  connectionCheckedAt: string | null
+  /** The last time SafetyAudit typed its password: at most once a day. */
+  passwordTriedAt: string | null
+}
+
+export interface TestAccount extends AccountConnectionState {
   id: string
   projectId: string
   label: string
@@ -31,10 +48,10 @@ export interface TestAccount {
 }
 
 /** The caller supplies `id`, because the encryption's AAD needs it. */
-export type NewTestAccount = Omit<TestAccount, 'createdAt' | 'updatedAt'>
+export type NewTestAccount = Omit<TestAccount, keyof AccountConnectionState | 'createdAt' | 'updatedAt'>
 
 export type TestAccountPatch = Partial<
-  Pick<TestAccount, 'label' | 'ageGroup' | 'age' | 'loginName' | 'handles' | 'passwordCiphertext' | 'untouched'>
+  Pick<TestAccount, 'label' | 'ageGroup' | 'age' | 'loginName' | 'handles' | 'passwordCiphertext' | 'untouched' | keyof AccountConnectionState>
 >
 
 /** What the AI may know about an account. Deliberately no login name and no password: only the kind of login. */
