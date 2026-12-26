@@ -56,7 +56,7 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
   return (
     <>
       <SetupStep complete={complete} summary={<AppSummary setup={setup} />}>
-        <AppSetup projectId={projectId} setup={setup} onSaved={onSetupSaved} disabled={locked} canWriteAccounts={setup.secretKeyConfigured} />
+        <AppSetup projectId={projectId} setup={setup} onSaved={onSetupSaved} disabled={locked} canWriteAccounts={setup.secretKeyConfigured} runActive={running} />
       </SetupStep>
       <DrawerStep n={3} title="Items and run" state={complete ? 'current' : 'todo'}>
         {setup.secretKeyConfigured ? (

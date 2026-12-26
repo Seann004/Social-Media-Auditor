@@ -1,8 +1,10 @@
-import { useId, useState } from 'react'
+import { Fragment, useId, useState } from 'react'
 import { CaretRightIcon as CaretRight, PlusIcon as Plus } from '@phosphor-icons/react'
 import { EvidenceApiError, addTestAccount, deleteTestAccount, saveAppSource, updateTestAccount } from '../api'
 import type { AppSetupResponse, TestAccountInput, TestAccountView } from '../types'
+import { useSignInWindow } from '../useSignInWindow'
 import AccountRow from './AccountRow'
+import SignInWindow from './SignInWindow'
 import TestAccountForm from './TestAccountForm'
 
 interface Props {
@@ -12,6 +14,8 @@ interface Props {
   disabled?: boolean
   /** False when the server has no key: accounts can be listed and removed, not added or edited. */
   canWriteAccounts?: boolean
+  /** An app run is going: no sign-in window can be opened. */
+  runActive?: boolean
 }
 
 const FIELD = 'w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50'
@@ -22,7 +26,7 @@ const sentence = (err: unknown): string => (err instanceof EvidenceApiError ? er
 type Editing = { kind: 'new' } | { kind: 'edit'; account: TestAccountView } | null
 
 /** The app address, login domains and test accounts of a project. */
-export default function AppSetup({ projectId, setup, onSaved, disabled = false, canWriteAccounts = true }: Props) {
+export default function AppSetup({ projectId, setup, onSaved, disabled = false, canWriteAccounts = true, runActive = false }: Props) {
   const [appUrl, setAppUrl] = useState(setup.app?.appUrl ?? '')
   const [domains, setDomains] = useState((setup.app?.loginDomains ?? []).join('\n'))
   const [sourceError, setSourceError] = useState<string | null>(null)
@@ -33,6 +37,7 @@ export default function AppSetup({ projectId, setup, onSaved, disabled = false, 
   // Login domains are rarely needed: folded away unless some are saved.
   const [advanced, setAdvanced] = useState(() => (setup.app?.loginDomains ?? []).length > 0)
   const advancedId = useId()
+  const signIn = useSignInWindow(projectId)
 
   /** Any edit to the address or the domains clears the "Saved" note: it no longer describes the form. */
   function edit(set: (value: string) => void, value: string): void {
@@ -133,14 +138,18 @@ export default function AppSetup({ projectId, setup, onSaved, disabled = false, 
         {setup.accounts.length > 0 ? (
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
             {setup.accounts.map((a) => (
-              <AccountRow
-                key={a.id}
-                account={a}
-                disabled={disabled}
-                canEdit={canWriteAccounts}
-                onEdit={() => setEditing({ kind: 'edit', account: a })}
-                onRemove={() => void remove(a)}
-              />
+              <Fragment key={a.id}>
+                <AccountRow
+                  account={a}
+                  disabled={disabled}
+                  canEdit={canWriteAccounts}
+                  onEdit={() => setEditing({ kind: 'edit', account: a })}
+                  onRemove={() => void remove(a)}
+                  onSignIn={() => void signIn.start(a.id)}
+                  signInDisabled={runActive || signIn.accountId !== null}
+                />
+                {signIn.accountId === a.id ? <SignInWindow label={a.label} signIn={signIn} onSaved={onSaved} /> : null}
+              </Fragment>
             ))}
           </ul>
         ) : (

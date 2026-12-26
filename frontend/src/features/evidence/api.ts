@@ -144,13 +144,13 @@ export function getLiveState(projectId: string, runId: string): Promise<LiveStat
   return call(liveRun(projectId, runId))
 }
 
-/** A picture of the run's page as an object URL the caller must revoke; null before the run has a page. */
-export async function getLivePicture(projectId: string, runId: string): Promise<LivePicture | null> {
+/** A picture of a live page as an object URL the caller must revoke; null before there is a page. */
+async function fetchPicture(path: string): Promise<LivePicture | null> {
   const token = useStore.getState().authToken
   if (!token) throw new EvidenceApiError(401, NO_SESSION_MESSAGE)
   let res: Response
   try {
-    res = await fetch(`${BASE_URL}${liveRun(projectId, runId)}/picture`, { headers: { Authorization: `Bearer ${token}` } })
+    res = await fetch(`${BASE_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } })
   } catch {
     throw new EvidenceApiError(0, NETWORK_MESSAGE)
   }
@@ -160,6 +160,11 @@ export async function getLivePicture(projectId: string, runId: string): Promise<
   const height = Number(res.headers.get('X-Page-Height'))
   if (!(width > 0) || !(height > 0)) throw new EvidenceApiError(res.status, BAD_REPLY_MESSAGE)
   return { url: URL.createObjectURL(await res.blob()), width, height }
+}
+
+/** A picture of the run's page as an object URL the caller must revoke; null before the run has a page. */
+export function getLivePicture(projectId: string, runId: string): Promise<LivePicture | null> {
+  return fetchPicture(`${liveRun(projectId, runId)}/picture`)
 }
 
 /** A click on the run's page, in page pixels, while it waits at a check. */
@@ -175,6 +180,43 @@ export function sendLiveKeys(projectId: string, runId: string, input: { text: st
 /** A recorded drag, replayed on the run's page with its timing, while it waits at a check. */
 export function sendLiveDrag(projectId: string, runId: string, path: LiveDragPoint[]): Promise<void> {
   return call(`${liveRun(projectId, runId)}/drag`, 'POST', { path })
+}
+
+const signInWindow = (projectId: string, windowId: string): string => `${project(projectId)}/sign-in-windows/${encodeURIComponent(windowId)}`
+
+/** Opens SafetyAudit's own browser on the app's sign-in page for one test account. */
+export function openSignInWindow(projectId: string, accountId: string): Promise<{ windowId: string }> {
+  return call(`${project(projectId)}/test-accounts/${encodeURIComponent(accountId)}/sign-in`, 'POST')
+}
+
+/** A picture of the sign-in window's page; null before it has one. */
+export function getSignInPicture(projectId: string, windowId: string): Promise<LivePicture | null> {
+  return fetchPicture(`${signInWindow(projectId, windowId)}/picture`)
+}
+
+/** A click on the sign-in window's page, in page pixels. */
+export function sendSignInClick(projectId: string, windowId: string, x: number, y: number): Promise<void> {
+  return call(`${signInWindow(projectId, windowId)}/click`, 'POST', { x, y })
+}
+
+/** Typed text or one key on the sign-in window's page. */
+export function sendSignInKeys(projectId: string, windowId: string, input: { text: string } | { key: LiveKey }): Promise<void> {
+  return call(`${signInWindow(projectId, windowId)}/keys`, 'POST', input)
+}
+
+/** A recorded drag on the sign-in window's page. */
+export function sendSignInDrag(projectId: string, windowId: string, path: LiveDragPoint[]): Promise<void> {
+  return call(`${signInWindow(projectId, windowId)}/drag`, 'POST', { path })
+}
+
+/** Saves the window's sign-in for later runs and closes it. */
+export function signInDone(projectId: string, windowId: string): Promise<void> {
+  return call(`${signInWindow(projectId, windowId)}/done`, 'POST')
+}
+
+/** Closes the window and saves nothing. */
+export function signInCancel(projectId: string, windowId: string): Promise<void> {
+  return call(signInWindow(projectId, windowId), 'DELETE')
 }
 
 /** A short-lived signed link to a captured page or a highlighted quote. */

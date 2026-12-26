@@ -190,6 +190,8 @@ export interface TestAccountView {
   /** SafetyAudit never changes this account's settings, so they show the app's defaults. */
   untouched: boolean
   hasPassword: true
+  /** A sign-in saved through SafetyAudit's own browser: runs start signed in. Never the sign-in itself. */
+  hasSavedSignIn: boolean
   updatedAt: string
 }
 export interface AppSourceView {

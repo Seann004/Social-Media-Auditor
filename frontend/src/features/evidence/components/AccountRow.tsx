@@ -1,4 +1,4 @@
-import { LockSimpleIcon as LockSimple } from '@phosphor-icons/react'
+import { CheckCircleIcon as CheckCircle, LockSimpleIcon as LockSimple } from '@phosphor-icons/react'
 import type { TestAccountView } from '../types'
 
 const AGE_LABEL = { under_18: 'Under 18', adult: 'Adult' } as const
@@ -12,14 +12,17 @@ const LINK_BUTTON = 'rounded text-xs text-blue-600 hover:text-blue-700 focus:out
 interface Props {
   account: TestAccountView
   disabled: boolean
-  /** False when the server has no key: the account can be removed, not edited. */
+  /** False when the server has no key: the account can be removed, not edited or signed in. */
   canEdit: boolean
   onEdit(): void
   onRemove(): void
+  /** Opens the sign-in window under this row; disabled while a run is going or a window is open. */
+  onSignIn(): void
+  signInDisabled: boolean
 }
 
 /** One saved test account. The password is never shown: only that one is saved. */
-export default function AccountRow({ account, disabled, canEdit, onEdit, onRemove }: Props) {
+export default function AccountRow({ account, disabled, canEdit, onEdit, onRemove, onSignIn, signInDisabled }: Props) {
   const initial = account.label.trim().charAt(0).toUpperCase() || '?'
   const age = `${AGE_LABEL[account.ageGroup]}${account.age !== null ? ` (${account.age})` : ''}`
   return (
@@ -41,9 +44,20 @@ export default function AccountRow({ account, disabled, canEdit, onEdit, onRemov
             <LockSimple size={10} weight="bold" aria-hidden="true" />
             Password saved
           </span>
+          {account.hasSavedSignIn ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-px text-2xs text-emerald-700 ring-1 ring-emerald-200">
+              <CheckCircle size={10} weight="bold" aria-hidden="true" />
+              Sign-in saved
+            </span>
+          ) : null}
         </div>
       </div>
-      <div className="flex shrink-0 gap-3">
+      <div className="flex shrink-0 flex-wrap justify-end gap-x-3 gap-y-1">
+        {canEdit ? (
+          <button type="button" disabled={disabled || signInDisabled} onClick={onSignIn} aria-label={`Sign in ${account.label}`} className={LINK_BUTTON}>
+            Sign in
+          </button>
+        ) : null}
         {canEdit ? (
           <button type="button" disabled={disabled} onClick={onEdit} aria-label={`Edit ${account.label}`} className={LINK_BUTTON}>
             Edit
