@@ -668,7 +668,48 @@ describe('runCheck: sign-in rules (fix round 1)', () => {
 })
 
 describe('runCheck: a page that cannot be read', () => {
-  it('two failed reads in a row end the check with stop error and a failed step, without asking the AI again', async () => {
+  const SET_ASIDE = "Step 6 · Teen 15 · Failed: read the page. Teen 15 can't be used in this run: its pages could not be loaded on this server."
+  const teenReadsFail = () => {
+    vi.spyOn(kit.pool.get('acc-teen')!, 'read').mockRejectedValue(new Error('browser gone'))
+    return openPath('/settings')
+  }
+
+  it("two failed reads set the account aside and the check goes on with the other account", async () => {
+    const { agent, outcome } = await kit.check([
+      ...signIn('Teen 15'),
+      teenReadsFail,
+      openPath('/home'),
+      { type: 'switch_account', account: 'Adult 30' },
+      ...signIn('Adult 30').slice(1),
+      openPath('/settings'),
+      FINISH,
+    ])
+    const all = lines(outcome.steps)
+    expect(all).toContain(SET_ASIDE)
+    expect(outcome.steps.find((s) => s.line === SET_ASIDE)?.outcome).toBe('failed')
+    expect(kit.pool.stateOf('acc-teen').unusable).toBe('its pages could not be loaded on this server')
+    expect(outcome.stop).toBeNull()
+    expect(all.some((l) => l.includes('Adult 30 · switched to Adult 30'))).toBe(true)
+    expect(agent.prompts.length).toBeGreaterThan(6)
+  })
+
+  it('a later switch back to the set-aside account is refused and opens nothing', async () => {
+    const { outcome } = await kit.check([
+      ...signIn('Teen 15'),
+      teenReadsFail,
+      openPath('/home'),
+      { type: 'switch_account', account: 'Teen 15' },
+      FINISH,
+    ])
+    const switchBack = outcome.steps.filter((s) => s.action.type === 'switch_account').at(-1)
+    expect(switchBack).toMatchObject({
+      outcome: 'refused',
+      refusalReason: "Teen 15 can't be used in this run: its pages could not be loaded on this server",
+    })
+  })
+
+  it('with no other usable account, two failed reads end the check as before, without asking the AI again', async () => {
+    kit.pool.markUnusable('acc-adult', 'the app says there were too many sign-in attempts')
     const { agent, outcome } = await kit.check([
       ...signIn('Teen 15'),
       () => {

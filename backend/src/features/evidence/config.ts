@@ -182,7 +182,7 @@ export const APP_MAX_TYPE_CHARS = 500
 export const APP_MIN_SECRET_CHARS = 4
 
 // Timing
-export const APP_ACTION_TIMEOUT_MS = 15_000
+export const APP_ACTION_TIMEOUT_MS = 30_000
 export const APP_SETTLE_MS = 500
 export const APP_NETWORK_IDLE_WAIT_MS = 2_000
 /** A page is steady once it shows something and has not changed, with no request in flight, for this long. */

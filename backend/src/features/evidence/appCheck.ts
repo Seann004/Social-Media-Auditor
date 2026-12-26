@@ -148,6 +148,8 @@ const NO_SEARCH_BOX = 'No help page with a search box was found, so nothing was 
 const NO_HELP_PAGE_YET = "No help page of the app is known yet. Open the app's Help or Safety Center link first; then its pages can be searched."
 /** Failed reads of the session's page in a row that end the check: the AI is not asked about pages it cannot see. */
 const UNREADABLE_PAGES_BEFORE_STOP = 2
+/** Why an account is set aside after its pages could not be read that many times in a row. */
+const PAGES_UNREADABLE_REASON = 'its pages could not be loaded on this server'
 /** Done steps needed after the first sign-in before a finish is accepted at once. */
 const DONE_STEPS_BEFORE_FINISH = 3
 const NOT_A_CREDENTIAL_FIELD = 'A login name or password only goes into a sign-in name or password field.'
@@ -216,7 +218,12 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let account: AgentAccount | null = null
   let view: AppView | null = null
   let unreadableInARow = 0
-  let unreadPagesInARow = 0
+  /** Per account, its failed page reads in a row; replaced, never changed in place. */
+  let unreadPages: ReadonlyMap<string, number> = new Map()
+  const unreadOf = (accountId: string): number => unreadPages.get(accountId) ?? 0
+  const setUnread = (accountId: string, count: number): void => {
+    unreadPages = new Map(unreadPages).set(accountId, count)
+  }
   /** Steps that signed an account in: they are not counted against the step limit, up to APP_MAX_SIGN_IN_STEPS. */
   let signInSteps = 0
   /** Steps in a row that were refused or failed: they add no evidence. */
@@ -314,15 +321,15 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     const current = session()
     if (current === null) {
       // An account in use whose session is gone is a page that cannot be read; no account yet is not.
-      if (account !== null) unreadPagesInARow += 1
+      if (account !== null) setUnread(account.id, unreadOf(account.id) + 1)
       return null
     }
     try {
       const read = await current.read()
-      unreadPagesInARow = 0
+      setUnread(current.account.id, 0)
       return { ...read, url: current.currentUrl() }
     } catch (err) {
-      unreadPagesInARow += 1
+      setUnread(current.account.id, unreadOf(current.account.id) + 1)
       console.error(`[appCheck] run ${input.run.id}: could not read the page of ${current.account.label}`, err instanceof Error ? err.name : 'error')
       return null
     }
@@ -881,9 +888,22 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     }
     if (deps.itemTokenLimit !== undefined && meter.used() >= deps.itemTokenLimit) break
     if (view === null) view = await readView()
-    if (view === null && unreadPagesInARow >= UNREADABLE_PAGES_BEFORE_STOP) {
-      await record({ action: NO_ACTION, outcome: 'failed', detail: PAGE_UNREADABLE, refusalReason: null, view: null, screenshot: null, description: READ_PAGE })
-      return outcome({ stop: 'error' })
+    // Widened on purpose: the closures above change `account`, which TypeScript's narrowing here cannot see.
+    const reading = account as AgentAccount | null
+    if (view === null && reading !== null && unreadOf(reading.id) >= UNREADABLE_PAGES_BEFORE_STOP) {
+      const who = reading
+      const otherUsable = input.accounts.some((a) => a.id !== who.id && pool.stateOf(a.id).unusable === null)
+      if (!otherUsable) {
+        await record({ action: NO_ACTION, outcome: 'failed', detail: PAGE_UNREADABLE, refusalReason: null, view: null, screenshot: null, description: READ_PAGE })
+        return outcome({ stop: 'error' })
+      }
+      // Another account still works: this one is set aside for the run, and the AI goes on with the others.
+      pool.markUnusable(who.id, PAGES_UNREADABLE_REASON)
+      const detail = `${unusableReason(who.label, PAGES_UNREADABLE_REASON)}.`
+      await record({ action: NO_ACTION, outcome: 'failed', detail, refusalReason: null, view: null, screenshot: null, description: READ_PAGE })
+      setUnread(who.id, 0)
+      account = null
+      view = null
     }
     if (view !== null) noteSettingsLinks(view)
     await waitOutBlock()
