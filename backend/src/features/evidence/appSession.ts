@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Browser, Page, Request } from 'playwright'
+import { showsSignInForm } from './appConnection.js'
 import { inAppScope, putSignIn, takeSignIn, type SavedSignIn, type SavedSignInStore } from './appSignIn.js'
 import { createAppGuard, createWaitingGuard, isInAppScope } from './appGuard.js'
 import { isWorldAlive, livePictureMasked, readAppView, screenshotMasked, withMasks } from './appRead.js'
@@ -85,12 +86,15 @@ export interface AppSessionPool {
   noteLoginFailure(accountId: string): AccountRunState
   /** Marks the account unusable for the rest of the run at once, with this reason; an earlier reason is kept. */
   markUnusable(accountId: string, reason: string): AccountRunState
-  /** Whether the account was last seen signed in. Only then is its sign-in saved. */
+  /** Whether the account was last seen signed in. Only then is its sign-in saved. A page read with the app's log-in form notes that it isn't. */
   noteSignedIn(accountId: string, signedIn: boolean): void
   /** The app's part of the open session's sign-in. Null when it isn't open, borrows Chrome's own profile, or can't be read. */
   signInOf(accountId: string): Promise<SavedSignIn | null>
-  /** Saves the sign-in of every open account last seen signed in, unless it is as last saved. Never rejects. */
-  saveSignIns(): Promise<void>
+  /**
+   * Saves the sign-in of every open account last seen signed in, unless it is as last saved. Returns the accounts whose sign-in
+   * is now stored as it is. Never rejects.
+   */
+  saveSignIns(): Promise<ReadonlySet<string>>
   resetAll(): Promise<void>
   /** Saves the sign-ins as saveSignIns does, then closes every session. */
   closeAll(): Promise<void>
@@ -398,25 +402,45 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
     }
   }
 
-  /** Keeps the account's sign-in for its next run, when it was last seen signed in. Never rejects. */
-  async function saveSignIn(opened: OpenSession): Promise<void> {
+  /** Keeps the account's sign-in for its next run, when it was last seen signed in. Returns whether it is now stored. Never rejects. */
+  async function saveSignIn(opened: OpenSession): Promise<boolean> {
     const { id } = opened.session.account
-    if (opts.signIns === undefined || signedIn.get(id) !== true) return
+    if (opts.signIns === undefined || signedIn.get(id) !== true) return false
     const signIn = await readSignIn(opened)
-    if (signIn === null) return
+    if (signIn === null) return false
+    // Saving an empty sign-in clears the stored one: that is done, but there is nothing to sign in with next time.
+    const holdsSomething = signIn.cookies.length > 0 || signIn.origins.length > 0
     const digest = createHash('sha256').update(JSON.stringify(signIn)).digest('base64')
-    if (lastSaved.get(id) === digest) return
+    if (lastSaved.get(id) === digest) return holdsSomething
     try {
-      if (await opts.signIns.save(id, signIn)) lastSaved = new Map(lastSaved).set(id, digest)
+      if (!(await opts.signIns.save(id, signIn))) return false
+      lastSaved = new Map(lastSaved).set(id, digest)
+      return holdsSomething
     } catch (err) {
       logSignInFailure('Could not save a sign-in', opts.app, err)
+      return false
     }
   }
 
-  function openOne(accountId: string): Promise<OpenSession> {
+  const noteSignedIn = (accountId: string, isSignedIn: boolean): void => {
+    signedIn = new Map(signedIn).set(accountId, isSignedIn)
+  }
+
+  /** The app signed the account out when any page asks it to log in: what its session then holds must not replace the sign-in kept for the next run. */
+  function withSignInWatched(opened: OpenSession): OpenSession {
+    const { session } = opened
+    const read = async (): Promise<AppView> => {
+      const view = await session.read()
+      if (showsSignInForm(view)) noteSignedIn(session.account.id, false)
+      return view
+    }
+    return { ...opened, session: { ...session, read } }
+  }
+
+  async function openOne(accountId: string): Promise<OpenSession> {
     const account = opts.accounts.find((candidate) => candidate.id === accountId)
-    if (account === undefined) return Promise.reject(new Error('That test account is not part of this run.'))
-    return createSession(opts, guard, account)
+    if (account === undefined) throw new Error('That test account is not part of this run.')
+    return withSignInWatched(await createSession(opts, guard, account))
   }
 
   const stateOf = (accountId: string): AccountRunState => states.get(accountId) ?? NEW_STATE
@@ -453,15 +477,15 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
       states = new Map(states).set(accountId, next)
       return next
     },
-    noteSignedIn(accountId, isSignedIn) {
-      signedIn = new Map(signedIn).set(accountId, isSignedIn)
-    },
+    noteSignedIn,
     async signInOf(accountId) {
       const opened = open.get(accountId)
       return opened === undefined ? null : readSignIn(opened)
     },
     async saveSignIns() {
-      await Promise.all([...open.values()].map(saveSignIn))
+      const all = [...open.values()]
+      const stored = await Promise.all(all.map(saveSignIn))
+      return new Set(all.filter((_, i) => stored[i]).map((opened) => opened.session.account.id))
     },
     async resetAll() {
       await Promise.all(

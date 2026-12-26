@@ -4,11 +4,14 @@ import request from 'supertest'
 import jwt from 'jsonwebtoken'
 import { createSessions } from '../../../../src/features/auth/session.js'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import type { TestAccount } from '../../../../src/features/evidence/appTypes.js'
+import type { EvidenceNotices } from '../../../../src/features/evidence/evidenceNotices.js'
 import { createEvidenceModule, NOT_CONFIGURED_MESSAGE } from '../../../../src/features/evidence/index.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 import { createMemoryRepoRepository } from '../../../../src/features/evidence/memoryRepoRepository.js'
 import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
 import { makeAudit } from '../../../../src/features/evidence/routesTestKit.js'
+import { resetTables, supabase, tables } from '../../../helpers/fakeSupabase.js'
 
 const SECRET_KEY = Buffer.alloc(32, 5)
 const CONFIGURED = {
@@ -153,11 +156,11 @@ describe('how the module is wired', () => {
   const sessions = createSessions(CONFIGURED.JWT_SECRET)
   const head = { Authorization: `Bearer ${sessions.sign({ userId: 'u-aud', role: 'auditor' })}` }
 
-  function build(env: Record<string, string | undefined>, runJob = vi.fn(async () => undefined), audit = makeAudit()) {
+  function build(env: Record<string, string | undefined>, runJob = vi.fn(async () => undefined), audit = makeAudit(), client = admin) {
     const repo = createMemoryRepository()
     const appRepo = createMemoryAppRepository()
     const repoRepo = createMemoryRepoRepository()
-    const m = createEvidenceModule(env, { admin, repo, screenshots: repo, audit, runJob, appRepo, repoRepo })
+    const m = createEvidenceModule(env, { admin: client, repo, screenshots: repo, audit, runJob, appRepo, repoRepo })
     const app = express()
     app.use('/api', ...m.routers)
     return { app, repo, appRepo, repoRepo, runJob }
@@ -231,6 +234,18 @@ describe('how the module is wired', () => {
     const deps = (runJob.mock.calls[0] as unknown as [string, { app: { appRepo: unknown; secretKey: Buffer | null } }])[1]
     expect(deps.app.appRepo).toBe(appRepo)
     expect(deps.app.secretKey?.equals(SECRET_KEY)).toBe(true)
+  })
+
+  it("gives an app run a way to tell the project's head auditor that an account needs reconnecting", async () => {
+    resetTables({ User: [{ userId: 'u-head', userName: 'Hana', userEmail: 'hana@example.test' }], Notification: [] })
+    const runJob = vi.fn(async () => undefined)
+    const { app, appRepo } = build(CONFIGURED, runJob, makeAudit(), () => supabase as unknown as SupabaseClient)
+    await readyForAppRun(appRepo)
+    await request(app).post('/api/projects/p-1/app-runs').set(head).send({ itemIds: ['item-1'] })
+    await vi.waitFor(() => expect(runJob).toHaveBeenCalledTimes(1))
+    const deps = (runJob.mock.calls[0] as unknown as [string, { app: { notices: EvidenceNotices } }])[1]
+    await deps.app.notices.tellReconnect((await appRepo.getTestAccount('a-1')) as TestAccount, 'The app asks for a code.', '2026-12-27T01:00:00.000Z')
+    expect(tables.Notification).toEqual([expect.objectContaining({ userId: 'u-head', kind: 'account_reconnect', title: 'Teen 15 needs reconnecting' })])
   })
 
   it('a page run and an app run share one lock across the two routers', async () => {

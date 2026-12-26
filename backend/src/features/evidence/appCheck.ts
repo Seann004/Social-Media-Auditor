@@ -6,7 +6,8 @@
 import { wait } from '../../lib/groq.js'
 import { StepDecisionError, type AccountStatus, type DecideStep, type StepPrompt } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
-import { isCredentialField, SIGN_IN_CONTROL, saysSignInLockedOut, sendsSignIn, signInButtonOf } from './appFields.js'
+import { showsSignInForm, type PasswordGate } from './appConnection.js'
+import { besidePasswordField, isCredentialField, SIGN_IN_CONTROL, saysSignInLockedOut, sendsSignIn, signInButtonOf } from './appFields.js'
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
@@ -16,6 +17,7 @@ import { isSafetyPlaceLink, isSectionTitle, isSettingsEntryLink, isSettingsLink,
 import { plain } from './appSafetyText.js'
 import { nextReportFlow, reportDetail, type ReportFlow } from './appReportFlow.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
+import { createSignInWatch, credentialRefusal, mayHaveSent, unusableReason } from './appSignInWatch.js'
 import {
   detectChange,
   FINISHED_TOO_EARLY,
@@ -92,6 +94,10 @@ export interface CheckDeps {
   itemTokenLimit?: number
   /** Sign an account in by itself when its sign-in page shows after a switch, so the AI spends no steps on it. Off by default. */
   autoSignIn?: boolean
+  /** Asked before any login name or password is typed, and told what came of it. Without it, an account may be signed in any number of times. */
+  passwordGate?: PasswordGate
+  /** How long the app may take to answer a sign-in that was sent. Default 0: the first page read after the click decides. */
+  signInWaitMs?: number
   /** When the AI is about to finish, open the settings pages it saw a link to but never opened. Off by default. */
   autoOpenSettings?: boolean
   /**
@@ -152,33 +158,10 @@ const UNREADABLE_PAGES_BEFORE_STOP = 2
 const PAGES_UNREADABLE_REASON = 'its pages could not be loaded on this server'
 /** Done steps needed after the first sign-in before a finish is accepted at once. */
 const DONE_STEPS_BEFORE_FINISH = 3
-const NOT_A_CREDENTIAL_FIELD = 'A login name or password only goes into a sign-in name or password field.'
-const NOT_THE_SIGN_IN_FORM = 'A login name only goes into the sign-in form, next to its password field.'
 /** Stored as the action of a step the AI did not choose: an unreadable reply, or a page that stopped the check. */
 const NO_ACTION: AppAction = { type: 'finish', observations: '', evidenceSteps: [] }
 
-/** A login-name box shares a form or dialog with a password field, or the page has a password field and no forms (ruling A14b). */
-function besidePasswordField(el: AppElement, view: AppView): boolean {
-  const passwords = view.elements.filter((other) => other.inputType === 'password')
-  if (passwords.some((other) => other.groupId !== null && other.groupId === el.groupId)) return true
-  return el.groupId === null && passwords.length > 0 && passwords.every((other) => other.groupId === null)
-}
-
-const unusableReason = (label: string, why: string): string => `${label} can't be used in this run: ${why}`
 const LOCKED_OUT_REASON = 'the app says there were too many sign-in attempts'
-
-/**
- * The checks this loop makes before the safety rules: an unusable account signs in no more (ruling A19),
- * and credentials go only into credential fields (rulings A14, A14b). Null when none applies.
- */
-function credentialRefusal(action: AppAction, el: AppElement | null, view: AppView | null, who: AgentAccount | null, unusable: string | null): string | null {
-  const signingIn = action.type === 'fill_credential' || (action.type === 'click' && el !== null && SIGN_IN_CONTROL.test(el.name))
-  if (signingIn && who !== null && unusable !== null) return unusableReason(who.label, unusable)
-  if (action.type !== 'fill_credential' || el === null) return null
-  if (!isCredentialField(el)) return NOT_A_CREDENTIAL_FIELD
-  if (action.field === 'login' && view !== null && !besidePasswordField(el, view)) return NOT_THE_SIGN_IN_FORM
-  return null
-}
 
 function tokensOf(err: unknown): number {
   const tokens = (err as { tokensUsed?: unknown } | null)?.tokensUsed
@@ -232,6 +215,19 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let loginPaths: ReadonlyMap<string, string> = new Map()
   /** Accounts with a password filled that no click has sent yet: their Continue or Next sends the sign-in form. */
   let passwordWaiting: ReadonlySet<string> = new Set()
+  /** What the app answers to the sign-ins this check sends. */
+  const signIns = createSignInWatch({
+    pool,
+    gate: deps.passwordGate,
+    onLogInPath: (who, at) => loginPaths.get(who.id) === pathOf(at.url),
+    read: () => readView(),
+    waitMs: deps.signInWaitMs,
+    signal,
+  })
+  /** An account was seen signed in at some point of the check, so what it saw can be judged. */
+  let wasSignedIn = false
+  /** Accounts signed out by the app during their settings walk: each section left would show the same sign-in form. */
+  let walkEnded: ReadonlySet<string> = new Set()
   /** Per change, the form or dialog of its control, to tell which Save button saves it. */
   let changeGroups: ReadonlyMap<string, string | null> = new Map()
   /**
@@ -283,8 +279,6 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** Per account, the fields this check filled (a fill or a typed text), by path, form and label: for the repeat hint. */
   let filledFields: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 
-  await pool.resetAll()
-
   const outcome = (extra: Partial<CheckOutcome> = {}): CheckOutcome => ({
     steps: [...steps],
     changes: [...changes],
@@ -297,6 +291,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     ...extra,
   })
   const session = (): AppSession | null => (account === null ? null : pool.get(account.id))
+  /** Every test account was set aside for the run: nothing more can be opened. */
+  const noAccountLeft = (): boolean => input.accounts.length > 0 && input.accounts.every((a) => pool.stateOf(a.id).unusable !== null)
+  await pool.resetAll()
   // A report flow opened on another test account's content: its final button is refused; a sent report stops the run.
   let reportFlow: ReportFlow | null = null
   let reportFiled = false
@@ -408,7 +405,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** Notes the settings pages this page links to, and that this page has been seen, for the account in use. */
   function noteSettingsLinks(at: AppView): void {
     helpLinks = withHelpLinks(helpLinks, helpLinksOf(at))
-    seenPaths = new Set(seenPaths).add(accountKey(pathOf(at.url)))
+    // A sign-in form shown at a page's address is not that page.
+    if (!showsSignInForm(at)) seenPaths = new Set(seenPaths).add(accountKey(pathOf(at.url)))
     // Family and wellbeing places count wherever they are linked, as an app may keep its safety features outside settings.
     const inSettings = [...at.elements.filter((el) => isSettingsLink(el, at) || isSettingsEntryLink(el, at)), ...menuEntriesOf(at)]
     const places = at.elements.filter((el) => isSafetyPlaceLink(el, at) && !inSettings.includes(el))
@@ -458,15 +456,28 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     seenPaths = seen
   }
 
+  /**
+   * Opens a page of the settings walk. True when it loaded. A sign-in form in its place ends the walk of that account: it counts
+   * as not opened, so nothing says that every section was seen.
+   */
+  async function openInWalk(url: string): Promise<boolean> {
+    await act({ type: 'open_link', url })
+    autoOpenSteps += 1
+    if (view !== null && account !== null && showsSignInForm(view)) {
+      walkEnded = new Set(walkEnded).add(account.id)
+      return false
+    }
+    // It may have moved to another address; a refused or failed opening stays uncovered.
+    return steps.at(-1)?.outcome === 'done'
+  }
+
   /** Clicks a settings tab, on its page (opened first when the page in view is another one). True when the click was done. */
   async function openTab(tab: { name: string; url: string; tab?: SectionKind }): Promise<boolean> {
     // A pop-up the sweep opened may cover the page: the page is opened again to close it before the next section.
     const popupOpen = sweptPopup
     sweptPopup = false
     if (view === null || popupOpen || pathOf(view.url) !== pathOf(tab.url)) {
-      await act({ type: 'open_link', url: tab.url })
-      autoOpenSteps += 1
-      if (steps.at(-1)?.outcome !== 'done' || autoOpenSteps >= openLimit) return false
+      if (!(await openInWalk(tab.url)) || autoOpenSteps >= openLimit) return false
     }
     const wanted = tab.name.trim().toLowerCase()
     const el = view?.elements.find((e) => sectionKindOf(e) === (tab.tab ?? 'tab') && e.name.trim().toLowerCase() === wanted)
@@ -479,7 +490,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   const unopenedKeys = (): string[] => [...settingsLinks.keys()].filter((key) => key.startsWith(accountKey('')) && !seenPaths.has(key))
   const hasUnopenedSettings = (): boolean => unopenedKeys().length > 0
-  const untriedKeys = (): string[] => unopenedKeys().filter((key) => !triedPaths.has(key))
+  const untriedKeys = (): string[] => (account !== null && walkEnded.has(account.id) ? [] : unopenedKeys().filter((key) => !triedPaths.has(key)))
   const hasUntriedSettings = (): boolean => untriedKeys().length > 0
   /** True when a real settings section (not only a family or safety page) is still to be tried. */
   const hasUntriedSections = (): boolean => untriedKeys().some((key) => settingsLinks.get(key)?.place !== true)
@@ -496,14 +507,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       const link = settingsLinks.get(next)
       triedPaths = new Set(triedPaths).add(next)
       if (link === undefined) continue
-      if (link.tab !== undefined) {
-        if (await openTab(link)) seenPaths = new Set(seenPaths).add(next)
-      } else {
-        await act({ type: 'open_link', url: link.url })
-        autoOpenSteps += 1
-        // Opened only when its page loaded (it may have moved to another address); a refused or failed opening stays uncovered.
-        if (steps.at(-1)?.outcome === 'done') seenPaths = new Set(seenPaths).add(next)
-      }
+      if (link.tab !== undefined ? await openTab(link) : await openInWalk(link.url)) seenPaths = new Set(seenPaths).add(next)
+      // Signed in again, the account's walk goes on with the section that met the form.
+      else if (who !== null && walkEnded.has(who.id)) triedPaths = new Set([...triedPaths].filter((key) => key !== next))
       if (view !== null) noteSettingsLinks(view)
       // A block page ends the sweep: the check stops there, as it does for the AI's own steps.
       if (view !== null && detectBlock(view) !== null) return
@@ -586,6 +592,24 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       }
     }
     return false
+  }
+
+  /** Passes on what the page in view answers to a sign-in that was sent. `waited`: a page a person can clear had its time. */
+  async function settleSignIn(waited: boolean): Promise<'signed_in' | 'refused' | null> {
+    const who = account
+    if (who === null || view === null) return null
+    const answer = await signIns.settle(who, view, waited)
+    if (answer === 'signed_in') {
+      wasSignedIn = true
+      walkEnded = new Set([...walkEnded].filter((id) => id !== who.id))
+    }
+    return answer
+  }
+
+  /** Waits at a bot check a person may clear. What shows after it is also the app's answer to the sign-in that led there. */
+  async function passBlock(): Promise<void> {
+    await waitOutBlock()
+    if (!signal.aborted) await settleSignIn(true)
   }
 
   /** Steps counted against the limit: all of them but the sign-in steps. */
@@ -673,6 +697,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     input.onAccount?.(target.id)
     reportFlow = null
     view = await readView()
+    if (view !== null && signIns.opened(target, view)) wasSignedIn = true
     const detail = view === null ? 'page unchanged' : pageDetail(null, view, view.url)
     await record({ action, outcome: 'done', detail, refusalReason: null, view, screenshot: view === null ? null : await shoot() })
     noteExplored(view?.url ?? pool.get(target.id)?.currentUrl() ?? '', 'switch')
@@ -750,12 +775,24 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       await record({ action, outcome: 'failed', detail, refusalReason: null, view: null, screenshot: null })
       return
     }
+    // Asked last, so that a step refused for another reason uses up no try.
+    const mayNotType = action.type === 'fill_credential' ? await signIns.mayType(who) : null
+    if (mayNotType !== null) return refuse(action, mayNotType)
     const result = await current.execute(action)
     const setting = before !== null && touchesSetting(action, before)
     // A setting action may have acted even when it reports failure, so its page is read again if need be (ruling A16).
-    const after = (await readView()) ?? (setting ? await readView() : null)
+    const read = (await readView()) ?? (setting ? await readView() : null)
+    // A sign-in click sends the form (a failed one shows it again, emptied).
+    const signInClick = action.type === 'click' && el !== null && sendsSignIn(el, passwordWaiting.has(who.id))
+    const sent = signInClick && passwordWaiting.has(who.id) && (result.ok || mayHaveSent(before, read))
+    if (sent) {
+      signIns.sent(who)
+      passwordWaiting = new Set([...passwordWaiting].filter((id) => id !== who.id))
+    }
+    const after = sent ? await signIns.answered(who, read) : read
     const afterUrl = after?.url ?? current.currentUrl()
     view = after
+    const signInAnswered = sent ? await settleSignIn(false) : null
     const change = before === null ? null : after === null ? unknownChange(action, before) : detectChange(action, before, after)
     const report = nextReportFlow(reportFlow, action, el, before, after)
     reportFlow = report.flow
@@ -765,8 +802,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       await record({ action, outcome: 'failed', detail: result.detail, refusalReason: null, view: after, describedOn: before, screenshot: after === null ? null : await shoot() })
       return
     }
-    // A sign-in click sends the form (a failed one shows it again, emptied), and a new address leaves it.
-    const signInClick = action.type === 'click' && el !== null && sendsSignIn(el, passwordWaiting.has(who.id))
+    // A new address leaves the form, as sending it does.
     if (before !== null && (signInClick || before.url !== afterUrl)) forgetFilled(before.url, who)
     if ((action.type === 'fill_credential' || action.type === 'type') && before !== null && el !== null) noteFilled(el, before, who)
     if (action.type === 'fill_credential' && action.field === 'password' && before !== null) {
@@ -777,14 +813,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (action.type === 'click' && el !== null && before !== null) {
       // Still on the login path with a password field showing: the sign-in failed (ruling A18).
       const stillSigningIn = loginPaths.get(who.id) === pathOf(afterUrl) && after?.hasPasswordField === true
-      if (signInClick && stillSigningIn) {
-        pool.noteLoginFailure(who.id)
-        pool.noteSignedIn(who.id, false)
-      }
-      if (signInClick) passwordWaiting = new Set([...passwordWaiting].filter((id) => id !== who.id))
+      if (signInClick && stillSigningIn && deps.passwordGate === undefined) pool.noteLoginFailure(who.id)
       // A sign-in counts only after a password was filled for the account: a "Log in" link on a public page is not one.
       signedInNow = signInClick && loginPaths.has(who.id) && !stillSigningIn
-      if (signedInNow) pool.noteSignedIn(who.id, true)
       await noteSave(el, before, who)
     }
     // The app turning sign-in away for now: the account is not tried again in this run.
@@ -792,7 +823,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (lockedOut) pool.markUnusable(who.id, LOCKED_OUT_REASON)
     const typed = [...steps, { action }].flatMap((s) => (s.action.type === 'type' ? [s.action.text] : []))
     const done = reportDetail(doneDetail(change, { typed, stillLoading: wasStillLoading(result) }, before, after, afterUrl), report)
-    const detail = lockedOut ? `${done}. ${unusableReason(who.label, LOCKED_OUT_REASON)}` : done
+    const setAside = lockedOut || (signInAnswered === 'refused' && deps.passwordGate !== undefined) ? pool.stateOf(who.id).unusable : null
+    const detail = setAside === null ? done : `${done}. ${unusableReason(who.label, setAside)}`
     await record({ action, outcome: 'done', detail, refusalReason: null, view: after, describedOn: before, screenshot: after === null ? null : await shoot() })
     // A page still loading may yet change, so the same action again is not a repeat of this one.
     if (before !== null && after !== null && !wasStillLoading(result)) {
@@ -812,7 +844,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** A block page met in the tour: a bot check is waited out first; one still showing is recorded, and the tour of that account ends. */
   async function tourBlocked(): Promise<boolean> {
     if (view === null || detectBlock(view) === null) return false
-    await waitOutBlock()
+    await passBlock()
     const block = view === null ? null : detectBlock(view)
     if (view === null || block === null) return false
     await record({ action: NO_ACTION, outcome: 'blocked', detail: block, refusalReason: null, view, screenshot: await shoot(), blocked: true })
@@ -841,6 +873,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     await switchAccount({ type: 'switch_account', account: who.label })
     if (account?.id !== who.id) return
     await signInByItself()
+    if (pool.stateOf(who.id).unusable !== null) return
     if (view !== null) noteSettingsLinks(view)
     if (await tourBlocked()) return
     // The page in view first, then the app's start page; on each, a "More" menu is opened if no settings link shows.
@@ -910,9 +943,11 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       view = null
     }
     if (view !== null) noteSettingsLinks(view)
-    await waitOutBlock()
+    await passBlock()
     if (signal.aborted) return outcome({ stop: 'timeout' })
     if (await stoppedByBlock()) return outcome({ stoppedBy: blockedAt })
+    // What was seen before the last account was set aside is still judged; without any, there is nothing to judge.
+    if (noAccountLeft()) return outcome(wasSignedIn ? {} : { stop: 'no_account' })
 
     let action: AppAction
     try {
@@ -975,7 +1010,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   // Out of steps (or of this item's token share): the settings pages the AI never opened are opened all the same, as at a finish.
   if (deps.autoOpenSettings && account !== null && hasUntriedSettings()) await openSettingsByItself()
   // As in the loop: in the user's own Chrome, a block the sweep met may be cleared by hand before the check stops on it.
-  await waitOutBlock()
+  await passBlock()
   if (signal.aborted) return outcome({ stop: 'timeout' })
   if (await stoppedByBlock()) return outcome({ stoppedBy: blockedAt })
   await recordFullSweep()

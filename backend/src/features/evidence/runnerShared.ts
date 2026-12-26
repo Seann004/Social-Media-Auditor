@@ -7,6 +7,7 @@ import type { DecideStep } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
 import type { AssessInput, AssessItem, AssessOutput } from './assess.js'
 import type { AuditData } from './auditData.js'
+import type { EvidenceNotices } from './evidenceNotices.js'
 import type { CaptureOptions } from './capture.js'
 import type { HighlightOptions } from './highlight.js'
 import type { GithubFetcher } from './repoFetch.js'
@@ -34,6 +35,10 @@ export interface AppRunnerDeps {
   verifyClaim?: VerifyClaim | null
   /** For tests. Defaults to the 5-minute wait at a bot check (blockWaitSetting). */
   blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' }
+  /** For tests. Defaults to SIGN_IN_WAIT_MS. */
+  signInWaitMs?: number
+  /** Tells people when an account needs one of them. Without it, the account only shows it on the website. */
+  notices?: Pick<EvidenceNotices, 'tellReconnect'>
 }
 
 /** What a code repository run needs besides a pages run's dependencies. */

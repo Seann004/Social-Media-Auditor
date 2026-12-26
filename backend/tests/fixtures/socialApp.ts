@@ -174,6 +174,8 @@ export interface SocialMode {
   signInButton: string
   /** Every sign-in attempt for these handles is answered with this message on the sign-in page, as a locked-out login is. */
   lockout: { handles: string[]; message: string } | null
+  /** A right password signs in at once, but the app shows its sign-in form this much longer before it moves on. 0: no wait. */
+  slowLoginMs: number
   /** Every signed-in answer of /start and /landing gives a new session and ends the old one, as apps with one-time tokens do. */
   renewSessions: boolean
   /** How /landing is drawn, and when it changes from what it shows first. */
@@ -711,6 +713,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     sectionBlock: null,
     signInButton: 'Sign in',
     lockout: null,
+    slowLoginMs: 0,
     renewSessions: false,
     landingDraws: 'at_once',
     landingChangesMs: SOCIAL_LANDING_CHANGES_MS,
@@ -720,6 +723,13 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
   let sessions = new Map<string, string>()
   const update = (change: (s: SocialState) => SocialState) => {
     state = change(state)
+  }
+
+  /** Signs the account in: the header that hands its new session to the browser. */
+  const newSession = (handle: string): Record<string, string> => {
+    const sid = randomBytes(12).toString('hex')
+    sessions = new Map(sessions).set(sid, handle)
+    return { 'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax` }
   }
 
   /** `at` is the path of the sign-in form; success goes to `home`. With `echo`, a failure repeats the login name. */
@@ -733,10 +743,19 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     if (lockedOut) return send(ctx.res, loginPage(mode.lockout?.message ?? null, at, mode.signInButton))
     if (!ok) return send(ctx.res, loginPage(echo ? `Wrong password for ${escapeHtml(typed)}` : 'Wrong password', at, mode.signInButton))
     if (mode.captchaOnLogin) return redirect(ctx.res, '/captcha')
-    if (mode.twoFactorOnLogin) return redirect(ctx.res, '/two-factor')
-    const sid = randomBytes(12).toString('hex')
-    sessions = new Map(sessions).set(sid, handle)
-    redirect(ctx.res, home, { 'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax` })
+    if (mode.twoFactorOnLogin) return redirect(ctx.res, '/two-factor', { 'set-cookie': `pending=${handle}; Path=/; HttpOnly; SameSite=Lax` })
+    if (mode.slowLoginMs > 0) {
+      const goHome = `<script>setTimeout(() => { location.href = '${home}' }, ${mode.slowLoginMs})</script></body>`
+      return send(ctx.res, loginPage(null, at, mode.signInButton).replace('</body>', goHome), 200, newSession(handle))
+    }
+    redirect(ctx.res, home, newSession(handle))
+  }
+
+  /** The code page after a right password: 123456 signs the waiting account in. */
+  const enterCode = (ctx: Ctx) => {
+    const waiting = cookieOf(ctx.req, 'pending')
+    if (waiting === null || ctx.form.get('code') !== '123456') return send(ctx.res, twoFactorPage())
+    redirect(ctx.res, '/home', newSession(waiting))
   }
 
   /** The headers that give a signed-in viewer a new session in place of the old one (renewSessions mode). */
@@ -897,7 +916,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
       send(ctx.res, page('Security check', '<h1>Verify you are human</h1><iframe src="/recaptcha/api2/anchor" title="Check"></iframe>')),
     'GET /recaptcha/api2/anchor': (ctx) => send(ctx.res, page('Check', `<label><input type="checkbox"> I'm not a robot</label>`)),
     'GET /two-factor': (ctx) => send(ctx.res, twoFactorPage()),
-    'POST /two-factor': (ctx) => send(ctx.res, twoFactorPage()),
+    'POST /two-factor': (ctx) => enterCode(ctx),
     'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
     'GET /hover-post': (ctx) => send(ctx.res, hoverPostPage()),
@@ -1065,7 +1084,8 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     const profile = /^\/u\/([^/]+)$/.exec(url.pathname)
     if (open[key]) return open[key](ctx)
     if (!signedIn[key] && !(req.method === 'GET' && profile)) return send(res, page('Not found', '<p>Not found.</p>'), 404)
-    if (!viewer) return redirect(res, '/login')
+    // A session that ended goes from the browser too, as real apps do it.
+    if (!viewer) return redirect(res, '/login', sid ? { 'set-cookie': 'sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax' } : {})
     if (mode.sideMenu && req.method === 'GET' && url.pathname.startsWith('/settings')) withSideMenu(res, url.pathname === '/settings')
     if (signedIn[key]) return signedIn[key](ctx, viewer)
     const target = decodeURIComponent(profile?.[1] ?? '')

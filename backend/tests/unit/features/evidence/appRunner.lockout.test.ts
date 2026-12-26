@@ -32,4 +32,15 @@ describe('an account the app locked out of sign-in, across the items of one run'
     const second = await kit.appRepo.listSteps(run.id, 'i2')
     expect(second.some((s) => s.outcome === 'refused' && (s.refusalReason ?? '').includes('too many sign-in attempts'))).toBe(true)
   })
+
+  it('needs a person from then on: the next run makes no attempt either, although the app would take the password again', async () => {
+    world.social.setMode({ lockout: { handles: ['teen15'], message: 'Maximum number of attempts reached. Try again later.' } })
+    kit.scripts.i1 = signIn('Teen 15')
+    await kit.run({ checkedItemIds: ['i1'] })
+    expect(await kit.appRepo.getTestAccount('acc-teen')).toMatchObject({ connection: 'needs_reconnect', connectionNote: 'The app says there were too many sign-in attempts.' })
+    world.social.setMode({ lockout: null })
+    kit.scripts.i1 = [{ type: 'switch_account', account: 'Teen 15' }]
+    await kit.run({ checkedItemIds: ['i1'] })
+    expect(world.social.state().loginAttempts).toHaveLength(1)
+  })
 })

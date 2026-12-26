@@ -165,6 +165,7 @@ describe("a single account's own-Chrome run and saved sign-ins", () => {
       pool.noteSignedIn(world.teen.id, true)
       // The auditor's own profile is never read as an account's sign-in.
       expect(await pool.signInOf(world.teen.id)).toBeNull()
+      expect([...(await pool.saveSignIns())]).toEqual([])
       await pool.closeAll()
       expect(calls).toEqual([])
     } finally {

@@ -60,6 +60,7 @@ describe('appPartialSummary', () => {
     ['limit', 2, 'AI limit reached (the daily limit, or the Claude credit is used up); 2 items not checked'],
     ['tokens', 1, 'The AI budget for one run was used up; 1 item not checked'],
     ['timeout', 3, 'The run ran out of time; 3 items not checked'],
+    ['no_account', 2, 'No test account could be used any more; 2 items not checked'],
     [null, 1, '1 item could not be checked'],
     [null, 4, '4 items could not be checked'],
   ] as const)('stop %s with %i unchecked', (stop, n, sentence) => {

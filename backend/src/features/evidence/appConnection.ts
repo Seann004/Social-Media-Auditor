@@ -1,11 +1,14 @@
 /**
  * Whether a test account is signed in, read from two pages: the app's start page as a visitor sees it, and as the account
  * does. No app is known by name: what counts is that visitors are asked to log in and the account is not.
+ * Also what the app answers to a login name and password, and how often SafetyAudit may type them.
  */
-import { detectBlock } from './appSafetyBlock.js'
+import { saysSignInLockedOut } from './appFields.js'
+import { detectBlock, isClearableBlock, TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import { LOGIN_PATH } from './appSafetyWords.js'
 import type { AppRepository } from './appRepository.js'
 import type { AccountConnection, AppElement, AppView, TestAccount } from './appTypes.js'
+import { PASSWORD_TRY_EVERY_MS } from './config.js'
 
 export type SignInState = 'connected' | 'signed_out' | 'unsure'
 
@@ -58,18 +61,45 @@ function showsTooLittle(view: AppView): boolean {
   return view.elements.length < FEWEST_CONTROLS && !view.elements.some(isDialog)
 }
 
+const isEmpty = (view: AppView): boolean => view.elements.length === 0 && view.text.trim() === ''
+
 /** Compares the app's start page as a visitor sees it with the account's own. */
 export function looksSignedIn(visitor: AppView, account: AppView): SignInCheck {
   if (showsSignInForm(account)) return SIGNED_OUT
   const block = detectBlock(account)
   if (block !== null) return unsure(block)
   if (account.hasPasswordField || account.elements.some((el) => isPressable(el) && REMEMBERED_ACCOUNT.test(nameOf(el)))) return SIGNED_OUT
-  if (account.elements.length === 0 && account.text.trim() === '') return unsure(EMPTY_PAGE)
+  if (isEmpty(account)) return unsure(EMPTY_PAGE)
   const visitorOffers = signInOffers(visitor)
   if (visitorOffers.length === 0 && !visitor.hasPasswordField) return unsure(NOTHING_TO_COMPARE)
   if (signInOffers(account).some((offer) => visitorOffers.includes(offer))) return SIGNED_OUT
   if (isOnLogInAddress(account)) return unsure(ON_LOG_IN_ADDRESS)
   return showsTooLittle(account) ? unsure(TOO_LITTLE) : { state: 'connected', note: null }
+}
+
+/** What the app's page says after an account's login name and password were sent. */
+export interface SignInAnswer {
+  /** 'still_asks': it may only be slow. 'check': a page a person can clear, such as one that asks for a code. 'unclear': an empty page. */
+  state: 'signed_in' | 'still_asks' | 'check' | 'refused' | 'unclear'
+  /** A sentence, unless the account is signed in or nothing can be told yet. */
+  why: string | null
+}
+
+const STILL_ASKS = 'The app still asks this account to log in after its login name and password were typed.'
+const TOO_MANY_TRIES = 'The app says there were too many sign-in attempts.'
+/** A plain "Log in", as visitors get. "Log in to another account" is one a signed-in account sees too. */
+const PLAIN_OFFER = /^(?:log|sign) ?in$/
+
+/** `onLogInPath`: the page is on the address the password was typed on. */
+export function signInAnswer(view: AppView, onLogInPath: boolean): SignInAnswer {
+  if (saysSignInLockedOut(view, onLogInPath)) return { state: 'refused', why: TOO_MANY_TRIES }
+  const block = detectBlock(view)
+  // Only an account that is signed in can use up its daily limit.
+  if (block === TIME_LIMIT_REASON) return { state: 'signed_in', why: null }
+  if (block !== null) return { state: isClearableBlock(block) ? 'check' : 'refused', why: block }
+  const asks = showsSignInForm(view) || (onLogInPath && view.hasPasswordField) || signInOffers(view).some((offer) => PLAIN_OFFER.test(offer))
+  if (asks) return { state: 'still_asks', why: STILL_ASKS }
+  return { state: isEmpty(view) ? 'unclear' : 'signed_in', why: null }
 }
 
 /** Writes down whether the account is signed in. The last good time stays when it isn't, and so does the day its password was typed. */
@@ -79,4 +109,100 @@ export async function recordConnection(
   { connection, note, at }: { connection: AccountConnection; note: string | null; at: string },
 ): Promise<TestAccount> {
   return appRepo.updateTestAccount(accountId, { connection, connectionNote: note, ...(connection === 'connected' ? { connectionCheckedAt: at } : {}) })
+}
+
+const NEEDS_RECONNECTING = 'This account needs reconnecting.'
+const TYPED_TODAY = 'The app asks this account to log in again, and SafetyAudit types a password at most once a day.'
+const TYPED_ELSEWHERE = 'Another check is signing this account in right now.'
+const ACCOUNT_REMOVED = 'This account was removed.'
+const TRY_NOT_RECORDED = "The day's try at the password couldn't be written down, so nothing was typed."
+
+/** Why the account's password may not be typed now, as a sentence, or null. */
+export function mayTypePassword(account: Pick<TestAccount, 'connection' | 'passwordTriedAt'>, now: number): string | null {
+  if (account.connection === 'needs_reconnect') return NEEDS_RECONNECTING
+  const isToday = account.passwordTriedAt !== null && now - Date.parse(account.passwordTriedAt) < PASSWORD_TRY_EVERY_MS
+  return isToday ? TYPED_TODAY : null
+}
+
+/** Lets each account's password be typed at most once a day, whatever the app answers, and writes down what came of it. Never throws. */
+export interface PasswordGate {
+  /**
+   * Null: go ahead, and the day's try is written down. It stays allowed until the form is sent, so that a login name and its
+   * password are one try. Otherwise why not, as a sentence.
+   */
+  mayType(accountId: string): Promise<string | null>
+  /** The form was sent: whatever is typed after it would be another try. */
+  sent(accountId: string): void
+  /** The app let the account in. `kept`: its sign-in is stored for the next run. Without that the account isn't connected. */
+  signedIn(accountId: string, kept: boolean): Promise<void>
+  /** The app didn't let the account in: it needs a person. */
+  refused(accountId: string, why: string): Promise<void>
+}
+
+export interface PasswordGateDeps {
+  appRepo: Pick<AppRepository, 'getTestAccount' | 'updateTestAccount' | 'claimPasswordTry'>
+  /** Called once when an account starts to need a person: until it is reconnected, it isn't called again. */
+  onNeedsPerson(account: TestAccount, why: string, at: string): Promise<void>
+  now?: () => number
+}
+
+/** Only the kind of error: its message could hold a login name. */
+function logGateProblem(what: string, accountId: string, err: unknown): void {
+  console.error(`[evidence] ${what}:`, { accountId, error: err instanceof Error ? err.name : 'error' })
+}
+
+export function createPasswordGate({ appRepo, onNeedsPerson, now = Date.now }: PasswordGateDeps): PasswordGate {
+  /** Accounts whose try is written down and whose form isn't sent yet. Replaced, never changed in place. */
+  let granted: ReadonlySet<string> = new Set()
+  const at = (): string => new Date(now()).toISOString()
+
+  async function needsPerson(account: TestAccount, why: string): Promise<void> {
+    if (account.connection === 'needs_reconnect') return
+    try {
+      const since = at()
+      await onNeedsPerson(await recordConnection(appRepo, account.id, { connection: 'needs_reconnect', note: why, at: since }), why, since)
+    } catch (err) {
+      logGateProblem('Could not record that a test account needs reconnecting', account.id, err)
+    }
+  }
+
+  return {
+    async mayType(accountId) {
+      if (granted.has(accountId)) return null
+      try {
+        const account = await appRepo.getTestAccount(accountId)
+        if (account === null) return ACCOUNT_REMOVED
+        const why = mayTypePassword(account, now())
+        if (why !== null) {
+          await needsPerson(account, why)
+          return why
+        }
+        if (!(await appRepo.claimPasswordTry(accountId, account.passwordTriedAt, at()))) return TYPED_ELSEWHERE
+      } catch (err) {
+        logGateProblem("Could not write down the day's try at a password", accountId, err)
+        return TRY_NOT_RECORDED
+      }
+      granted = new Set(granted).add(accountId)
+      return null
+    },
+    sent(accountId) {
+      granted = new Set([...granted].filter((id) => id !== accountId))
+    },
+    async signedIn(accountId, kept) {
+      if (!kept) return
+      try {
+        await recordConnection(appRepo, accountId, { connection: 'connected', note: null, at: at() })
+      } catch (err) {
+        logGateProblem('Could not record that a test account is connected', accountId, err)
+      }
+    },
+    async refused(accountId, why) {
+      try {
+        const account = await appRepo.getTestAccount(accountId)
+        if (account !== null) await needsPerson(account, why)
+      } catch (err) {
+        logGateProblem('Could not record that a test account needs reconnecting', accountId, err)
+      }
+    },
+  }
 }

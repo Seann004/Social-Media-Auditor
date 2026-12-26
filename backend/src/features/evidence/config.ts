@@ -212,6 +212,11 @@ export const SIGN_IN_DATABASES_MS = 10_000
 export const SECOND_LOOK_MS = 5_000
 /** The longest a check of whether an account is signed in may take. */
 export const CONNECTION_CHECK_TIMEOUT_MS = 90_000
+/** SafetyAudit types an account's saved password at most this often: tries in a row are what gets an account locked. */
+export const PASSWORD_TRY_EVERY_MS = 24 * 60 * 60 * 1000
+/** After a login name and password were sent, how long the app gets to answer, and how often its page is read meanwhile. */
+export const SIGN_IN_WAIT_MS = 10_000
+export const SIGN_IN_POLL_MS = 1_000
 export const APP_UNREADABLE_REPLIES_BEFORE_STOP = 3
 /** Refused or failed steps in a row after which a check stops: the AI is stuck, and each further step costs tokens for nothing. */
 export const APP_STALLED_STEPS_BEFORE_STOP = 4

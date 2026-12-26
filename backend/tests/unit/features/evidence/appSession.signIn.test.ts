@@ -159,7 +159,7 @@ describe('saved sign-in per test account', () => {
     expect(await isSignedIn(session)).toBe(false)
     await signIn(session)
     pool.noteSignedIn(world.teen.id, true)
-    await expect(pool.saveSignIns()).resolves.toBeUndefined()
+    expect([...(await pool.saveSignIns())]).toEqual([])
     await expect(pool.closeAll()).resolves.toBeUndefined()
   })
 
@@ -202,8 +202,9 @@ describe('saving during the run', () => {
     const store = fakeStore()
     const pool = poolWith(store)
     const session = await signedInSession(pool, world.teen)
-    await pool.saveSignIns()
-    await pool.saveSignIns()
+    expect([...(await pool.saveSignIns())]).toEqual([world.teen.id])
+    // Unchanged, it is still the one that is stored.
+    expect([...(await pool.saveSignIns())]).toEqual([world.teen.id])
     expect(store.saves).toEqual([world.teen.id])
     await session.page.evaluate(() => localStorage.setItem('theme', 'dark'))
     await pool.saveSignIns()
@@ -215,10 +216,30 @@ describe('saving during the run', () => {
     const store = fakeStore({ refuses: 1 })
     const pool = poolWith(store)
     await signedInSession(pool, world.teen)
-    await pool.saveSignIns()
+    expect([...(await pool.saveSignIns())]).toEqual([])
     expect(store.saved.size).toBe(0)
-    await pool.saveSignIns()
+    expect([...(await pool.saveSignIns())]).toEqual([world.teen.id])
     expect(cookieNames(store.saved.get(world.teen.id))).toContain('sid')
+  })
+
+  it('stops once any page read shows the log-in form, as when a setting is put back after the app signed the account out', async () => {
+    const store = fakeStore()
+    const pool = poolWith(store)
+    const session = await signedInSession(pool, world.teen)
+    await pool.saveSignIns()
+    const kept = store.saved.get(world.teen.id)
+    world.social.setMode({ expireSessions: true })
+    await session.gotoInApp(`${world.social.url}/settings/privacy`)
+    await session.read()
+    expect([...(await pool.saveSignIns())]).toEqual([])
+    expect(store.saved.get(world.teen.id)).toBe(kept)
+  })
+
+  it('does not name an account whose sign-in holds nothing, although the store took it', async () => {
+    const pool = poolWith(fakeStore(), '/welcome')
+    await pool.open(world.teen.id)
+    pool.noteSignedIn(world.teen.id, true)
+    expect([...(await pool.saveSignIns())]).toEqual([])
   })
 })
 

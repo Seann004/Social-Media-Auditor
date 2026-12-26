@@ -3,6 +3,7 @@ import type { StepPrompt } from '../../src/features/evidence/appAgent.js'
 import { runCheck, type CheckDeps, type CheckInput, type CheckOutcome } from '../../src/features/evidence/appCheck.js'
 import type { SafetyContext } from '../../src/features/evidence/appSafety.js'
 import { createSessionPool, type AppSessionPool } from '../../src/features/evidence/appSession.js'
+import { createSignInStore } from '../../src/features/evidence/appSignIn.js'
 import type { AgentAccount, AppAction, AppSource, TestAccount } from '../../src/features/evidence/appTypes.js'
 import { agentAccountOf } from '../../src/features/evidence/loginKind.js'
 import type { AssessItem } from '../../src/features/evidence/assess.js'
@@ -10,7 +11,7 @@ import { createMemoryAppRepository } from '../../src/features/evidence/memoryApp
 import { createMemoryRepository } from '../../src/features/evidence/memoryRepository.js'
 import type { ScreenshotStore } from '../../src/features/evidence/repository.js'
 import type { TokenMeter } from '../../src/features/evidence/runnerAssess.js'
-import type { AppWorld } from './appWorld.js'
+import { PROJECT_ID, type AppWorld } from './appWorld.js'
 import { refOf, scriptedAgent, type ScriptEntry, type ScriptedAgentOptions } from './fakeAgent.js'
 
 /** Shared setup for the check-loop and restore tests: memory repositories, a pool and a scripted agent. */
@@ -59,7 +60,12 @@ export interface CheckRun {
   outcome: CheckOutcome
 }
 
-export function createCheckKit(world: AppWorld, accounts: TestAccount[] = [world.teen, world.adult], app: AppSource = world.app): CheckKit {
+export interface CheckKitOptions {
+  /** Each account's sign-in is kept in the kit's appRepo and loaded into its session, as in an app run. Default: no. */
+  keepSignIns?: boolean
+}
+
+export function createCheckKit(world: AppWorld, accounts: TestAccount[] = [world.teen, world.adult], app: AppSource = world.app, opts: CheckKitOptions = {}): CheckKit {
   const repo = createMemoryRepository()
   const appRepo = createMemoryAppRepository()
   const uploads: Upload[] = []
@@ -79,6 +85,7 @@ export function createCheckKit(world: AppWorld, accounts: TestAccount[] = [world
     secretKey: world.secretKey,
     signal: world.abort.signal,
     aborted: world.aborted,
+    ...(opts.keepSignIns ? { signIns: createSignInStore({ repo: appRepo, key: world.secretKey, projectId: PROJECT_ID, app }) } : {}),
   })
   const agents = accounts.map(agentOf)
   const safety: SafetyContext = { accounts: agents, currentAccount: null, appUrl: app.appUrl, loginDomains: app.loginDomains }

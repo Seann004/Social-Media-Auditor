@@ -115,7 +115,7 @@ export async function createAppRunKit(world: AppWorld, items: AssessItem[] = APP
     },
     // The scripted AI signs in by hand; the runner signs in by itself in production (see the auto sign-in tests).
     // A short wait at a bot check: nobody is there to clear one in a test run.
-    app: { appRepo, secretKey: world.secretKey, decideStep, autoSignIn: false, autoOpenSettings: false, blockWait: { maxMs: 400, pollMs: 100, where: 'live_view' } },
+    app: { appRepo, secretKey: world.secretKey, decideStep, autoSignIn: false, autoOpenSettings: false, signInWaitMs: 0, blockWait: { maxMs: 400, pollMs: 100, where: 'live_view' } },
   }
 
   return {

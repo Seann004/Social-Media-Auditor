@@ -1,23 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { looksSignedIn, recordConnection, showsSignInForm, signInOffers } from '../../../../src/features/evidence/appConnection.js'
-import type { AppElement, AppView } from '../../../../src/features/evidence/appTypes.js'
+import { looksSignedIn, recordConnection, showsSignInForm, signInAnswer, signInOffers } from '../../../../src/features/evidence/appConnection.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
+import { button, control, link, passwordField, view } from '../../../fixtures/appViews.js'
 
 /** Whether an account is signed in is read from two pages: the app's start page as a visitor sees it, and as the account does. */
-
-let refs = 0
-function control(role: string, name: string, extra: Partial<AppElement> = {}): AppElement {
-  refs += 1
-  return { ref: `e${refs}`, role, name, tag: role === 'link' ? 'a' : 'button', inputType: null, href: null, groupId: null, state: {}, contextText: '', ...extra }
-}
-const button = (name: string): AppElement => control('button', name)
-const link = (name: string): AppElement => control('link', name)
-const passwordField = control('textbox', 'Password', { tag: 'input', inputType: 'password' })
-
-function view(elements: AppElement[], extra: Partial<AppView> = {}): AppView {
-  const hasPasswordField = elements.some((el) => el.inputType === 'password')
-  return { url: 'https://www.app.test/', title: 'App', text: elements.map((el) => el.name).join(' '), elements, frameUrls: [], hasPasswordField, ...extra }
-}
 
 const VISITOR = view([link('For you'), link('Explore'), button('Log in'), button('Sign up')])
 const HOME = [link('For you'), link('Messages'), link('Profile'), link('Settings'), button('Upload')]
@@ -110,6 +96,50 @@ describe('looksSignedIn', () => {
       state: 'unsure',
       note: "This app shows visitors no log-in, so SafetyAudit can't tell.",
     })
+  })
+})
+
+describe('signInAnswer', () => {
+  const STILL_ASKS = 'The app still asks this account to log in after its login name and password were typed.'
+  const codePage = view([control('textbox', 'Code', { tag: 'input' }), button('Verify')], { text: 'Enter the 6-digit verification code' })
+
+  it('is signed in on a page that no longer asks to log in', () => {
+    expect(signInAnswer(view(HOME), false)).toEqual({ state: 'signed_in', why: null })
+  })
+
+  it.each([
+    ['with a way to log in to another account', view([...HOME, button('Log in to another account')])],
+    ['that says a log-in needs too many attempts elsewhere', view(HOME, { text: 'Too many attempts? Try again later.' })],
+    ["on the app's daily limit, which only an account can reach", view([], { text: "You've reached your daily limit. Come back tomorrow." })],
+  ])('is also signed in on a page %s', (_what, page) => {
+    expect(signInAnswer(page, false).state).toBe('signed_in')
+  })
+
+  it.each([
+    ['the log-in form', view([passwordField, button('Log in')]), false],
+    ['a password field on the address it was typed on, whatever its button is called', view([passwordField, button('Continue')]), true],
+    ['nothing but a way to log in', view([link('Explore'), button('Log in')]), false],
+  ])('still asks when the page shows %s', (_what, page, onLogInPath) => {
+    expect(signInAnswer(page, onLogInPath)).toEqual({ state: 'still_asks', why: STILL_ASKS })
+  })
+
+  it.each([
+    ['a code', codePage, 'The page asks for a 2-factor or login code.'],
+    ['a captcha, also on the log-in form', view([passwordField, button('Log in')], { frameUrls: ['https://www.google.com/recaptcha/api2/anchor'] }), 'The page asks for a captcha.'],
+  ])('is a check a person can clear when the page asks for %s', (_what, page, why) => {
+    expect(signInAnswer(page, true)).toEqual({ state: 'check', why })
+  })
+
+  it.each([
+    ['too many attempts, on the form', view([passwordField, button('Log in')], { text: 'Maximum number of attempts reached. Try again later.' }), false, 'The app says there were too many sign-in attempts.'],
+    ['too many attempts, on the log-in address', view([button('Back')], { text: 'Too many attempts. Please wait a while.' }), true, 'The app says there were too many sign-in attempts.'],
+    ['a locked account', view([], { text: 'Account locked. We have locked your account.' }), false, 'The page reports suspicious activity or a locked account.'],
+  ])('is refused when the page says %s', (_what, page, onLogInPath, why) => {
+    expect(signInAnswer(page, onLogInPath)).toEqual({ state: 'refused', why })
+  })
+
+  it('tells nothing from an empty page', () => {
+    expect(signInAnswer(view([], { text: ' ' }), true)).toEqual({ state: 'unclear', why: null })
   })
 })
 

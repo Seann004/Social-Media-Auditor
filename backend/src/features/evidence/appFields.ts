@@ -23,6 +23,13 @@ export function isCredentialField(el: AppElement): boolean {
   return LOGIN_FIELD_TYPES.includes(el.inputType) && LOGIN_FIELD_NAME.test(el.name)
 }
 
+/** A login-name box shares a form or dialog with a password field, or the page has a password field and no forms (ruling A14b). */
+export function besidePasswordField(el: AppElement, view: AppView): boolean {
+  const passwords = view.elements.filter((other) => other.inputType === 'password')
+  if (passwords.some((other) => other.groupId !== null && other.groupId === el.groupId)) return true
+  return el.groupId === null && passwords.length > 0 && passwords.every((other) => other.groupId === null)
+}
+
 /** A box that text or a password is filled into. */
 export function isTextField(el: AppElement): boolean {
   return (el.tag === 'input' && TEXT_FIELD_TYPES.includes(el.inputType)) || el.tag === 'textarea'

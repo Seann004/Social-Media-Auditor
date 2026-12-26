@@ -4,6 +4,7 @@
  * back. A re-assess judges the recorded steps again without a browser. Like a pages run, it never
  * changes an answer or the score.
  */
+import { createPasswordGate } from './appConnection.js'
 import { createSignInStore } from './appSignIn.js'
 import { decideStep as groqDecideStep } from './appAgent.js'
 import { runCheck, type CheckDeps } from './appCheck.js'
@@ -24,7 +25,7 @@ import type { HelpLink } from './appHelpLinks.js'
 import { isOwnChrome } from './browser.js'
 import { itemTokenLimit, runTokenCap } from './appBudget.js'
 import { registerLiveRun, removeLiveRun } from './liveRun.js'
-import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_HELP_PAGES, APP_RESTORE_GRACE_MS } from './config.js'
+import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_MAX_HELP_PAGES, APP_RESTORE_GRACE_MS, SIGN_IN_WAIT_MS } from './config.js'
 import { endItemRun, judgeOrStop, pickedItems, withResult, type ItemResult, type Progress } from './itemRun.js'
 import type { Suggestion } from './types.js'
 import type { TokenMeter } from './runnerAssess.js'
@@ -54,6 +55,8 @@ export type { AppRunnerDeps } from './runnerShared.js'
 
 const NOT_CONFIGURED = "Checking inside the app isn't configured on this server."
 const SETUP_REMOVED = 'The app address or test accounts were removed before the run started.'
+const ALL_NEED_RECONNECTING = 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.'
+const NEEDS_RECONNECTING = 'it needs reconnecting'
 
 /** What a capture run checks with: the app, its accounts and an open session pool. */
 interface CheckSetup {
@@ -355,6 +358,8 @@ async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[]): 
       } finally {
         leftChanged = [...leftChanged, ...(await putBack(ctx, setup, item.id))]
       }
+      // An app may renew a sign-in while it is used: kept after each item, none is lost with a server that stops.
+      await setup.pool.saveSignIns()
       progress = withResult(progress, result)
       await updateRun(ctx, { categoriesDone: progress.done, tokensUsed: setup.meter.used() })
     }
@@ -393,6 +398,8 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   const secretKey = app.secretKey
   if (secretKey === null) throw new RunFailure(NOT_CONFIGURED)
   const { source, accounts } = await loadAppSetup(ctx, app.appRepo)
+  const waitingForPerson = accounts.filter((a) => a.connection === 'needs_reconnect')
+  if (waitingForPerson.length === accounts.length) throw new RunFailure(ALL_NEED_RECONNECTING)
   const { items, platform } = await loadChecklist(ctx)
   const checked = pickedItems(items, ctx.run.checkedItemIds)
   await updateRun(ctx, { categoriesTotal: checked.length })
@@ -404,13 +411,16 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   // Each account keeps its own sealed sign-in between runs, so an app that asks a new device for a code asks once.
   const signIns = createSignInStore({ repo: app.appRepo, key: secretKey, projectId: ctx.run.projectId, app: source })
   const pool = createSessionPool({ browser, baseGuard: ctx.deps.guard, app: source, accounts, secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), signIns })
+  for (const account of waitingForPerson) pool.markUnusable(account.id, NEEDS_RECONNECTING)
+  // One gate for the whole run: a password typed in one item isn't typed again in the next.
+  const passwordGate = createPasswordGate({ appRepo: app.appRepo, onNeedsPerson: async (account, why, at) => app.notices?.tellReconnect(account, why, at) })
   const meter = createMeter()
   // The live view: anyone on the project can watch the session in use, and clear a bot check while the run waits.
   let liveAccountId: string | null = null
   const { repo, screenshots, apiKey, model } = ctx.deps
   const setup: CheckSetup = {
     appRepo: app.appRepo,
-    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: app.blockWait ?? blockWaitSetting(), searchHelp: (text, startUrls) => searchHelp(ctx, { text, startUrls }) },
+    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: app.blockWait ?? blockWaitSetting(), passwordGate, signInWaitMs: app.signInWaitMs ?? SIGN_IN_WAIT_MS, searchHelp: (text, startUrls) => searchHelp(ctx, { text, startUrls }) },
     source,
     agents: accounts.map(agentAccountOf),
     pool,

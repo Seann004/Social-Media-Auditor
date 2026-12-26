@@ -2,12 +2,17 @@ import { Router, type RequestHandler } from 'express'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseAdmin } from '../../config/supabaseAdmin.js'
 import { sessionsFromEnv } from '../auth/session.js'
+import { appUrlOf } from '../notifications/appUrl.js'
+import { createBrevoMailer } from '../notifications/email.js'
+import { createNotifier } from '../notifications/notifier.js'
+import { createSupabaseNotificationRepository } from '../notifications/supabaseRepository.js'
 import type { AppRepository } from './appRepository.js'
 import { createAppRouter } from './appRoutes.js'
 import { createEmbedder } from '../../lib/embedder.js'
 import { verifyClaim } from './claimCheck.js'
 import { createAuditData, type AuditData } from './auditData.js'
 import { DEFAULT_CLAUDE_MODEL, MAX_ROUTE_PARAM_LENGTH, ROUTE_ID_PATTERN } from './config.js'
+import { createEvidenceNotices, type EvidenceNotices } from './evidenceNotices.js'
 import { createItemKindRouter } from './itemKindRoutes.js'
 import { createRunQueue } from './queue.js'
 import { createRepoRouter } from './repoRoutes.js'
@@ -114,6 +119,12 @@ function reasonOf(err: unknown): string {
   return err instanceof Error ? err.message : 'unknown error'
 }
 
+/** Notices under the website's bell and by email, about what the evidence feature needs from people. */
+function noticesFor(env: Env, client: SupabaseClient, deps: { audit: AuditData; appRepo: AppRepository }): EvidenceNotices {
+  const people = createSupabaseNotificationRepository(client)
+  return createEvidenceNotices({ ...deps, people, notifier: createNotifier({ repo: people, mailer: createBrevoMailer(env), appUrl: appUrlOf(env) }) })
+}
+
 const disabled = (): EvidenceModule => ({
   routers: [unconfiguredRouter()],
   start: async () => undefined,
@@ -152,6 +163,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
   if (!secretKey) console.error(SECRET_KEY_MISSING)
 
   const embedder = createEmbedder(env)
+  const notices = admin === null ? undefined : noticesFor(env, admin, { audit, appRepo })
   const queue = createRunQueue((runId) =>
     (options.runJob ?? runEvidenceJob)(runId, {
       repo,
@@ -160,7 +172,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
       guard: guard(),
       apiKey,
       model,
-      app: { appRepo, secretKey, verifyClaim: env.EVIDENCE_VERIFY_CLAIMS === 'off' ? null : verifyClaim },
+      app: { appRepo, secretKey, notices, verifyClaim: env.EVIDENCE_VERIFY_CLAIMS === 'off' ? null : verifyClaim },
       code: { repoRepo },
       embedder,
     }),
