@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
+import { firstKind, kindOf, splitByKind, type Kind } from '../changeKinds'
 import { versionTitle } from '../format'
 import { marksOf, NO_MARKS, placeOf } from '../marks'
 import { matchingPlace } from '../scrollSync'
@@ -12,6 +13,7 @@ import { ErrorNote } from './Dialog'
 import DocumentPane from './DocumentPane'
 import FindUpdates from './FindUpdates'
 import type { PdfPaneHandle } from './PdfPane'
+import { tabClass } from './styles'
 
 /** On a phone one of the three is shown at a time. */
 type Tab = Side | 'changes'
@@ -39,12 +41,15 @@ export default function CompareView({ guidelineId, versions, from, to, onPick }:
   const [isSynced, setIsSynced] = useState(true)
   const [zoom, setZoom] = useState(1)
   const [tab, setTab] = useState<Tab>('after')
+  // Which list is open: none picked yet means the rule changes, unless every change is wording only.
+  const [kind, setKind] = useState<Kind | null>(null)
   const beforePane = useRef<PdfPaneHandle>(null)
   const afterPane = useRef<PdfPaneHandle>(null)
 
   const all = comparison?.changes ?? NO_CHANGES
-  const changes = all
-  const marks = useMemo(() => ({ before: marksOf(changes, 'before'), after: marksOf(changes, 'after') }), [changes])
+  const split = useMemo(() => splitByKind(all), [all])
+  const shownKind = kind ?? firstKind(split)
+  const marks = useMemo(() => ({ before: marksOf(all, 'before'), after: marksOf(all, 'after') }), [all])
 
   const followBefore = useCallback((place: number) => {
     if (isSynced && comparison) afterPane.current?.show(across(comparison, 'before', place))
@@ -57,6 +62,7 @@ export default function CompareView({ guidelineId, versions, from, to, onPick }:
     const change = comparison?.changes.find((c) => c.id === changeId)
     if (!comparison || !change) return
     setSelectedId(changeId)
+    setKind(kindOf(change))
     setTab((shown) => (shown !== 'changes' && change[shown] ? shown : change.after ? 'after' : 'before'))
     const [old, now] = [placeOf(change, 'before'), placeOf(change, 'after')]
     beforePane.current?.show(old ?? across(comparison, 'after', now ?? 0))
@@ -70,12 +76,11 @@ export default function CompareView({ guidelineId, versions, from, to, onPick }:
     <>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 md:px-6 pb-3 bg-white border-b border-slate-200 shrink-0">
         <CompareToolbar versions={versions} from={from} to={to} onPick={onPick} isSynced={isSynced} onSync={setIsSynced} zoom={zoom} onZoom={setZoom} />
-        {all.length > 0 && <ChangeStepper changes={changes} selectedId={selectedId} onSelect={select} />}
+        {all.length > 0 && <ChangeStepper changes={split[shownKind].steps} selectedId={selectedId} onSelect={select} />}
       </div>
       <div className="md:hidden flex border-b border-slate-200 bg-white shrink-0" role="group" aria-label="What to show">
         {tabs.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}
-            className={`flex-1 px-2 py-2.5 text-xs font-semibold border-b-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 ${tab === key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500'}`}>
+          <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)} className={tabClass(tab === key)}>
             {label}
           </button>
         ))}
@@ -91,7 +96,7 @@ export default function CompareView({ guidelineId, versions, from, to, onPick }:
           {error && <div className="space-y-3 p-4"><ErrorNote>{error}</ErrorNote><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>}
           {!comparison && !error && <p className="text-sm text-slate-500 text-center px-6 py-10 animate-pulse">Comparing the two documents…</p>}
           {comparison && (
-            <ChangePanel comparison={comparison} explaining={explaining} onExplain={explain} changes={changes} selectedId={selectedId} onSelect={select} />
+            <ChangePanel comparison={comparison} explaining={explaining} onExplain={explain} split={split} kind={shownKind} onKind={setKind} selectedId={selectedId} onSelect={select} />
           )}
           {isAdmin && all.length > 0 && <FindUpdates guidelineId={guidelineId} from={from} to={to} onPrepare={comparison?.canAsk && comparison.unjudged > 0 ? explain : undefined} />}
         </aside>

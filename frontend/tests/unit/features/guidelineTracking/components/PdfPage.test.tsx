@@ -1,7 +1,9 @@
-import { render, waitFor } from '@testing-library/react'
+import { fireEvent, render, waitFor } from '@testing-library/react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import PdfPage from '../../../../../src/features/guidelineTracking/components/PdfPage'
+import type { Mark } from '../../../../../src/features/guidelineTracking/marks'
+import type { HighlightRect } from '../../../../../src/features/guidelineTracking/types'
 
 // Drawing itself needs a real browser: the end-to-end test does that. This is about what a page leaves behind.
 const log: string[] = []
@@ -52,5 +54,41 @@ describe('PdfPage', () => {
     await waitFor(() => expect(isDrawing).toBe(true))
     unmount()
     await waitFor(() => expect(log).toEqual(['stopped', 'cleaned']))
+  })
+})
+
+describe('marks on a page', () => {
+  const word: HighlightRect = { page: 1, x: 0.2, y: 0.3, w: 0.2, h: 0.02, strong: true }
+  const rest: HighlightRect = { ...word, x: 0.45, w: 0.3, strong: false }
+  const mark = (rects: HighlightRect[]): Mark => ({ changeId: 5, type: 'modified', side: 'after', rects })
+  const showMarks = (marks: Mark[], selectedId: number | null = null) => {
+    const onSelect = vi.fn()
+    const { container } = render(<PdfPage document={documentOfOnePage()} index={0} width={300} height={400} marks={marks} selectedId={selectedId} onSelect={onSelect} />)
+    return { container, onSelect }
+  }
+
+  it('colours only the changed words of a change that is not picked', () => {
+    const { container } = showMarks([mark([word, rest])])
+    expect(container.querySelectorAll('[data-change="5"] span')).toHaveLength(1)
+    expect(container.querySelector('[data-sentence]')).toBeNull()
+  })
+
+  it('outlines the whole sentence of the picked change', () => {
+    const { container } = showMarks([mark([word, rest])], 5)
+    expect(container.querySelectorAll('[data-change="5"] span')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-change="5"] [data-sentence]')).toHaveLength(1)
+  })
+
+  it('shows a change without changed words only once it is picked', () => {
+    expect(showMarks([mark([rest])]).container.querySelector('[data-change="5"] span, [data-sentence]')).toBeNull()
+    expect(showMarks([mark([rest])], 5).container.querySelector('[data-sentence]')).not.toBeNull()
+  })
+
+  it('puts a bar in the margin beside each changed line, which picks the change', () => {
+    const { container, onSelect } = showMarks([mark([word, { ...word, y: 0.4 }])])
+    const bars = container.querySelectorAll('[data-bar="5"]')
+    expect(bars).toHaveLength(2)
+    fireEvent.click(bars[1])
+    expect(onSelect).toHaveBeenCalledWith(5)
   })
 })

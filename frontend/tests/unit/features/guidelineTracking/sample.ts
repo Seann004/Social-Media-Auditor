@@ -66,6 +66,7 @@ export const comparison = (over: Partial<VersionComparison> = {}): VersionCompar
       before: { page: 1, text: 'Accounts must be reviewed by default.', rects: [{ page: 1, x: 0.1, y: 0.2, w: 0.3, h: 0.02, strong: true }] },
       after: { page: 1, text: 'Accounts must be private by default.', rects: [{ page: 1, x: 0.1, y: 0.2, w: 0.3, h: 0.02, strong: true }] },
       meaning: { direction: 'different', reason: 'It asks for private accounts instead of a review.', by: 'ai' },
+      editKey: null,
     },
     {
       id: 2, type: 'added', clause: '2.2',
@@ -73,6 +74,7 @@ export const comparison = (over: Partial<VersionComparison> = {}): VersionCompar
       before: null,
       after: { page: 2, text: 'Location is off.', rects: [{ page: 2, x: 0.1, y: 0.5, w: 0.3, h: 0.02, strong: true }] },
       meaning: null,
+      editKey: null,
     },
     {
       id: 3, type: 'removed', clause: null,
@@ -80,6 +82,7 @@ export const comparison = (over: Partial<VersionComparison> = {}): VersionCompar
       before: { page: 2, text: 'Keep records for a year.', rects: [{ page: 2, x: 0.1, y: 0.7, w: 0.3, h: 0.02, strong: true }] },
       after: null,
       meaning: { direction: 'looser', reason: 'A duty was removed.', by: 'rules' },
+      editKey: null,
     },
   ],
   ...over,

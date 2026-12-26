@@ -3,7 +3,7 @@ import { changeKey, meaningByRules, type Meaning } from './meaning.js'
 import { similarQuestions, type LibraryItem } from './itemMatch.js'
 import type { ReviewRepository, Suggestion } from './reviewRepository.js'
 import { judgeWithAi, wordQuestionsWithAi, type AskAi } from './ruleAi.js'
-import { toAskAbout, withSameEdits } from './sameEdit.js'
+import { editKey, toAskAbout, withSameEdits } from './sameEdit.js'
 import { draftSuggestions, isCovered, type JudgedChange, type SuggestionDraft } from './suggest.js'
 import type { Tracker } from './tracker.js'
 import { TrackingError } from './trackingError.js'
@@ -12,7 +12,8 @@ import type { Change } from './types.js'
 type Compared = Awaited<ReturnType<Tracker['compare']>>
 
 export interface JudgedComparison extends Omit<Compared, 'changes'> {
-  changes: readonly (Change & { meaning: Meaning | null })[]
+  /** `editKey` is shared by the same edit made elsewhere in the document; null when its place decides what it does. */
+  changes: readonly (Change & { meaning: Meaning | null; editKey: string | null })[]
   /** How many changes neither the rules nor AI have judged yet. */
   unjudged: number
   canAsk: boolean
@@ -79,7 +80,7 @@ export function createReview({ repo, compare, ask, now = () => new Date() }: Rev
   async function judge(guidelineId: string, beforeId: string, afterId: string): Promise<JudgedComparison> {
     const compared = await compare(guidelineId, beforeId, afterId)
     const known = await repo.listMeanings(guidelineId)
-    const changes = withSameEdits(compared.changes.map((c) => ({ ...c, meaning: meaningByRules(c) ?? known.get(changeKey(c)) ?? null })))
+    const changes = withSameEdits(compared.changes.map((c) => ({ ...c, meaning: meaningByRules(c) ?? known.get(changeKey(c)) ?? null, editKey: editKey(c) })))
     return { ...compared, changes, unjudged: changes.filter((c) => c.meaning === null).length, canAsk: ask !== null }
   }
 

@@ -80,6 +80,20 @@ describe('a document with many changes', () => {
   let now: Date
   beforeEach(() => { now = new Date('2026-12-17T08:00:00Z') })
 
+  it('gives the same edit made in many places one key, and other edits their own', async () => {
+    const { changes } = await reviewOf([...renamed(3), ...distinct(2)]).compare(G, v1, v2)
+    const [a, b, c, d, e] = changes.map((change) => change.editKey)
+    expect(a).not.toBeNull()
+    expect([b, c]).toEqual([a, a])
+    expect(d).not.toBeNull()
+    expect(e).not.toBeNull()
+    expect(new Set([a, d, e]).size).toBe(3)
+  })
+  it('gives no key to an edit whose place decides what it does', async () => {
+    const limits = NAMES.slice(0, 3).map((x) => [`Except for ${x}, tell them.`, `Including ${x}, tell them.`, 'Except for', 'Including'] as const)
+    const { changes } = await reviewOf(limits).compare(G, v1, v2)
+    expect(changes.map((change) => change.editKey)).toEqual([null, null, null])
+  })
   it('asks once about an edit that was made all over the document', async () => {
     const result = await reviewOf(renamed(80)).explain(G, v1, v2)
     expect(asked()).toBe(1)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { markColour, marksOf, placeOf } from '../../../../src/features/guidelineTracking/marks'
+import { barColour, markColour, marginBars, marksOf, placeOf, type Mark } from '../../../../src/features/guidelineTracking/marks'
+import type { HighlightRect } from '../../../../src/features/guidelineTracking/types'
 import { comparison } from './sample'
 
 const [reworded, added, removed] = comparison().changes
@@ -31,10 +32,44 @@ describe('placeOf', () => {
 })
 
 describe('markColour', () => {
-  it('is red for old words, green for new ones and violet for text that moved', () => {
-    expect(markColour({ type: 'modified', side: 'before' }, true)).toContain('rose')
-    expect(markColour({ type: 'modified', side: 'after' }, true)).toContain('emerald')
-    expect(markColour({ type: 'moved', side: 'after' }, false)).toContain('violet')
-    expect(markColour({ type: 'modified', side: 'after' }, false)).toContain('amber')
+  it('is red for old words, green for new ones and violet for text that moved, and never yellow', () => {
+    expect(markColour({ type: 'modified', side: 'before' })).toContain('rose')
+    expect(markColour({ type: 'modified', side: 'after' })).toContain('emerald')
+    expect(markColour({ type: 'moved', side: 'after' })).toContain('violet')
+    for (const type of ['added', 'removed', 'modified', 'moved'] as const) {
+      for (const side of ['before', 'after'] as const) expect(markColour({ type, side })).not.toContain('amber')
+    }
+  })
+})
+
+describe('marginBars', () => {
+  const box = (over: Partial<HighlightRect> = {}): HighlightRect => ({ page: 1, x: 0.1, y: 0.2, w: 0.3, h: 0.02, strong: true, ...over })
+  const mark = (rects: HighlightRect[], over: Partial<Mark> = {}): Mark => ({ changeId: 7, type: 'modified', side: 'after', rects, ...over })
+
+  it('puts a bar beside each line with changed words', () => {
+    const bars = marginBars([mark([box({ y: 0.2 }), box({ y: 0.25 })])])
+    expect(bars.map((b) => [b.changeId, b.y])).toEqual([[7, 0.2], [7, 0.25]])
+  })
+
+  it('makes one bar of two changed bits on the same line', () => {
+    const bars = marginBars([mark([box({ x: 0.1, y: 0.2 }), box({ x: 0.6, y: 0.201, h: 0.021 })])])
+    expect(bars).toHaveLength(1)
+    expect(bars[0].y).toBe(0.2)
+    expect(bars[0].h).toBeCloseTo(0.022, 5)
+  })
+
+  it('gives no bar to a change without changed words', () => {
+    expect(marginBars([mark([box({ strong: false })])])).toEqual([])
+  })
+
+  it('gives text that moved a bar on each of its lines', () => {
+    const bars = marginBars([mark([box({ strong: false, y: 0.3 }), box({ strong: false, y: 0.33 })], { type: 'moved' })])
+    expect(bars.map((b) => b.type)).toEqual(['moved', 'moved'])
+  })
+
+  it('colours a bar red on the older side, green on the newer and violet for text that moved', () => {
+    expect(barColour({ type: 'modified', side: 'before' })).toContain('rose')
+    expect(barColour({ type: 'added', side: 'after' })).toContain('emerald')
+    expect(barColour({ type: 'moved', side: 'before' })).toContain('violet')
   })
 })

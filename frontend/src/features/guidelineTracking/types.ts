@@ -175,6 +175,8 @@ export interface Change {
   after: ChangeSide | null
   /** Null when neither the rules nor AI have judged it. */
   meaning: Meaning | null
+  /** Shared by the same edit made elsewhere in the document, such as a renamed term. Null when its place decides what it does. */
+  editKey: string | null
 }
 
 /** The same text in both documents: the page (from 0) plus how far down it, so 1.5 is halfway down page 2. */

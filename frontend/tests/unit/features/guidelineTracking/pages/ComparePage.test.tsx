@@ -34,6 +34,7 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
 import ComparePage from '../../../../../src/features/guidelineTracking/pages/ComparePage'
 import { useStore } from '../../../../../src/store/useStore'
+import type { Change } from '../../../../../src/features/guidelineTracking/types'
 import { comparison, state, update, version } from '../sample'
 
 const api = vi.mocked(trackingApi)
@@ -57,7 +58,37 @@ function open(search = '?from=v1&to=v2', role = 'head_auditor') {
 
 const before = () => screen.findByRole('group', { name: 'Version 1' })
 const after = () => screen.findByRole('group', { name: 'Version 2' })
-const changes = async () => within(await screen.findByRole('list', { name: 'Changes' })).getAllByRole('button')
+const LISTS = ['Not checked yet', 'Rule changes', 'Wording changes']
+/** Every change button of the open tab, in the order shown: the ones not checked yet first. */
+const changes = async () => {
+  const panel = await screen.findByRole('tabpanel')
+  return within(panel).getAllByRole('list').filter((list) => LISTS.includes(list.getAttribute('aria-label') ?? '')).flatMap((list) => within(list).getAllByRole('button'))
+}
+const position = () => screen.getByTestId('position').textContent
+const tab = (name: string | RegExp) => screen.findByRole('tab', { name })
+
+/** A change that does not touch what the rule asks. */
+const clearer: Change = {
+  id: 4, type: 'modified', clause: '2.3',
+  parts: [{ op: 'same', text: 'Reports are easy to' }, { op: 'removed', text: 'find.' }, { op: 'added', text: 'reach.' }],
+  before: { page: 2, text: 'Reports are easy to find.', rects: [{ page: 2, x: 0.1, y: 0.8, w: 0.3, h: 0.02, strong: true }] },
+  after: { page: 2, text: 'Reports are easy to reach.', rects: [{ page: 2, x: 0.1, y: 0.8, w: 0.3, h: 0.02, strong: true }] },
+  meaning: { direction: 'same', reason: 'Only clearer.', by: 'ai' },
+  editKey: null,
+}
+const withWording = () => comparison({ changes: [...comparison().changes, clearer] })
+
+/** The same renamed term in another sentence: one edit made in many places. */
+const renamed = (id: number, page: number): Change => {
+  const at = (text: string) => ({ page, text, rects: [{ page, x: 0.1, y: 0.3, w: 0.3, h: 0.02, strong: true }] })
+  return {
+    id, type: 'modified', clause: null,
+    parts: [{ op: 'same', text: 'Avoid' }, { op: 'removed', text: 'dark' }, { op: 'added', text: 'deceptive design' }, { op: 'same', text: `patterns ${id}.` }],
+    before: at(`Avoid dark patterns ${id}.`), after: at(`Avoid deceptive design patterns ${id}.`),
+    meaning: { direction: 'same', reason: 'The same edit as elsewhere in the document. Only clearer.', by: 'ai' },
+    editKey: '["added deceptive design","removed dark"]',
+  }
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -99,11 +130,12 @@ describe('ComparePage', () => {
     expect(await after()).toBeInTheDocument()
     const list = await changes()
     expect(list).toHaveLength(3)
-    expect(list[0]).toHaveTextContent('Accounts must be reviewed private by default.')
-    expect(list[0]).toHaveTextContent('Page 1')
-    expect(list[1]).toHaveTextContent('Page 2, newer')
-    expect(list[0].querySelector('del')).toHaveTextContent('reviewed')
-    expect(list[0].querySelector('ins')).toHaveTextContent('private')
+    const [added, reworded] = list
+    expect(reworded).toHaveTextContent('Accounts must be reviewed private by default.')
+    expect(reworded).toHaveTextContent('Page 1')
+    expect(added).toHaveTextContent('Page 2, newer')
+    expect(reworded.querySelector('del')).toHaveTextContent('reviewed')
+    expect(reworded.querySelector('ins')).toHaveTextContent('private')
     expect(api.compareVersions).toHaveBeenCalledWith('G1', 'v1', 'v2', expect.anything())
   })
 
@@ -111,7 +143,7 @@ describe('ComparePage', () => {
     const user = open()
     await after()
     shown.mockClear()
-    await user.click((await changes())[0])
+    await user.click((await changes())[1])
     expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(0.2, 1))
     expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(0.2, 1))
   })
@@ -121,7 +153,7 @@ describe('ComparePage', () => {
     api.fetchVersionFile.mockImplementation((_g, id) => (id === 'v1' ? new Promise((resolve) => { arrive = () => resolve(new Uint8Array([1])) }) : Promise.resolve(new Uint8Array([1]))))
     const user = open()
     await after()
-    await user.click((await changes())[0])
+    await user.click((await changes())[1])
     expect(shown).not.toHaveBeenCalledWith('Version 1', expect.anything())
     arrive()
     await before()
@@ -132,7 +164,7 @@ describe('ComparePage', () => {
     const user = open()
     await after()
     shown.mockClear()
-    await user.click((await changes())[1])
+    await user.click((await changes())[0])
     expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(1.5, 1))
     // No text in common and two pages each: the same height.
     expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(1.5, 1))
@@ -141,7 +173,6 @@ describe('ComparePage', () => {
   it('steps through the changes with next and previous', async () => {
     const user = open()
     await after()
-    const position = () => screen.getByTestId('position').textContent
     expect(position()).toBe('3 changes')
     expect(screen.getByRole('button', { name: 'Previous change' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Next change' }))
@@ -159,9 +190,9 @@ describe('ComparePage', () => {
     expect((await changes())[2]).toHaveAttribute('aria-current', 'true')
   })
 
-  it('lists every change with only its words marked: no filters, and no label for the kind of change', async () => {
+  it('marks only the words on each card, with no label such as stricter or looser', async () => {
     open()
-    const [reworded, added, removed] = await changes()
+    const [added, reworded, removed] = await changes()
     expect(screen.queryByRole('group', { name: 'Kinds of change' })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'What it does to the rule' })).not.toBeInTheDocument()
     for (const card of [reworded, added, removed]) expect(card).not.toHaveTextContent(/^(Reworded|Added|Removed|Moved)|Stricter|Looser|Different|Same meaning/)
@@ -238,10 +269,135 @@ describe('ComparePage', () => {
     expect(await changes()).toHaveLength(3)
   })
 
+  describe('two kinds of change', () => {
+    it('opens on rule changes, with the ones not checked yet on top', async () => {
+      open()
+      expect(await tab('Rule changes (3)')).toHaveAttribute('aria-selected', 'true')
+      expect(await tab('Wording changes (0)')).toHaveAttribute('aria-selected', 'false')
+      expect(within(screen.getByRole('list', { name: 'Not checked yet' })).getByRole('button')).toHaveTextContent('Location is off.')
+      const rules = within(screen.getByRole('list', { name: 'Rule changes' })).getAllByRole('button')
+      expect(rules.map((card) => card.textContent)).toEqual([expect.stringContaining('Accounts must be'), expect.stringContaining('Keep records for a year.')])
+    })
+
+    it('puts a change that changes no rule under wording changes, with its reason', async () => {
+      api.compareVersions.mockResolvedValue(withWording())
+      const user = open()
+      await user.click(await tab('Wording changes (1)'))
+      expect(screen.getByRole('list', { name: 'Wording changes' })).toHaveTextContent('Only clearer.')
+      expect(position()).toBe('1 change')
+    })
+
+    it('opens on wording changes when nothing changes a rule', async () => {
+      api.compareVersions.mockResolvedValue(comparison({ changes: [clearer], unjudged: 0 }))
+      const user = open()
+      expect(await tab('Wording changes (1)')).toHaveAttribute('aria-selected', 'true')
+      await user.click(await tab('Rule changes (0)'))
+      expect(await screen.findByText('No rule changes.')).toBeInTheDocument()
+    })
+
+    it('steps through the open tab only, the ones not checked yet first', async () => {
+      api.compareVersions.mockResolvedValue(withWording())
+      const user = open()
+      await after()
+      expect(position()).toBe('3 changes')
+      await user.click(screen.getByRole('button', { name: 'Next change' }))
+      expect(position()).toBe('1 of 3')
+      expect((await changes())[0]).toHaveAttribute('aria-current', 'true')
+      await user.click(screen.getByRole('button', { name: 'Next change' }))
+      expect((await changes())[1]).toHaveAttribute('aria-current', 'true')
+    })
+
+    it('counts the open tab when the picked change is in the other one, and starts there on next', async () => {
+      api.compareVersions.mockResolvedValue(withWording())
+      const user = open()
+      await user.click((await changes())[1])
+      await user.click(await tab('Wording changes (1)'))
+      expect(position()).toBe('1 change')
+      await user.click(screen.getByRole('button', { name: 'Next change' }))
+      expect(position()).toBe('1 of 1')
+      expect((await changes())[0]).toHaveAttribute('aria-current', 'true')
+    })
+
+    it('opens the tab of a change clicked on the page', async () => {
+      api.compareVersions.mockResolvedValue(withWording())
+      const user = open()
+      await user.click(within(await after()).getByRole('button', { name: 'mark 4' }))
+      expect(await tab('Wording changes (1)')).toHaveAttribute('aria-selected', 'true')
+      expect((await changes())[0]).toHaveAttribute('aria-current', 'true')
+    })
+
+    it('keeps working when AI moves the picked change to the other tab', async () => {
+      const user = open()
+      await user.click((await changes())[0])
+      const judged = comparison()
+      api.explainChanges.mockResolvedValue({
+        ...judged, unjudged: 0, problem: null,
+        changes: judged.changes.map((c) => (c.meaning ? c : { ...c, meaning: { direction: 'same', reason: 'Only a note.', by: 'ai' } })),
+      })
+      await user.click(screen.getByRole('button', { name: 'Explain 1 change with AI' }))
+      expect(await tab('Rule changes (2)')).toHaveAttribute('aria-selected', 'true')
+      expect(position()).toBe('2 changes')
+      await user.click(await tab('Wording changes (1)'))
+      expect((await changes())[0]).toHaveAttribute('aria-current', 'true')
+      expect((await changes())[0]).toHaveTextContent('Only a note.')
+    })
+  })
+
+  describe('the same edit in many places', () => {
+    const withRenames = () => comparison({ unjudged: 0, changes: [renamed(5, 1), renamed(6, 2), renamed(7, 2), clearer] })
+    const groupCard = async () => within(await screen.findByRole('list', { name: 'Wording changes' })).getAllByRole('button')[0]
+    const places = () => within(screen.getByRole('list', { name: 'Places' })).getAllByRole('button')
+
+    it('shows as one card at the top of its tab, with the old and new words', async () => {
+      api.compareVersions.mockResolvedValue(withRenames())
+      open()
+      const group = await groupCard()
+      expect(group).toHaveTextContent('3 places')
+      expect(group.querySelector('del')).toHaveTextContent('dark')
+      expect(group.querySelector('ins')).toHaveTextContent('deceptive design')
+      expect(group).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('list', { name: 'Places' })).not.toBeInTheDocument()
+    })
+
+    it('opens on its first place, lists its places, and brings both documents to each', async () => {
+      api.compareVersions.mockResolvedValue(withRenames())
+      const user = open()
+      await after()
+      shown.mockClear()
+      await user.click(await groupCard())
+      expect(await groupCard()).toHaveAttribute('aria-expanded', 'true')
+      expect(places().map((place) => place.textContent)).toEqual(['Page 1', 'Page 2', 'Page 2'])
+      expect(places()[0]).toHaveAttribute('aria-current', 'true')
+      expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(0.3, 1))
+      shown.mockClear()
+      await user.click(places()[1])
+      expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(1.3, 1))
+      expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(1.3, 1))
+    })
+
+    it('is stepped through place by place, and stays open', async () => {
+      api.compareVersions.mockResolvedValue(withRenames())
+      const user = open()
+      await user.click(await groupCard())
+      await user.click(screen.getByRole('button', { name: 'Next change' }))
+      expect(position()).toBe('2 of 4')
+      expect(places()[1]).toHaveAttribute('aria-current', 'true')
+      expect(await groupCard()).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    it('opens on the place clicked on the page', async () => {
+      api.compareVersions.mockResolvedValue(withRenames())
+      const user = open()
+      await user.click(within(await after()).getByRole('button', { name: 'mark 6' }))
+      expect(await groupCard()).toHaveAttribute('aria-expanded', 'true')
+      expect(places()[1]).toHaveAttribute('aria-current', 'true')
+    })
+  })
+
   describe('what the changes mean', () => {
     it('says why a change matters, and who said so', async () => {
       open()
-      const [reworded, , removed] = await changes()
+      const [, reworded, removed] = await changes()
       expect(removed).toHaveTextContent('A duty was removed.')
       expect(removed).not.toHaveTextContent('AI')
       expect(reworded).toHaveTextContent('AI')
@@ -262,6 +418,8 @@ describe('ComparePage', () => {
       })
       await waitFor(async () => expect((await changes())[1]).toHaveTextContent('It adds a duty.'))
       expect(screen.queryByRole('button', { name: /Explain/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('list', { name: 'Not checked yet' })).not.toBeInTheDocument()
+      expect(within(screen.getByRole('list', { name: 'Rule changes' })).getAllByRole('button')).toHaveLength(3)
     })
 
     it('goes on by itself until a long document is explained, and shows how far it is', async () => {

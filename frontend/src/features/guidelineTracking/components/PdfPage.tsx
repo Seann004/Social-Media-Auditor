@@ -1,6 +1,7 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
-import { markColour, type Mark } from '../marks'
+import { barColour, markColour, marginBars, sentenceBoxes, wordBoxes, type Mark } from '../marks'
+import type { HighlightRect } from '../types'
 
 /** Browsers refuse larger canvases, and memory runs out before that. */
 const MAX_CANVAS_PIXELS = 16_000_000
@@ -88,25 +89,44 @@ function PdfPage({ document, index, width, height, marks, selectedId, onSelect }
       <canvas ref={canvasRef} className="block w-full h-full" aria-label={`Page ${index + 1}`} role="img" />
       {status === 'drawing' && <p className="absolute inset-0 flex items-center justify-center text-xs text-slate-400">Page {index + 1}</p>}
       {status === 'failed' && <p className="absolute inset-0 flex items-center justify-center text-xs text-rose-600">Page {index + 1} could not be drawn.</p>}
+      <MarginBars marks={marks} onSelect={onSelect} />
       {marks.map((mark) => <Highlight key={mark.changeId} mark={mark} isSelected={mark.changeId === selectedId} onSelect={onSelect} />)}
     </div>
   )
 }
 
 const percent = (fraction: number): string => `${fraction * 100}%`
+const placed = (r: HighlightRect) => ({ left: percent(r.x), top: percent(r.y), width: percent(r.w), height: percent(r.h) })
 
-/** The same changes are buttons in the list, so here they are for the mouse only. */
+/**
+ * Only the changed words are coloured, so that unchanged text stays plain. The rest of the sentence is outlined
+ * while the change is picked, to show where it belongs. The same changes are buttons in the list, so here they are for the mouse only.
+ */
 function Highlight({ mark, isSelected, onSelect }: { mark: Mark; isSelected: boolean; onSelect?: (changeId: number) => void }) {
   return (
     <div aria-hidden onClick={() => onSelect?.(mark.changeId)} data-change={mark.changeId} data-selected={isSelected || undefined}>
-      {mark.rects.map((r, i) => (
-        <span
-          key={i}
-          className={`absolute cursor-pointer rounded-[2px] mix-blend-multiply ${markColour(mark, r.strong)} ${isSelected ? 'ring-1 ring-blue-600' : ''}`}
-          style={{ left: percent(r.x), top: percent(r.y), width: percent(r.w), height: percent(r.h) }}
-        />
+      {isSelected && sentenceBoxes(mark).map((r, i) => (
+        <div key={`sentence ${i}`} data-sentence className="absolute rounded-[2px] ring-1 ring-blue-500 bg-blue-200/25 mix-blend-multiply" style={placed(r)} />
+      ))}
+      {wordBoxes(mark).map((r, i) => (
+        <span key={i} className={`absolute cursor-pointer rounded-[2px] mix-blend-multiply ${markColour(mark)} ${isSelected ? 'ring-1 ring-blue-600' : ''}`} style={placed(r)} />
       ))}
     </div>
+  )
+}
+
+/** A thin bar in the left margin beside every line with a change, to find the changes while scrolling. Wider to click than it looks. */
+function MarginBars({ marks, onSelect }: { marks: readonly Mark[]; onSelect?: (changeId: number) => void }) {
+  const bars = useMemo(() => marginBars(marks), [marks])
+  return (
+    <>
+      {bars.map((bar, i) => (
+        <div key={i} aria-hidden data-bar={bar.changeId} onClick={() => onSelect?.(bar.changeId)}
+          className="absolute left-[0.5%] w-[2.5%] min-w-2 flex justify-center cursor-pointer" style={{ top: percent(bar.y), height: percent(bar.h) }}>
+          <i className={`block w-[3px] h-full rounded-full ${barColour(bar)}`} />
+        </div>
+      ))}
+    </>
   )
 }
 

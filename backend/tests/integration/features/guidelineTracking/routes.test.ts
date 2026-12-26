@@ -143,6 +143,8 @@ describe('checklist updates over HTTP', () => {
     const ids = await twoVersions()
     const diff = await send('get', `/compare?from=${ids.from}&to=${ids.to}`, 'head_auditor')
     expect(diff.body).toMatchObject({ unjudged: 0, canAsk: false, changes: [{ meaning: { direction: 'stricter', by: 'rules' } }] })
+    // A duty word decides what the edit does, so it is not the same edit as anywhere else.
+    expect(diff.body.changes[0]).toHaveProperty('editKey', null)
     expect((await send('post', '/compare/explain', 'head_auditor', ids)).body).toMatchObject({ problem: null, unjudged: 0 })
 
     const made = await send('post', '/checklist-updates', 'admin', ids)
