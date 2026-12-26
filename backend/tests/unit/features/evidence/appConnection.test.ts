@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { looksSignedIn, showsSignInForm, signInOffers } from '../../../../src/features/evidence/appConnection.js'
+import { looksSignedIn, recordConnection, showsSignInForm, signInOffers } from '../../../../src/features/evidence/appConnection.js'
 import type { AppElement, AppView } from '../../../../src/features/evidence/appTypes.js'
+import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 
 /** Whether an account is signed in is read from two pages: the app's start page as a visitor sees it, and as the account does. */
 
@@ -109,5 +110,35 @@ describe('looksSignedIn', () => {
       state: 'unsure',
       note: "This app shows visitors no log-in, so SafetyAudit can't tell.",
     })
+  })
+})
+
+describe('recordConnection', () => {
+  const GOOD = '2026-12-01T08:00:00.000Z'
+  const TRIED = '2026-12-02T09:00:00.000Z'
+  const NOW = '2026-12-03T10:00:00.000Z'
+
+  /** An account last seen signed in on 1 December, whose password was typed on the 2nd. */
+  async function storedAccount() {
+    const repo = createMemoryAppRepository()
+    const { id } = await repo.addTestAccount({
+      id: 'acc-1', projectId: 'p-1', label: 'Teen 15', ageGroup: 'under_18', age: 15, loginName: 'teen.login@example.test', handles: [], passwordCiphertext: 'sealed', untouched: false, createdBy: null,
+    })
+    await repo.updateTestAccount(id, { connection: 'connected', connectionNote: 'An earlier note.', connectionCheckedAt: GOOD, passwordTriedAt: TRIED })
+    return { repo, id }
+  }
+
+  it('writes down when the account was seen signed in, and leaves the day of the password alone', async () => {
+    const { repo, id } = await storedAccount()
+    const returned = await recordConnection(repo, id, { connection: 'connected', note: null, at: NOW })
+    const stored = await repo.getTestAccount(id)
+    expect(stored).toMatchObject({ connection: 'connected', connectionNote: null, connectionCheckedAt: NOW, passwordTriedAt: TRIED })
+    expect(returned).toEqual(stored)
+  })
+
+  it.each(['needs_reconnect', 'not_connected'] as const)('keeps the last good time when the account becomes %s', async (connection) => {
+    const { repo, id } = await storedAccount()
+    await recordConnection(repo, id, { connection, note: 'The app asks this account to log in.', at: NOW })
+    expect(await repo.getTestAccount(id)).toMatchObject({ connection, connectionNote: 'The app asks this account to log in.', connectionCheckedAt: GOOD, passwordTriedAt: TRIED })
   })
 })

@@ -1,6 +1,6 @@
 import express, { type Express } from 'express'
 import { createSessions, type Sessions } from '../auth/session.js'
-import type { AppliedAnswer, AuditData, ProjectAccess } from './auditData.js'
+import type { AppliedAnswer, AuditData, ProjectAccess, ProjectInfo } from './auditData.js'
 import { createAppRouter, type AppRouterDeps } from './appRoutes.js'
 import type { AppRepository } from './appRepository.js'
 import { createMemoryAppRepository } from './memoryAppRepository.js'
@@ -43,6 +43,7 @@ const ACCESS = new Map<string, ProjectAccess>([
 export interface FakeAudit extends AuditData {
   submission: Map<string, SubmissionStatus | null>
   applied: unknown[]
+  projects: ProjectInfo[]
 }
 
 export function makeAudit(): FakeAudit {
@@ -51,9 +52,14 @@ export function makeAudit(): FakeAudit {
     [P2, 'not_submitted'],
   ])
   const applied: unknown[] = []
+  const projects: ProjectInfo[] = [
+    { projectId: P1, title: 'Audit one', platform: 'Example', headAuditorId: USERS.head.userId },
+    { projectId: P2, title: 'Audit two', platform: 'Example', headAuditorId: USERS.headP2.userId },
+  ]
   return {
     submission,
     applied,
+    projects,
     async listChecklistItems() {
       return [
         { id: 'item-1', guidelineId: 'g-1', category: 'Privacy', name: 'Item 1', text: 'Is it private?', helpText: '' },
@@ -65,6 +71,12 @@ export function makeAudit(): FakeAudit {
     },
     async getPlatform() {
       return 'Example'
+    },
+    async getProjectInfo(projectId) {
+      return projects.find((p) => p.projectId === projectId) ?? null
+    },
+    async listSiblingProjects(headAuditorId, platform) {
+      return projects.filter((p) => p.headAuditorId === headAuditorId && p.platform.toLowerCase() === platform.toLowerCase())
     },
     async getProjectAccess(projectId, userId, role) {
       // As in production: the role decides which table is asked, so a wrong role finds nothing.

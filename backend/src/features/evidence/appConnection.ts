@@ -4,7 +4,8 @@
  */
 import { detectBlock } from './appSafetyBlock.js'
 import { LOGIN_PATH } from './appSafetyWords.js'
-import type { AppElement, AppView } from './appTypes.js'
+import type { AppRepository } from './appRepository.js'
+import type { AccountConnection, AppElement, AppView, TestAccount } from './appTypes.js'
 
 export type SignInState = 'connected' | 'signed_out' | 'unsure'
 
@@ -69,4 +70,13 @@ export function looksSignedIn(visitor: AppView, account: AppView): SignInCheck {
   if (signInOffers(account).some((offer) => visitorOffers.includes(offer))) return SIGNED_OUT
   if (isOnLogInAddress(account)) return unsure(ON_LOG_IN_ADDRESS)
   return showsTooLittle(account) ? unsure(TOO_LITTLE) : { state: 'connected', note: null }
+}
+
+/** Writes down whether the account is signed in. The last good time stays when it isn't, and so does the day its password was typed. */
+export async function recordConnection(
+  appRepo: Pick<AppRepository, 'updateTestAccount'>,
+  accountId: string,
+  { connection, note, at }: { connection: AccountConnection; note: string | null; at: string },
+): Promise<TestAccount> {
+  return appRepo.updateTestAccount(accountId, { connection, connectionNote: note, ...(connection === 'connected' ? { connectionCheckedAt: at } : {}) })
 }

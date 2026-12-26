@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { createAuditData, type AuditDb } from '../../../../src/features/evidence/auditData.js'
+import { failNext, resetTables, supabase } from '../../../helpers/fakeSupabase.js'
 
 interface Row {
   [key: string]: unknown
@@ -108,6 +109,40 @@ describe('createAuditData', () => {
   it('says so when the service key is missing, only when it is used', async () => {
     const audit = createAuditData({ db: async () => db, client: () => null })
     await expect(audit.getProjectAccess('p1', 'u', 'auditor')).rejects.toThrow(/service/i)
+  })
+})
+
+describe('the projects an account can serve', () => {
+  const project = (projectId: string, smPlatform: string, headAuditorId: string | null = 'head-1') => ({ projectId, projectTitle: `Audit ${projectId}`, smPlatform, headAuditorId, projectStatus: 'draft' })
+  const audit = createAuditData({ db: async () => db, client: () => supabase as never })
+
+  beforeEach(() => {
+    resetTables({ Audit_Project: [project('p1', 'Instagram'), project('p2', ' instagram '), project('p3', 'TikTok'), project('p4', 'Instagram', 'head-2'), project('p5', 'Instagram', null)] })
+  })
+
+  it("gives a project's title, platform and head auditor, and null when it is gone", async () => {
+    expect(await audit.getProjectInfo('p1')).toEqual({ projectId: 'p1', title: 'Audit p1', platform: 'Instagram', headAuditorId: 'head-1' })
+    expect(await audit.getProjectInfo('p5')).toMatchObject({ headAuditorId: null })
+    expect(await audit.getProjectInfo('gone')).toBeNull()
+  })
+
+  it('takes an id that is not a uuid for a project that is gone, and says so when the read fails', async () => {
+    failNext('Audit_Project', 'select', { message: 'invalid input syntax for type uuid', code: '22P02' })
+    expect(await audit.getProjectInfo('nonsense')).toBeNull()
+    failNext('Audit_Project')
+    await expect(audit.getProjectInfo('p1')).rejects.toThrow('Could not read the project: database unavailable')
+  })
+
+  it('lists the projects of one head auditor on one platform, whatever its capitals and spaces', async () => {
+    const siblings = await audit.listSiblingProjects('head-1', 'INSTAGRAM')
+    expect(siblings.map((p) => p.projectId)).toEqual(['p1', 'p2'])
+    expect(siblings[0]).toEqual({ projectId: 'p1', title: 'Audit p1', platform: 'Instagram', headAuditorId: 'head-1' })
+  })
+
+  it("never lists another head auditor's projects, and says so when the read fails", async () => {
+    expect((await audit.listSiblingProjects('head-2', 'Instagram')).map((p) => p.projectId)).toEqual(['p4'])
+    failNext('Audit_Project')
+    await expect(audit.listSiblingProjects('head-1', 'Instagram')).rejects.toThrow('Could not list the projects: database unavailable')
   })
 })
 

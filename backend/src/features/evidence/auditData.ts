@@ -48,11 +48,22 @@ export interface ApplyAnswerInput {
 
 export type ProjectAccess = 'head_auditor' | 'auditor'
 
+export interface ProjectInfo {
+  projectId: string
+  title: string
+  platform: string
+  headAuditorId: string | null
+}
+
 /** Everything the evidence feature reads from, or writes to, the audit tables. */
 export interface AuditData {
   listChecklistItems(projectId: string): Promise<AssessItem[]>
   listAnswers(projectId: string): Promise<AnswerRow[]>
   getPlatform(projectId: string): Promise<string>
+  /** Null when the project is gone. */
+  getProjectInfo(projectId: string): Promise<ProjectInfo | null>
+  /** Every project of this head auditor on this platform, whatever the capitals of its name. */
+  listSiblingProjects(headAuditorId: string, platform: string): Promise<ProjectInfo[]>
   /** Groups of this project's checklist items that an admin linked as the same requirement. Optional: without it every item is assessed. */
   listDuplicateGroups?(projectId: string): Promise<string[][]>
   getProjectAccess(projectId: string, userId: string, role: string): Promise<ProjectAccess | null>
@@ -128,6 +139,20 @@ function ownImagesWith(rows: ResultRow[], own: ResultRow | undefined, added: Evi
 /** Postgres: invalid text representation, as for an id that is not a uuid. Such an id matches no project. */
 const INVALID_TEXT_REPRESENTATION = '22P02'
 
+interface ProjectRow {
+  projectId: string
+  projectTitle: string
+  smPlatform: string | null
+  headAuditorId: string | null
+}
+
+const PROJECT_INFO = 'projectId, projectTitle, smPlatform, headAuditorId'
+const platformKey = (name: string): string => name.trim().toLowerCase()
+
+function toProjectInfo(row: ProjectRow): ProjectInfo {
+  return { projectId: row.projectId, title: row.projectTitle, platform: row.smPlatform ?? '', headAuditorId: row.headAuditorId }
+}
+
 function noAccessOrThrow(error: { message: string; code?: string }): null {
   if (error.code === INVALID_TEXT_REPRESENTATION) return null
   throw new Error(`Could not check project access: ${error.message}`)
@@ -197,6 +222,18 @@ export function createAuditData(opts: AuditDataOptions = {}): AuditData {
     async getPlatform(projectId) {
       const row = await projectRow(projectId, 'smPlatform', 'platform')
       return String(row.smPlatform ?? '')
+    },
+
+    async getProjectInfo(projectId) {
+      const { data, error } = await adminClient(opts).from('Audit_Project').select(PROJECT_INFO).eq('projectId', projectId).maybeSingle()
+      if (error && error.code !== INVALID_TEXT_REPRESENTATION) throw new Error(`Could not read the project: ${error.message}`)
+      return data ? toProjectInfo(data as ProjectRow) : null
+    },
+
+    async listSiblingProjects(headAuditorId, platform) {
+      const { data, error } = await adminClient(opts).from('Audit_Project').select(PROJECT_INFO).eq('headAuditorId', headAuditorId)
+      if (error) throw new Error(`Could not list the projects: ${error.message}`)
+      return ((data ?? []) as ProjectRow[]).map(toProjectInfo).filter((project) => platformKey(project.platform) === platformKey(platform))
     },
 
     async getProjectAccess(projectId, userId, role) {

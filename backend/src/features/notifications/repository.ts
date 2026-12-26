@@ -1,4 +1,4 @@
-export type NoticeKind = 'new_version' | 'blocked' | 'check_failed' | 'possible_version'
+export type NoticeKind = 'new_version' | 'blocked' | 'check_failed' | 'possible_version' | 'account_reconnect'
 /** sending: a server has taken it. off: no email goes out, because emails are not set up or the address cannot receive any. */
 export type EmailStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'off'
 

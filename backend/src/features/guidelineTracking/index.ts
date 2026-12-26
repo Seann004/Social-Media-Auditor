@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createUrlGuard } from '../evidence/urlGuard.js'
+import { appUrlOf } from '../notifications/appUrl.js'
 import { createBrevoMailer } from '../notifications/email.js'
 import { createNotifier } from '../notifications/notifier.js'
 import { createNotificationRouter } from '../notifications/routes.js'
@@ -32,9 +33,6 @@ function tickOf(env: Env): number {
   const minutes = Number(env.GUIDELINE_TRACKING_INTERVAL_MINUTES)
   return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : DEFAULT_TICK_MS
 }
-
-/** Where the app is, for the links in the emails. */
-const appUrlOf = (env: Env): string => env.APP_URL || env.ALLOWED_ORIGINS?.split(',')[0].trim() || 'http://localhost:5173'
 
 function createReader(env: Env): WebReader {
   const allowedPrivateHosts = (env.EVIDENCE_ALLOWED_PRIVATE_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean)
