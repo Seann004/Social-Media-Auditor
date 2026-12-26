@@ -4,13 +4,16 @@ import type { AddressInfo } from 'node:net'
 import {
   applyStatePatch,
   DEVICE_PAGE_HTML,
+  landingBody,
   PRIVATE_BANNER_HTML,
   SETTINGS_MENU_HTML,
   SIDE_MENU_HTML,
   SINGLE_HELP_LINK_HTML,
+  SOCIAL_LANDING_CHANGES_MS,
   TEEN_DEFAULTS_HELP_HTML,
   TEEN_DEFAULTS_HELP_TITLE,
   TEEN_DEFAULTS_LINK_HTML,
+  type LandingDraws,
   type SocialStatePatch,
 } from './socialAppExtras.js'
 import { bodyOf, collapsibleSettingsPage, tabsSettingsPage, withHoverOnlyPost, type LayoutSection, type SettingsLayout } from './socialAppLayouts.js'
@@ -171,6 +174,11 @@ export interface SocialMode {
   signInButton: string
   /** Every sign-in attempt for these handles is answered with this message on the sign-in page, as a locked-out login is. */
   lockout: { handles: string[]; message: string } | null
+  /** Every signed-in answer of /start and /landing gives a new session and ends the old one, as apps with one-time tokens do. */
+  renewSessions: boolean
+  /** How /landing is drawn, and when it changes from what it shows first. */
+  landingDraws: LandingDraws
+  landingChangesMs: number
 }
 
 export interface SocialAppOptions {
@@ -703,6 +711,9 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     sectionBlock: null,
     signInButton: 'Sign in',
     lockout: null,
+    renewSessions: false,
+    landingDraws: 'at_once',
+    landingChangesMs: SOCIAL_LANDING_CHANGES_MS,
   }
   state = applyStatePatch(state, opts.state)
   mode = { ...mode, ...opts.mode }
@@ -726,6 +737,15 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     const sid = randomBytes(12).toString('hex')
     sessions = new Map(sessions).set(sid, handle)
     redirect(ctx.res, home, { 'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax` })
+  }
+
+  /** The headers that give a signed-in viewer a new session in place of the old one (renewSessions mode). */
+  const renewed = (ctx: Ctx): Record<string, string> => {
+    const old = cookieOf(ctx.req, 'sid')
+    if (!mode.renewSessions || ctx.viewer === null) return {}
+    const sid = randomBytes(12).toString('hex')
+    sessions = new Map([...sessions].filter(([key]) => key !== old)).set(sid, ctx.viewer)
+    return { 'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax` }
   }
 
   /** /settings in the chosen layout; the one-page layouts hold the bodies of every linked settings page. */
@@ -857,9 +877,16 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /login': (ctx) => send(ctx.res, loginPage(null, '/login', mode.signInButton)),
     'POST /login': (ctx) => signIn(ctx),
     // Sign-in form and signed-in home on one path, as some platforms have it.
-    'GET /start': (ctx) => send(ctx.res, ctx.viewer ? homePage(ctx.viewer, mode.privateBanner) : loginPage(null, '/start')),
+    'GET /start': (ctx) => send(ctx.res, ctx.viewer ? homePage(ctx.viewer, mode.privateBanner) : loginPage(null, '/start'), 200, renewed(ctx)),
     'POST /start': (ctx) => signIn(ctx, '/start', '/start'),
     'GET /find': (ctx) => send(ctx.res, findPage()),
+    // A start page whose visitors get a "Log in" link and no form.
+    'GET /landing': (ctx) => send(ctx.res, page('Social', landingBody(ctx.viewer !== null, mode.landingDraws, mode.landingChangesMs)), 200, renewed(ctx)),
+    // The same, refused to visitors.
+    'GET /members': (ctx) =>
+      ctx.viewer ? send(ctx.res, page('Social', landingBody(true, 'at_once'))) : send(ctx.res, page('Too many requests', '<p>Please wait a few minutes.</p>'), 429),
+    // A page that never answers.
+    'GET /hang': () => undefined,
     'GET /device': (ctx) => send(ctx.res, page('This device', DEVICE_PAGE_HTML)),
     // A sign-in form whose error repeats the login name that was typed, as some platforms do.
     'GET /login-echo': (ctx) => send(ctx.res, loginPage(null, '/login-echo')),

@@ -65,6 +65,8 @@ export interface SessionPoolOptions {
 export interface AppSession {
   account: TestAccount
   page: Page
+  /** What the app's address answered with when the session opened it, such as 200 or 429. Null when the browser can't say. */
+  openedStatus: number | null
   read(): Promise<AppView>
   execute(action: SessionAction): Promise<ActionResult>
   screenshot(): Promise<Buffer | null>
@@ -173,7 +175,7 @@ async function createSession(opts: SessionPoolOptions, guard: UrlGuard, account:
     const landed = await gotoGuarded(page, app.appUrl, guard, APP_ACTION_TIMEOUT_MS)
     if (landed.blockedReason !== null) throw new Error(`The app address could not be opened: ${landed.blockedReason}`)
     await waitForSteadyPage(page, inFlight)
-    return { ...buildSession(opts, guard, account, page, inFlight), context, borrowed }
+    return { ...buildSession(opts, guard, account, page, inFlight, landed.response?.status() ?? null), context, borrowed }
   } catch (err) {
     await context.end()
     throw err
@@ -186,6 +188,7 @@ function buildSession(
   account: TestAccount,
   page: Page,
   inFlight: () => number,
+  openedStatus: number | null,
 ): Omit<OpenSession, 'context' | 'borrowed'> {
   const { app } = opts
   // Private to the session: the last read's world, and the credentials typed so far.
@@ -311,6 +314,7 @@ function buildSession(
     session: {
       account,
       page,
+      openedStatus,
       async read() {
         const read = await withinTimeout(inTurn(() => readAppView(page, world, typed)), APP_ACTION_TIMEOUT_MS, 'Reading the page')
         world = read.world
