@@ -1,7 +1,7 @@
 import express, { type Express } from 'express'
 import { createSessions, type Sessions } from '../auth/session.js'
 import type { AppliedAnswer, AuditData, ProjectAccess } from './auditData.js'
-import { createAppRouter } from './appRoutes.js'
+import { createAppRouter, type AppRouterDeps } from './appRoutes.js'
 import type { AppRepository } from './appRepository.js'
 import { createMemoryAppRepository } from './memoryAppRepository.js'
 import { createMemoryRepository } from './memoryRepository.js'
@@ -104,6 +104,8 @@ export interface WorldOptions {
   /** Replaces the audit the routers read, e.g. to hold a start open. */
   audit?: FakeAudit
   deps?: Partial<EvidenceRouterDeps>
+  /** Replaces settings of the app router only, e.g. the guard and browser of a sign-in window. */
+  appDeps?: Partial<AppRouterDeps>
 }
 
 export function makeWorld(opts: WorldOptions = {}): World {
@@ -147,6 +149,7 @@ export function makeWorld(opts: WorldOptions = {}): World {
       aiConfigured: opts.aiConfigured ?? true,
       secretKey: opts.secretKey === undefined ? TEST_SECRET_KEY : opts.secretKey,
       requestsPerMinute: opts.requestsPerMinute,
+      ...opts.appDeps,
     }),
   )
   const token = (user: TestUser) => sessions.sign(user)

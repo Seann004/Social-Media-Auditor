@@ -81,7 +81,8 @@ describe('editing an account and its saved sign-in', () => {
       expect(res.status).toBe(200)
       const text = JSON.stringify(res.body)
       expect(text).not.toContain(BLOB)
-      expect(text).not.toMatch(/signIn/i)
+      // Only whether one is saved may show, as a plain true or false.
+      expect(text.replace(/"hasSavedSignIn":(true|false)/g, '')).not.toMatch(/signIn/i)
     }
   })
 })

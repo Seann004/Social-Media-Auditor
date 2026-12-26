@@ -5,12 +5,16 @@
  */
 import { randomUUID } from 'node:crypto'
 import express, { Router, type RequestHandler, type Response } from 'express'
+import type { Browser } from 'playwright'
 import { z } from 'zod'
 import { requireSession, type Sessions } from '../auth/session.js'
 import { checkLoginDomains, isPublicSuffix } from './appLoginDomains.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
 import { LIVE_KEYS, liveClick, liveDrag, liveKeys } from './appLiveInput.js'
 import { startAppRun } from './appRunStart.js'
+import { createSignInStore } from './appSignIn.js'
+import { hasSignInWindow, openSignInWindow, SignInWindowBusyError, signInWindowOf, type SignInWindow } from './appSignInLive.js'
+import { getBrowser } from './browser.js'
 import type { AgeGroup, TestAccount, TestAccountPatch } from './appTypes.js'
 import { toAppChangeView, toAppSourceView, toAppStepView, toTestAccountView } from './appViews.js'
 import type { AuditData, ProjectAccess } from './auditData.js'
@@ -52,6 +56,8 @@ export interface AppRouterDeps {
   /** Null when EVIDENCE_SECRET_KEY is not set: no password can be saved and app runs cannot start. Removing an account still works. */
   secretKey: Buffer | null
   requestsPerMinute?: number
+  /** The browser a sign-in window opens in. Default: the server's shared browser, the one runs use. */
+  signInBrowser?: () => Promise<Browser>
 }
 
 export const APP_NOT_CONFIGURED = "Checking inside the app isn't configured: set EVIDENCE_SECRET_KEY (32 random bytes, base64)."
@@ -68,6 +74,10 @@ const TOO_MANY_ACCOUNTS = `This project already has ${APP_MAX_TEST_ACCOUNTS} tes
 const LABEL_TAKEN = 'A test account with this label already exists.'
 const RUN_IN_PROGRESS = "Test accounts can't be removed while a run is in progress."
 const NO_STEPS = 'This suggestion has no recorded steps.'
+export const RUN_ACTIVE_NO_WINDOW = "A check is running on this project: sign in once it's finished."
+export const WINDOW_OPEN = 'A sign-in window is open on this project. Finish or cancel it first.'
+const NO_APP_ADDRESS = "Save the app's address first."
+const WINDOW_GONE = 'This sign-in window has closed. Open a new one.'
 export const NOT_WAITING = 'The run is not waiting at a check.'
 const INPUT_FAILED = 'The page could not take that input. Try again.'
 /** Far above the per-run item limit, which startAppRun answers with its own sentence. */
@@ -224,7 +234,11 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     onProject(BOTH),
     route(async (req, res) => {
       const [app, accounts] = await Promise.all([appRepo.getAppSource(req.params.id), appRepo.listTestAccounts(req.params.id)])
-      res.json({ app: app ? toAppSourceView(app) : null, accounts: accounts.map(toTestAccountView), secretKeyConfigured: deps.secretKey !== null })
+      // Whether each account has a saved sign-in, never the sign-in itself.
+      const views = await Promise.all(
+        accounts.map(async (a) => ({ ...toTestAccountView(a), hasSavedSignIn: (await appRepo.getSavedSignIn(a.id)) !== null })),
+      )
+      res.json({ app: app ? toAppSourceView(app) : null, accounts: views, secretKeyConfigured: deps.secretKey !== null })
     }),
   )
 
@@ -353,6 +367,8 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     route(async (req, res) => {
       if (!deps.aiConfigured) return fail(res, 503, AI_NOT_CONFIGURED)
       if (!deps.secretKey) return fail(res, 503, APP_NOT_CONFIGURED)
+      // One browser session per project: a run waits until the sign-in window is closed.
+      if (hasSignInWindow(req.params.id)) return fail(res, 409, WINDOW_OPEN)
       const body = appRunBody.safeParse(req.body)
       if (!body.success) return invalid(res)
       answerStart(res, await startAppRun(runDeps, req.params.id, sessionOf(res).userId, body.data.itemIds))
@@ -508,7 +524,167 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     }),
   )
 
+  addSignInWindowRoutes(router, { deps, live, json, onProject, needsKey, keyOf })
+
   router.use(jsonErrorHandler)
   return router
+}
+
+interface SignInRouteCtx {
+  deps: AppRouterDeps
+  live: RequestHandler[]
+  json: RequestHandler
+  onProject: ReturnType<typeof projectGate>['onProject']
+  needsKey: RequestHandler
+  keyOf: () => Buffer
+}
+
+/**
+ * The sign-in window: an auditor signs a test account in by hand in the server's browser, shown as a live picture.
+ * Only their own clicks and keys reach the page; Done keeps the sign-in, Cancel keeps nothing. Typed text is never logged.
+ */
+function addSignInWindowRoutes(router: Router, ctx: SignInRouteCtx): void {
+  const { deps, live, json, onProject, needsKey, keyOf } = ctx
+  const { repo, appRepo } = deps
+
+  /** The window in `:windowId`, when it is open on the project in `:id`. Answers 404 itself otherwise. */
+  const windowIn = (res: Response, projectId: string, windowId: string): SignInWindow | null => {
+    const window = signInWindowOf(windowId)
+    if (window && window.projectId === projectId) return window
+    notFound(res, WINDOW_GONE)
+    return null
+  }
+
+  router.post(
+    '/projects/:id/test-accounts/:accountId/sign-in',
+    ...live,
+    json,
+    onProject(BOTH),
+    needsKey,
+    route(async (req, res) => {
+      const projectId = req.params.id
+      const account = await appRepo.getTestAccount(req.params.accountId)
+      if (!account || account.projectId !== projectId) return notFound(res)
+      if (hasSignInWindow(projectId)) return fail(res, 409, WINDOW_OPEN)
+      if ((await repo.activeRun(projectId)) !== null) return fail(res, 409, RUN_ACTIVE_NO_WINDOW)
+      const source = await appRepo.getAppSource(projectId)
+      if (!source) return fail(res, 409, NO_APP_ADDRESS)
+      try {
+        const window = await openSignInWindow({
+          projectId,
+          account,
+          app: source,
+          browser: await (deps.signInBrowser ?? getBrowser)(),
+          baseGuard: deps.guard(),
+          secretKey: keyOf(),
+          signIns: createSignInStore({ repo: appRepo, key: keyOf(), projectId, app: source }),
+        })
+        res.status(201).json({ windowId: window.id })
+      } catch (err) {
+        if (err instanceof SignInWindowBusyError) return fail(res, 409, WINDOW_OPEN)
+        throw err
+      }
+    }),
+  )
+
+  router.get(
+    '/projects/:id/sign-in-windows/:windowId/picture',
+    ...live,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const window = windowIn(res, req.params.id, req.params.windowId)
+      if (!window) return
+      const picture = await window.picture()
+      if (!picture) {
+        res.status(204).end()
+        return
+      }
+      res.set({
+        'Content-Type': 'image/jpeg',
+        'Cache-Control': 'no-store',
+        'X-Page-Width': String(picture.width),
+        'X-Page-Height': String(picture.height),
+        'Access-Control-Expose-Headers': 'X-Page-Width, X-Page-Height',
+      })
+      res.send(picture.jpeg)
+    }),
+  )
+
+  /** One checked input on the window's page. */
+  async function sendInput(res: Response, projectId: string, windowId: string, input: LiveInput): Promise<void> {
+    const window = windowIn(res, projectId, windowId)
+    if (!window) return
+    const size = window.page().viewportSize()
+    if (size === null || !insidePage(input, size)) return invalid(res)
+    try {
+      if (input.kind === 'keys') await window.input({ kind: 'keys', text: input.text, key: input.key as (typeof LIVE_KEYS)[number] | undefined })
+      else await window.input(input)
+    } catch (err) {
+      console.error('Sign-in window input failed', { windowId, kind: input.kind, error: err instanceof Error ? err.name : 'unknown' })
+      return fail(res, 409, INPUT_FAILED)
+    }
+    res.status(204).end()
+  }
+
+  router.post(
+    '/projects/:id/sign-in-windows/:windowId/click',
+    ...live,
+    json,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const body = liveClickBody.safeParse(req.body)
+      if (!body.success) return invalid(res)
+      await sendInput(res, req.params.id, req.params.windowId, { kind: 'click', ...body.data })
+    }),
+  )
+
+  router.post(
+    '/projects/:id/sign-in-windows/:windowId/keys',
+    ...live,
+    json,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const body = liveKeysBody.safeParse(req.body)
+      if (!body.success) return invalid(res)
+      await sendInput(res, req.params.id, req.params.windowId, { kind: 'keys', ...body.data })
+    }),
+  )
+
+  router.post(
+    '/projects/:id/sign-in-windows/:windowId/drag',
+    ...live,
+    json,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const body = liveDragBody.safeParse(req.body)
+      if (!body.success) return invalid(res)
+      await sendInput(res, req.params.id, req.params.windowId, { kind: 'drag', path: body.data.path })
+    }),
+  )
+
+  router.post(
+    '/projects/:id/sign-in-windows/:windowId/done',
+    ...live,
+    json,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const window = windowIn(res, req.params.id, req.params.windowId)
+      if (!window) return
+      await window.done()
+      res.status(204).end()
+    }),
+  )
+
+  router.delete(
+    '/projects/:id/sign-in-windows/:windowId',
+    ...live,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const window = windowIn(res, req.params.id, req.params.windowId)
+      if (!window) return
+      await window.cancel()
+      res.status(204).end()
+    }),
+  )
 }
 
