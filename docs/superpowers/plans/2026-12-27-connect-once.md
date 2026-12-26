@@ -14,6 +14,8 @@ every claim on it is a compare-and-set.
 
 **Spec:** `docs/superpowers/specs/2026-12-27-connect-once-auto-audit-design.md`
 
+**Test plan:** `docs/superpowers/plans/2026-12-27-auto-audit-test-plan.md`, approved 27 Dec 2026. Every case in it gets a test.
+
 ## Global Constraints
 
 - No file under `backend/src/features/evidence` names a real app (`noAppNames.test.ts`).
@@ -86,7 +88,8 @@ listAccountsOfProjects(projectIds: readonly string[]): Promise<TestAccount[]>
 - [ ] **Test (red).** Repository, run against the memory version and the Supabase version over a fake client, as `appRepository` tests do today:
   - a new account is `not_connected`, all three others null; a patch of the four fields is read back;
   - `claimPasswordTry(id, null, t1)` → true; again with `null` → false; with `t1` → true;
-  - `linkAppSource` then `getAppSource(...).sharedFromProjectId` is the holder; `saveAppSource` makes it null; `listSharingProjects` lists it, then not.
+  - `linkAppSource` then `getAppSource(...).sharedFromProjectId` is the holder; `saveAppSource` makes it null; `listSharingProjects` lists it, then not;
+  - `listAccountsOfProjects` gives every account of those projects and nobody else's.
 - [ ] **Code**, then green, `npx tsc --noEmit`, commit `feat: store whether a test account is connected`.
 
 ### Task 2: Keep the whole sign-in
@@ -330,7 +333,7 @@ another server's → silent for over OTHER_SERVER_SILENT_MS since the later of `
 
 **Before editing any screen:** `frontend-design` skill, then the look goes to the user once, as choices (approved plan, "What it will look like").
 
-**Files:** Create `components/ConnectionChip.tsx`, `components/SharedSetupNote.tsx`. Modify `types.ts`, `api.ts` (`checkConnection`, `finishSignInWindow` returns the reply), `useSignInWindow.ts`, `components/SignInWindow.tsx`, `components/AccountRow.tsx`, `components/AppSetup.tsx`,
+**Files:** Create `components/ConnectionChip.tsx`, `components/SharedSetupNote.tsx`. Modify `types.ts`, `api.ts` (`checkConnection`, `signInDone` returns the reply), `useSignInWindow.ts`, `components/SignInWindow.tsx`, `components/AccountRow.tsx`, `components/AppSetup.tsx`,
 `components/AppRunSection.tsx` (`AppSummary`), `components/EvidencePanel.tsx`, `appState.ts`, `barStatus.ts`, `features/notifications/types.ts`, `NotificationBell.tsx`, `layouts/Topbar.tsx`. Test: the matching files under `frontend/tests/unit`.
 
 - [ ] **Tests (red):**
