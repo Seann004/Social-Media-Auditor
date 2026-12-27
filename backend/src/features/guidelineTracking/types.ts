@@ -50,6 +50,18 @@ export interface ChangeSide {
   rects: readonly HighlightRect[]
 }
 
+export type Side = 'before' | 'after'
+
+/** Where words that only the other document has belong: a thin upright line beside a word. Placed as a Rect is. */
+export interface Caret {
+  side: Side
+  /** From 1. */
+  page: number
+  x: number
+  y: number
+  h: number
+}
+
 export interface Change {
   id: number
   type: ChangeType
@@ -59,6 +71,8 @@ export interface Change {
   before: ChangeSide | null
   /** Null for removed text. */
   after: ChangeSide | null
+  /** Where words that one document lacks would go in it. Empty when every changed word has a counterpart. */
+  carets: readonly Caret[]
 }
 
 /** The same text in both documents. A place is the page (from 0) plus how far down it, so 1.5 is halfway down page 2. */
@@ -67,8 +81,34 @@ export interface Anchor {
   after: number
 }
 
+/** A stretch of a document, between two places (see Anchor). */
+export interface Span {
+  from: number
+  to: number
+}
+
+/** A stretch of each document, shown side by side so that the text after them starts level. */
+export interface AlignedRow {
+  before: Span
+  after: Span
+  /** The change it holds, or null for text both documents share. */
+  changeId: number | null
+}
+
+/** Where a page's text starts and ends, as fractions of its height. */
+export interface TextBox {
+  /** From 1. */
+  page: number
+  top: number
+  bottom: number
+}
+
 export interface Comparison {
   changes: readonly Change[]
   counts: Record<ChangeType, number>
   anchors: readonly Anchor[]
+  /** Both documents cut into rows between their lines, in reading order, from start to end. */
+  rows: readonly AlignedRow[]
+  /** Pages without text are left out. */
+  textBoxes: Record<Side, readonly TextBox[]>
 }

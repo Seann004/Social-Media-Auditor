@@ -18,6 +18,11 @@ const pdf = (pages: string[][]) => buildPdf(pages.map((lines) => textPage(lines)
 
 /** The box of a whole printed line, as the backend reports it: pages from 1. */
 const lineBox = (page: number, line: number) => ({ page, x: 72 / PAGE.width, y: (100 + line * 14 - 10) / PAGE.height, w: 190 / PAGE.width, h: 13 / PAGE.height, strong: true })
+/** Where each page's text starts and ends. */
+const textBoxes = (pages: string[][]) => pages.map((lines, i) => ({ page: i + 1, top: 90 / PAGE.height, bottom: (100 + (lines.length - 1) * 14 + 3) / PAGE.height }))
+/** Between a line and the next, where the backend cuts rows: the page from 0 plus how far down it. */
+const below = (page: number, line: number) => page + (100 + line * 14 + 3.7) / PAGE.height
+const row = (before: [number, number], after: [number, number], changeId: number | null = null) => ({ before: { from: before[0], to: before[1] }, after: { from: after[0], to: after[1] }, changeId })
 
 const version = (versionNo: number, over: object = {}) => ({
   id: `v${versionNo}`, guidelineId: ID, versionNo, label: null, origin: 'website', archivedAt: null, preparing: false, sourceUrl: 'https://regulator.test/code.pdf', fileName: 'code.pdf',
@@ -32,15 +37,29 @@ const comparison = {
   before: version(1), after: version(2), unjudged: 1, canAsk: true, counts: { added: 1, removed: 0, modified: 1, moved: 0 },
   anchors: [{ before: 0.2, after: 0.2 }, { before: 0.9, after: 0.9 }, { before: 1.1, after: 2.1 }, { before: 1.9, after: 2.9 }, { before: 2.1, after: 3.1 }, { before: 3.9, after: 4.9 }],
   changes: [
-    { id: 1, type: 'added', clause: null, parts: [{ op: 'added', text: 'A new page about location sharing.' }], before: null, after: { page: 2, text: 'A new page about location sharing.', rects: [lineBox(2, 0)] }, meaning: null },
+    {
+      id: 1, type: 'added', clause: null, parts: [{ op: 'added', text: 'A new page about location sharing.' }], before: null, after: { page: 2, text: 'A new page about location sharing.', rects: [lineBox(2, 0)] }, meaning: null,
+      // In the older edition the page would come after the last line of page 1.
+      carets: [{ side: 'before', page: 1, x: 340 / PAGE.width, y: (100 + 39 * 14 - 10) / PAGE.height, h: 13 / PAGE.height }],
+    },
     {
       id: 2, type: 'modified', clause: '3.1',
       parts: [{ op: 'same', text: 'Accounts of children must be' }, { op: 'removed', text: 'reviewed.' }, { op: 'added', text: 'private.' }],
       before: { page: 3, text: 'Accounts of children must be reviewed.', rects: [lineBox(3, LINE)] },
       after: { page: 4, text: 'Accounts of children must be private.', rects: [lineBox(4, LINE)] },
       meaning: { direction: 'stricter', reason: 'It asks for private accounts, not only a review.', by: 'ai' },
+      carets: [],
     },
   ],
+  rows: [
+    row([0, 1], [0, 1]),
+    row([1, 1], [1, 2], 1), // the page only the newer edition has
+    row([1, 2], [2, 3]),
+    row([2, below(2, LINE - 1)], [3, below(3, LINE - 1)]),
+    row([below(2, LINE - 1), below(2, LINE)], [below(3, LINE - 1), below(3, LINE)], 2), // the reworded line
+    row([below(2, LINE), 4], [below(3, LINE), 5]),
+  ],
+  textBoxes: { before: textBoxes(oldPages), after: textBoxes(newPages) },
 }
 
 const update = {
@@ -113,6 +132,10 @@ async function inkUnder(page: Page, mark: Locator): Promise<number> {
 }
 
 const pane = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
+const linedUp = (page: Page) => page.getByRole('region', { name: 'Both versions, lined up' })
+/** One side of one row of the lined-up view. */
+const column = (page: Page, row: number, side: 'before' | 'after') => linedUp(page).locator(`[data-row="${row}"] [data-side="${side}"]`)
+const wholePages = (page: Page) => page.getByRole('button', { name: 'Whole pages' }).click()
 const isInside = async (inner: Locator, outer: Locator) => {
   const [a, b] = [await inner.boundingBox(), await outer.boundingBox()]
   return !!a && !!b && a.y >= b.y && a.y + a.height <= b.y + b.height
@@ -155,11 +178,12 @@ for (const width of [390, 820, 1024, 1280]) {
   })
 }
 
-test('both documents are drawn, and a change is marked on the words it is about', async ({ page }) => {
+test('with whole pages both documents are drawn, and a change is marked on the words it is about', async ({ page }) => {
   await installCoreStub(page)
   await installTrackingStub(page)
   await seedCoreSession(page, HEAD)
   await page.goto(`/guidelines/${ID}/compare?from=v1&to=v2`)
+  await wholePages(page)
   const [older, newer] = [pane(page, 'Version 1'), pane(page, 'Version 2')]
   await expect(older.locator('[data-page="1"][data-status="drawn"]')).toBeVisible()
   await expect(newer.locator('[data-page="1"][data-status="drawn"]')).toBeVisible()
@@ -175,11 +199,12 @@ test('both documents are drawn, and a change is marked on the words it is about'
   }
 })
 
-test('scrolling one document brings the other to the same text, past a page only one of them has', async ({ page }) => {
+test('with whole pages scrolling one document brings the other to the same text, past a page only one of them has', async ({ page }) => {
   await installCoreStub(page)
   await installTrackingStub(page)
   await seedCoreSession(page, HEAD)
   await page.goto(`/guidelines/${ID}/compare?from=v1&to=v2`)
+  await wholePages(page)
   const [older, newer] = [pane(page, 'Version 1'), pane(page, 'Version 2')]
   await expect(older.locator('[data-page="1"][data-status="drawn"]')).toBeVisible()
   await expect(newer.locator('[data-page="1"][data-status="drawn"]')).toBeVisible()
@@ -197,12 +222,13 @@ test('scrolling one document brings the other to the same text, past a page only
   expect(await topOf(newer)).toBe(left)
 })
 
-test('on a phone one document shows at a time, and picking a change opens it on the page', async ({ page }) => {
+test('on a phone with whole pages one document shows at a time, and picking a change opens it on the page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await installCoreStub(page)
   await installTrackingStub(page)
   await seedCoreSession(page, HEAD)
   await page.goto(`/guidelines/${ID}/compare?from=v1&to=v2`)
+  await wholePages(page)
   await expect(pane(page, 'Version 2')).toBeVisible()
   await expect(pane(page, 'Version 1')).toBeHidden()
   await page.getByRole('button', { name: 'Changes (2)' }).click()
@@ -215,6 +241,75 @@ test('on a phone one document shows at a time, and picking a change opens it on 
   await page.getByRole('button', { name: 'Older', exact: true }).click()
   const older = pane(page, 'Version 1')
   await expect.poll(() => isInside(older.locator('[data-change="2"] span'), older)).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('the versions open lined up: a gap where the older one lacks a page, and the text after it level', async ({ page }) => {
+  await installCoreStub(page)
+  await installTrackingStub(page)
+  await seedCoreSession(page, HEAD)
+  await page.goto(`/guidelines/${ID}/compare?from=v1&to=v2`)
+  await expect(page.getByRole('button', { name: 'Lined up' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('checkbox', { name: 'Scroll together' })).toHaveCount(0)
+  await expect(column(page, 0, 'before').locator('[data-slice="1"][data-status="drawn"]')).toBeVisible()
+  await expect(column(page, 0, 'after').locator('[data-slice="1"][data-status="drawn"]')).toBeVisible()
+
+  // Opposite the page only the newer edition has, the older side has a green gap as tall as that page, which says so.
+  const gap = column(page, 1, 'before').locator('[data-gap="added"]')
+  await expect(gap).toContainText('Added in the newer version')
+  const added = column(page, 1, 'after').locator('[data-slice="2"]')
+  await expect(added).toHaveAttribute('data-status', 'drawn')
+  expect(Math.abs((await gap.boundingBox())!.height - ((await added.boundingBox())!.height + 24))).toBeLessThan(2)
+
+  // The older edition marks where the page would go: after the last line of its page 1.
+  await expect(column(page, 0, 'before').locator('[data-caret="1"]')).toBeVisible()
+
+  // After the gap, page 2 of the older edition and page 3 of the newer start level.
+  const [left, right] = [column(page, 2, 'before').locator('[data-slice="2"]'), column(page, 2, 'after').locator('[data-slice="3"]')]
+  await left.scrollIntoViewIfNeeded()
+  await expect(left).toHaveAttribute('data-status', 'drawn')
+  expect(Math.abs((await left.boundingBox())!.y - (await right.boundingBox())!.y)).toBeLessThan(1)
+})
+
+test('picking the reworded change lined up brings it to the reading line, level and on the printed words', async ({ page }) => {
+  await installCoreStub(page)
+  await installTrackingStub(page)
+  await seedCoreSession(page, HEAD)
+  await page.goto(`/guidelines/${ID}/compare?from=v1&to=v2`)
+  await expect(column(page, 0, 'after').locator('[data-slice="1"][data-status="drawn"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Next change' }).click()
+  await page.getByRole('button', { name: 'Next change' }).click()
+  await expect(page.getByTestId('position')).toHaveText('2 of 2')
+  const view = linedUp(page)
+  const marks = (['before', 'after'] as const).map((side) => column(page, 4, side).locator('[data-change="2"] span'))
+  for (const side of ['before', 'after'] as const) await expect(column(page, 4, side).locator('[data-slice][data-status="drawn"]')).toBeVisible()
+  const [old, now, box] = [await marks[0].boundingBox(), await marks[1].boundingBox(), await view.boundingBox()]
+  expect(Math.abs(old!.y - now!.y)).toBeLessThan(1)
+  expect(Math.abs(old!.y - (box!.y + box!.height * 0.3))).toBeLessThan(24)
+  for (const mark of marks) {
+    expect(await isInside(mark, view)).toBe(true)
+    expect(await inkUnder(page, mark)).toBeGreaterThan(0.05)
+  }
+})
+
+test('on a phone the versions line up one at a time, with the gap in the older one, and switching keeps the place', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await installCoreStub(page)
+  await installTrackingStub(page)
+  await seedCoreSession(page, HEAD)
+  await page.goto(`/guidelines/${ID}/compare?from=v1&to=v2`)
+  const view = linedUp(page)
+  await expect(column(page, 0, 'after').locator('[data-slice="1"][data-status="drawn"]')).toBeVisible()
+  await expect(view.locator('[data-side="before"]')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Older', exact: true }).click()
+  await expect(view.locator('[data-side="after"]')).toHaveCount(0)
+  await expect(column(page, 1, 'before').locator('[data-gap="added"]')).toContainText('Added in the newer version')
+
+  await view.evaluate((e) => { e.scrollTop = 900 })
+  await expect.poll(() => view.evaluate((e) => e.scrollTop)).toBe(900)
+  await page.getByRole('button', { name: 'Newer', exact: true }).click()
+  await expect(view.locator('[data-side="after"]').first()).toBeVisible()
+  expect(await view.evaluate((e) => e.scrollTop)).toBe(900)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 

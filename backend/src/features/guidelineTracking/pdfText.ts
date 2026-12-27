@@ -166,7 +166,7 @@ function withoutPageNumber(line: RawLine): RawLine {
 }
 
 /** Finer than a pixel at any zoom, and short to send. */
-const rounded = (n: number): number => Math.round(n * 1e4) / 1e4
+export const rounded = (n: number): number => Math.round(n * 1e4) / 1e4
 
 function rectOf(piece: Piece, line: RawLine): Rect {
   const { width, height } = line.pageSize

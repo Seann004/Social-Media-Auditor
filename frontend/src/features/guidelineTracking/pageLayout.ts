@@ -1,6 +1,11 @@
 // Where each page of a document sits in a scrolling pane. A "place" is the page (from 0) plus how far down it,
 // so it means the same at any zoom: 1.5 is halfway down page 2.
 
+/** The space around and between pages on screen, in pixels. */
+export const GAP = 12
+/** The line on screen where the reader is looking, as a fraction of the pane's height: matching text meets here. */
+export const READING_LINE = 0.3
+
 export interface PageSize {
   width: number
   height: number
@@ -28,17 +33,20 @@ export function layoutPages(sizes: readonly PageSize[], width: number, gap: numb
   return { pages, height: top }
 }
 
-/** The last page that starts at or above `y`. */
-function pageAt(layout: Layout, y: number): number {
+/** Of `count` things in order, the last whose start is at or above `y`, or the first when none is. */
+export function lastStartingBy(count: number, startOf: (index: number) => number, y: number): number {
   let low = 0
-  let high = layout.pages.length - 1
+  let high = count - 1
   while (low < high) {
     const middle = Math.ceil((low + high) / 2)
-    if (layout.pages[middle].top <= y) low = middle
+    if (startOf(middle) <= y) low = middle
     else high = middle - 1
   }
   return low
 }
+
+/** The last page that starts at or above `y`. */
+const pageAt = (layout: Layout, y: number): number => lastStartingBy(layout.pages.length, (i) => layout.pages[i].top, y)
 
 export function placeAt(layout: Layout, y: number): number {
   if (layout.pages.length === 0) return 0

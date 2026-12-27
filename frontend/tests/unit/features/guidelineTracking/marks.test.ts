@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { barColour, markColour, marginBars, marksOf, placeOf, type Mark } from '../../../../src/features/guidelineTracking/marks'
-import type { HighlightRect } from '../../../../src/features/guidelineTracking/types'
+import { barColour, caretColour, markColour, marginBars, marksOf, placeOf, type Mark } from '../../../../src/features/guidelineTracking/marks'
+import type { Caret, HighlightRect } from '../../../../src/features/guidelineTracking/types'
 import { comparison } from './sample'
 
 const [reworded, added, removed] = comparison().changes
@@ -44,7 +44,7 @@ describe('markColour', () => {
 
 describe('marginBars', () => {
   const box = (over: Partial<HighlightRect> = {}): HighlightRect => ({ page: 1, x: 0.1, y: 0.2, w: 0.3, h: 0.02, strong: true, ...over })
-  const mark = (rects: HighlightRect[], over: Partial<Mark> = {}): Mark => ({ changeId: 7, type: 'modified', side: 'after', rects, ...over })
+  const mark = (rects: HighlightRect[], over: Partial<Mark> = {}): Mark => ({ changeId: 7, type: 'modified', side: 'after', rects, carets: [], ...over })
 
   it('puts a bar beside each line with changed words', () => {
     const bars = marginBars([mark([box({ y: 0.2 }), box({ y: 0.25 })])])
@@ -71,5 +71,40 @@ describe('marginBars', () => {
     expect(barColour({ type: 'modified', side: 'before' })).toContain('rose')
     expect(barColour({ type: 'added', side: 'after' })).toContain('emerald')
     expect(barColour({ type: 'moved', side: 'before' })).toContain('violet')
+  })
+
+  it('puts a bar beside the line of a gap mark, green in the older version and red in the newer', () => {
+    const bars = marginBars([mark([], { side: 'before', carets: [caret({ y: 0.3 })] })])
+    expect(bars).toEqual([{ changeId: 7, type: 'modified', side: 'before', y: 0.3, h: 0.02, isCaret: true }])
+    expect(barColour(bars[0])).toContain('emerald')
+    expect(barColour({ type: 'modified', side: 'after', isCaret: true })).toContain('rose')
+  })
+
+  it('does not add a second bar for a gap mark on a line that already has one for the change', () => {
+    expect(marginBars([mark([box({ y: 0.3 })], { carets: [caret({ side: 'after', y: 0.301 })] })])).toHaveLength(1)
+  })
+})
+
+const caret = (over: Partial<Caret> = {}): Caret => ({ side: 'before', page: 3, x: 0.4, y: 0.3, h: 0.02, ...over })
+
+describe('gap marks', () => {
+  it('files each gap mark under its page, also a page where it is the only sign of the change', () => {
+    const marks = marksOf([{ ...reworded, carets: [caret()] }], 'before')
+    expect([...marks.keys()]).toEqual([1, 3])
+    expect(marks.get(3)).toEqual([{ changeId: reworded.id, type: 'modified', side: 'before', rects: [], carets: [caret()] }])
+    expect(marks.get(1)?.[0].carets).toEqual([])
+  })
+
+  it('leaves out the gap marks of the other document', () => {
+    expect([...marksOf([{ ...reworded, carets: [caret({ side: 'after' })] }], 'before').keys()]).toEqual([1])
+  })
+
+  it('works with a change from an older server, which has no gap marks', () => {
+    expect(marksOf([reworded], 'before').get(1)?.[0].carets).toEqual([])
+  })
+
+  it('is green in the older version and red in the newer', () => {
+    expect(caretColour('before')).toContain('emerald')
+    expect(caretColour('after')).toContain('rose')
   })
 })

@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LinedUpHandle, LinedUpPaneProps } from '../../../../../src/features/guidelineTracking/components/LinedUpPane'
 import type { PdfPaneHandle, PdfPaneProps } from '../../../../../src/features/guidelineTracking/components/PdfPane'
 
 const shown = vi.fn()
@@ -14,6 +15,19 @@ vi.mock('../../../../../src/features/guidelineTracking/components/PdfPane', () =
       <div aria-label={label} role="group" data-zoom={zoom} data-selected={selectedId ?? ''}>
         {[...marks.values()].flat().map((m) => <button key={m.changeId} type="button" onClick={() => onSelect?.(m.changeId)}>mark {m.changeId}</button>)}
         <button type="button" onClick={() => onPlace?.(0.5)}>scroll</button>
+      </div>
+    )
+  }),
+}))
+const linedUp = vi.fn()
+// The lined-up view says what it was told too. Its own tests draw rows from a fake document.
+vi.mock('../../../../../src/features/guidelineTracking/components/LinedUpPane', () => ({
+  default: forwardRef<LinedUpHandle, LinedUpPaneProps>(function FakeLinedUp({ zoom, marks, selectedId, onSelect, side }, ref) {
+    useImperativeHandle(ref, () => ({ show: (changeId: number) => linedUp(changeId) }))
+    const ids = [...new Set([...marks.before.values(), ...marks.after.values()].flat().map((m) => m.changeId))]
+    return (
+      <div aria-label="Lined up" role="group" data-zoom={zoom} data-side={side} data-selected={selectedId ?? ''}>
+        {ids.map((id) => <button key={id} type="button" onClick={() => onSelect(id)}>lined mark {id}</button>)}
       </div>
     )
   }),
@@ -527,5 +541,84 @@ describe('ComparePage', () => {
       expect(await changes()).toHaveLength(3)
       expect(screen.queryByRole('button', { name: 'Find checklist updates' })).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('the two versions lined up', () => {
+  const linedUpComparison = () => comparison({ rows: [{ before: { from: 0, to: 2 }, after: { from: 0, to: 2 }, changeId: null }], textBoxes: { before: [], after: [] } })
+  const lined = () => screen.findByRole('group', { name: 'Lined up' })
+  const viewButton = (name: string) => screen.getByRole('button', { name })
+
+  beforeEach(() => {
+    api.compareVersions.mockResolvedValue(linedUpComparison())
+  })
+
+  it('opens lined up, with whole pages one click away and back', async () => {
+    const user = open()
+    expect(await lined()).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Version 1' })).not.toBeInTheDocument()
+    expect(viewButton('Lined up')).toHaveAttribute('aria-pressed', 'true')
+    await user.click(viewButton('Whole pages'))
+    expect(await before()).toBeInTheDocument()
+    expect(await after()).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Lined up' })).not.toBeInTheDocument()
+    await user.click(viewButton('Lined up'))
+    expect(await lined()).toBeInTheDocument()
+  })
+
+  it('offers to scroll together only with whole pages', async () => {
+    const user = open()
+    await lined()
+    expect(screen.queryByRole('checkbox', { name: 'Scroll together' })).not.toBeInTheDocument()
+    await user.click(viewButton('Whole pages'))
+    expect(screen.getByRole('checkbox', { name: 'Scroll together' })).toBeInTheDocument()
+  })
+
+  it('shows a change picked in the list or with the stepper', async () => {
+    const user = open()
+    await lined()
+    await user.click((await changes())[1])
+    expect(linedUp).toHaveBeenLastCalledWith(1)
+    await user.click(screen.getByRole('button', { name: 'Next change' }))
+    expect(linedUp).toHaveBeenLastCalledWith(3)
+  })
+
+  it('picks in the list a change clicked on the page', async () => {
+    const user = open()
+    await user.click(within(await lined()).getByRole('button', { name: 'lined mark 3' }))
+    expect((await changes())[2]).toHaveAttribute('aria-current', 'true')
+    expect(await lined()).toHaveAttribute('data-selected', '3')
+  })
+
+  it('zooms the lined-up view', async () => {
+    const user = open()
+    await lined()
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(await lined()).toHaveAttribute('data-zoom', '1.25')
+  })
+
+  it('keeps the open side on a phone when a change only the other side has is picked', async () => {
+    const user = open()
+    await lined()
+    await user.click(screen.getByRole('button', { name: 'Older' }))
+    await user.click(within(await lined()).getByRole('button', { name: 'lined mark 2' }))
+    expect(await lined()).toHaveAttribute('data-side', 'before')
+  })
+
+  it('keeps the picked change in view when switching to whole pages', async () => {
+    const user = open()
+    await lined()
+    await user.click((await changes())[1])
+    shown.mockClear()
+    await user.click(viewButton('Whole pages'))
+    await waitFor(() => expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(0.2, 1)))
+  })
+
+  it('shows whole pages, with no switch, when the comparison has no rows', async () => {
+    api.compareVersions.mockResolvedValue(comparison())
+    open()
+    expect(await before()).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Lined up' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lined up' })).not.toBeInTheDocument()
   })
 })

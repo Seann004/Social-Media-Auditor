@@ -1,12 +1,10 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Mark, PageMarks } from '../marks'
-import { layoutPages, pagesInView, placeAt, yOf } from '../pageLayout'
+import { GAP, layoutPages, pagesInView, placeAt, READING_LINE, yOf } from '../pageLayout'
 import type { LoadedPdf } from '../pdfFile'
+import { useSize } from '../useSize'
 import PdfPage from './PdfPage'
 
-const GAP = 12
-/** The line on screen where the reader is looking, as a fraction of the pane's height: matching text meets here. */
-const READING_LINE = 0.3
 const NOTHING: readonly Mark[] = []
 
 export interface PdfPaneHandle {
@@ -24,20 +22,6 @@ export interface PdfPaneProps {
   onSelect?: (changeId: number) => void
   /** The reader scrolled to this place. */
   onPlace?: (place: number) => void
-}
-
-function useSize(ref: React.RefObject<HTMLElement>): { width: number; height: number } {
-  const [size, setSize] = useState({ width: 0, height: 0 })
-  useLayoutEffect(() => {
-    const element = ref.current
-    if (!element) return
-    const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight })
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [ref])
-  return size
 }
 
 /** A scrolling document with its changes marked. Only the pages near the screen are drawn. */

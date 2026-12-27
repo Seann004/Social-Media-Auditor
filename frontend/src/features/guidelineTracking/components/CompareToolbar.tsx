@@ -5,6 +5,11 @@ import { FOCUS, ICON_BUTTON } from './styles'
 
 const ZOOMS: readonly number[] = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 
+/** How the two versions are shown: lined up in rows, or as whole pages side by side. */
+export type View = 'rows' | 'pages'
+
+const VIEWS: readonly (readonly [View, string])[] = [['rows', 'Lined up'], ['pages', 'Whole pages']]
+
 interface CompareToolbarProps {
   /** Newest first. */
   versions: readonly GuidelineVersion[]
@@ -15,6 +20,9 @@ interface CompareToolbarProps {
   onSync: (isSynced: boolean) => void
   zoom: number
   onZoom: (zoom: number) => void
+  view: View
+  /** Given when the comparison can be shown lined up. */
+  onView?: (view: View) => void
 }
 
 interface PickerProps {
@@ -34,7 +42,7 @@ function Picker({ label, value, other, versions, onChange }: PickerProps) {
   )
 }
 
-export default function CompareToolbar({ versions, from, to, onPick, isSynced, onSync, zoom, onZoom }: CompareToolbarProps) {
+export default function CompareToolbar({ versions, from, to, onPick, isSynced, onSync, zoom, onZoom, view, onView }: CompareToolbarProps) {
   const at = ZOOMS.indexOf(zoom)
   return (
     <div className="contents lg:flex lg:flex-wrap lg:items-center gap-x-4 gap-y-2">
@@ -43,9 +51,21 @@ export default function CompareToolbar({ versions, from, to, onPick, isSynced, o
         <ArrowRightIcon size={15} className="text-slate-400 shrink-0" aria-hidden />
         <Picker label="Newer version" value={to} other={from} versions={versions} onChange={(id) => onPick(from, id)} />
       </div>
-      <label className="hidden md:flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer">
-        <input type="checkbox" checked={isSynced} onChange={(e) => onSync(e.target.checked)} className="accent-blue-600 w-4 h-4" />Scroll together
-      </label>
+      {onView && (
+        <div role="group" aria-label="How to show the versions" className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-white p-0.5">
+          {VIEWS.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={view === key} onClick={() => onView(key)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${FOCUS} ${view === key ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-slate-800'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {view === 'pages' && (
+        <label className="hidden md:flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer">
+          <input type="checkbox" checked={isSynced} onChange={(e) => onSync(e.target.checked)} className="accent-blue-600 w-4 h-4" />Scroll together
+        </label>
+      )}
       <div className="flex items-center gap-0.5">
         <button type="button" aria-label="Zoom out" title="Zoom out" disabled={at <= 0} onClick={() => onZoom(ZOOMS[at - 1])} className={ICON_BUTTON}><MagnifyingGlassMinusIcon size={17} /></button>
         <span className="text-xs text-slate-600 tabular-nums w-11 text-center">{Math.round(zoom * 100)}%</span>

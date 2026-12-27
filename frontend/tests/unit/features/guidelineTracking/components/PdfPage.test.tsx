@@ -60,7 +60,7 @@ describe('PdfPage', () => {
 describe('marks on a page', () => {
   const word: HighlightRect = { page: 1, x: 0.2, y: 0.3, w: 0.2, h: 0.02, strong: true }
   const rest: HighlightRect = { ...word, x: 0.45, w: 0.3, strong: false }
-  const mark = (rects: HighlightRect[]): Mark => ({ changeId: 5, type: 'modified', side: 'after', rects })
+  const mark = (rects: HighlightRect[]): Mark => ({ changeId: 5, type: 'modified', side: 'after', rects, carets: [] })
   const showMarks = (marks: Mark[], selectedId: number | null = null) => {
     const onSelect = vi.fn()
     const { container } = render(<PdfPage document={documentOfOnePage()} index={0} width={300} height={400} marks={marks} selectedId={selectedId} onSelect={onSelect} />)

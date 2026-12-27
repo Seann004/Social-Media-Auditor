@@ -78,6 +78,11 @@ describe('tracking over HTTP', () => {
     const diff = await request(app).get(`${base}/compare?from=${older.id}&to=${newer.id}`).set('Authorization', bearer('head_auditor'))
     expect(diff.status).toBe(200)
     expect(diff.body.counts.modified).toBe(1)
+    // What the page needs to line the two documents up: rows (the top of the page, the reworded sentence, the rest),
+    // where each page's text is, and gap marks.
+    expect(diff.body.rows.map((r: { changeId: number | null }) => r.changeId)).toEqual([null, diff.body.changes[0].id, null])
+    expect(diff.body.textBoxes).toEqual({ before: [expect.objectContaining({ page: 1 })], after: [expect.objectContaining({ page: 1 })] })
+    expect(diff.body.changes[0].carets).toEqual([])
 
     const file = await request(app).get(`${base}/versions/${newer.id}/file`).set('Authorization', bearer('head_auditor')).buffer(true)
     expect(file.headers['content-type']).toContain('application/pdf')

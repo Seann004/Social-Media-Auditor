@@ -160,6 +160,16 @@ export interface ChangeSide {
   rects: HighlightRect[]
 }
 
+/** A spot in one document where words from the other belong, drawn as a thin upright line. */
+export interface Caret {
+  side: Side
+  /** From 1. */
+  page: number
+  x: number
+  y: number
+  h: number
+}
+
 export interface Meaning {
   direction: Direction
   reason: string
@@ -177,12 +187,36 @@ export interface Change {
   meaning: Meaning | null
   /** Shared by the same edit made elsewhere in the document, such as a renamed term. Null when its place decides what it does. */
   editKey: string | null
+  /** Where words only one document has belong in the other. Missing from an older server's answer. */
+  carets?: Caret[]
 }
 
 /** The same text in both documents: the page (from 0) plus how far down it, so 1.5 is halfway down page 2. */
 export interface Anchor {
   before: number
   after: number
+}
+
+/** A stretch of one document, from one place to another (see Anchor). */
+export interface Span {
+  from: number
+  to: number
+}
+
+/** A stretch of each document, shown side by side so that the text after them starts level. */
+export interface AlignedRow {
+  before: Span
+  after: Span
+  /** The change it holds, or null for text both documents share. */
+  changeId: number | null
+}
+
+/** Where a page's text starts and ends, as fractions of its height. */
+export interface TextBox {
+  /** From 1. */
+  page: number
+  top: number
+  bottom: number
 }
 
 export interface VersionComparison {
@@ -195,6 +229,10 @@ export interface VersionComparison {
   unjudged: number
   /** False when AI is not set up on the server. */
   canAsk: boolean
+  /** Both documents cut into rows between their lines, in reading order. Missing from an older server's answer. */
+  rows?: AlignedRow[]
+  /** Per document, where each page's text starts and ends. Missing from an older server's answer. */
+  textBoxes?: Record<Side, TextBox[]>
 }
 
 export type Severity = 'critical' | 'major' | 'minor'
