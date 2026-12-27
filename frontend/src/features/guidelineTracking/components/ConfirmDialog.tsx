@@ -8,10 +8,12 @@ interface ConfirmDialogProps {
   action: string
   onConfirm: () => Promise<void>
   onClose: () => void
+  /** Danger for what removes something; primary for what only adds. */
+  tone?: 'danger' | 'primary'
   children: ReactNode
 }
 
-export default function ConfirmDialog({ title, action, onConfirm, onClose, children }: ConfirmDialogProps) {
+export default function ConfirmDialog({ title, action, onConfirm, onClose, tone = 'danger', children }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -36,7 +38,7 @@ export default function ConfirmDialog({ title, action, onConfirm, onClose, child
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button variant="danger" size="sm" onClick={confirm} disabled={busy}>{busy ? 'Working…' : action}</Button>
+          <Button variant={tone} size="sm" onClick={confirm} disabled={busy}>{busy ? 'Working…' : action}</Button>
         </>
       }
     >

@@ -8,7 +8,7 @@ import {
   MagnifyingGlassIcon as MagnifyingGlass,
   XIcon,
   GlobeIcon as Globe,
-  DownloadSimpleIcon as DownloadSimple,
+  PencilSimpleIcon as PencilSimple,
 } from '@phosphor-icons/react'
 import type { ChecklistItem, Guideline } from '../../../types'
 import { useStore } from '../../../store/useStore'
@@ -17,8 +17,10 @@ import ChecklistItemDetailModal from '../../audits/components/ChecklistItemDetai
 import LinkedItemsPanel from '../components/LinkedItemsPanel'
 import { ErrorNote } from '../../guidelineTracking/components/Dialog'
 import VersionsLink from '../../guidelineTracking/components/VersionsLink'
+import DownloadMenu from '../../guidelineTracking/components/DownloadMenu'
 import { exportGuidelineToExcel } from '../exportExcel'
-import { WEBSITES_PATH } from '../../guidelineTracking/paths'
+import { versionParts } from '../versionParts'
+import { WEBSITES_PATH, checklistPath } from '../../guidelineTracking/paths'
 import { useOverview } from '../../guidelineTracking/useOverview'
 import { evidenceLabel } from '../evidenceSource'
 
@@ -325,8 +327,9 @@ export default function GuidelinesPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 min-w-0">
                         <p className="text-base font-semibold text-slate-800 truncate" title={guideline.name}>{guideline.name}</p>
-                        <span className="shrink-0 whitespace-nowrap text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-mono">
-                          v{guideline.version}
+                        <span className="shrink-0 whitespace-nowrap text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-mono"
+                          title={versionParts(guideline.version).note ? `Made from ${versionParts(guideline.version).note}` : undefined}>
+                          v{versionParts(guideline.version).number}
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5 leading-relaxed truncate" title={guideline.description}>
@@ -361,17 +364,23 @@ export default function GuidelinesPage() {
                   </button>
 
                   <div className="flex items-center gap-1 px-2 md:px-4 border-l border-slate-100 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleExport(guideline, items)}
-                      disabled={exportingIds.has(guideline.id)}
-                      className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 disabled:cursor-wait disabled:hover:bg-transparent disabled:hover:text-slate-400"
-                      title={exportingIds.has(guideline.id) ? 'Exporting…' : 'Export to Excel'}
-                      aria-label={`Export ${guideline.name} to Excel`}
-                    >
-                      <DownloadSimple size={15} />
-                    </button>
+                    <DownloadMenu
+                      guideline={guideline}
+                      versionCount={overview.get(guideline.id)?.versionCount ?? 0}
+                      exporting={exportingIds.has(guideline.id)}
+                      onExport={() => handleExport(guideline, items)}
+                    />
                     <VersionsLink guideline={guideline} overview={overview.get(guideline.id)} />
+                    {isAdmin && (
+                      <Link
+                        to={checklistPath(guideline.id)}
+                        className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                        title="Edit checklist"
+                        aria-label={`Edit checklist of ${guideline.name}`}
+                      >
+                        <PencilSimple size={15} />
+                      </Link>
+                    )}
                     {isAdmin && (
                       <button
                         type="button"

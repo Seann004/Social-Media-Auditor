@@ -239,51 +239,11 @@ describe('WebsitesPage', () => {
     })
   })
 
-  describe('uploading several PDFs', () => {
-    const pdf = (name: string) => new File(['%PDF-1.4'], name, { type: 'application/pdf' })
-
-    it('matches each file to its guideline, which the admin can change, and uploads them one by one', async () => {
-      api.uploadVersion.mockResolvedValueOnce({ version: version(1), state: state() }).mockRejectedValueOnce(new trackingApi.TrackingApiError(400, 'This file could not be read.'))
-      const user = open()
-      await within(await row('Children Code')).findByText('New version')
-      await user.click(screen.getByRole('button', { name: 'Upload PDFs' }))
-      const dialog = within(screen.getByRole('dialog', { name: 'Upload PDFs' }))
-      await user.upload(dialog.getByLabelText(/PDF files/), [pdf('ONSA-Risk-Mitigation-Code_1.pdf'), pdf('scan0001.pdf')])
-      expect(dialog.getByLabelText('Guideline of ONSA-Risk-Mitigation-Code_1.pdf')).toHaveValue('G3')
-      expect(dialog.getByLabelText('Guideline of scan0001.pdf')).toHaveValue('')
-      expect(dialog.getByRole('button', { name: 'Upload 1 file' })).toBeEnabled()
-      await user.selectOptions(dialog.getByLabelText('Guideline of scan0001.pdf'), 'G1')
-      await user.click(dialog.getByRole('button', { name: 'Upload 2 files' }))
-      expect(api.uploadVersion.mock.calls.map(([id, r]) => [id, r.file.name, r.placement])).toEqual([['G3', 'ONSA-Risk-Mitigation-Code_1.pdf', 'newest'], ['G1', 'scan0001.pdf', 'newest']])
-      expect(await dialog.findByText('Saved as version 1.')).toBeInTheDocument()
-      expect(dialog.getByText('This file could not be read.')).toBeInTheDocument()
-      // Only the failed one is left to try again.
-      expect(dialog.getByRole('button', { name: 'Upload 1 file' })).toBeEnabled()
-      await user.click(dialog.getByRole('button', { name: 'Done' }))
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-      await waitFor(() => expect(api.fetchOverview).toHaveBeenCalledTimes(2))
-    })
-
-    it('asks for one file per guideline, because the order of the editions matters', async () => {
-      const user = open()
-      await within(await row('Children Code')).findByText('New version')
-      await user.click(screen.getByRole('button', { name: 'Upload PDFs' }))
-      const dialog = within(screen.getByRole('dialog', { name: 'Upload PDFs' }))
-      await user.upload(dialog.getByLabelText(/PDF files/), [pdf('Risk Mitigation Code 2025.pdf'), pdf('Risk Mitigation Code 2023.pdf')])
-      expect(await dialog.findByRole('alert')).toHaveTextContent(/Two files are for Risk Mitigation Code/)
-      expect(dialog.getByRole('button', { name: 'Upload 2 files' })).toBeDisabled()
-      await user.selectOptions(dialog.getByLabelText('Guideline of Risk Mitigation Code 2023.pdf'), '')
-      expect(dialog.getByRole('button', { name: 'Upload 1 file' })).toBeEnabled()
-    })
-
-    it('refuses what is not a PDF', async () => {
-      const user = userEvent.setup({ applyAccept: false })
-      open()
-      await user.click(await screen.findByRole('button', { name: 'Upload PDFs' }))
-      await user.upload(screen.getByLabelText(/PDF files/), [new File(['x'], 'notes.docx')])
-      expect(await screen.findByText(/notes\.docx.*not a PDF/)).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /^Upload 0/ })).toBeDisabled()
-    })
+  it('has no bulk PDF upload: a PDF is uploaded on its own website\'s Versions page', async () => {
+    open()
+    await within(await row('Children Code')).findByText('New version')
+    expect(screen.getByRole('button', { name: 'Check all websites' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Upload PDFs' })).not.toBeInTheDocument()
   })
 
   it('lets a head auditor look, not change', async () => {

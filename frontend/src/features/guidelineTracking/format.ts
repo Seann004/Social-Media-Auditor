@@ -76,3 +76,9 @@ export function shortParts(parts: readonly ChangePart[]): ChangePart[] {
     return { op: 'same', text: `${start}…${end}` }
   })
 }
+
+/** "1 added, 2 edited": the counts that are not zero. */
+export function questionChanges({ added, edited, removed }: { added: number; edited: number; removed: number }): string {
+  const said = [[added, 'added'], [edited, 'edited'], [removed, 'removed']].flatMap(([n, word]) => (n ? [`${n} ${word}`] : []))
+  return said.length > 0 ? said.join(', ') : 'No changes'
+}

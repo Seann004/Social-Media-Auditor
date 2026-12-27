@@ -103,7 +103,7 @@ export default function UpdateCard({ update, categories, canDecide, onAccept, on
       {isConfirming && (
         <ConfirmDialog title="Remove this item?" action="Remove item" onClose={() => setIsConfirming(false)} onConfirm={() => onAccept({})}>
           <p><strong className="text-slate-800">{update.oldQuestion}</strong></p>
-          <p>It leaves the library's checklist and cannot be brought back here. Running audits keep it.</p>
+          <p>It is removed from your draft. You can bring it back on the Checklist versions page until you save. Running audits keep it.</p>
         </ConfirmDialog>
       )}
     </article>

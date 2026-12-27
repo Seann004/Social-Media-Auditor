@@ -1,5 +1,6 @@
 import type { Notifier } from '../notifications/notifier.js'
 import type { NotificationRepository } from '../notifications/repository.js'
+import type { ChecklistVersions } from './checklistVersions.js'
 import type { ChangeCounts, GuidelineVersion, TrackingRepository } from './repository.js'
 import type { JudgedComparison, Review } from './review.js'
 import type { PossibleVersion, Trouble } from './tracker.js'
@@ -20,6 +21,8 @@ export interface FollowUpDeps {
   review: Pick<Review, 'compare' | 'explainAll' | 'suggest'>
   people: Pick<NotificationRepository, 'listAdmins' | 'listAffectedHeads' | 'wasRemindedSince'>
   notifier: Notifier
+  /** When given, unsaved checklist changes are saved as their own version before a new PDF's suggestions arrive. */
+  versions?: Pick<ChecklistVersions, 'freezeBeforeNewPdf'>
   now?: () => Date
 }
 
@@ -47,7 +50,7 @@ const unjudgedText = (count: number): string =>
 const lines = (...parts: string[]): string => parts.filter(Boolean).join('\n')
 const pageOf = (guidelineId: string): string => `/guidelines/${encodeURIComponent(guidelineId)}`
 
-export function createFollowUp({ repo, review, people, notifier, now = () => new Date() }: FollowUpDeps): FollowUp {
+export function createFollowUp({ repo, review, people, notifier, versions, now = () => new Date() }: FollowUpDeps): FollowUp {
   const running = new Set<string>()
 
   async function nameOf(guidelineId: string): Promise<string | null> {
@@ -67,8 +70,18 @@ export function createFollowUp({ repo, review, people, notifier, now = () => new
     }
   }
 
+  /** Keeps the admins' unsaved edits apart from what the new PDF brings. The rest goes on when this fails. */
+  async function freeze(guidelineId: string): Promise<void> {
+    try {
+      await versions?.freezeBeforeNewPdf(guidelineId)
+    } catch (err) {
+      console.error(`[guideline-tracking] The unsaved checklist changes of guideline ${guidelineId} were not saved first:`, err instanceof Error ? err.message : err)
+    }
+  }
+
   async function follow(version: GuidelineVersion): Promise<void> {
     const { guidelineId } = version
+    await freeze(guidelineId)
     const versions = await repo.listVersions(guidelineId)
     const before = versions[versions.findIndex((v) => v.id === version.id) + 1]
     const name = await nameOf(guidelineId)

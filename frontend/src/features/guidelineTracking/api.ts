@@ -1,7 +1,8 @@
 import { BASE_URL } from '../../lib/db'
 import { useStore } from '../../store/useStore'
 import type {
-  AcceptUpdate, ChecklistUpdate, GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
+  AcceptUpdate, ChecklistDraft, ChecklistVersionList, DraftQuestionEdit, NewDraftQuestion, SavedChecklistVersion, VersionQuestion,
+  ChecklistUpdate, GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
 } from './types'
 
 /** Every failure of the guideline tracking API. `status` is 0 when the server could not be reached. */
@@ -121,6 +122,27 @@ export async function fetchVersionFile(guidelineId: string, versionId: string, s
   const res = await ask(`${versionPath(guidelineId, versionId)}/file`, { signal })
   return new Uint8Array(await res.arrayBuffer())
 }
+
+const draftPath = (guidelineId: string) => `${of(guidelineId)}/checklist-draft`
+const draftItemPath = (guidelineId: string, itemId: string) => `${draftPath(guidelineId)}/items/${encodeURIComponent(itemId)}`
+const checklistVersionPath = (guidelineId: string, versionId: string) => `${of(guidelineId)}/checklist-versions/${encodeURIComponent(versionId)}`
+
+export const fetchChecklistVersions = (guidelineId: string, signal?: AbortSignal) =>
+  call<ChecklistVersionList>(`${of(guidelineId)}/checklist-versions`, { signal })
+export const fetchChecklistVersionItems = (guidelineId: string, versionId: string, signal?: AbortSignal) =>
+  call<{ number: string; items: VersionQuestion[] }>(`${checklistVersionPath(guidelineId, versionId)}/items`, { signal })
+export const fetchChecklistDraft = (guidelineId: string, signal?: AbortSignal) => call<ChecklistDraft>(draftPath(guidelineId), { signal })
+export const editDraftItem = (guidelineId: string, itemId: string, edit: DraftQuestionEdit) =>
+  call<ChecklistDraft>(draftItemPath(guidelineId, itemId), { method: 'PATCH', json: edit })
+export const addDraftItem = (guidelineId: string, item: NewDraftQuestion) => call<ChecklistDraft>(`${draftPath(guidelineId)}/items`, { method: 'POST', json: item })
+export const removeDraftItem = (guidelineId: string, itemId: string) => call<ChecklistDraft>(draftItemPath(guidelineId, itemId), { method: 'DELETE' })
+export const bringBackDraftItem = (guidelineId: string, itemId: string) =>
+  call<ChecklistDraft>(`${draftItemPath(guidelineId, itemId)}/back`, { method: 'POST' })
+export const discardDraft = (guidelineId: string) => call<ChecklistDraft>(draftPath(guidelineId), { method: 'DELETE' })
+export const saveDraft = (guidelineId: string) => call<SavedChecklistVersion>(`${draftPath(guidelineId)}/save`, { method: 'POST' })
+/** Puts an older version's questions in the draft, unsaved. */
+export const editChecklistVersion = (guidelineId: string, versionId: string) =>
+  call<ChecklistDraft>(`${checklistVersionPath(guidelineId, versionId)}/edit`, { method: 'POST' })
 
 /** What to show the user for any failure. */
 export const messageOf = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong. Try again.')

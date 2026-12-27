@@ -74,7 +74,7 @@ describe('ChecklistUpdatesPage', () => {
     expect(screen.getAllByRole('article').map((a) => /item\s*(\d+\.\d+)/.exec(a.textContent ?? '')?.[1] ?? null)).toEqual(['2.4', '2.10', '3.1', '10.1', null])
   })
 
-  it('saves only what the admin changed in it, then reads the checklist again', async () => {
+  it('saves only what the admin changed in it into the draft, and links to the checklist editor', async () => {
     api.acceptUpdate.mockResolvedValue({ suggestions: [decided('accepted'), added, removed] })
     const user = open()
     const shown = await card(/Change item 2\.1/)
@@ -84,9 +84,12 @@ describe('ChecklistUpdatesPage', () => {
     await user.selectOptions(within(shown).getByLabelText('Severity'), 'critical')
     await user.click(within(shown).getByRole('button', { name: 'Update the checklist' }))
     expect(api.acceptUpdate).toHaveBeenCalledWith('G1', 's1', { question: 'Is every account private?', severity: 'critical' })
-    expect(reload).toHaveBeenCalledWith('G1')
     await waitFor(() => expect(screen.queryByRole('article', { name: /Change item 2\.1/ })).not.toBeInTheDocument())
-    expect(screen.getByRole('status')).toHaveTextContent(/updated/i)
+    // The library changes only when the draft is saved.
+    expect(reload).not.toHaveBeenCalled()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('Added to your draft. Save it as a new checklist version when you are ready.')
+    expect(within(status).getByRole('link', { name: 'Edit checklist' })).toHaveAttribute('href', '/guidelines/G1/checklist')
     expect(screen.getByRole('heading', { name: /2 updates wait/i })).toBeInTheDocument()
   })
 
@@ -109,6 +112,7 @@ describe('ChecklistUpdatesPage', () => {
     expect(within(shown).queryByRole('textbox')).not.toBeInTheDocument()
     await user.click(within(shown).getByRole('button', { name: 'Remove from the checklist' }))
     expect(api.acceptUpdate).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent(/removed from your draft/i)
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove item' }))
     expect(api.acceptUpdate).toHaveBeenCalledWith('G1', 's3', {})
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -153,14 +157,6 @@ describe('ChecklistUpdatesPage', () => {
     const shown = await card(/Change item 2\.1/)
     await user.clear(within(shown).getByLabelText('New question'))
     expect(within(shown).getByRole('button', { name: 'Update the checklist' })).toBeDisabled()
-  })
-
-  it('says so when the saved change only shows after a reload', async () => {
-    api.acceptUpdate.mockResolvedValue({ suggestions: [decided('accepted'), added, removed] })
-    reload.mockRejectedValue(new Error('down'))
-    const user = open()
-    await user.click(within(await card(/Change item 2\.1/)).getByRole('button', { name: 'Update the checklist' }))
-    expect(await screen.findByRole('status')).toHaveTextContent(/reload/i)
   })
 
   it('keeps the decided ones as history, the latest first', async () => {
