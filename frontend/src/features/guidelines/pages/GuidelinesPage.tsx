@@ -8,6 +8,7 @@ import {
   MagnifyingGlassIcon as MagnifyingGlass,
   XIcon,
   GlobeIcon as Globe,
+  PencilSimpleIcon as PencilSimple,
 } from '@phosphor-icons/react'
 import type { ChecklistItem, Guideline } from '../../../types'
 import { useStore } from '../../../store/useStore'
@@ -19,7 +20,7 @@ import VersionsLink from '../../guidelineTracking/components/VersionsLink'
 import DownloadMenu from '../../guidelineTracking/components/DownloadMenu'
 import { exportGuidelineToExcel } from '../exportExcel'
 import { versionParts } from '../versionParts'
-import { WEBSITES_PATH } from '../../guidelineTracking/paths'
+import { WEBSITES_PATH, checklistPath } from '../../guidelineTracking/paths'
 import { useOverview } from '../../guidelineTracking/useOverview'
 import { evidenceLabel } from '../evidenceSource'
 
@@ -370,6 +371,16 @@ export default function GuidelinesPage() {
                       onExport={() => handleExport(guideline, items)}
                     />
                     <VersionsLink guideline={guideline} overview={overview.get(guideline.id)} />
+                    {isAdmin && (
+                      <Link
+                        to={checklistPath(guideline.id)}
+                        className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                        title="Edit checklist"
+                        aria-label={`Edit checklist of ${guideline.name}`}
+                      >
+                        <PencilSimple size={15} />
+                      </Link>
+                    )}
                     {isAdmin && (
                       <button
                         type="button"
