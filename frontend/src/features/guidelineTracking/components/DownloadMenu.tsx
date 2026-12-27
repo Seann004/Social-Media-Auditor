@@ -162,7 +162,7 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
         disabled={exporting}
         aria-haspopup={hasMenu ? 'dialog' : undefined}
         aria-expanded={hasMenu ? open : undefined}
-        className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 disabled:cursor-wait disabled:hover:bg-transparent disabled:hover:text-slate-400"
+        className="p-1.5 sm:p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 disabled:cursor-wait disabled:hover:bg-transparent disabled:hover:text-slate-400"
         title={exporting ? 'Exporting…' : hasMenu ? 'Download the checklist or a version' : 'Export to Excel'}
         aria-label={hasMenu ? `Download ${guideline.name}` : `Export ${guideline.name} to Excel`}
       >

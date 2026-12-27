@@ -178,7 +178,9 @@ test('a new version is flagged in the library, opens in the history and can be m
   const link = page.getByRole('link', { name: `Versions of ${GUIDELINE.guidelineName}` })
   await expect(link).toContainText('New version')
   await link.click()
-  await expect(page.getByRole('list', { name: 'Versions' }).getByRole('listitem')).toHaveCount(2)
+  const versions = page.getByRole('list', { name: 'Versions', exact: true })
+  await expect(versions.getByRole('listitem', { name: 'Checklist v1.0' })).toBeVisible()
+  await expect(versions.locator(':scope > li')).toHaveCount(2)
   await page.getByRole('button', { name: 'Mark as reviewed' }).click()
   await expect(page.getByRole('region', { name: 'New version' })).toHaveCount(0)
   await page.getByRole('button', { name: 'View version 1' }).click()
@@ -196,6 +198,20 @@ for (const width of [390, 820, 1024, 1280]) {
     await expect(page.getByRole('link', { name: /^Versions of .*New version$/ })).toBeVisible()
     const room = await row.getByTitle(GUIDELINE.guidelineName).evaluate((name) => name.parentElement?.getBoundingClientRect().width ?? 0)
     expect(room).toBeGreaterThan(width < 500 ? 120 : 280)
+  })
+}
+
+for (const width of [390, 1024]) {
+  test(`below 1280 wide the library shows the number of versions next to the history icon (${width} wide)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await installCoreStub(page)
+    await installTrackingStub(page)
+    const quiet = { guidelineId: ID, versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: source.url, frequency: source.frequency, nextCheckAt: source.nextCheckAt, lastStatus: 'new_version', lastDetail: source.lastDetail, lastCheckedAt: source.lastCheckedAt, unreviewed: false, pendingUpdates: 0 }
+    await page.route((url) => url.pathname === '/api/guideline-tracking', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([quiet]) }))
+    await seedCoreSession(page, ADMIN)
+    await page.goto('/guidelines')
+    const link = page.getByRole('link', { name: `Versions of ${GUIDELINE.guidelineName}`, exact: true })
+    await expect(link.getByText('2', { exact: true })).toBeVisible()
   })
 }
 
