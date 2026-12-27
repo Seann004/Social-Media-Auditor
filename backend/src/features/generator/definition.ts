@@ -16,6 +16,6 @@ export const CHECK_DEFINITION: readonly string[] = [
 export const FACT_DEFINITIONS: readonly string[] = [
   '- kind: "list" when the check asks whether something contains everything on a list, otherwise "single";',
   '- level: "requirement" when the document says the service must or should do it, "recommendation" when it offers it only as an example, an option or good practice;',
-  '- directHarm: true when failing the check could directly expose a child to contact from strangers, harmful or age-inappropriate content, exploitation, sharing their location, or bullying; otherwise false;',
+  "- directHarm: true only when the failure itself puts a child in front of other people or content: the service shows the child to people they do not know, lets others contact or bully them, shows them harmful or age-inappropriate content, or makes their location visible to others. A missing or weak safeguard that would find, report, moderate or respond to harm (detection tools, reporting tools, moderation, enforcement, response times) is not direct harm, and neither is the provider's own collection, use or sharing of data (for example for advertising or with third parties); for both, directHarm is false;",
   '- evidenceSource: "product" when the check can be answered by using the service or reading what it publishes (its screens, settings, privacy notice, terms, help pages), "documents" when it needs records the auditor must ask the provider for (risk or impact assessments, design records, internal policies, training records);',
 ]

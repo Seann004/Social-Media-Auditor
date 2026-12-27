@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getAiUsage, resetAiUsage } from '../../../../src/lib/aiUsage.js'
 import { extractWholeDocument, WholeDocumentError } from '../../../../src/features/generator/wholeDocument.js'
+import { FACT_DEFINITIONS } from '../../../../src/features/generator/definition.js'
 import { errorReply, startFakeClaude, streamReply, type FakeClaude } from '../../../helpers/fakeClaudeStream.js'
 
 /** The one Claude request for a whole document, against a fake Messages endpoint on this machine. Nothing is paid for. */
@@ -67,6 +68,12 @@ describe('what is sent', () => {
     const user = (fake.bodies[0].messages as { content: string }[])[0].content
     expect(user).not.toContain('Platform:')
     expect(user.startsWith('<document>')).toBe(true)
+  })
+
+  it('holds the fact definitions word for word', async () => {
+    await run()
+    const system = JSON.stringify(fake.bodies[0].system)
+    for (const line of FACT_DEFINITIONS) expect(system).toContain(JSON.stringify(line).slice(1, -1))
   })
 
   it('defines one check and asks for facts, without naming any guideline', async () => {
