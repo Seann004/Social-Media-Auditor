@@ -99,7 +99,11 @@ export function usableOf({ ctx }: Pick<Turn, 'ctx'>, { accounts, state }: Pick<P
   return accounts.filter((a) => usable.includes(a.id))
 }
 
-const withUnchecked = (progress: Progress, itemId: string): Progress => ({ ...progress, state: { ...progress.state, unchecked: withId(progress.state.unchecked, itemId) } })
+/** The audit is through with the item, which it couldn't check. */
+const withUnchecked = (progress: Progress, itemId: string): Progress => {
+  const { waiting, unchecked } = progress.state
+  return { ...progress, state: { ...progress.state, waiting: withoutId(waiting, itemId), unchecked: withId(unchecked, itemId) } }
+}
 
 /** The item stays open, with what is known of it so far. */
 function withOpen(progress: Progress, itemId: string, judgement: Judgement): Progress {
@@ -185,8 +189,10 @@ async function storeOpen(turn: Turn, progress: Progress, item: AssessItem): Prom
     visits: state.visits[item.id] ?? 0,
   })
   // The app may show it, only nobody could look: it is among those that another audit may check.
-  const isMissing = whyNotVisited(item, kind) === null
-  return store(turn, isMissing ? withUnchecked(progress, item.id) : progress, item, judgement, addition)
+  if (whyNotVisited(item, kind) !== null) return store(turn, progress, item, judgement, addition)
+  // Kept before its answer is stored, or a server that stops in between would leave an item that looks checked. It waits until then.
+  const marked = await save(turn, { ...progress, state: { ...state, unchecked: withId(state.unchecked, item.id) } })
+  return store(turn, marked, item, judgement, addition)
 }
 
 /** What the saved screens said about the item. Asked again when a restart has lost it. */

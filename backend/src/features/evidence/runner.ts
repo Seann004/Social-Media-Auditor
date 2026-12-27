@@ -364,6 +364,13 @@ export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<v
   }
   // Last of all, so that its next turn meets nothing of this one.
   if (end === 'again') resolved.queue?.enqueue(runId)
+  if (end === 'later') await endIfStopped(runId, deps, resolved)
+}
+
+/** Ends an audit that was asked to stop while it began to wait: whoever asked left that to the job, which looked no more. Never rejects. */
+async function endIfStopped(runId: string, deps: RunnerDeps, resolved: ResolvedDeps): Promise<void> {
+  const run = await readRun(runId, resolved)
+  if (run !== null && run.kind === 'audit' && run.stopRequestedAt !== null && run.finishedAt === null) await endAuditNow(run, deps, 'stopped')
 }
 
 /**

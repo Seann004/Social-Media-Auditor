@@ -65,6 +65,11 @@ export function withReconnected(state: AuditState, accounts: readonly Pick<TestA
   return { ...state, setAside: Object.fromEntries(Object.entries(state.setAside).filter((entry) => !isBack(entry))) }
 }
 
+/** The state without the "not checked" of items that still wait and have no answer: the server stopped before that was stored, so it is done again. */
+export function withoutHalfStored(state: AuditState, stored: ReadonlySet<string>): AuditState {
+  return { ...state, unchecked: state.unchecked.filter((id) => stored.has(id) || !state.waiting.includes(id)) }
+}
+
 export type AuditMove =
   /** Judge the item from the saved screens. */
   | { kind: 'read'; itemId: string }

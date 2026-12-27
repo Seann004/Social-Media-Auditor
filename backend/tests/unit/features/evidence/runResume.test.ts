@@ -172,6 +172,13 @@ describe('an audit that waits for tomorrow', () => {
     expect(queued).toEqual([run.id])
     expect(await read(run)).toMatchObject({ status: 'queued', resumeAfter: null })
   })
+
+  it('is taken up at once when somebody asked for it to stop', async () => {
+    const run = await aRun(3 * MINUTE, { status: 'queued', resumeAfter: iso(now + 60 * MINUTE), stopRequestedAt: iso(now - MINUTE) }, 'audit')
+    const { keeper, queued } = keeperWith()
+    await keeper.look()
+    expect(queued).toEqual([run.id])
+  })
 })
 
 describe('when the database fails', () => {

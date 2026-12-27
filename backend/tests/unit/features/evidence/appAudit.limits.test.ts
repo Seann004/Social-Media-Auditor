@@ -20,6 +20,7 @@ import {
   lookAt,
   MINUTE,
   NOT_SHOWN,
+  patchOf,
   POSTS,
   SERVER,
   STARTER,
@@ -202,6 +203,20 @@ describe('an account the app stops', () => {
     expect(await w.answers(run)).toEqual({ family: 'yes' })
     // That is no day of waiting for an account.
     expect(auditStateOf(done).nextDays).toBe(0)
+  })
+})
+
+describe('an audit that is stopped at the moment it begins to wait', () => {
+  it('ends then, not when its time has come', async () => {
+    const { kit, world } = await begin({ items: [FAMILY], saved: [POSTS] })
+    await w.signingIn(world.teen)
+    const run = await w.newAudit()
+    const stopAsItWaits = (call: Call): boolean => {
+      if (patchOf(call)?.resumeAfter != null) void kit.repo.updateRun(run.id, { stopRequestedAt: new Date().toISOString(), stopRequestedBy: HEAD })
+      return false
+    }
+    expect(await w.turn(run, { diesAt: stopAsItWaits })).toMatchObject({ status: 'partial', error: 'Stopped; 1 item not checked.', resumeAfter: null })
+    expect(w.notices().map((n) => n.to)).toEqual([STARTER])
   })
 })
 

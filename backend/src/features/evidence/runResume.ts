@@ -18,9 +18,9 @@ export function serverName(env: Record<string, string | undefined>, hostname: st
   return port ? `local:${hostname}:${port}` : `local:${hostname}`
 }
 
-/** The runs last heard from before `silentSince` that don't wait for later, oldest first. Times are compared as times: the database writes them its own way. */
+/** The runs last heard from before `silentSince` that don't wait for later, oldest first. One that was asked to stop waits for nothing. Times are compared as times: the database writes them its own way. */
 export function silentAmong(runs: readonly EvidenceRun[], silentSince: string, now: string): EvidenceRun[] {
-  const waits = (run: EvidenceRun): boolean => run.resumeAfter !== null && Date.parse(run.resumeAfter) > Date.parse(now)
+  const waits = (run: EvidenceRun): boolean => run.stopRequestedAt === null && run.resumeAfter !== null && Date.parse(run.resumeAfter) > Date.parse(now)
   return runs
     .filter((run) => Date.parse(run.lastSeenAt ?? run.createdAt) < Date.parse(silentSince) && !waits(run))
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))

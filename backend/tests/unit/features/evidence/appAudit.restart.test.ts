@@ -209,6 +209,21 @@ describe('an audit whose server stops', () => {
     toldOnce()
   })
 
+  it.each([
+    ['right after its answer was stored', firstUpdateAfter(isAnswerTo('family'))],
+    ['right before that', isAnswerTo('family')],
+  ])('still lists an item that nobody could look for when that happens %s', async (_when, diesAt) => {
+    await begin({ items: [POSTS, FAMILY], connected: [] })
+    const run = await w.newAudit()
+    const cut = await w.turn(run, { diesAt })
+    expect(cut.finishedAt).toBeNull()
+    const done = await w.finish(run)
+    expect(done).toMatchObject({ status: 'partial', error: '1 item could not be checked. No test account is connected.', uncheckedItemIds: ['family'], categoriesDone: 2 })
+    expect(await itemIdsOf(run)).toEqual(['posts', 'family'])
+    expect((await w.suggestionOf(run, 'family'))?.reason).toBe(`${NOT_SHOWN} No test account was connected, so this wasn't looked for in the app.`)
+    toldOnce()
+  })
+
   it('answers those that are the same requirement at its end when the server stopped before their copies', async () => {
     const { kit } = await begin({ items: [POSTS, WORDS], saved: [POSTS] })
     kit.audit.listDuplicateGroups = async () => [['posts', 'words']]
