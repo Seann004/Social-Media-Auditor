@@ -244,7 +244,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
   const { items, platform } = await loadChecklist(ctx)
   const checked = pickedItems(items, ctx.run.checkedItemIds)
   const steps = await appRepo.listSteps(ctx.run.capturedInRunId)
-  const withSteps = new Set(steps.map((s) => s.itemId))
+  const withSteps = new Set(steps.flatMap((s) => (s.itemId === null ? [] : [s.itemId])))
   const targets = await reassessTargets(ctx, appRepo, checked, withSteps)
   await updateRun(ctx, { categoriesTotal: targets.size })
 

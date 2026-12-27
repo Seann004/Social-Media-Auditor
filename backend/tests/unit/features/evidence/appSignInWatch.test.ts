@@ -73,12 +73,14 @@ function watching(opts: WorldOptions = {}): World {
 
 describe('the first page of a session', () => {
   const ASKS_FOR_PASSWORD = view([passwordField, button('Continue')])
+  const NAME_FIRST = view([control('textbox', 'Phone or email', { tag: 'input' }), button('Next')], { url: 'https://www.app.test/login' })
 
   it.each([
     ['signed in when it asks nobody to log in', HOME, true, ['pool: signed in true']],
     ['signed out when it shows the form', FORM, false, ['pool: signed in false']],
     ['signed out when it offers a log-in, as visitors get', VISITOR, false, ['pool: signed in false']],
     ['signed out when it asks for a password without a word about logging in', ASKS_FOR_PASSWORD, false, ['pool: signed in false']],
+    ['signed out when it is the log-in that asks for the name first', NAME_FIRST, false, ['pool: signed in false']],
     ['unknown when it is a bot check or asks for a code', CODE_PAGE, false, []],
     ['unknown when it is empty', BLANK, false, []],
     ['unknown when it only offers another account', view([link('For you'), button('Log in to another account')]), false, []],
@@ -92,6 +94,14 @@ describe('the first page of a session', () => {
     const w = watching({ isSignedIn: true })
     expect(w.watch.opened(TEEN, ASKS_FOR_PASSWORD)).toBe(true)
     expect(w.told).toEqual(['pool: signed in true'])
+  })
+})
+
+describe('an account the app asks to log in, and SafetyAudit could not', () => {
+  it('is set aside and needs a person', async () => {
+    const w = watching({ isSignedIn: true })
+    await w.watch.needsPerson(TEEN, 'The app asks this account to log in.')
+    expect(w.told).toEqual(['pool: signed in false', 'pool: unusable: the app asks this account to log in', 'gate: refused: The app asks this account to log in.'])
   })
 })
 

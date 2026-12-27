@@ -218,6 +218,14 @@ describe('whether an account was last seen signed in', () => {
     await session.read()
     expect(pool.isSignedIn(world.teen.id)).toBe(false)
   })
+
+  it('is no once the app sends it to its log-in address, also when that page asks for the name first', async () => {
+    const pool = poolWith(fakeStore(), '/feed')
+    const session = await pool.open(world.teen.id)
+    pool.noteSignedIn(world.teen.id, true)
+    expect(await session.read()).toMatchObject({ url: `${world.social.url}/login/name`, hasPasswordField: false })
+    expect(pool.isSignedIn(world.teen.id)).toBe(false)
+  })
 })
 
 describe('only a sign-in that was seen working is saved', () => {

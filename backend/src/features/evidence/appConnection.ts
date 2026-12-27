@@ -11,15 +11,12 @@ import type { AccountConnection, AppElement, AppView, TestAccount } from './appT
 import { PASSWORD_TRY_EVERY_MS } from './config.js'
 import type { EvidenceRun } from './types.js'
 
-export type SignInState = 'connected' | 'signed_out' | 'unsure'
+/** `note`: why the account isn't signed in, or why nothing can be told, as a sentence. */
+export type SignInCheck = { state: 'connected'; note: null } | { state: 'signed_out' | 'unsure'; note: string }
+export type SignInState = SignInCheck['state']
 
-/** `unsure` always says why. */
-export interface SignInCheck {
-  state: SignInState
-  note: string | null
-}
-
-export const SIGNED_OUT: SignInCheck = Object.freeze({ state: 'signed_out', note: 'The app asks this account to log in.' })
+export const CONNECTED: SignInCheck = Object.freeze({ state: 'connected' as const, note: null })
+export const SIGNED_OUT: SignInCheck = Object.freeze({ state: 'signed_out' as const, note: 'The app asks this account to log in.' })
 const EMPTY_PAGE = "The app's page was empty."
 const TOO_LITTLE = "The app's page showed too little to tell."
 const NOTHING_TO_COMPARE = "This app shows visitors no log-in, so SafetyAudit can't tell."
@@ -29,12 +26,19 @@ const ON_LOG_IN_ADDRESS = "The app stayed on its log-in address, so SafetyAudit 
 const SIGN_IN_OFFER = /^(?:log|sign) ?in(?:to\b.*| (?:to|with|or|now|here)\b.*)?$/i
 /** What an app offers an account it remembers but has signed out: "Continue as sam". */
 const REMEMBERED_ACCOUNT = /^(?:continue|(?:log|sign) ?in) as\b/i
+/** A plain "Log in", as visitors get. "Log in to another account" is one a signed-in account sees too. */
+const PLAIN_OFFER = /^(?:log|sign) ?in$/i
+/** A way in by a login name or a password, as SafetyAudit has them: never one by another service. */
+const BY_LOGIN_NAME = /\b(?:e-?mail|user ?name|password)\b/i
+const NO_WAY_IN = /\b(?:sign ?up|create|register|new|forgot(?:ten)?|reset|change)\b/i
 /** An error page has a button or two; the start page of an app someone is signed in to has more. */
 const FEWEST_CONTROLS = 3
 
 export const unsure = (note: string): SignInCheck => ({ state: 'unsure', note })
 
 const nameOf = (el: AppElement): string => el.name.trim().replace(/\s+/g, ' ')
+/** A control's name as it is compared: in lower case, with single spaces. */
+export const plainNameOf = (el: AppElement): string => nameOf(el).toLowerCase()
 const isPressable = (el: AppElement): boolean => el.role === 'button' || el.role === 'link' || el.inputType === 'submit'
 const isDialog = (el: AppElement): boolean => el.role === 'dialog' || el.role === 'alertdialog'
 
@@ -48,8 +52,7 @@ function isOnLogInAddress(view: AppView): boolean {
 
 /** The names of the page's sign-in buttons and links, in lower case, each once. */
 export function signInOffers(view: AppView): string[] {
-  const names = view.elements.filter(isPressable).map(nameOf).filter((name) => SIGN_IN_OFFER.test(name))
-  return [...new Set(names.map((name) => name.toLowerCase()))]
+  return [...new Set(view.elements.filter(isPressable).map(plainNameOf).filter((name) => SIGN_IN_OFFER.test(name)))]
 }
 
 /** A password field with a way to sign in, or on the app's log-in address. A page to change the password is none. */
@@ -63,19 +66,74 @@ function showsTooLittle(view: AppView): boolean {
 }
 
 const isEmpty = (view: AppView): boolean => view.elements.length === 0 && view.text.trim() === ''
+const asksVisitors = (visitor: AppView): boolean => visitor.hasPasswordField || isOnLogInAddress(visitor) || signInOffers(visitor).length > 0
+const connectedUnlessBare = (account: AppView): SignInCheck => (showsTooLittle(account) ? unsure(TOO_LITTLE) : CONNECTED)
 
-/** Compares the app's start page as a visitor sees it with the account's own. */
-export function looksSignedIn(visitor: AppView, account: AppView): SignInCheck {
+/** The app's log-in: its form, or any page on its log-in address, such as one that asks for the name first. */
+export const isLogInPage = (view: AppView): boolean => showsSignInForm(view) || isOnLogInAddress(view)
+
+/** What an account's page says without a visitor's beside it, or null. */
+function saysByItself(account: AppView): SignInCheck | null {
   if (showsSignInForm(account)) return SIGNED_OUT
   const block = detectBlock(account)
   if (block !== null) return unsure(block)
   if (account.hasPasswordField || account.elements.some((el) => isPressable(el) && REMEMBERED_ACCOUNT.test(nameOf(el)))) return SIGNED_OUT
-  if (isEmpty(account)) return unsure(EMPTY_PAGE)
+  return isEmpty(account) ? unsure(EMPTY_PAGE) : null
+}
+
+/** Compares the app's start page as a visitor sees it with the account's own. */
+export function looksSignedIn(visitor: AppView, account: AppView): SignInCheck {
+  const byItself = saysByItself(account)
+  if (byItself !== null) return byItself
+  if (!asksVisitors(visitor)) return unsure(NOTHING_TO_COMPARE)
   const visitorOffers = signInOffers(visitor)
-  if (visitorOffers.length === 0 && !visitor.hasPasswordField) return unsure(NOTHING_TO_COMPARE)
   if (signInOffers(account).some((offer) => visitorOffers.includes(offer))) return SIGNED_OUT
-  if (isOnLogInAddress(account)) return unsure(ON_LOG_IN_ADDRESS)
-  return showsTooLittle(account) ? unsure(TOO_LITTLE) : { state: 'connected', note: null }
+  if (!isOnLogInAddress(account)) return connectedUnlessBare(account)
+  // A log-in that asks for the name first has no password field and no "Log in" yet: that visitors are sent there too tells.
+  const asksNameFirst = isOnLogInAddress(visitor) && !visitor.hasPasswordField && visitorOffers.length === 0
+  return asksNameFirst ? SIGNED_OUT : unsure(ON_LOG_IN_ADDRESS)
+}
+
+/**
+ * Whether an account is signed in, from its own page. The visitor's page is asked for only when this one offers a log-in or is on the
+ * log-in address. Where it gives nothing to compare (null, or no log-in), a plain "Log in" counts as one for visitors.
+ */
+export async function judgeOwnPage(account: AppView, visitor: () => Promise<AppView | null>): Promise<SignInCheck> {
+  const byItself = saysByItself(account)
+  if (byItself !== null) return byItself
+  const offers = signInOffers(account)
+  if (offers.length === 0 && !isOnLogInAddress(account)) return connectedUnlessBare(account)
+  const seen = await visitor()
+  if (seen !== null && asksVisitors(seen)) return looksSignedIn(seen, account)
+  if (offers.some((offer) => PLAIN_OFFER.test(offer))) return SIGNED_OUT
+  return isOnLogInAddress(account) ? unsure(ON_LOG_IN_ADDRESS) : connectedUnlessBare(account)
+}
+
+/** Whether a page met on the way is one visitors get: the app's log-in, or one that offers to log in as their start page does. */
+export async function isVisitorsPage(view: AppView, visitor: () => Promise<AppView | null>): Promise<boolean> {
+  if (isLogInPage(view)) return true
+  const offers = signInOffers(view)
+  if (offers.length === 0) return false
+  const seen = await visitor()
+  if (seen === null || !asksVisitors(seen)) return offers.some((offer) => PLAIN_OFFER.test(offer))
+  const visitorOffers = signInOffers(seen)
+  return offers.some((offer) => visitorOffers.includes(offer))
+}
+
+/**
+ * The button or link to press next on the way to the app's log-in form, or null. `tried`: the names pressed before (plainNameOf), as a
+ * page may keep its "Log in" above a list of ways to log in.
+ */
+export function wayToSignIn(view: AppView, tried: ReadonlySet<string>): AppElement | null {
+  const ways = view.elements.filter((el) => isPressable(el) && !tried.has(plainNameOf(el)))
+  const first = (fits: (name: string) => boolean): AppElement | undefined => ways.find((el) => fits(plainNameOf(el)))
+  return (
+    first((name) => PLAIN_OFFER.test(name)) ??
+    first((name) => SIGN_IN_OFFER.test(name) && BY_LOGIN_NAME.test(name)) ??
+    first((name) => BY_LOGIN_NAME.test(name) && !NO_WAY_IN.test(name)) ??
+    first((name) => SIGN_IN_OFFER.test(name) && !/\bwith\b/.test(name)) ??
+    null
+  )
 }
 
 /** What the app's page says after an account's login name and password were sent. */
@@ -88,8 +146,6 @@ export interface SignInAnswer {
 
 const STILL_ASKS = 'The app still asks this account to log in after its login name and password were typed.'
 const TOO_MANY_TRIES = 'The app says there were too many sign-in attempts.'
-/** A plain "Log in", as visitors get. "Log in to another account" is one a signed-in account sees too. */
-const PLAIN_OFFER = /^(?:log|sign) ?in$/
 
 /** `onLogInPath`: the page is on the address the password was typed on. */
 export function signInAnswer(view: AppView, onLogInPath: boolean): SignInAnswer {

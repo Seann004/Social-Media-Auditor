@@ -37,6 +37,8 @@ export interface AppRunnerDeps {
   blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' }
   /** For tests. Defaults to SIGN_IN_WAIT_MS. */
   signInWaitMs?: number
+  /** For tests. Defaults to SECOND_LOOK_MS. */
+  secondLookMs?: number
   /** Tells people when an account needs one of them. Without it, the account only shows it on the website. */
   notices?: Pick<EvidenceNotices, 'tellReconnect'>
 }

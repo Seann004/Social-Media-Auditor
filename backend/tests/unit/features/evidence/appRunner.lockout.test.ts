@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { createAppRunKit, type AppRunKit } from '../../../fixtures/appRunWorld.js'
-import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
+import { PROJECT_ID, startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { signIn } from '../../../fixtures/checkWorld.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 
@@ -42,5 +42,20 @@ describe('an account the app locked out of sign-in, across the items of one run'
     kit.scripts.i1 = [{ type: 'switch_account', account: 'Teen 15' }]
     await kit.run({ checkedItemIds: ['i1'] })
     expect(world.social.state().loginAttempts).toHaveLength(1)
+  })
+})
+
+describe('an account the app signed out since it was connected', () => {
+  it('needs a person after a check of picked items, and one is told, also when the app shows only a "Log in" link', async () => {
+    const TYPED_TODAY = 'The app asks this account to log in again, and SafetyAudit types a password at most once a day.'
+    const tellReconnect = vi.fn(async () => undefined)
+    kit.deps.app = { ...(kit.deps.app as NonNullable<typeof kit.deps.app>), autoSignIn: true, secondLookMs: 0, notices: { tellReconnect } }
+    await kit.appRepo.saveAppSource(PROJECT_ID, { appUrl: `${world.social.url}/landing`, loginDomains: world.app.loginDomains }, null)
+    await kit.appRepo.updateTestAccount('acc-teen', { connection: 'connected', passwordTriedAt: new Date(Date.now() - 3_600_000).toISOString() })
+    kit.scripts.i1 = [{ type: 'switch_account', account: 'Teen 15' }]
+    await kit.run({ checkedItemIds: ['i1'] })
+    expect(await kit.appRepo.getTestAccount('acc-teen')).toMatchObject({ connection: 'needs_reconnect', connectionNote: TYPED_TODAY })
+    expect(tellReconnect).toHaveBeenCalledTimes(1)
+    expect(world.social.state().loginAttempts).toEqual([])
   })
 })

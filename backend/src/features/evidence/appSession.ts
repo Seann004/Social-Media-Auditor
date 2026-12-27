@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Browser, Page, Request } from 'playwright'
-import { showsSignInForm } from './appConnection.js'
+import { isLogInPage } from './appConnection.js'
 import { inAppScope, putSignIn, takeSignIn, type SavedSignIn, type SavedSignInStore } from './appSignIn.js'
 import { createAppGuard, createWaitingGuard, isInAppScope } from './appGuard.js'
 import { isWorldAlive, livePictureMasked, readAppView, screenshotMasked, withMasks } from './appRead.js'
@@ -91,7 +91,7 @@ export interface AppSessionPool {
   noteLoginFailure(accountId: string): AccountRunState
   /** Marks the account unusable for the rest of the run at once, with this reason; an earlier reason is kept. */
   markUnusable(accountId: string, reason: string): AccountRunState
-  /** Whether the account was last seen signed in. Only then is its sign-in saved. A page read with the app's log-in form notes that it isn't. */
+  /** Whether the account was last seen signed in. Only then is its sign-in saved. Reading the app's log-in page notes that it isn't. */
   noteSignedIn(accountId: string, signedIn: boolean): void
   isSignedIn(accountId: string): boolean
   /** The app's part of the open session's sign-in. Null when it isn't open, borrows Chrome's own profile, or can't be read. */
@@ -439,7 +439,7 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
     const { session } = opened
     const read = async (): Promise<AppView> => {
       const view = await session.read()
-      if (showsSignInForm(view)) noteSignedIn(session.account.id, false)
+      if (isLogInPage(view)) noteSignedIn(session.account.id, false)
       return view
     }
     return { ...opened, session: { ...session, read } }

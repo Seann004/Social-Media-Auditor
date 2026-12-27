@@ -5,6 +5,7 @@
 import { decideStep as groqDecideStep } from './appAgent.js'
 import { runCheck, type CheckDeps, type CheckOutcome } from './appCheck.js'
 import { createPasswordGate } from './appConnection.js'
+import { createVisitorPage } from './appConnectionCheck.js'
 import type { HelpLink } from './appHelpLinks.js'
 import { loadHelpPages, readHelpPages, type HelpPages } from './appHelpPages.js'
 import { searchHelp } from './appHelpSearch.js'
@@ -36,6 +37,8 @@ export interface CheckSetup {
   checkDeps: CheckDeps
   source: AppSource
   agents: AgentAccount[]
+  /** The accounts that were signed in when they were last looked at, by id. */
+  connected: ReadonlySet<string>
   pool: AppSessionPool
   /** Ends the sessions: when a restore's grace runs out after the run timeout. */
   endSessions: () => void
@@ -110,6 +113,8 @@ export async function openCheckSetup(ctx: RunCtx, { platform, items, runCap, met
   for (const account of accounts.filter((a) => a.connection === 'needs_reconnect')) pool.markUnusable(account.id, NEEDS_RECONNECTING)
   // One gate for the whole run: a password typed in one item isn't typed again in the next.
   const passwordGate = createPasswordGate({ appRepo: app.appRepo, onNeedsPerson: async (account, why, at) => app.notices?.tellReconnect(account, why, at) })
+  // One visitors' page for the whole run too. Opened only when an account's page offers to log in.
+  const visitorPage = createVisitorPage({ browser, baseGuard: ctx.deps.guard, app: source, account: accounts[0], secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), secondLookMs: app.secondLookMs })
   const { repo, screenshots, apiKey, model } = ctx.deps
   // The live view: anyone on the project can watch the session in use, and clear a bot check while the run waits.
   let liveAccountId: string | null = null
@@ -124,9 +129,10 @@ export async function openCheckSetup(ctx: RunCtx, { platform, items, runCap, met
   })
   return {
     appRepo: app.appRepo,
-    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: app.blockWait ?? blockWaitSetting(), passwordGate, signInWaitMs: app.signInWaitMs ?? SIGN_IN_WAIT_MS, searchHelp: (text, startUrls) => searchHelp(ctx, { text, startUrls }) },
+    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: app.blockWait ?? blockWaitSetting(), passwordGate, signInWaitMs: app.signInWaitMs ?? SIGN_IN_WAIT_MS, visitorPage, secondLookMs: app.secondLookMs, searchHelp: (text, startUrls) => searchHelp(ctx, { text, startUrls }) },
     source,
     agents: accounts.map(agentAccountOf),
+    connected: new Set(accounts.filter((a) => a.connection === 'connected').map((a) => a.id)),
     pool,
     endSessions: () => sessions.abort(),
     restoreGraceMs: app.restoreGraceMs ?? APP_RESTORE_GRACE_MS,
@@ -183,6 +189,7 @@ export async function checkInApp(ctx: RunCtx, setup: CheckSetup, input: InAppInp
       onStep: async (position) => {
         await updateRun(ctx, { currentStep: position })
       },
+      connected: setup.connected,
       seenScreens: input.seenScreens,
       sweptSettings: input.sweptSettings,
       onAccount: setup.onAccount,
@@ -235,15 +242,18 @@ function restoreDeadline(runSignal: AbortSignal, graceMs: number, onExpired: () 
   }
 }
 
-/** Puts back what this item's check changed, read afresh so that a check that threw is covered too. Returns what stays changed. Never throws. */
-export async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string): Promise<AppChange[]> {
+/**
+ * Puts back what this item's check changed, or with null everything the run changed, read afresh so that a check that threw is
+ * covered too. Returns what stays changed. Never throws.
+ */
+export async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string | null): Promise<AppChange[]> {
   const deadline = restoreDeadline(ctx.signal, setup.restoreGraceMs, setup.endSessions)
   try {
     let changes: AppChange[]
     try {
-      changes = await setup.appRepo.listChanges(ctx.run.id, { itemId, unrestoredOnly: true })
+      changes = await setup.appRepo.listChanges(ctx.run.id, { itemId: itemId ?? undefined, unrestoredOnly: true })
     } catch (err) {
-      logRunProblem(ctx, `Could not read the changes of item ${itemId}, so they were not put back`, err)
+      logRunProblem(ctx, `Could not read the changes of ${itemId === null ? 'the run' : `item ${itemId}`}, so they were not put back`, err)
       return []
     }
     const safety: SafetyContext = { accounts: setup.agents, currentAccount: null, appUrl: setup.source.appUrl, loginDomains: setup.source.loginDomains }

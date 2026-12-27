@@ -1,13 +1,16 @@
 /**
- * Whether an account's sign-in still works: the app's start page is opened in two fresh sessions, one with the sign-in and
- * one without, and the two pages are compared. It costs no AI call, types nothing and presses nothing.
+ * Whether an account's sign-in still works. `confirmSignedIn`: the app's start page is opened in two fresh sessions, one with
+ * the sign-in and one without, and the two pages are compared; it types nothing and presses nothing. `ensureSignedIn`: the same
+ * question about an account a run has just opened, which is then signed in. Neither costs an AI call.
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Browser } from 'playwright'
-import { looksSignedIn, showsSignInForm, SIGNED_OUT, unsure, type SignInCheck } from './appConnection.js'
+import { wait } from '../../lib/groq.js'
+import { CONNECTED, judgeOwnPage, looksSignedIn, plainNameOf, showsSignInForm, SIGNED_OUT, unsure, wayToSignIn, type SignInCheck } from './appConnection.js'
+import { detectBlock } from './appSafetyBlock.js'
 import { createSessionPool, type AppSession, type AppSessionPool } from './appSession.js'
 import type { SavedSignIn, SavedSignInStore } from './appSignIn.js'
-import type { AppSource, AppView, TestAccount } from './appTypes.js'
+import type { AppElement, AppSource, AppView, TestAccount } from './appTypes.js'
 import { watchAbort, withinTimeout } from './browser.js'
 import { logCaptureFailure } from './captureLog.js'
 import { CONNECTION_CHECK_TIMEOUT_MS, SECOND_LOOK_MS } from './config.js'
@@ -92,4 +95,91 @@ export async function confirmSignedIn(input: ConfirmInput): Promise<ConfirmedSig
     await Promise.all([pools.own.closeAll(), pools.visitors.closeAll()])
     watch.stop()
   }
+}
+
+export interface VisitorPageInput {
+  browser: Browser
+  baseGuard: UrlGuard
+  app: AppSource
+  /** Any test account: it is opened without its sign-in. */
+  account: TestAccount
+  secretKey: Buffer
+  signal: AbortSignal
+  aborted: Promise<null>
+  secondLookMs?: number
+}
+
+/**
+ * The app's start page as a visitor gets it, for comparing accounts' pages with. It is opened when it is first asked for, once, and
+ * closed at once. Null when it can't be had or says nothing about visitors: a bot check, or an error.
+ */
+export function createVisitorPage({ account, app, secondLookMs = SECOND_LOOK_MS, ...input }: VisitorPageInput): () => Promise<AppView | null> {
+  async function open(): Promise<AppView | null> {
+    const pool = createSessionPool({ ...input, app, accounts: [account], borrowProfile: false })
+    try {
+      const session = await pool.open(account.id)
+      await wait(secondLookMs, input.signal)
+      const view = await session.read()
+      return answeredWithError(session, view) === null && detectBlock(view) === null ? view : null
+    } catch (err) {
+      logCaptureFailure("Could not open the app's start page as a visitor", redactUrl(app.appUrl), err instanceof Error ? err.name : 'error')
+      return null
+    } finally {
+      await pool.closeAll()
+    }
+  }
+  let page: Promise<AppView | null> | undefined
+  return () => (page ??= open())
+}
+
+export interface EnsureInput {
+  /** The account's page as it opened. */
+  view: AppView
+  /** Reads the page in use again. Null when it can't be read. */
+  read(): Promise<AppView | null>
+  /** Two looks said that the app asks the account to log in. Called before anything is pressed or typed, as the pages from here on are no pages of the account. */
+  onSignedOut(): void
+  /** Presses a button or link of the page in use, and gives the page after it. */
+  press(el: AppElement): Promise<AppView | null>
+  /** Types the account's login name and password into the form in view, if there is one, and sends it. Returns whether the app let the account in. */
+  signIn(): Promise<boolean>
+  visitor(): Promise<AppView | null>
+  secondLookMs: number
+  signal: AbortSignal
+}
+
+/** The most buttons or links pressed on the way to the form: "Log in", a list of ways to log in, and the one by login name. */
+const STEPS_TO_FORM = 3
+
+async function goToForm(from: AppView, { press, signal }: Pick<EnsureInput, 'press' | 'signal'>): Promise<void> {
+  let at: AppView | null = from
+  let tried: ReadonlySet<string> = new Set()
+  for (let i = 0; i < STEPS_TO_FORM && at !== null && !at.hasPasswordField && !signal.aborted; i++) {
+    const way = wayToSignIn(at, tried)
+    if (way === null) return
+    tried = new Set(tried).add(plainNameOf(way))
+    at = await press(way)
+  }
+}
+
+/**
+ * Whether an account that should be signed in is, and signs it in where the app asks it to log in. A page is believed only at a second
+ * look, as an app may draw its log-in before it knows the account. `unsure`: the page doesn't tell, and nothing was typed.
+ */
+export async function ensureSignedIn(input: EnsureInput): Promise<SignInCheck> {
+  const { view, read, visitor, signal } = input
+  const first = await judgeOwnPage(view, visitor)
+  if (first.state === 'connected') return first
+  await wait(input.secondLookMs, signal).catch(() => undefined)
+  const again = (await read()) ?? view
+  const second = await judgeOwnPage(again, visitor)
+  if (second.state !== 'signed_out' || signal.aborted) return second
+  input.onSignedOut()
+  await goToForm(again, input)
+  if (signal.aborted) return second
+  if (await input.signIn()) return CONNECTED
+  // The app's "Log in" leads an account that is signed in after all to its own pages. A list of ways to log in is none of them.
+  const last = await read()
+  const isOwnPage = last !== null && wayToSignIn(last, new Set()) === null && (await judgeOwnPage(last, visitor)).state === 'connected'
+  return isOwnPage ? CONNECTED : second
 }

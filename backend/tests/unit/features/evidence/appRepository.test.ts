@@ -83,7 +83,7 @@ describe.each(variants)('app evidence repository (%s)', (_variant, factory) => {
 
   const newRunId = async () => (await h.runs.createRun({ projectId: h.projectId, startedBy: null, scope: 'all', source: 'app' })).id
 
-  const step = (runId: string, itemId: string, position: number): NewAppStep => ({
+  const step = (runId: string, itemId: string | null, position: number): NewAppStep => ({
     runId,
     itemId,
     position,
@@ -96,7 +96,7 @@ describe.each(variants)('app evidence repository (%s)', (_variant, factory) => {
     pageId: null,
   })
 
-  const change = (runId: string, itemId: string, control: string): NewAppChange => ({
+  const change = (runId: string, itemId: string | null, control: string): NewAppChange => ({
     runId,
     itemId,
     accountId: null,
@@ -201,6 +201,17 @@ describe.each(variants)('app evidence repository (%s)', (_variant, factory) => {
     expect((await h.app.listChanges(runId, { itemId: h.itemId, unrestoredOnly: true })).map((c) => c.id)).toEqual([b.id])
     expect((await h.app.listChanges(runId, { unrestoredOnly: true })).length).toBe(2)
     expect((await h.app.listChanges(otherRunId)).map((c) => c.control)).toEqual(['Elsewhere'])
+  })
+
+  it('a step and a change may belong to no item, and are then listed for none', async () => {
+    const runId = await newRunId()
+    const walked = await h.app.addStep(step(runId, null, 1))
+    const flipped = await h.app.addChange(change(runId, null, 'Quiet hours'))
+    expect([walked.itemId, flipped.itemId]).toEqual([null, null])
+    expect(await h.app.listSteps(runId, h.itemId)).toEqual([])
+    expect(await h.app.listChanges(runId, { itemId: h.itemId })).toEqual([])
+    expect((await h.app.listSteps(runId)).map((s) => s.id)).toEqual([walked.id])
+    expect((await h.app.listChanges(runId, { unrestoredOnly: true })).map((c) => c.id)).toEqual([flipped.id])
   })
 
   it('lists accounts in one label order whatever the case', async () => {

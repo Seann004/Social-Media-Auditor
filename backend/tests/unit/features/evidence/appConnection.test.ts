@@ -1,5 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import { isAccountInUse, looksSignedIn, recordConnection, showsSignInForm, signInAnswer, signInOffers } from '../../../../src/features/evidence/appConnection.js'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  isAccountInUse,
+  isVisitorsPage,
+  judgeOwnPage,
+  looksSignedIn,
+  recordConnection,
+  showsSignInForm,
+  signInAnswer,
+  signInOffers,
+  wayToSignIn,
+} from '../../../../src/features/evidence/appConnection.js'
+import type { AppView } from '../../../../src/features/evidence/appTypes.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { button, control, link, passwordField, view } from '../../../fixtures/appViews.js'
@@ -8,6 +19,12 @@ import { button, control, link, passwordField, view } from '../../../fixtures/ap
 
 const VISITOR = view([link('For you'), link('Explore'), button('Log in'), button('Sign up')])
 const HOME = [link('For you'), link('Messages'), link('Profile'), link('Settings'), button('Upload')]
+const LOG_IN_ADDRESS = 'https://www.app.test/login'
+/** A log-in that asks for the name first, and for the password on the next page. */
+const NAME_FIRST = view([control('textbox', 'Phone or email', { tag: 'input' }), button('Next')], { url: LOG_IN_ADDRESS })
+const CONNECTED = { state: 'connected', note: null }
+const SIGNED_OUT = { state: 'signed_out', note: 'The app asks this account to log in.' }
+const ON_LOG_IN_ADDRESS = { state: 'unsure', note: "The app stayed on its log-in address, so SafetyAudit can't tell." }
 
 describe('signInOffers', () => {
   it.each(['Log in', 'LOG IN', 'Login', 'Sign in', 'Signin', ' Log  in ', 'Log in to App', 'Log in with phone', 'Sign in or sign up', 'Log into App'])('takes "%s" for a way to sign in', (name) => {
@@ -92,11 +109,97 @@ describe('looksSignedIn', () => {
     expect(looksSignedIn(VISITOR, account)).toEqual({ state: 'unsure', note })
   })
 
+  it('is signed out when the account is sent to the same log-in as visitors, which asks for the name first', () => {
+    expect(looksSignedIn(NAME_FIRST, NAME_FIRST)).toEqual(SIGNED_OUT)
+  })
+
+  it('is connected when only visitors are sent to a log-in that asks for the name first', () => {
+    expect(looksSignedIn(NAME_FIRST, view(HOME))).toEqual(CONNECTED)
+  })
+
   it("can't tell when visitors aren't asked to log in either", () => {
     expect(looksSignedIn(view([link('For you'), link('Explore'), link('About')]), view(HOME))).toEqual({
       state: 'unsure',
       note: "This app shows visitors no log-in, so SafetyAudit can't tell.",
     })
+  })
+})
+
+describe("judgeOwnPage: an account's own page, compared with a visitor's only when that is needed", () => {
+  async function judge(account: AppView, visitors: AppView | null = VISITOR) {
+    const visitor = vi.fn(async () => visitors)
+    return { ...(await judgeOwnPage(account, visitor)), compared: visitor.mock.calls.length > 0 }
+  }
+
+  it.each([
+    ['no offer to log in', view(HOME), CONNECTED],
+    ['the log-in form', view([passwordField, button('Log in')]), SIGNED_OUT],
+    ['only an offer to go on as a remembered account', view([button('Continue as teen15'), link('Switch accounts'), link('Sign up')]), SIGNED_OUT],
+    ['nothing', view([], { text: '' }), { state: 'unsure', note: "The app's page was empty." }],
+    ['next to nothing', view([button('Reload page')]), { state: 'unsure', note: "The app's page showed too little to tell." }],
+    ['a bot check', view([], { title: 'Just a moment...', text: 'Checking your browser.' }), { state: 'unsure', note: 'The page is a bot check or an access block.' }],
+  ])('needs no comparison for a page with %s', async (_what, account, expected) => {
+    expect(await judge(account)).toEqual({ ...expected, compared: false })
+  })
+
+  it.each([
+    ['the "Log in" that visitors get', view([...HOME, button('Log in')]), VISITOR, SIGNED_OUT],
+    ["a log-in that visitors don't get", view([...HOME, button('Log in to another account')]), VISITOR, CONNECTED],
+    ['that log-in, where visitors are asked for their name first', view([...HOME, button('Log in to another account')]), NAME_FIRST, CONNECTED],
+    ['the log-in address that visitors are sent to', NAME_FIRST, NAME_FIRST, SIGNED_OUT],
+    ["the app's log-in address without its form", view(HOME, { url: LOG_IN_ADDRESS }), VISITOR, ON_LOG_IN_ADDRESS],
+  ])('compares a page with %s', async (_what, account, visitors, expected) => {
+    expect(await judge(account, visitors)).toEqual({ ...expected, compared: true })
+  })
+
+  it.each([
+    ['a plain "Log in" is for visitors', view([...HOME, button('Log in')]), SIGNED_OUT],
+    ['a log-in to another account is for someone signed in', view([...HOME, button('Log in to another account')]), CONNECTED],
+    ["the log-in address alone doesn't tell", view(HOME, { url: LOG_IN_ADDRESS }), ON_LOG_IN_ADDRESS],
+  ])("goes by the page itself when the visitor's says nothing: %s", async (_what, account, expected) => {
+    expect(await judge(account, null)).toMatchObject(expected)
+    expect(await judge(account, view([link('For you'), link('Explore'), link('About')]))).toMatchObject(expected)
+  })
+})
+
+describe('isVisitorsPage', () => {
+  it.each([
+    ['the log-in form', view([passwordField, button('Log in')]), VISITOR, true],
+    ["the app's log-in address", NAME_FIRST, VISITOR, true],
+    ['an offer that visitors get too', view([...HOME, button('Log in')]), VISITOR, true],
+    ["an offer that visitors don't get", view([...HOME, button('Log in to another account')]), VISITOR, false],
+    ['no offer', view(HOME), VISITOR, false],
+    ['a plain "Log in", with nothing to compare', view([...HOME, button('Log in')]), null, true],
+    ['a log-in to another account, with nothing to compare', view([...HOME, button('Log in to another account')]), null, false],
+    ['a page that asks for the password again', view([passwordField, button('Continue')], { url: 'https://www.app.test/settings/email' }), VISITOR, false],
+  ])('answers for a page with %s', async (_what, page, visitors, answer) => {
+    expect(await isVisitorsPage(page, async () => visitors)).toBe(answer)
+  })
+})
+
+describe("wayToSignIn: the next step to the app's log-in form", () => {
+  const next = (names: string[], tried: string[] = []): string | null => wayToSignIn(view(names.map(link)), new Set(tried))?.name ?? null
+
+  it.each([
+    ['a plain "Log in" before all else', ['Log in with email', 'Explore', 'Log in'], 'Log in'],
+    ['the log-in by login name, not by another service', ['Log in with OtherService', 'Log in with email or username'], 'Log in with email or username'],
+    ['a way by login name that has no word of logging in', ['Continue with OtherService', 'Use QR code', 'Use phone / email / username'], 'Use phone / email / username'],
+    ['a log-in in other words', ['Explore', 'Log in or sign up'], 'Log in or sign up'],
+  ])('takes %s', (_what, names, name) => {
+    expect(next(names)).toBe(name)
+  })
+
+  it.each(['Sign up with email', 'Create a username', 'Forgot password?', 'Reset your password', 'Change email', 'Log in with OtherService', 'Login activity', 'Explore'])('never takes "%s"', (name) => {
+    expect(next([name])).toBeNull()
+  })
+
+  it('takes no step twice, as a page may keep its "Log in" above the form', () => {
+    expect(next(['Log in', 'Use email'], ['log in'])).toBe('Use email')
+    expect(next(['Log in'], ['log in'])).toBeNull()
+  })
+
+  it('takes only what can be pressed', () => {
+    expect(wayToSignIn(view([control('heading', 'Log in', { tag: 'h1' }), control('textbox', 'Email', { tag: 'input' })]), new Set())).toBeNull()
   })
 })
 

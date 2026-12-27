@@ -11,7 +11,7 @@ import { SECRET_PLACEHOLDER } from './appSecrets.js'
 
 export interface StepContext {
   run: { id: string; projectId: string }
-  itemId: string
+  itemId: string | null
   repo: EvidenceRepository
   screenshots: ScreenshotStore
   appRepo: AppRepository

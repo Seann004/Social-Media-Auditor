@@ -1,12 +1,13 @@
 /**
  * One checklist item, checked inside the app: the AI chooses one action at a time, the safety rules
  * check it, the session carries it out, and every step is recorded as evidence. Setting changes are
- * recorded so that they can be put back.
+ * recorded so that they can be put back. Without an item, only the settings walk is made, and the AI is never asked.
  */
 import { wait } from '../../lib/groq.js'
 import { StepDecisionError, type AccountStatus, type DecideStep, type StepPrompt } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
-import { showsSignInForm, type PasswordGate } from './appConnection.js'
+import { isLogInPage, isVisitorsPage, showsSignInForm, type PasswordGate } from './appConnection.js'
+import { ensureSignedIn } from './appConnectionCheck.js'
 import { besidePasswordField, isCredentialField, SIGN_IN_CONTROL, saysSignInLockedOut, sendsSignIn, signInButtonOf } from './appFields.js'
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
@@ -17,7 +18,7 @@ import { isSafetyPlaceLink, isSectionTitle, isSettingsEntryLink, isSettingsLink,
 import { plain } from './appSafetyText.js'
 import { nextReportFlow, reportDetail, type ReportFlow } from './appReportFlow.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
-import { asksToLogIn, createSignInWatch, credentialRefusal, mayHaveSent, unusableReason } from './appSignInWatch.js'
+import { asClause, asksToLogIn, createSignInWatch, credentialRefusal, mayHaveSent, unusableReason } from './appSignInWatch.js'
 import {
   detectChange,
   FINISHED_TOO_EARLY,
@@ -35,7 +36,7 @@ import {
 } from './appSteps.js'
 import type { AgentAccount, AppAction, AppChange, AppElement, AppSource, AppStep, AppView, StoppedBy } from './appTypes.js'
 import type { AssessItem } from './assess.js'
-import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_HELP_SEARCHES, APP_MAX_SIGN_IN_STEPS, APP_TOUR_MAX_SECTIONS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP } from './config.js'
+import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_HELP_SEARCHES, APP_MAX_SIGN_IN_STEPS, APP_TOUR_MAX_SECTIONS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP, SECOND_LOOK_MS } from './config.js'
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import type { TokenMeter } from './runnerAssess.js'
 import type { StopReason } from './runnerFinish.js'
@@ -55,9 +56,13 @@ function sectionKindOf(el: AppElement): SectionKind | null {
   return null
 }
 
+/** What came of opening a section of the settings walk. 'again': the page asked to log in, so the section is opened once more when the account is signed in. */
+type Walked = 'opened' | 'not_opened' | 'again'
+
 export interface CheckInput {
   run: { id: string; projectId: string }
-  item: AssessItem
+  /** Null: the settings walk (`tour`) alone, which belongs to no checklist item. */
+  item: AssessItem | null
   platform: string
   accounts: AgentAccount[]
   app: AppSource
@@ -66,8 +71,16 @@ export interface CheckInput {
   leftChanged: AppChange[]
   meter: TokenMeter
   signal: AbortSignal
+  /** The number of the first step. Default 1. A run that saves an app's screens numbers its steps through. */
+  firstPosition?: number
   /** Called after each recorded step, with its position. */
   onStep?: (position: number) => Promise<void>
+  /** Called with each page the check saves. */
+  onView?: (view: AppView) => void
+  /** The accounts that were signed in when they were last looked at, by id. One the app asks to log in is signed in, or needs a person. */
+  connected?: ReadonlySet<string>
+  /** Every account must be signed in: one that isn't is signed in or set aside, and no page it sees signed out is saved. */
+  mustBeSignedIn?: boolean
   /** The run memory: screens earlier items of this run saved, one line each, for the explorer. */
   seenScreens?: string[]
   /** The settings sections and pages earlier items of this run opened (keyed per account): the sweep goes on from there. */
@@ -98,6 +111,10 @@ export interface CheckDeps {
   passwordGate?: PasswordGate
   /** How long the app may take to answer a sign-in that was sent. Default 0: the first page read after the click decides. */
   signInWaitMs?: number
+  /** The app's start page as visitors get it (createVisitorPage). Without it, only a plain "Log in" counts as one for visitors. */
+  visitorPage?: () => Promise<AppView | null>
+  /** How long after an account's page asked to log in it is looked at again. Defaults to SECOND_LOOK_MS. */
+  secondLookMs?: number
   /** When the AI is about to finish, open the settings pages it saw a link to but never opened. Off by default. */
   autoOpenSettings?: boolean
   /**
@@ -189,11 +206,13 @@ function doneDetail(change: DetectedChange | null, opts: PageDetailOptions, befo
 const MENU_OPENER = /^\s*(?:more|menu|main menu|open (?:settings |main )?menu)\s*$/i
 
 export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<CheckOutcome> {
-  const { pool, meter, signal } = input
-  const plan = searchPlanFor(input.item, input.accounts)
-  const maxSteps = deps.maxSteps ?? plan.maxSteps
+  const { item, pool, meter, signal } = input
+  const plan = item === null ? null : searchPlanFor(item, input.accounts)
+  const maxSteps = deps.maxSteps ?? plan?.maxSteps ?? 0
   const tokenCap = deps.tokenCap ?? APP_MAX_TOKENS_PER_RUN
-  const stepCtx: StepContext = { run: input.run, itemId: input.item.id, repo: deps.repo, screenshots: deps.screenshots, appRepo: deps.appRepo }
+  const firstPosition = input.firstPosition ?? 1
+  const visitorPage = deps.visitorPage ?? (async () => null)
+  const stepCtx: StepContext = { run: input.run, itemId: item?.id ?? null, repo: deps.repo, screenshots: deps.screenshots, appRepo: deps.appRepo }
 
   // The loop's state: every collection is replaced, never changed in place.
   let steps: readonly AppStep[] = []
@@ -228,6 +247,12 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let wasSignedIn = false
   /** Accounts signed out by the app during their settings walk: each section left would show the same sign-in form. */
   let walkEnded: ReadonlySet<string> = new Set()
+  /** The accounts looked at once in this check, when it first used them (see `arrive`). */
+  let arrived: ReadonlySet<string> = new Set()
+  /** The sections of the walk that showed a page visitors get too, while the start page then showed the account signed in: opened once more. */
+  let openedTwice: ReadonlySet<string> = new Set()
+  /** Whether a page visitors get too is taken for theirs: during the tour and the walk, where the start page is then asked. */
+  let doubtsPages = false
   /** Per change, the form or dialog of its control, to tell which Save button saves it. */
   let changeGroups: ReadonlyMap<string, string | null> = new Map()
   /**
@@ -305,10 +330,22 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     reportFlow,
   })
 
+  /** An account that must be signed in, or that was when it was last looked at. */
+  const shouldBeSignedIn = (who: AgentAccount): boolean => deps.autoSignIn === true && (input.mustBeSignedIn === true || input.connected?.has(who.id) === true)
+
+  /** Whether a page may be saved as the account's. Where every account must be signed in, one of an account that isn't may not, unless it stopped the check. */
+  async function isOwnPage({ view: shown, blocked }: Pick<StepInput, 'view' | 'blocked'>): Promise<boolean> {
+    if (input.mustBeSignedIn !== true || shown === null || blocked === true) return true
+    if (account === null || !pool.isSignedIn(account.id) || isLogInPage(shown)) return false
+    return !doubtsPages || !(await isVisitorsPage(shown, visitorPage))
+  }
+
   async function record(step: Omit<StepInput, 'position' | 'account'>): Promise<AppStep> {
     lastDone = null
-    const saved = await recordStep(stepCtx, { ...step, account, position: steps.length + 1 })
+    const kept = (await isOwnPage(step)) ? step : { ...step, view: null, screenshot: null, describedOn: step.describedOn ?? step.view }
+    const saved = await recordStep(stepCtx, { ...kept, account, position: firstPosition + steps.length })
     steps = [...steps, saved]
+    if (kept.view !== null) input.onView?.(kept.view)
     await input.onStep?.(saved.position)
     return saved
   }
@@ -457,35 +494,53 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   }
 
   /**
-   * Opens a page of the settings walk. True when it loaded. A sign-in form in its place ends the walk of that account: it counts
-   * as not opened, so nothing says that every section was seen.
+   * What came of the walk's last step, for the section `key`. The app's log-in in its place ends the walk of that account: the section
+   * counts as not opened, so nothing says that every section was seen. An account that should be signed in is looked at on the start
+   * page first, and signed in there if need be: its walk ends only when it was set aside.
    */
-  async function openInWalk(url: string): Promise<boolean> {
-    await act({ type: 'open_link', url })
-    autoOpenSteps += 1
-    if (view !== null && account !== null && showsSignInForm(view)) {
-      walkEnded = new Set(walkEnded).add(account.id)
-      return false
-    }
+  async function walked(key: string): Promise<Walked> {
+    const who = account
     // It may have moved to another address; a refused or failed opening stays uncovered.
-    return steps.at(-1)?.outcome === 'done'
+    const result = steps.at(-1)?.outcome === 'done' ? 'opened' : 'not_opened'
+    if (view === null || who === null) return result
+    if (!shouldBeSignedIn(who)) {
+      if (!showsSignInForm(view)) return result
+      walkEnded = new Set(walkEnded).add(who.id)
+      return 'again'
+    }
+    if (openedTwice.has(key)) return isLogInPage(view) ? 'not_opened' : result
+    if (!(await isVisitorsPage(view, visitorPage))) return result
+    openedTwice = new Set(openedTwice).add(key)
+    await openStartPage()
+    autoOpenSteps += 1
+    if (pool.stateOf(who.id).unusable !== null) walkEnded = new Set(walkEnded).add(who.id)
+    return 'again'
   }
 
-  /** Clicks a settings tab, on its page (opened first when the page in view is another one). True when the click was done. */
-  async function openTab(tab: { name: string; url: string; tab?: SectionKind }): Promise<boolean> {
+  /** Opens a page of the settings walk. */
+  async function openInWalk(url: string, key: string): Promise<Walked> {
+    await act({ type: 'open_link', url })
+    autoOpenSteps += 1
+    return walked(key)
+  }
+
+  /** Clicks a settings tab, on its page (opened first when the page in view is another one). */
+  async function openTab(tab: { name: string; url: string; tab?: SectionKind }, key: string): Promise<Walked> {
     // A pop-up the sweep opened may cover the page: the page is opened again to close it before the next section.
     const popupOpen = sweptPopup
     sweptPopup = false
     if (view === null || popupOpen || pathOf(view.url) !== pathOf(tab.url)) {
-      if (!(await openInWalk(tab.url)) || autoOpenSteps >= openLimit) return false
+      const page = await openInWalk(tab.url, key)
+      if (page !== 'opened') return page
+      if (autoOpenSteps >= openLimit) return 'not_opened'
     }
     const wanted = tab.name.trim().toLowerCase()
     const el = view?.elements.find((e) => sectionKindOf(e) === (tab.tab ?? 'tab') && e.name.trim().toLowerCase() === wanted)
-    if (el === undefined) return false
+    if (el === undefined) return 'not_opened'
     await act({ type: 'click', ref: el.ref })
     autoOpenSteps += 1
     sweptPopup = (tab.tab ?? 'tab') === 'popup'
-    return steps.at(-1)?.outcome === 'done'
+    return walked(key)
   }
 
   const unopenedKeys = (): string[] => [...settingsLinks.keys()].filter((key) => key.startsWith(accountKey('')) && !seenPaths.has(key))
@@ -501,15 +556,19 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
    */
   async function openSettingsByItself(): Promise<void> {
     const who = account
+    const doubtedPages = doubtsPages
     // One at a time, because a page opened here may link to more settings pages.
     for (let next = untriedKeys()[0]; next !== undefined; next = untriedKeys()[0]) {
       if (signal.aborted || autoOpenSteps >= openLimit || account !== who) return
       const link = settingsLinks.get(next)
       triedPaths = new Set(triedPaths).add(next)
       if (link === undefined) continue
-      if (link.tab !== undefined ? await openTab(link) : await openInWalk(link.url)) seenPaths = new Set(seenPaths).add(next)
-      // Signed in again, the account's walk goes on with the section that met the form.
-      else if (who !== null && walkEnded.has(who.id)) triedPaths = new Set([...triedPaths].filter((key) => key !== next))
+      doubtsPages = !openedTwice.has(next)
+      const result = await (link.tab !== undefined ? openTab(link, next) : openInWalk(link.url, next))
+      doubtsPages = doubtedPages
+      if (result === 'opened') seenPaths = new Set(seenPaths).add(next)
+      // Signed in again, the account's walk goes on with the section that met the log-in.
+      else if (result === 'again') triedPaths = new Set([...triedPaths].filter((key) => key !== next))
       if (view !== null) noteSettingsLinks(view)
       // A block page ends the sweep: the check stops there, as it does for the AI's own steps.
       if (view !== null && detectBlock(view) !== null) return
@@ -639,11 +698,11 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
    * Each step goes through the same safety rules and is recorded like any other. It stops at the first step
    * that is not done, and the AI takes over.
    */
-  async function signInByItself(): Promise<void> {
+  async function signInByItself(limit = APP_MAX_SIGN_IN_STEPS): Promise<void> {
     if (!deps.autoSignIn || account === null) return
     const who = account
     // A login name, a password and the button.
-    for (let i = 0; i < 3 && signInSteps < APP_MAX_SIGN_IN_STEPS; i++) {
+    for (let i = 0; i < 3 && signInSteps < limit; i++) {
       const next = view === null ? null : nextSignInAction(view, who)
       if (next === null) return
       await act(next as Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' } | { type: 'search_help' }>)
@@ -651,6 +710,80 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       if (steps.at(-1)?.outcome !== 'done') return
     }
   }
+
+  /** Nothing can be told about the account now, so nobody is asked to reconnect it. Where every account must be signed in, it isn't used any more in this run. */
+  function leaveAlone(who: AgentAccount, why: string): void {
+    if (input.mustBeSignedIn === true) pool.markUnusable(who.id, why)
+  }
+
+  /**
+   * The account's start page is in view, for the first time or after a page that asked to log in. An account that should be signed in
+   * is, or is signed in now, or is set aside. Any other one is signed in when its form shows.
+   */
+  async function arrive(): Promise<void> {
+    const who = account
+    if (who !== null) arrived = new Set(arrived).add(who.id)
+    if (who === null || !shouldBeSignedIn(who)) return signInByItself()
+    view ??= await readView()
+    if (view === null) return leaveAlone(who, PAGES_UNREADABLE_REASON)
+    const seen = await ensureSignedIn({
+      view,
+      read: async () => {
+        const again = await readView()
+        view = again ?? view
+        return again
+      },
+      onSignedOut: () => pool.noteSignedIn(who.id, false),
+      press: async ({ ref }) => {
+        await act({ type: 'click', ref })
+        signInSteps += 1
+        return view
+      },
+      signIn: async () => {
+        await signInByItself(Infinity)
+        return pool.isSignedIn(who.id)
+      },
+      visitor: visitorPage,
+      secondLookMs: deps.secondLookMs ?? SECOND_LOOK_MS,
+      signal,
+    })
+    if (signal.aborted || pool.stateOf(who.id).unusable !== null) return
+    // Widened on purpose: the functions above change `view`, which TypeScript's narrowing here cannot see.
+    const now = view as AppView | null
+    if (now === null) return leaveAlone(who, PAGES_UNREADABLE_REASON)
+    // A page that stops the check, such as one that asks for a code, is left to whoever waits at it.
+    if (detectBlock(now) !== null) return
+    if (seen.state === 'signed_out') return signIns.needsPerson(who, seen.note)
+    if (seen.state === 'unsure') return leaveAlone(who, asClause(seen.note))
+    pool.noteSignedIn(who.id, true)
+    wasSignedIn = true
+    if (input.mustBeSignedIn !== true || steps.at(-1)?.pageId !== null) return
+    // The page was left out while nobody knew whether the account was signed in.
+    await record({ action: SYSTEM_STEP, outcome: 'done', detail: pageDetail(null, now, now.url), refusalReason: null, view: now, screenshot: await shoot(), description: READ_PAGE })
+    signInSteps += 1
+  }
+
+  /** Asks the app's start page whether the account is still signed in, after a page that asked to log in. */
+  async function openStartPage(): Promise<void> {
+    await act({ type: 'open_link', url: input.app.appUrl })
+    await arrive()
+  }
+
+  /** After a step of the AI. `wasIn`: the account was signed in before it. `onForm`: the step was taken on a sign-in form. */
+  async function signInAfter({ wasIn, onForm }: { wasIn: boolean; onForm: boolean }): Promise<void> {
+    if (steps.at(-1)?.outcome !== 'done') return
+    if (wasIn && account !== null && shouldBeSignedIn(account) && !pool.isSignedIn(account.id)) {
+      await openStartPage()
+      signInSteps += 1
+      return
+    }
+    // A link such as "Log in" on a public start page leads to the form later: sign in there too. Steps taken on the
+    // form itself are left to the AI, so a sign-in that failed is not tried again in a loop.
+    if (!onForm) await signInByItself()
+  }
+
+  const isSignedInNow = (): boolean => account !== null && pool.isSignedIn(account.id)
+  const isFirstUse = (): boolean => steps.at(-1)?.outcome === 'done' && account !== null && !arrived.has(account.id)
 
   const shoot = async (): Promise<Buffer | null> => (await session()?.screenshot()) ?? null
 
@@ -664,9 +797,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     return { id: a.id, label: a.label, ageGroup: a.ageGroup, age: a.age, handles: [...a.handles], loginKind: a.loginKind, untouched: a.untouched, session: status }
   }
 
-  function prompt(): StepPrompt {
+  function prompt(of: AssessItem, lookFirst: string | undefined): StepPrompt {
     return {
-      item: input.item,
+      item: of,
       platform: input.platform,
       accounts: input.accounts.map(accountStatus),
       currentAccount: account?.label ?? null,
@@ -674,7 +807,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       history: steps.map((s) => s.line),
       leftChanged: input.leftChanged.map(leftChangedLine),
       stepsLeft: maxSteps - stepsUsed(),
-      lookFirst: plan.places,
+      lookFirst,
       seenScreens: input.seenScreens ?? [],
     }
   }
@@ -725,7 +858,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   async function noteChange(change: DetectedChange, at: AppView, el: AppElement, who: AgentAccount): Promise<void> {
     const row = await deps.appRepo.addChange({
       runId: input.run.id,
-      itemId: input.item.id,
+      itemId: stepCtx.itemId,
       accountId: who.id,
       accountLabel: who.label,
       pageUrl: at.url,
@@ -850,8 +983,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     const block = view === null ? null : detectBlock(view)
     if (view === null || block === null) return false
     await record({ action: NO_ACTION, outcome: 'blocked', detail: block, refusalReason: null, view, screenshot: await shoot(), blocked: true })
-    // The app's daily time limit ends the whole check (and the run): every page after it is blank.
-    if (block === TIME_LIMIT_REASON) blockedAt = { url: view.url, detail: block }
+    // The app's daily time limit ends the whole check (and the run): every page after it is blank. A walk alone ends at any block.
+    if (block === TIME_LIMIT_REASON || item === null) blockedAt = { url: view.url, detail: block }
     return true
   }
 
@@ -874,7 +1007,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   async function tourAccount(who: AgentAccount): Promise<void> {
     await switchAccount({ type: 'switch_account', account: who.label })
     if (account?.id !== who.id) return
-    await signInByItself()
+    await arrive()
     if (pool.stateOf(who.id).unusable !== null) return
     if (view !== null) noteSettingsLinks(view)
     if (await tourBlocked()) return
@@ -896,10 +1029,12 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   async function runSettingsTour(): Promise<void> {
     const before = { steps: steps.length, signIn: signInSteps, autoOpen: autoOpenSteps }
     const order = [...input.accounts.filter((a) => a.untouched), ...input.accounts.filter((a) => !a.untouched)]
+    doubtsPages = true
     for (const who of order) {
       if (signal.aborted || blockedAt !== null) break
       if (pool.stateOf(who.id).unusable === null) await tourAccount(who)
     }
+    doubtsPages = false
     openLimit = autoOpenSteps + APP_MAX_AUTO_OPEN_STEPS
     tourSteps = steps.length - before.steps - (signInSteps - before.signIn) - (autoOpenSteps - before.autoOpen)
     // The AI's exploring starts here: the early-finish rule counts from the page the tour ended on.
@@ -911,6 +1046,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   if (input.tour === true && deps.autoOpenSettings === true) await runSettingsTour()
   if (blockedAt !== null) return outcome({ stoppedBy: blockedAt })
+  if (item === null || plan === null) return outcome(signal.aborted ? { stop: 'timeout' } : {})
 
   if (plan.missingAccount !== null) {
     const detail = `This item ${plan.missingAccount}, and the project has none: the check goes on with the accounts it has.`
@@ -953,7 +1089,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
     let action: AppAction
     try {
-      const decision = await deps.decideStep({ prompt: prompt(), apiKey: deps.apiKey, model: deps.model, signal, runId: input.run.id })
+      const decision = await deps.decideStep({ prompt: prompt(item, plan.places), apiKey: deps.apiKey, model: deps.model, signal, runId: input.run.id })
       meter.add(decision.tokensUsed)
       action = decision.action
       unreadableInARow = 0
@@ -963,7 +1099,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       if (signal.aborted) return outcome({ stop: 'timeout' })
       if (isGroqLimit(err)) return outcome({ stop: 'limit' })
       if (!(err instanceof StepDecisionError)) {
-        console.error(`[appCheck] run ${input.run.id}, item ${input.item.id}: the AI failed, so the check ends`, safeMessage(err, deps.apiKey))
+        console.error(`[appCheck] run ${input.run.id}, item ${item.id}: the AI failed, so the check ends`, safeMessage(err, deps.apiKey))
         return outcome({ stop: 'error' })
       }
       unreadableInARow += 1
@@ -987,7 +1123,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       await recordFullSweep()
       const known = steps.length
       const saved = await record({ action, outcome: 'done', detail: '', refusalReason: null, view: null, screenshot: null })
-      const evidenceSteps = [...new Set(action.evidenceSteps)].filter((n) => n >= 1 && n <= known)
+      const evidenceSteps = [...new Set(action.evidenceSteps)].filter((n) => n >= firstPosition && n < firstPosition + known)
       return outcome({ finished: isAiFinish(saved), evidenceSteps })
     }
     const signInStep = isSignInStep(action) && signInSteps < APP_MAX_SIGN_IN_STEPS
@@ -996,15 +1132,13 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     } else if (action.type === 'switch_account') {
       await switchAccount(action)
       if (signInStep) signInSteps += 1
-      await signInByItself()
+      await (isFirstUse() ? arrive() : signInByItself())
     } else {
-      const onFormBefore = view?.hasPasswordField === true
+      const before = { wasIn: isSignedInNow(), onForm: view?.hasPasswordField === true }
       await act(action)
       if (reportFiled) return outcome({ stop: 'report_filed' })
       if (signInStep) signInSteps += 1
-      // A link such as "Log in" on a public start page leads to the form later: sign in there too. Steps taken on the
-      // form itself are left to the AI, so a sign-in that failed is not tried again in a loop.
-      if (!onFormBefore && steps.at(-1)?.outcome === 'done') await signInByItself()
+      await signInAfter(before)
     }
     stalledInARow = steps.at(-1)?.outcome === 'refused' || steps.at(-1)?.outcome === 'failed' ? stalledInARow + 1 : 0
     if (stalledInARow >= APP_STALLED_STEPS_BEFORE_STOP) return outcome()

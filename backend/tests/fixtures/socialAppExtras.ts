@@ -59,23 +59,42 @@ export const SOCIAL_LANDING_CHANGES_MS = 2_000
 
 /**
  * How /landing is drawn: as it stays, or first something else for a moment: visitors' page with its "Log in", the sign-in
- * form, or a page that doesn't offer to log in yet.
+ * form, or a page that doesn't offer to log in yet. 'for_everybody': accounts get the visitors' page too, and it stays.
  */
-export type LandingDraws = 'at_once' | 'log_in_first' | 'form_first' | 'log_in_late'
+export type LandingDraws = 'at_once' | 'log_in_first' | 'form_first' | 'log_in_late' | 'for_everybody'
+
+export interface LandingMode {
+  landingDraws: LandingDraws
+  /** When it changes from what it shows first. */
+  landingChangesMs: number
+  accountSwitcher: boolean
+  landingLogIn: string
+}
 
 const LANDING_WELCOME = '<main><h1>Social</h1><p>Share moments with friends.</p></main>'
-const LANDING_VISITOR = `<nav><a href="/find">Explore</a> <a href="/guidelines">Guidelines</a> <a href="/login">Log in</a></nav>${LANDING_WELCOME}`
+const landingVisitor = (logInPath: string): string =>
+  `<nav><a href="/find">Explore</a> <a href="/guidelines">Guidelines</a> <a href="${logInPath}">Log in</a></nav>${LANDING_WELCOME}`
 const LANDING_SHELL = `<nav><a href="/find">Explore</a> <a href="/guidelines">Guidelines</a> <button type="button">More</button></nav>${LANDING_WELCOME}`
 const LANDING_FORM = `<form method="post" action="/login"><input name="username" aria-label="Username"> <input name="password" type="password" aria-label="Password">
   <button type="submit">Log in</button></form>`
 const LANDING_ACCOUNT = `<nav><a href="/home">Home</a> <a href="/messages/new">Messages</a> <a href="/settings">Settings</a> <button type="button">Upload</button></nav>
   <main><h1>Feed</h1><p>Posts from friends.</p></main>`
 
+/** An offer to log in that only an account sees, as in an app that lets a person switch between accounts. */
+const ACCOUNT_SWITCHER = '<a href="/login">Log in to another account</a>'
+
+/** The ways to log in, as an app lists them: with another service, or by login name on one more page. */
+export const LOG_IN_OPTIONS_HTML = `<h1>Log in to Social</h1><button type="button">Continue with OtherService</button> <button type="button">Use QR code</button>
+  <a href="/login">Use phone / email / username</a> <a href="/find">Sign up with email</a>`
+
+export const NAME_FIRST_HTML = `<h1>Welcome back</h1><label for="who">Phone or email</label> <input id="who" name="who"> <button type="button">Next</button> <a href="/find">Sign up</a>`
+
 /** An app's start page with only a "Log in" link for visitors, as many apps have, and the feed for an account. */
-export function landingBody(signedIn: boolean, draws: LandingDraws, changesMs = SOCIAL_LANDING_CHANGES_MS): string {
-  const visitors = draws === 'form_first' ? LANDING_FORM : LANDING_VISITOR
-  const last = signedIn ? LANDING_ACCOUNT : visitors
-  const first = { at_once: last, log_in_first: LANDING_VISITOR, form_first: LANDING_FORM, log_in_late: LANDING_SHELL }[draws]
+export function landingBody(signedIn: boolean, { landingDraws: draws, landingChangesMs: changesMs, accountSwitcher, landingLogIn }: LandingMode): string {
+  const forVisitors = landingVisitor(landingLogIn)
+  const visitors = draws === 'form_first' ? LANDING_FORM : forVisitors
+  const last = signedIn && draws !== 'for_everybody' ? `${LANDING_ACCOUNT}${accountSwitcher ? ACCOUNT_SWITCHER : ''}` : visitors
+  const first = { at_once: last, log_in_first: forVisitors, form_first: LANDING_FORM, log_in_late: LANDING_SHELL, for_everybody: forVisitors }[draws]
   return `<div id="app">${first}</div><template id="last">${last}</template>
   <script>setTimeout(() => { document.getElementById('app').innerHTML = document.getElementById('last').innerHTML }, ${changesMs})</script>`
 }

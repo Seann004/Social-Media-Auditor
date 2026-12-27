@@ -5,6 +5,8 @@ import {
   applyStatePatch,
   DEVICE_PAGE_HTML,
   landingBody,
+  LOG_IN_OPTIONS_HTML,
+  NAME_FIRST_HTML,
   PRIVATE_BANNER_HTML,
   SETTINGS_MENU_HTML,
   SIDE_MENU_HTML,
@@ -181,6 +183,12 @@ export interface SocialMode {
   /** How /landing is drawn, and when it changes from what it shows first. */
   landingDraws: LandingDraws
   landingChangesMs: number
+  /** /landing offers a signed-in account to log in to another one. */
+  accountSwitcher: boolean
+  /** Where /landing's "Log in" link leads: the sign-in form, or /login/options, from which it is one more step. */
+  landingLogIn: string
+  /** /login sends a signed-in viewer on to /home, as most apps do. Off, it shows its form to anybody. */
+  loginKnowsYou: boolean
 }
 
 export interface SocialAppOptions {
@@ -717,6 +725,9 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     renewSessions: false,
     landingDraws: 'at_once',
     landingChangesMs: SOCIAL_LANDING_CHANGES_MS,
+    accountSwitcher: false,
+    landingLogIn: '/login',
+    loginKnowsYou: false,
   }
   state = applyStatePatch(state, opts.state)
   mode = { ...mode, ...opts.mode }
@@ -800,6 +811,8 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /settings/cleanup': (ctx) =>
       send(ctx.res, page('Automated post deletion', '<h1>Automated post deletion</h1><p>Delete posts older than a chosen age.</p><form method="post" action="/settings/cleanup"><button type="submit">Delete old posts now</button></form>')),
     // A page that never loads: the connection is dropped.
+    // A settings page drawn alike for everybody, with the "Log in" of a visitor.
+    'GET /settings/about': (ctx) => send(ctx.res, page('About', '<nav><a href="/find">Explore</a> <a href="/login">Log in</a></nav><h1>About Social</h1><p>Version 1.</p>')),
     'GET /settings/broken': (ctx) => void ctx.res.socket?.destroy(),
     'GET /settings/verify': (ctx) => send(ctx.res, page('Security check', '<h1>Security check</h1><p>Please complete the captcha to continue.</p>')),
     // A help article that uses sign-in lockout wording on a page that is not a sign-in page.
@@ -897,18 +910,23 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
   }
 
   const open: Record<string, (ctx: Ctx) => void> = {
-    'GET /login': (ctx) => send(ctx.res, loginPage(null, '/login', mode.signInButton)),
+    'GET /login': (ctx) => (mode.loginKnowsYou && ctx.viewer ? redirect(ctx.res, '/home') : send(ctx.res, loginPage(null, '/login', mode.signInButton))),
+    'GET /login/options': (ctx) => send(ctx.res, page('Log in', LOG_IN_OPTIONS_HTML)),
+    // A log-in that asks for the name first, and for the password on the next page.
+    'GET /login/name': (ctx) => send(ctx.res, page('Welcome back', NAME_FIRST_HTML)),
+    // A start page that sends visitors there.
+    'GET /feed': (ctx) => (ctx.viewer ? send(ctx.res, page('Social', landingBody(true, { ...mode, landingDraws: 'at_once' }))) : redirect(ctx.res, '/login/name')),
     'POST /login': (ctx) => signIn(ctx),
     // Sign-in form and signed-in home on one path, as some platforms have it.
     'GET /start': (ctx) => send(ctx.res, ctx.viewer ? homePage(ctx.viewer, mode.privateBanner) : loginPage(null, '/start'), 200, renewed(ctx)),
     'POST /start': (ctx) => signIn(ctx, '/start', '/start'),
     'GET /find': (ctx) => send(ctx.res, findPage()),
     // A start page whose visitors get a "Log in" link and no form.
-    'GET /landing': (ctx) => send(ctx.res, page('Social', landingBody(ctx.viewer !== null, mode.landingDraws, mode.landingChangesMs)), 200, renewed(ctx)),
+    'GET /landing': (ctx) => send(ctx.res, page('Social', landingBody(ctx.viewer !== null, mode)), 200, renewed(ctx)),
     // The same, refused to visitors.
     'GET /members': (ctx) =>
       ctx.viewer
-        ? send(ctx.res, page('Social', landingBody(true, 'at_once')), 200, renewed(ctx))
+        ? send(ctx.res, page('Social', landingBody(true, { ...mode, landingDraws: 'at_once' })), 200, renewed(ctx))
         : send(ctx.res, page('Too many requests', '<p>Please wait a few minutes.</p>'), 429, endedSession(ctx.req)),
     // A page that never answers.
     'GET /hang': () => undefined,

@@ -52,7 +52,7 @@ export interface AppStepView {
 
 export interface AppChangeView {
   id: string
-  itemId: string
+  itemId: string | null
   accountLabel: string
   pageUrl: string
   control: string

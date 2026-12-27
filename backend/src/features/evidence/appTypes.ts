@@ -123,8 +123,9 @@ export type AppStepOutcome = 'done' | 'refused' | 'failed' | 'blocked'
 export interface AppStep {
   id: string
   runId: string
-  itemId: string
-  /** Starts at 1 in each check; the same number as `Step <n>` in the line, the replay and `evidenceSteps`. */
+  /** Null: a step of a settings walk that belongs to no checklist item. */
+  itemId: string | null
+  /** Starts at 1 in each check, or where a walk is told to go on; the same number as `Step <n>` in the line, the replay and `evidenceSteps`. */
   position: number
   accountId: string | null
   accountLabel: string | null
@@ -141,7 +142,7 @@ export type NewAppStep = Omit<AppStep, 'id' | 'createdAt'>
 export interface AppChange {
   id: string
   runId: string
-  itemId: string
+  itemId: string | null
   accountId: string | null
   accountLabel: string
   pageUrl: string

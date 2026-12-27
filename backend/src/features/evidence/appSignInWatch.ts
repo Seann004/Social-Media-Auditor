@@ -3,7 +3,7 @@
  * keeps a sign-in only while its account is signed in, and to the password gate, which lets a password be typed once a day.
  */
 import { wait } from '../../lib/groq.js'
-import { showsSignInForm, signInAnswer, signInOffers, type PasswordGate } from './appConnection.js'
+import { isLogInPage, showsSignInForm, signInAnswer, signInOffers, type PasswordGate } from './appConnection.js'
 import { besidePasswordField, isCredentialField, sendsSignIn } from './appFields.js'
 import type { AppSessionPool } from './appSession.js'
 import type { AgentAccount, AppAction, AppElement, AppView } from './appTypes.js'
@@ -64,6 +64,8 @@ export interface SignInWatch {
    * person can clear had its time, so it now counts as refused. A refused account is set aside when there is a gate.
    */
   settle(who: AgentAccount, view: AppView, waited: boolean): Promise<'signed_in' | 'refused' | null>
+  /** The app asks the account to log in, and it couldn't be signed in: it is set aside for the run, and needs a person. `why`: a sentence. */
+  needsPerson(who: AgentAccount, why: string): Promise<void>
 }
 
 export interface SignInWatchDeps {
@@ -86,10 +88,16 @@ export function createSignInWatch({ pool, gate, onLogInPath, read, waitMs = 0, p
   let unanswered: ReadonlySet<string> = new Set()
   const stateOf = (who: AgentAccount, view: AppView | null) => (view === null ? 'unclear' : signInAnswer(view, onLogInPath(who, view)).state)
 
+  async function needsPerson(who: AgentAccount, why: string): Promise<void> {
+    pool.noteSignedIn(who.id, false)
+    pool.markUnusable(who.id, asClause(why))
+    await gate?.refused(who.id, why)
+  }
+
   return {
     opened(who, view) {
       const { state } = signInAnswer(view, false)
-      const asks = state === 'still_asks' || (state === 'signed_in' && asksToLogIn(view, pool.isSignedIn(who.id)))
+      const asks = state === 'still_asks' || (state === 'signed_in' && (isLogInPage(view) || asksToLogIn(view, pool.isSignedIn(who.id))))
       const looksIn = state === 'signed_in' && !asks && signInOffers(view).length === 0
       if (looksIn || asks) pool.noteSignedIn(who.id, looksIn)
       return looksIn
@@ -125,12 +133,10 @@ export function createSignInWatch({ pool, gate, onLogInPath, read, waitMs = 0, p
         await gate?.signedIn(who.id, kept.has(who.id))
         return 'signed_in'
       }
-      pool.noteSignedIn(who.id, false)
-      if (gate !== undefined && answer.why !== null) {
-        pool.markUnusable(who.id, asClause(answer.why))
-        await gate.refused(who.id, answer.why)
-      }
+      if (gate !== undefined && answer.why !== null) await needsPerson(who, answer.why)
+      else pool.noteSignedIn(who.id, false)
       return 'refused'
     },
+    needsPerson,
   }
 }
