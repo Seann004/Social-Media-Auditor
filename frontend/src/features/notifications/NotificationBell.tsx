@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { BellIcon, FileMagnifyingGlassIcon, FilePlusIcon, HandPalmIcon, PlugsIcon, WarningCircleIcon } from '@phosphor-icons/react'
+import { BellIcon, ClipboardTextIcon, FileMagnifyingGlassIcon, FilePlusIcon, HandPalmIcon, PlugsIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { shownTime } from '../guidelineTracking/format'
 import type { Notice, NoticeList } from './types'
 import { useNotifications } from './useNotifications'
@@ -13,10 +13,11 @@ const ICONS = {
   check_failed: WarningCircleIcon,
   possible_version: FileMagnifyingGlassIcon,
   account_reconnect: PlugsIcon,
+  audit_finished: ClipboardTextIcon,
 } as const
 const MOST_SHOWN = 9
 
-/** News for the person signed in: new versions of guidelines, websites to look at by hand, test accounts to reconnect. */
+/** News for the person signed in: new versions of guidelines, websites to look at by hand, test accounts to reconnect, audits that have finished. */
 export default function NotificationBell() {
   const { list, error, refresh, read } = useNotifications()
   const [isOpen, setIsOpen] = useState(false)

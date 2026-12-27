@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import { makeAccount, makeAppSetup } from '../../../../../src/features/evidence/testFixtures'
+import { makeAccount, makeAppSetup, makeAuditOffer } from '../../../../../src/features/evidence/testFixtures'
 import type { AppSetupResponse } from '../../../../../src/features/evidence/types'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import type { ChecklistItem } from '../../../../../src/types'
@@ -18,6 +18,7 @@ vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
     getLatestRun: vi.fn(),
     getSuggestions: vi.fn(),
     getAppSetup: vi.fn(),
+    getAuditOffer: vi.fn(async () => makeAuditOffer()),
     addTestAccount: vi.fn(),
     getRepoSource: vi.fn(),
   }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../../store/useStore'
 import { EvidenceApiError, getLatestRun, getSuggestions } from './api'
+import { isAudit, isWaitingLong } from './auditState'
 import type {
   DecisionView,
   LatestRunResponse,
@@ -12,6 +13,8 @@ import type {
 import { ACTIVE_STATUSES } from './useItemRun'
 
 const POLL_INTERVAL_MS = 3000
+/** For an audit that waits for a time, such as the next day. */
+const WAITING_POLL_INTERVAL_MS = 60_000
 /** Consecutive failed polls before the panel shows a problem (one 500 in a poll is normal noise). */
 const QUIET_FAILURES = 3
 /** Statuses that will not fix themselves, so polling stops. */
@@ -52,6 +55,9 @@ const emptySnapshot = (projectId: string): Snapshot => ({
 
 const isActive = (run: RunView | null): boolean => run !== null && ACTIVE_STATUSES.includes(run.status)
 
+/** Changes with every item an audit answers: its answers show while it goes on. */
+const auditMark = (run: RunView | null): string => (run !== null && isAudit(run) ? [run.id, run.categoriesDone, run.audit?.answered, run.audit?.filled].join(' ') : '')
+
 function toApiError(err: unknown): EvidenceApiError {
   return err instanceof EvidenceApiError ? err : new EvidenceApiError(0, NETWORK_MESSAGE)
 }
@@ -78,12 +84,16 @@ export function useEvidence(projectId: string, options: { enabled: boolean }): U
     let refreshing: Promise<void> | null = null
     let failures = 0
     let latestIsActive = false
+    let interval = POLL_INTERVAL_MS
+    /** How far the audit was when its answers were last asked for. */
+    let mark = ''
     let stopped = false
     /** A finished run whose suggestions have not been fetched yet: keep retrying until they arrive. */
     let suggestionsPending = false
 
     const applyLatest = (res: LatestRunResponse): void => {
       latestIsActive = isActive(res.run)
+      interval = isWaitingLong(res.run) ? WAITING_POLL_INTERVAL_MS : POLL_INTERVAL_MS
       setSnapshot((prev) => ({ ...(prev.projectId === projectId ? prev : emptySnapshot(projectId)), run: res.run, pages: res.pages }))
     }
 
@@ -116,7 +126,7 @@ export function useEvidence(projectId: string, options: { enabled: boolean }): U
       timer = setTimeout(() => {
         timer = undefined
         void poll()
-      }, POLL_INTERVAL_MS)
+      }, interval)
     }
 
     async function pollOnce(): Promise<void> {
@@ -126,6 +136,8 @@ export function useEvidence(projectId: string, options: { enabled: boolean }): U
         if (!alive) return
         applyLatest(res)
         if (wasActive && !latestIsActive) suggestionsPending = true // finished, or swept as failed
+        if (auditMark(res.run) !== mark) suggestionsPending = true
+        mark = auditMark(res.run)
         if (suggestionsPending) {
           const suggestions = await getSuggestions(projectId)
           if (!alive) return
@@ -149,7 +161,10 @@ export function useEvidence(projectId: string, options: { enabled: boolean }): U
     async function loadAll(): Promise<void> {
       const [latest, suggestions] = await Promise.allSettled([getLatestRun(projectId), getSuggestions(projectId)])
       if (!alive) return
-      if (latest.status === 'fulfilled') applyLatest(latest.value)
+      if (latest.status === 'fulfilled') {
+        applyLatest(latest.value)
+        mark = auditMark(latest.value.run)
+      }
       if (suggestions.status === 'fulfilled') {
         applySuggestions(suggestions.value)
         suggestionsPending = false
@@ -178,6 +193,9 @@ export function useEvidence(projectId: string, options: { enabled: boolean }): U
           await loadAll()
         } while (reloadAfter && alive)
         refreshing = null
+        // One that was set before may wait for a minute, although the audit goes on by now.
+        clearTimeout(timer)
+        timer = undefined
         schedule()
       })()
       return refreshing

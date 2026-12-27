@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import { makeAccount, makeAppSetup, makeRun, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
+import { makeAccount, makeAppSetup, makeRun, makeSuggestion, makeAuditOffer } from '../../../../../src/features/evidence/testFixtures'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import type { ChecklistItem } from '../../../../../src/types'
 import EvidencePanel from '../../../../../src/features/evidence/components/EvidencePanel'
@@ -16,6 +16,7 @@ vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
     getLatestRun: vi.fn(),
     getSuggestions: vi.fn(),
     getAppSetup: vi.fn(),
+    getAuditOffer: vi.fn(async () => makeAuditOffer()),
     getRepoSource: vi.fn(),
     getRunChanges: vi.fn(),
   }
@@ -120,7 +121,7 @@ describe('EvidenceBar', () => {
   it('offers no Run shortcut on the bar', async () => {
     render(<Harness />)
     await within(bar()).findByText('Ready')
-    expect(within(bar()).getAllByRole('button').map((b) => b.textContent?.trim() || b.getAttribute('aria-label'))).toEqual([
+    expect(within(bar()).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual([
       'About AI suggestions',
       'Open AI evidence',
     ])
@@ -195,6 +196,7 @@ describe('EvidenceDrawer', () => {
     const user = userEvent.setup()
     render(<Harness />)
     await user.click(openButton())
+    await user.click(await screen.findByRole('button', { name: 'Check only some items' }))
     await user.click(await screen.findByRole('checkbox', { name: 'Item 2' }))
     await user.keyboard('{Escape}')
     await user.click(openButton())

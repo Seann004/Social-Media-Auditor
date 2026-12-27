@@ -3,6 +3,8 @@ import { useStore } from '../../store/useStore'
 import { EvidenceApiError, getAppSetup } from './api'
 import type { AppSetupResponse } from './types'
 
+/** While the app's screens are being saved, which goes on by itself. */
+const SAVING_POLL_MS = 10_000
 const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
 
 export interface UseAppSetupResult {
@@ -32,19 +34,25 @@ export function useAppSetup(projectId: string, options: { enabled: boolean }): U
       return
     }
     let alive = true
+    let saving = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const load = async (): Promise<void> => {
       try {
         const setup = await getAppSetup(projectId)
+        saving = setup.saving
         if (alive) setLoaded({ projectId, setup, error: null })
       } catch (err) {
         const error = err instanceof EvidenceApiError ? err : new EvidenceApiError(0, NETWORK_MESSAGE)
         if (alive) setLoaded((prev) => ({ projectId, setup: prev?.projectId === projectId ? prev.setup : null, error }))
       }
+      clearTimeout(timer)
+      if (alive && saving) timer = setTimeout(() => void load(), SAVING_POLL_MS)
     }
     loadRef.current = load
     void load()
     return () => {
       alive = false
+      clearTimeout(timer)
       loadRef.current = () => Promise.resolve()
     }
   }, [projectId, enabled, authToken])

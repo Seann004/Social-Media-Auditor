@@ -3,6 +3,7 @@ import { SpinnerIcon as Spinner } from '@phosphor-icons/react'
 import { getRunChanges } from '../api'
 import { APP_STEPS_PER_CHECK, currentItemLabel } from '../appState'
 import type { PickItem } from '../appState'
+import { isAudit } from '../auditState'
 import { isHttpUrl } from '../safeUrl'
 import type { AppChangeView, PageView, RunStatus, RunView } from '../types'
 import AppChanges from './AppChanges'
@@ -149,6 +150,21 @@ interface SummaryProps {
   items?: PickItem[]
 }
 
+/** The items a run didn't check. An audit can leave a hundred, so there they are folded away. */
+function NotChecked({ labels, count, folded }: { labels: string[]; count: number; folded: boolean }) {
+  if (!folded) return <p className="text-xs text-slate-600">Not checked: {labels.join(', ')}</p>
+  return (
+    <details className="text-xs text-slate-600">
+      <summary className="cursor-pointer rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">{plural(count, 'item')} not checked</summary>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5">
+        {labels.map((label, i) => (
+          <li key={i}>{label}</li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 /** What the last finished run produced. Always about the result run, never the latest. */
 export function RunSummary({ resultRun, suggestionCount, flaggedCount, pages, pagesBelongToResult, items = [] }: SummaryProps) {
   const when = formatWhen(resultRun)
@@ -168,7 +184,7 @@ export function RunSummary({ resultRun, suggestionCount, flaggedCount, pages, pa
           {plural(suggestionCount, 'suggestion')} · {flaggedCount} flagged
         </p>
         {resultRun.error ? <p className="text-xs text-amber-700">{resultRun.error}</p> : null}
-        {notChecked.length > 0 ? <p className="text-xs text-slate-600">Not checked: {notChecked.join(', ')}</p> : null}
+        {notChecked.length > 0 ? <NotChecked labels={notChecked} count={resultRun.uncheckedItemIds.length} folded={isAudit(resultRun)} /> : null}
         {resultRun.source !== 'app' ? null : changesFailed ? (
           <p className="flex flex-wrap items-center gap-2 text-xs text-amber-700">
             The changed settings of this run could not be loaded.

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { PUBLIC_PAGES_ENABLED } from '../../../../../src/features/evidence/config'
 import { useStore } from '../../../../../src/store/useStore'
-import { makePage, makeRun, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
+import { makePage, makeRun, makeSuggestion, makeAuditOffer } from '../../../../../src/features/evidence/testFixtures'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import EvidencePanel from '../../../../../src/features/evidence/components/EvidencePanel'
 import SourceChoice from '../../../../../src/features/evidence/components/SourceChoice'
@@ -17,6 +17,7 @@ vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
     getLatestRun: vi.fn(),
     getSuggestions: vi.fn(),
     getAppSetup: vi.fn(),
+    getAuditOffer: vi.fn(async () => makeAuditOffer()),
     getRepoSource: vi.fn(),
     reassess: vi.fn(),
   }

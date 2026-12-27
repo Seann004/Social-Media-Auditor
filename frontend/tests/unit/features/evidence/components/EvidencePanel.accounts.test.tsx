@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import EvidencePanel from '../../../../../src/features/evidence/components/EvidencePanel'
-import { makeAccount, makeAppSetup, makeRun } from '../../../../../src/features/evidence/testFixtures'
+import { makeAccount, makeAppSetup, makeRun, makeAuditOffer } from '../../../../../src/features/evidence/testFixtures'
 import type { RunView } from '../../../../../src/features/evidence/types'
 import type { UseEvidenceResult } from '../../../../../src/features/evidence/useEvidence'
 import { forgetItemKinds } from '../../../../../src/features/evidence/useItemKinds'
@@ -13,7 +13,8 @@ import type { ChecklistItem } from '../../../../../src/types'
 /** What a run finds out about a test account shows in the panel by itself: the notice in the bell says to press Reconnect here. */
 vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../../src/features/evidence/api')>()
-  return { ...actual, getSources: vi.fn(), getAppSetup: vi.fn(), getItemKinds: vi.fn(), getRunChanges: vi.fn() }
+  return { ...actual, getSources: vi.fn(), getAppSetup: vi.fn(),
+    getAuditOffer: vi.fn(async () => makeAuditOffer()), getItemKinds: vi.fn(), getRunChanges: vi.fn() }
 })
 const getAppSetup = vi.mocked(api.getAppSetup)
 

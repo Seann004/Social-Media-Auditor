@@ -40,8 +40,22 @@ function RowButtons({ account, actions }: { account: TestAccountView; actions: A
   const { label, connection } = account
   const isConnected = connection === 'connected'
   const step = isConnected ? 'Check again' : connection === 'needs_reconnect' ? 'Reconnect' : 'Connect'
+  // SafetyAudit couldn't tell whether this one is signed in, so a check can't tell when it no longer is.
+  const isConfirmedByHand = isConnected && account.connectionNote !== null
   return (
     <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 pl-11 sm:w-auto sm:justify-end sm:pl-0">
+      {actions.canEdit && isConfirmedByHand ? (
+        <button
+          type="button"
+          disabled={actions.connectDisabled}
+          aria-describedby={actions.connectReasonId}
+          onClick={actions.onConnect}
+          aria-label={`Sign in again ${label}`}
+          className={LINK_BUTTON}
+        >
+          Sign in again
+        </button>
+      ) : null}
       {actions.canEdit ? (
         <button
           type="button"

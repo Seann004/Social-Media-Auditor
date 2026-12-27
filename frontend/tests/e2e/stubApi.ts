@@ -1,6 +1,7 @@
 // A stand-in for the whole backend, driven by `page.route`. Nothing here talks to a real server.
 // Shapes follow backend/src/features/evidence/views.ts through src/features/evidence/types.ts.
 import type { Locator, Page, Route } from '@playwright/test'
+import { createAuditStub } from './auditStub'
 import { createAppSetupStub, type AppSetupSeed, type SavedAccount } from './appSetupStub'
 
 // Same port as playwright.config.ts, so the stubs let the app's own files through on any E2E_PORT.
@@ -46,6 +47,8 @@ export interface StubOptions {
   appDown?: boolean
   /** Start with an app address and these test accounts. */
   appSetup?: AppSetupSeed
+  /** Start with this audit of the whole checklist, and answer with this offer. */
+  audit?: Parameters<typeof createAuditStub>[0]
 }
 
 export interface Stub {
@@ -59,6 +62,8 @@ export interface Stub {
   accountBodies: SavedAccount[]
   /** Where the page of a sign-in window was clicked, in its own pixels. */
   signInClicks: { x: number; y: number }[]
+  /** Scopes of the whole audits started. */
+  auditsStarted: string[]
   /** Item ids sent to start an app run. */
   appRunItems: string[][]
   /** Item ids sent to start a code repository run. */
@@ -244,7 +249,7 @@ const SOURCE_BASE = { id: 'src-1', projectId: PROJECT_ID, createdBy: AUDITOR.use
 
 /** Installs every stub for one page. State lives in the closure, so a decision changes what the next GET returns. */
 export async function installStub(page: Page, options: StubOptions): Promise<Stub> {
-  const stub: Stub = { violations: [], decisions: [], savedAnswers: [], accountBodies: [], signInClicks: [], appRunItems: [], repoRunItems: [], repoBodies: [], codeReads: 0 }
+  const stub: Stub = { violations: [], decisions: [], savedAnswers: [], accountBodies: [], signInClicks: [], auditsStarted: [], appRunItems: [], repoRunItems: [], repoBodies: [], codeReads: 0 }
   const answers = new Map<string, StoredAnswer>()
   const decisions = new Map<string, Json>()
   let runState: 'none' | 'capturing' | 'completed' = options.withRun ? 'completed' : 'none'
@@ -255,6 +260,8 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
   let repoRunItems: string[] = []
   let repoSource: { repoUrl: string; branch: string | null; updatedAt: string } | null = null
   const appSetup = createAppSetupStub(options.appSetup, (body) => stub.accountBodies.push(body), (at) => stub.signInClicks.push(at))
+  const audit = createAuditStub(options.audit)
+  stub.auditsStarted = audit.started
   const runItems = (): string[] => (runSource === 'repo' ? repoRunItems : appRunItems)
   const currentSuggestions = (): Json[] =>
     runSource === 'app' ? appSuggestions(appRunItems) : runSource === 'repo' ? repoSuggestions(repoRunItems) : SUGGESTIONS
@@ -394,12 +401,14 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
       hasScreenshot: true,
       capturedAt: '2026-11-04T09:01:00.000Z',
     }
+    const whole = audit.run()
+    if (whole) return json(route, { run: whole, pages: [] })
     if (runState === 'none') return json(route, { run: null, pages: [] })
     return json(route, { run: runState === 'capturing' ? run('capturing', 1, runSource, runItems()) : run('completed', 3, runSource, runItems()), pages: [captured] })
   }
 
   const evidence = (route: Route, method: string, path: string): Promise<void> | null => {
-    if (!/^\/(projects\/[^/]+\/(evidence-|ai-suggestions|app-|repo-|test-accounts|sign-in-windows|item-kinds)|suggestions\/|evidence\/)/.test(path)) return null
+    if (!/^\/(projects\/[^/]+\/(evidence-|ai-suggestions|app-|repo-|test-accounts|sign-in-windows|item-kinds|audits|audit-offer)|suggestions\/|evidence\/)/.test(path)) return null
     if (options.evidenceDown) {
       return json(route, { error: 'AI evidence assessment is not set up on this server.' }, 503)
     }
@@ -411,6 +420,8 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     if (path.endsWith('/evidence-sources')) return sources(route, method)
     const answered = appSetup.handle(route, method, path)
     if (answered) return answered
+    const ofAudit = audit.handle(route, method, path)
+    if (ofAudit) return ofAudit
     if (path.endsWith('/app-runs') && method === 'POST') {
       appRunItems = (route.request().postDataJSON() as { itemIds: string[] }).itemIds
       stub.appRunItems.push(appRunItems)
@@ -457,7 +468,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
         route,
         runState === 'completed'
           ? { run: run('completed', 3, runSource, runItems()), suggestions: currentSuggestions(), decisions: [...decisions.values()] }
-          : { run: null, suggestions: [], decisions: [] },
+          : { run: audit.run()?.finishedAt ? audit.run() : null, suggestions: [], decisions: [] },
       )
     }
     if (/^\/suggestions\/[^/]+\/decision$/.test(path)) return decide(route, path.split('/')[2])

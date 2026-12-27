@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { EvidenceApiError } from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import { makeAccount, makeAppSetup, makeRun, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
+import { makeAccount, makeAppSetup, makeRun, makeSuggestion, makeAuditOffer } from '../../../../../src/features/evidence/testFixtures'
 import type { AppChangeView, AppSetupResponse, TestAccountView } from '../../../../../src/features/evidence/types'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import { forgetItemKinds } from '../../../../../src/features/evidence/useItemKinds'
@@ -23,6 +23,7 @@ vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
     getLatestRun: vi.fn(),
     getSuggestions: vi.fn(),
     getAppSetup: vi.fn(),
+    getAuditOffer: vi.fn(async () => makeAuditOffer()),
     saveAppSource: vi.fn(),
     addTestAccount: vi.fn(),
     updateTestAccount: vi.fn(),
@@ -117,6 +118,7 @@ async function openApp(user: ReturnType<typeof userEvent.setup>) {
   const edit = screen.queryByRole('button', { name: 'Edit set-up' })
   if (edit) await user.click(edit)
   await screen.findByLabelText(/app address/i)
+  await user.click(screen.getByRole('button', { name: 'Check only some items' }))
 }
 
 describe('App source in the evidence panel', () => {
@@ -280,6 +282,7 @@ describe('App source in the evidence panel', () => {
     m.startAppRun.mockResolvedValue({ run: makeRun({ source: 'app', status: 'queued' }) })
     await renderOpen(<Harness />)
     await user.click(await screen.findByRole('radio', { name: /app \(test accounts\)/i }))
+    await user.click(await screen.findByRole('button', { name: 'Check only some items' }))
     const run = await screen.findByRole('button', { name: /run app check/i })
     expect(run).toBeDisabled()
     expect(screen.getByText('Save the app address first.')).toBeInTheDocument()
@@ -429,6 +432,7 @@ describe('App source in the evidence panel', () => {
     m.startRun.mockResolvedValue({ run: makeRun({ status: 'queued' }) })
     await renderOpen(<Harness />)
     await user.click(await screen.findByRole('radio', { name: /app \(test accounts\)/i }))
+    await user.click(await screen.findByRole('button', { name: 'Check only some items' }))
     expect(await screen.findByText("Checking inside the app isn't set up on the server yet.")).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /run app check/i })).toBeDisabled()
     expect(screen.getByLabelText(/app address/i)).toBeInTheDocument()

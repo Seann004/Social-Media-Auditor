@@ -2,7 +2,7 @@
 
 export interface Notice {
   id: string
-  kind: 'new_version' | 'blocked' | 'check_failed' | 'possible_version' | 'account_reconnect'
+  kind: 'new_version' | 'blocked' | 'check_failed' | 'possible_version' | 'account_reconnect' | 'audit_finished'
   title: string
   body: string
   /** The page of the app it leads to. */

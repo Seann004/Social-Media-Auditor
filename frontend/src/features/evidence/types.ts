@@ -10,6 +10,8 @@ export type RunStatus = 'queued' | 'capturing' | 'assessing' | 'completed' | 'fa
 export type RunScope = 'all' | 'unfinished'
 // Mirrors backend/src/features/evidence/appTypes.ts
 export type RunSource = 'pages' | 'app' | 'repo'
+/** `audit`: the whole checklist. `check`: picked items, public pages or code. */
+export type RunKind = 'check' | 'collect' | 'audit'
 export type AgeGroup = 'under_18' | 'adult'
 export type AppStepOutcome = 'done' | 'refused' | 'failed' | 'blocked'
 export type FlagType =
@@ -29,6 +31,20 @@ export interface ReviewFlag {
   reason: string
 }
 
+// Mirrors AuditView in backend/src/features/evidence/views.ts
+/** How far an audit of the whole checklist is. */
+export interface AuditView {
+  /** Items with an answer, and those filled in. */
+  answered: number
+  filled: number
+  /** Items that the saved screens left open: they are looked for in the app. */
+  waiting: number
+  /** When it goes on, while it waits for a time. */
+  continuesAt: string | null
+  /** Somebody pressed Stop, and it hasn't ended yet. */
+  stopping: boolean
+}
+
 // Mirrors RunView in backend/src/features/evidence/views.ts (EvidenceRun, categories by display name)
 export interface RunView {
   id: string
@@ -46,6 +62,9 @@ export interface RunView {
   model: string | null
   promptVersion: string
   source: RunSource
+  kind: RunKind
+  /** Null for a run of another kind. */
+  audit: AuditView | null
   checkedItemIds: string[]
   uncheckedItemIds: string[]
   currentItemId: string | null
@@ -201,6 +220,11 @@ export interface TestAccountView {
   connectionCheckedAt: string | null
   updatedAt: string
 }
+/** How many of the app's screens are saved, and when the oldest account's were. */
+export interface SavedScreens {
+  count: number
+  savedAt: string
+}
 /** The project holding the test accounts in use. Both null for someone who can't open that project. */
 export interface SharedFromView {
   projectId: string | null
@@ -242,6 +266,27 @@ export interface AppSetupResponse {
   /** Set when the address and the accounts are another project's: this project only uses them. */
   sharedFrom: SharedFromView | null
   secretKeyConfigured: boolean
+  screens: SavedScreens | null
+  /** The app's screens are being saved now. */
+  saving: boolean
+  /** Why the last saving left something out. */
+  savingProblem: string | null
+}
+
+// Mirrors AuditOffer in backend/src/features/evidence/autoAuditStart.ts
+/** What an audit of the whole checklist would cover and cost, in whole US dollars. */
+export interface AuditOffer {
+  ready: boolean
+  /** Why it can't be started. */
+  reason: string | null
+  items: number
+  /** Items that the last audit didn't check. */
+  unfinished: number
+  /** Null when the AI isn't paid for; so is the limit. */
+  estimate: { low: number; high: number } | null
+  limitUsd: number | null
+  /** The title of the project the app is connected from. Only for a project that doesn't exist yet. */
+  from: string | null
 }
 /** `password` is required to add an account; on an update, leave it out or empty to keep the saved one. */
 export interface TestAccountInput {

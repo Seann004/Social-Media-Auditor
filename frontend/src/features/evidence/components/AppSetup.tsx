@@ -19,12 +19,15 @@ interface Props {
   canWriteAccounts?: boolean
   /** A run is signing the accounts in: until it ends, only one that needs reconnecting can be connected. */
   accountsInUse?: boolean
+  /** The app's screens are being saved: a connected account can't be checked until that ends. Others can be connected. */
+  savingScreens?: boolean
 }
 
 const FIELD = 'w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50'
 
 const lines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '')
 const IN_USE = "A check is using the test accounts. You can connect or check them once it's finished."
+const SAVING = "The app's screens are being saved. You can check this account once that's finished."
 const REPLACES_SHARED = 'The first account you add here replaces the shared ones.'
 const LIST = 'divide-y divide-slate-100 rounded-lg border border-slate-200'
 const TEXT_BUTTON = 'rounded text-xs font-medium text-blue-600 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500'
@@ -81,7 +84,7 @@ interface OwnProps extends Props {
 }
 
 /** The project's own app address, login domains and test accounts. */
-function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccounts = true, accountsInUse = false, onKeepShared }: OwnProps) {
+function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccounts = true, accountsInUse = false, savingScreens = false, onKeepShared }: OwnProps) {
   const accounts = setup.sharedFrom ? [] : setup.accounts
   const [appUrl, setAppUrl] = useState(setup.app?.appUrl ?? '')
   const [domains, setDomains] = useState((setup.app?.loginDomains ?? []).join('\n'))
@@ -97,7 +100,8 @@ function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccount
   const connection = useConnectionCheck(projectId, onSaved)
   const inUseId = useId()
   // The run has stopped using an account that needs reconnecting.
-  const isInUse = (account: TestAccountView): boolean => accountsInUse && account.connection !== 'needs_reconnect'
+  const isInUse = ({ connection: state }: TestAccountView): boolean =>
+    (accountsInUse && state !== 'needs_reconnect') || (savingScreens && state === 'connected')
 
   /** Any edit to the address or the domains clears the "Saved" note: it no longer describes the form. */
   function edit(set: (value: string) => void, value: string): void {
@@ -202,7 +206,7 @@ function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccount
 
       <div className="space-y-2">
         <h4 className="text-xs font-medium text-slate-700">Test accounts</h4>
-        {canWriteAccounts && accounts.some(isInUse) ? <p id={inUseId} className="text-xs text-slate-500">{IN_USE}</p> : null}
+        {canWriteAccounts && accounts.some(isInUse) ? <p id={inUseId} className="text-xs text-slate-500">{accountsInUse ? IN_USE : SAVING}</p> : null}
         {accounts.length > 0 ? (
           <ul className={LIST}>
             {accounts.map((a) => (

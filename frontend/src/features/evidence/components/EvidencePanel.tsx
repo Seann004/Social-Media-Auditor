@@ -282,6 +282,7 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
           locked={locked}
           canReassess={canReassess}
           onReassess={(scope) => void onReassess(scope)}
+          onStopped={refresh}
         />
 
         <DrawerStep n={1} title="Source" state="done">

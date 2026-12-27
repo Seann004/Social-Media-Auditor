@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStore } from '../../../../src/store/useStore'
 import * as api from '../../../../src/features/evidence/api'
 import { EvidenceApiError } from '../../../../src/features/evidence/api'
-import { makeDecision, makePage, makeRun, makeSuggestion } from '../../../../src/features/evidence/testFixtures'
+import { makeAudit, makeDecision, makePage, makeRun, makeSuggestion } from '../../../../src/features/evidence/testFixtures'
 import { useEvidence } from '../../../../src/features/evidence/useEvidence'
 import type { LatestRunResponse, SuggestionsResponse } from '../../../../src/features/evidence/types'
 
@@ -86,6 +86,36 @@ describe('useEvidence', () => {
     expect(getLatestRun).toHaveBeenCalledTimes(2)
     await tick(1)
     expect(getLatestRun).toHaveBeenCalledTimes(3)
+  })
+
+  it('asks once a minute while an audit waits for the next day, and again at once after a refresh', async () => {
+    const waiting = makeAudit({ status: 'queued' }, { continuesAt: new Date(Date.now() + 12 * 3_600_000).toISOString() })
+    getLatestRun.mockResolvedValue(latest(waiting))
+    const { result } = renderHook(() => useEvidence('p1', { enabled: true }))
+    await settle()
+    await tick(59_000)
+    expect(getLatestRun).toHaveBeenCalledTimes(1)
+    await tick(1_000)
+    expect(getLatestRun).toHaveBeenCalledTimes(2)
+    getLatestRun.mockResolvedValue(latest(makeAudit()))
+    await act(async () => { await result.current.refresh() })
+    expect(getLatestRun).toHaveBeenCalledTimes(3)
+    await tick(3_000)
+    expect(getLatestRun).toHaveBeenCalledTimes(4)
+  })
+
+  it('loads the answers of an audit while it goes on, whenever there are more', async () => {
+    getLatestRun.mockResolvedValue(latest(makeAudit({ categoriesDone: 1 })))
+    renderHook(() => useEvidence('p1', { enabled: true }))
+    await settle()
+    expect(getSuggestions).toHaveBeenCalledTimes(1)
+    await tick(3_000)
+    expect(getSuggestions).toHaveBeenCalledTimes(1)
+    getLatestRun.mockResolvedValue(latest(makeAudit({ categoriesDone: 2 })))
+    await tick(3_000)
+    expect(getSuggestions).toHaveBeenCalledTimes(2)
+    await tick(3_000)
+    expect(getSuggestions).toHaveBeenCalledTimes(2)
   })
 
   it('refreshes suggestions once when the run finishes, then stops polling', async () => {

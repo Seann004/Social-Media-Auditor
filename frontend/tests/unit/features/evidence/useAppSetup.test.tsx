@@ -39,6 +39,32 @@ describe('useAppSetup', () => {
     expect(getAppSetup).toHaveBeenCalledTimes(2)
   })
 
+  it("asks again every 10 seconds while the app's screens are saved, also after a failure", async () => {
+    vi.useFakeTimers()
+    try {
+      const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+      getAppSetup.mockResolvedValueOnce({ ...setup(1), saving: true }).mockRejectedValueOnce(new EvidenceApiError(500, 'nope')).mockResolvedValue({ ...setup(1), saving: false })
+      const { result, unmount } = renderHook(() => useAppSetup('p1', { enabled: true }))
+      await tick(0)
+      await tick(9_999)
+      expect(getAppSetup).toHaveBeenCalledTimes(1)
+      await tick(1)
+      expect(getAppSetup).toHaveBeenCalledTimes(2)
+      await tick(10_000)
+      expect(getAppSetup).toHaveBeenCalledTimes(3)
+      expect(result.current.setup?.saving).toBe(false)
+      await tick(60_000)
+      expect(getAppSetup).toHaveBeenCalledTimes(3)
+      getAppSetup.mockResolvedValue({ ...setup(1), saving: true })
+      await act(async () => { await result.current.reload() })
+      unmount()
+      await tick(60_000)
+      expect(getAppSetup).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('makes no request when disabled', async () => {
     const { result } = renderHook(() => useAppSetup('p1', { enabled: false }))
     await act(async () => {

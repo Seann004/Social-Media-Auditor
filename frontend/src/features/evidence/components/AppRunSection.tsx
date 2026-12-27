@@ -1,6 +1,9 @@
+import { useId, useState } from 'react'
+import { CaretRightIcon as CaretRight } from '@phosphor-icons/react'
 import { startAppRun } from '../api'
 import { MAX_APP_ITEMS, accountsLine, appRunBlocker, isAppSetupComplete, usesAccounts } from '../appState'
 import type { PickItem } from '../appState'
+import { isAudit } from '../auditState'
 import type { AppSetupResponse, ItemKindView } from '../types'
 import type { UseEvidenceResult } from '../useEvidence'
 import { useItemRun } from '../useItemRun'
@@ -9,6 +12,7 @@ import AppSetup from './AppSetup'
 import DrawerStep, { SetupStep } from './DrawerStep'
 import LiveRunView from './LiveRunView'
 import RunFooter from './RunFooter'
+import WholeAudit from './WholeAudit'
 
 interface Props {
   projectId: string
@@ -37,7 +41,7 @@ function AppSummary({ setup }: { setup: AppSetupResponse }) {
   )
 }
 
-/** The App branch of the drawer: ② the set-up, ③ the item picker, and the action bar with Run. */
+/** The App branch of the drawer: ② the set-up, ③ the audit of the whole checklist, and, folded, the item picker with its action bar. */
 export default function AppRunSection({ projectId, setup, items, evidence, locked, onStarted, onSetupSaved, kinds }: Props) {
   const { setChosen, picked, busy, message, running, start: run } = useItemRun({
     items,
@@ -54,6 +58,8 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
     running,
   })
   const complete = isAppSetupComplete(setup)
+  const [isPicking, setIsPicking] = useState(false)
+  const pickerId = useId()
 
   return (
     <>
@@ -65,25 +71,44 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
           disabled={locked}
           canWriteAccounts={setup.secretKeyConfigured}
           accountsInUse={running && evidence.run !== null && usesAccounts(evidence.run)}
+          savingScreens={setup.saving}
         />
       </SetupStep>
       <DrawerStep n={3} title="Items and run" state={complete ? 'current' : 'todo'}>
-        {setup.secretKeyConfigured ? (
-          <AppItemPicker items={items} picked={picked} onChange={setChosen} limit={MAX_APP_ITEMS} source="app" kinds={kinds} />
-        ) : (
-          <p className="text-xs text-slate-500">Items can be picked once the server is set up for checks inside the app.</p>
-        )}
+        <div className="space-y-3">
+          <WholeAudit projectId={projectId} setup={setup} run={evidence.run} locked={locked} onStarted={onStarted} />
+          <button
+            type="button"
+            onClick={() => setIsPicking(!isPicking)}
+            aria-expanded={isPicking}
+            aria-controls={pickerId}
+            className="inline-flex items-center gap-1.5 rounded py-1 text-sm font-medium text-slate-700 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <CaretRight size={12} weight="bold" aria-hidden="true" className={`shrink-0 text-slate-500 transition-transform motion-reduce:transition-none ${isPicking ? 'rotate-90' : ''}`} />
+            Check only some items
+          </button>
+          <div id={pickerId}>
+            {!isPicking ? null : setup.secretKeyConfigured ? (
+              <AppItemPicker items={items} picked={picked} onChange={setChosen} limit={MAX_APP_ITEMS} source="app" kinds={kinds} />
+            ) : (
+              <p className="text-xs text-slate-500">Items can be picked once the server is set up for checks inside the app.</p>
+            )}
+          </div>
+        </div>
       </DrawerStep>
-      <LiveRunView projectId={projectId} run={evidence.run} />
-      <RunFooter
-        summary={`${plural(picked.size, 'item')} · ${accountsLine(setup.accounts)}`}
-        reason={blocker}
-        message={message}
-        showButton={!locked}
-        label="Run app check"
-        onRun={() => void run()}
-        disabled={blocker !== null || busy}
-      />
+      {/* An audit waits for nobody, so there is nothing to clear in a live view. */}
+      <LiveRunView projectId={projectId} run={isAudit(evidence.run) ? null : evidence.run} />
+      {isPicking ? (
+        <RunFooter
+          summary={`${plural(picked.size, 'item')} · ${accountsLine(setup.accounts)}`}
+          reason={blocker}
+          message={message}
+          showButton={!locked}
+          label="Run app check"
+          onRun={() => void run()}
+          disabled={blocker !== null || busy}
+        />
+      ) : null}
     </>
   )
 }

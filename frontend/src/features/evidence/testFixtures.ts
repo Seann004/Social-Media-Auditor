@@ -1,5 +1,5 @@
 // Builders for evidence tests. Not imported by app code.
-import type { AppSetupResponse, DecisionView, PageView, RunView, SuggestionView, TestAccountView } from './types'
+import type { AppSetupResponse, AuditOffer, AuditView, DecisionView, PageView, RunView, SuggestionView, TestAccountView } from './types'
 
 export function makeRun(overrides: Partial<RunView> = {}): RunView {
   return {
@@ -18,6 +18,8 @@ export function makeRun(overrides: Partial<RunView> = {}): RunView {
     model: 'm',
     promptVersion: 'evidence-v1',
     source: 'pages',
+    kind: 'check',
+    audit: null,
     checkedItemIds: [],
     uncheckedItemIds: [],
     currentItemId: null,
@@ -28,6 +30,24 @@ export function makeRun(overrides: Partial<RunView> = {}): RunView {
     finishedAt: '2026-11-04T09:05:00.000Z',
     ...overrides,
   }
+}
+
+/** An audit of 122 items that is under way. */
+export function makeAudit(overrides: Partial<RunView> = {}, audit: Partial<AuditView> = {}): RunView {
+  return makeRun({
+    source: 'app',
+    kind: 'audit',
+    status: 'assessing',
+    finishedAt: null,
+    categoriesDone: 48,
+    categoriesTotal: 122,
+    audit: { answered: 31, filled: 20, waiting: 17, continuesAt: null, stopping: false, ...audit },
+    ...overrides,
+  })
+}
+
+export function makeAuditOffer(overrides: Partial<AuditOffer> = {}): AuditOffer {
+  return { ready: true, reason: null, items: 122, unfinished: 0, estimate: { low: 5, high: 13 }, limitUsd: 15, from: null, ...overrides }
 }
 
 export function makePage(overrides: Partial<PageView> = {}): PageView {
@@ -88,6 +108,9 @@ export function makeAppSetup(overrides: Partial<AppSetupResponse> = {}): AppSetu
     accounts: [makeAccount()],
     sharedFrom: null,
     secretKeyConfigured: true,
+    screens: { count: 84, savedAt: '2026-12-26T09:00:00.000Z' },
+    saving: false,
+    savingProblem: null,
     ...overrides,
   }
 }

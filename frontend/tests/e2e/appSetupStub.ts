@@ -30,6 +30,8 @@ export interface StubAccount {
 export interface AppSetupSeed {
   accounts: StubAccount[]
   sharedFrom?: { projectId: string | null; title: string | null }
+  /** What is saved of the app's screens. Left out: 84 of them, on 26 December. */
+  screens?: { screens: Json | null; saving: boolean; savingProblem: string | null }
 }
 
 export const APP_URL = 'https://social.example.test'
@@ -143,7 +145,7 @@ export function createAppSetupStub(
   return {
     handle(route, method, path) {
       if (path.endsWith('/app-setup')) {
-        return json(route, { app, accounts: accounts.map(viewOf), sharedFrom: seed?.sharedFrom ?? null, secretKeyConfigured: true })
+        return json(route, { app, accounts: accounts.map(viewOf), sharedFrom: seed?.sharedFrom ?? null, secretKeyConfigured: true, ...(seed?.screens ?? { screens: seed ? { count: 84, savedAt: CHECKED_AT } : null, saving: false, savingProblem: null }) })
       }
       if (path.endsWith('/app-source') && method === 'PUT') {
         app = { ...(route.request().postDataJSON() as Json), updatedAt: '2026-11-04T08:30:00.000Z' }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PickItem } from '../../../../src/features/evidence/appState'
 import { SOURCE_LABEL, barStatus, runningText } from '../../../../src/features/evidence/barStatus'
 import type { BarInput } from '../../../../src/features/evidence/barStatus'
-import { makeRun } from '../../../../src/features/evidence/testFixtures'
+import { makeAudit, makeRun } from '../../../../src/features/evidence/testFixtures'
 
 const items: PickItem[] = [
   { id: 'i1', guidelineId: 'g1', category: 'Privacy', label: 'Item 1' },
@@ -39,6 +39,13 @@ describe('barStatus', () => {
     const status = barStatus({ ...base, resultRun: makeRun(), suggestionCount: 2, flaggedCount: 1 })
     expect(status).toEqual({ tone: 'neutral', text: 'Last run: 2 suggestions · 1 flagged', running: false })
     expect(barStatus({ ...base, resultRun: makeRun(), suggestionCount: 1 }).text).toBe('Last run: 1 suggestion · 0 flagged')
+  })
+
+  it('says how far an audit of the whole checklist is, and when a waiting one goes on', () => {
+    expect(barStatus({ ...base, run: makeAudit() })).toEqual({ tone: 'blue', text: 'Auditing the checklist · 48 of 122 done', running: true })
+    expect(runningText(makeAudit({}, { stopping: true }), items)).toBe('Stopping…')
+    const soon = new Date(Date.now() + 40 * 3_600_000)
+    expect(runningText(makeAudit({ status: 'queued' }, { continuesAt: soon.toISOString() }), items)).toMatch(/^Goes on .+ at \d\d:\d\d$/)
   })
 
   it('shows the running progress before anything else', () => {

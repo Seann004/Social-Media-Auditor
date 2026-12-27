@@ -6,6 +6,10 @@ import {
   checkConnection,
   deleteTestAccount,
   getAppSetup,
+  getAuditOffer,
+  getNewProjectOffer,
+  startAudit,
+  stopAudit,
   getCode,
   getRepoSource,
   getRunChanges,
@@ -243,6 +247,21 @@ describe('app evidence api client', () => {
     const [url, init] = fetchMock.mock.calls[0]
     expect(String(url)).toMatch(/\/projects\/p1\/app-runs$/)
     expect(JSON.parse(init.body)).toEqual({ itemIds: ['a', 'b'] })
+  })
+
+  it('asks for, starts and stops an audit of the whole checklist', async () => {
+    fetchMock.mockImplementation(async () => reply(200, '{}'))
+    await getAuditOffer('p 1')
+    await getNewProjectOffer('X (Twitter)', 12)
+    await startAudit('p1', 'unfinished')
+    await stopAudit('p1', 'r/1')
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init.method, String(url).replace(/^.*?(?=\/(projects|evidence)\/)/, ''), init.body])
+    expect(calls).toEqual([
+      ['GET', '/projects/p%201/audit-offer', undefined],
+      ['GET', '/evidence/audit-offer?platform=X+%28Twitter%29&items=12', undefined],
+      ['POST', '/projects/p1/audits', '{"scope":"unfinished"}'],
+      ['POST', '/projects/p1/audits/r%2F1/stop', undefined],
+    ])
   })
 
   it('getRunChanges and getSuggestionSteps read their paths', async () => {

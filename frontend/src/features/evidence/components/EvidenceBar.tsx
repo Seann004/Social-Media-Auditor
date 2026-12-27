@@ -5,7 +5,7 @@ import type { BarStatus, BarTone } from '../barStatus'
 
 const REGION_NAME = 'AI evidence assessment'
 const SHELL =
-  'mx-4 my-3 flex min-h-[52px] items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2 shadow-[0_1px_8px_-2px_oklch(0.3_0.01_250/0.06)] md:mx-8'
+  'mx-4 my-3 flex min-h-[52px] flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 shadow-[0_1px_8px_-2px_oklch(0.3_0.01_250/0.06)] sm:flex-nowrap md:mx-8'
 const PILL: Partial<Record<BarTone, string>> = {
   amber: 'bg-amber-50 text-amber-700 ring-amber-200',
   emerald: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -82,23 +82,25 @@ export default function EvidenceBar({ sourceLabel, status, locked, open, drawerI
     <Shell>
       <span aria-hidden="true" className="hidden text-slate-300 sm:inline">·</span>
       <span className="hidden shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 sm:inline">{sourceLabel}</span>
-      {/* Read out while the drawer is closed; when open, the drawer's own progress speaks. */}
-      <div aria-live={open ? 'off' : 'polite'} className="flex min-w-0 flex-1 items-center">
+      {/* A line of its own on a phone, where it doesn't fit beside the button. Read out while the drawer is closed; when open, the drawer's own progress speaks. */}
+      <div aria-live={open ? 'off' : 'polite'} className="order-last flex min-w-0 basis-full items-center sm:order-none sm:flex-1">
         <StatusText status={status} locked={locked} />
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <InfoTip />
         <button
           ref={openerRef}
           type="button"
           onClick={onOpen}
+          aria-label="Open AI evidence"
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={drawerId}
           className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           <SidebarSimple size={16} className="-scale-x-100" aria-hidden="true" />
-          Open AI evidence
+          <span className="sm:hidden">Open</span>
+          <span className="hidden sm:inline">Open AI evidence</span>
         </button>
       </div>
     </Shell>

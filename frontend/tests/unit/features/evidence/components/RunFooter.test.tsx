@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import { makeAccount, makeAppSetup } from '../../../../../src/features/evidence/testFixtures'
+import { makeAccount, makeAppSetup, makeAuditOffer } from '../../../../../src/features/evidence/testFixtures'
 import type { AppSetupResponse } from '../../../../../src/features/evidence/types'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import type { ChecklistItem } from '../../../../../src/types'
@@ -17,6 +17,7 @@ vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
     getLatestRun: vi.fn(),
     getSuggestions: vi.fn(),
     getAppSetup: vi.fn(),
+    getAuditOffer: vi.fn(async () => makeAuditOffer()),
     getRepoSource: vi.fn(),
     startAppRun: vi.fn(),
   }
@@ -46,6 +47,8 @@ async function renderOpen(ui = <Harness />) {
   return screen.getByRole('dialog', { name: 'AI evidence assessment' })
 }
 
+/** The bar belongs to checking picked items, which is folded. */
+const openPicker = async () => userEvent.click(await screen.findByRole('button', { name: 'Check only some items' }))
 const runBar = (dialog: HTMLElement) => dialog.querySelector<HTMLElement>('[data-run-bar]')!
 
 beforeEach(() => {
@@ -61,6 +64,7 @@ beforeEach(() => {
 describe('the sticky action bar', () => {
   it('sits at the bottom of the drawer, last in its scrolling content', async () => {
     const dialog = await renderOpen()
+    await openPicker()
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
     expect(bar).toBe(runBar(dialog))
     expect(bar.className.split(/\s+/)).toEqual(expect.arrayContaining(['sticky', 'bottom-0']))
@@ -70,6 +74,7 @@ describe('the sticky action bar', () => {
   it('sums up the picked items and the connected accounts beside "Run app check"', async () => {
     const user = userEvent.setup()
     const dialog = await renderOpen()
+    await openPicker()
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
     expect(within(bar).getByText('0 items · 2 accounts connected')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('checkbox', { name: 'Item 1' }))
@@ -86,6 +91,7 @@ describe('the sticky action bar', () => {
   it('shows why Run is disabled beside it, as its description', async () => {
     m.getAppSetup.mockResolvedValue(setup({ app: null }))
     const dialog = await renderOpen()
+    await openPicker()
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
     const run = within(bar).getByRole('button', { name: 'Run app check' })
     expect(run).toBeDisabled()
@@ -104,6 +110,7 @@ describe('the sticky action bar', () => {
 
   it('has no button on a locked audit, only the reason', async () => {
     const dialog = await renderOpen(<Harness locked />)
+    await openPicker()
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
     expect(within(bar).queryByRole('button')).not.toBeInTheDocument()
     expect(within(bar).getByText('This audit is locked, so no runs can start.')).toBeInTheDocument()

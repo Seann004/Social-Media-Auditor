@@ -4,6 +4,7 @@ import type {
   AppSetupResponse,
   AppSourceView,
   AppChangeView,
+  AuditOffer,
   CodeEvidence,
   ConnectionCheckResponse,
   RepoSourceView,
@@ -269,6 +270,26 @@ export function checkConnection(projectId: string, accountId: string): Promise<C
 
 export function startAppRun(projectId: string, itemIds: string[]): Promise<RunStartResponse> {
   return call(`${project(projectId)}/app-runs`, 'POST', { itemIds })
+}
+
+/** What an audit of the project's whole checklist would cover and cost, and why it can't be started. */
+export function getAuditOffer(projectId: string): Promise<AuditOffer> {
+  return call(`${project(projectId)}/audit-offer`)
+}
+
+/** The same for a project that doesn't exist yet. For head auditors. */
+export function getNewProjectOffer(platform: string, items: number): Promise<AuditOffer> {
+  return call(`/evidence/audit-offer?${new URLSearchParams({ platform, items: String(items) }).toString()}`)
+}
+
+/** `unfinished`: only what the last audit didn't check. */
+export function startAudit(projectId: string, scope: RunScope): Promise<RunStartResponse> {
+  return call(`${project(projectId)}/audits`, 'POST', { scope })
+}
+
+/** Asks an audit to end with the answers it has. */
+export async function stopAudit(projectId: string, runId: string): Promise<void> {
+  await call(`${project(projectId)}/audits/${encodeURIComponent(runId)}/stop`, 'POST')
 }
 
 export function getRunChanges(projectId: string, runId: string): Promise<{ changes: AppChangeView[] }> {

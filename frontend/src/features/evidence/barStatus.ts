@@ -1,5 +1,6 @@
 // Pure rules for the slim evidence bar on the audit page. No store access, no mutation.
 import { currentItemLabel } from './appState'
+import { auditStateText, doneText, isAudit, isWaitingLong } from './auditState'
 import type { PickItem } from './appState'
 import type { RunSource, RunView } from './types'
 import { isRunActive } from './useItemRun'
@@ -36,6 +37,10 @@ const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' 
 
 /** One line on what a running run is doing. Worded apart from the drawer's progress block. */
 export function runningText(run: RunView, items: readonly PickItem[]): string {
+  if (isAudit(run)) {
+    const isUnderWay = run.startedAt !== null && !run.audit?.stopping && !isWaitingLong(run)
+    return isUnderWay ? `${auditStateText(run)} · ${doneText(run)}` : auditStateText(run)
+  }
   if (run.status === 'queued') return 'Waiting to start'
   if (run.source === 'pages') {
     return run.status === 'capturing'

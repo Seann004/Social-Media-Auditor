@@ -47,6 +47,15 @@ describe('NotificationBell', () => {
     expect(rows[1]).not.toHaveTextContent('Unread')
   })
 
+  it('has a sign of its own for a finished audit', async () => {
+    api.fetchNotifications.mockResolvedValue({ notifications: [notice('n1', { kind: 'audit_finished', title: 'The audit of "A" has finished', link: '/projects/p1' }), notice('n2', { kind: 'something_new' as never })], unread: 2 })
+    const user = open()
+    await user.click(bell())
+    const [done, other] = within(await panel()).getAllByRole('listitem')
+    expect(done).toHaveTextContent('has finished')
+    expect(done.querySelector('svg')!.innerHTML).not.toBe(other.querySelector('svg')!.innerHTML)
+  })
+
   it('opens what a notice is about, and marks it as read', async () => {
     api.markRead.mockResolvedValue({ notifications: [notice('n2', { readAt: 'now' })], unread: 0 })
     const user = open()

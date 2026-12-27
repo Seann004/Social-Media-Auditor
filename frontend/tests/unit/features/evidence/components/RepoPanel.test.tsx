@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { EvidenceApiError } from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import { makeRun, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
+import { makeRun, makeSuggestion, makeAuditOffer } from '../../../../../src/features/evidence/testFixtures'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import { forgetItemKinds } from '../../../../../src/features/evidence/useItemKinds'
 import type { ChecklistItem } from '../../../../../src/types'
@@ -18,6 +18,7 @@ vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
     getLatestRun: vi.fn(),
     getSuggestions: vi.fn(),
     getAppSetup: vi.fn(),
+    getAuditOffer: vi.fn(async () => makeAuditOffer()),
     getRepoSource: vi.fn(),
     saveRepoSource: vi.fn(),
     startRepoRun: vi.fn(),

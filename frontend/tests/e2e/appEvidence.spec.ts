@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { auditRun } from './auditStub'
 import { APP_URL, CANNOT_TELL, type StubAccount } from './appSetupStub'
 import { AUDITOR, answeredCount, ITEMS, PROJECT_ID, installStub, seedSession, type Stub, type StubOptions } from './stubApi'
 
@@ -113,6 +114,7 @@ test.describe('AI evidence from inside the app', () => {
     await connect(panel, 'Adult 30')
     await expect(panel.getByText('Connected · checked 26 Dec')).toHaveCount(2)
 
+    await panel.getByRole('button', { name: 'Check only some items' }).click()
     await panel.getByLabel(ITEMS[0].text).check()
     await panel.getByLabel(ITEMS[1].text).check()
     await expect(panel.getByText('2 of 10 picked')).toBeVisible()
@@ -247,6 +249,73 @@ test.describe('The sign-in window on a low screen', () => {
 })
 
 for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
+  test.describe(`An audit of the whole checklist at ${device} width`, () => {
+    test.use({ viewport: { width, height: 812 } })
+    const appSetup = { accounts: THREE_STATES }
+
+    test('is started with one press, shows how far it is, and is stopped', async ({ page }) => {
+      const stub = await openAudit(page, { appSetup })
+      const panel = await panelOf(page)
+      await panel.getByLabel('App (test accounts)').check()
+      await expect(panel.getByText('122 items · about $5–13 · stops at $15')).toBeVisible()
+      await expect(panel.getByText('84 screens saved 26 Dec')).toBeVisible()
+      await expectAllReadable(page, panel)
+      await snap(page, `audit-start-${width}`)
+
+      await panel.getByRole('button', { name: 'Audit this checklist' }).click()
+      expect(stub.auditsStarted).toEqual(['all'])
+      const progress = panel.getByRole('region', { name: 'Audit of the whole checklist' })
+      await expect(progress.getByText('48 of 122 done · 31 answered · 17 need a closer look')).toBeVisible()
+      await expect(barOf(page).getByText('Auditing the checklist · 48 of 122 done')).toBeVisible()
+      await expectAllReadable(page, panel)
+      await snap(page, `audit-running-${width}`)
+      await closePanel(panel)
+      await snap(page, `audit-bar-${width}`)
+      await panelOf(page)
+
+      await progress.getByRole('button', { name: 'Stop' }).click()
+      await expect(progress.getByText('Stopping…')).toBeVisible()
+      await expectAllReadable(page, panel)
+      expect(stub.violations).toEqual([])
+    })
+
+    test('says when it goes on, and that the screens are being saved', async ({ page }) => {
+      const tomorrow = new Date()
+      tomorrow.setDate(tomorrow.getDate() + 1)
+      tomorrow.setHours(9, 10, 0, 0)
+      await openAudit(page, {
+        appSetup: { ...appSetup, screens: { screens: null, saving: true, savingProblem: null } },
+        audit: { run: auditRun({ status: 'queued' }, { continuesAt: tomorrow.toISOString() }) },
+      })
+      const panel = await panelOf(page)
+      await panel.getByLabel('App (test accounts)').check()
+      await expect(panel.getByRole('region', { name: 'Audit of the whole checklist' }).getByText('Goes on tomorrow at 09:10')).toBeVisible()
+      await expect(panel.getByText("Saving the app's screens…")).toBeVisible()
+      await expectAllReadable(page, panel)
+      await snap(page, `audit-waiting-${width}`)
+    })
+
+    test('offers what is left once it has ended, with the reasons', async ({ page }) => {
+      const stub = await openAudit(page, {
+        appSetup: { ...appSetup, screens: { screens: { count: 84, savedAt: '2026-12-26T09:10:00.000Z' }, saving: false, savingProblem: '"Adult 30" was left out: the app stopped it with a bot check.' } },
+        audit: {
+          run: auditRun({ status: 'partial', finishedAt: '2026-12-27T10:00:00.000Z', uncheckedItemIds: ['i2', 'i3'], error: 'The audit reached its limit of $15 before 14 items were checked.' }, { waiting: 0 }),
+          offer: { unfinished: 14 },
+        },
+      })
+      const panel = await panelOf(page)
+      await panel.getByLabel('App (test accounts)').check()
+      await expect(panel.getByRole('button', { name: 'Audit the 14 left' })).toBeVisible()
+      await expect(panel.getByRole('button', { name: /re-assess/i })).toHaveCount(0)
+      await panel.getByText('2 items not checked').click()
+      await expect(panel.getByText(ITEMS[1].text)).toBeVisible()
+      await expectAllReadable(page, panel)
+      await snap(page, `audit-ended-${width}`)
+      await panel.getByRole('button', { name: 'Audit the 14 left' }).click()
+      expect(stub.auditsStarted).toEqual(['unfinished'])
+    })
+  })
+
   test.describe(`Test accounts at ${device} width`, () => {
     test.use({ viewport: { width, height: 812 } })
 
@@ -254,6 +323,7 @@ for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
       const stub = await openAudit(page, { appSetup: { accounts: THREE_STATES } })
       const panel = await panelOf(page)
       await panel.getByLabel('App (test accounts)').check()
+      await panel.getByRole('button', { name: 'Check only some items' }).click()
       const footer = panel.getByRole('group', { name: 'Run' })
       await expect(footer.getByText('1 account connected · 1 needs reconnecting · 1 not connected')).toBeVisible()
       await expectAllReadable(page, panel)
