@@ -11,7 +11,7 @@ import type {
 } from './repository.js'
 import { judgeDocument, NEW_VERSION_SHARE, type Shares } from './sameDocument.js'
 import { TrackingError, UnlikeUploadError } from './trackingError.js'
-import type { Comparison } from './types.js'
+import type { Comparison, PdfText } from './types.js'
 import { createVersionShelf, type NewDocument, type ReadDocument } from './versionShelf.js'
 import { createVisitor, type Found, type Look } from './visit.js'
 import { UPLOAD_HINT, WebsiteError, type WebsiteProblem } from './download.js'
@@ -120,6 +120,7 @@ export interface Tracker {
   removeVersion(guidelineId: string, versionId: string): Promise<void>
   compare(guidelineId: string, beforeId: string, afterId: string): Promise<Comparison & { before: GuidelineVersion; after: GuidelineVersion }>
   file(guidelineId: string, versionId: string): Promise<{ version: GuidelineVersion; bytes: Buffer }>
+  textOf(guidelineId: string, versionId: string): Promise<PdfText>
   /** Removes everything kept for a guideline that was deleted. */
   forget(guidelineId: string): Promise<void>
 }
@@ -132,6 +133,8 @@ export interface TrackerDeps {
   events?: TrackerEvents
   /** Makes and removes library guidelines. Without it, no guideline is created here. */
   library?: GuidelineLibrary
+  /** Refuses to delete a PDF that a checklist update works with. */
+  pdfGuard?: { assertPdfFree(versionId: string): Promise<void> }
 }
 
 /** The library's own way to make an empty guideline, and to take it away again. */
@@ -199,7 +202,7 @@ const reasonOf = (err: unknown): string => {
   return 'Something went wrong while checking. Try again later.'
 }
 
-export function createTracker({ repo, files, web, now = () => new Date(), events, library }: TrackerDeps): Tracker {
+export function createTracker({ repo, files, web, now = () => new Date(), events, library, pdfGuard }: TrackerDeps): Tracker {
   const shelf = createVersionShelf({ repo, files, now })
   const visitor = createVisitor({ web, shelf })
   const pdfs = createFoundPdfs({ repo, shelf, now, open: async (url) => (await visitor.openPdf(url)).document })
@@ -641,6 +644,7 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     async removeVersion(guidelineId, versionId) {
       await alone(guidelineId, async () => {
         const version = await versionOf(guidelineId, versionId)
+        await pdfGuard?.assertPdfFree(version.id)
         await quietly('remember that the version was deleted', () => pdfs.turnDown(version))
         await shelf.remove(version)
       })
@@ -649,6 +653,10 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     async compare(guidelineId, beforeId, afterId) {
       const [before, after] = [await versionOf(guidelineId, beforeId), await versionOf(guidelineId, afterId)]
       return { before, after, ...(await shelf.compare(before, after)) }
+    },
+
+    async textOf(guidelineId, versionId) {
+      return shelf.textOf(await versionOf(guidelineId, versionId))
     },
 
     async file(guidelineId, versionId) {

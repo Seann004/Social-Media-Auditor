@@ -36,6 +36,7 @@ export interface VersionShelf {
   /** Reads the versions once, to measure any number of documents. */
   measure(versions: readonly GuidelineVersion[]): Promise<Measure>
   add(document: NewDocument): Promise<GuidelineVersion>
+  textOf(version: GuidelineVersion): Promise<PdfText>
   compare(before: GuidelineVersion, after: GuidelineVersion): Promise<Comparison>
   remove(version: GuidelineVersion): Promise<void>
 }
@@ -108,6 +109,7 @@ export function createVersionShelf(deps: { repo: TrackingRepository; files: Docu
   }
 
   return {
+    textOf,
     compare,
 
     async read(bytes) {

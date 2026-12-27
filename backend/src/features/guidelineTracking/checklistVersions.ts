@@ -59,8 +59,8 @@ export interface ChecklistVersions {
   /** The draft's questions, or the newest version's. */
   currentItems(guidelineId: string): Promise<VersionItem[]>
   currentCategories(guidelineId: string): Promise<string[]>
-  /** Changes the draft as given, starting it if needed. Nothing is tidied up, and the lock is not looked at. */
-  changeDraft(guidelineId: string, change: (draft: Draft) => Draft, userId: string | null): Promise<void>
+  /** Changes the draft as given (`latest`: the newest saved checklist), starting it if needed. Nothing is tidied up, and the lock is not looked at. */
+  changeDraft(guidelineId: string, change: (draft: Draft, latest: Draft) => Draft, userId: string | null): Promise<void>
   /** Puts a finished AI update in the draft. The next save takes the number of its PDF (v2.0). */
   fillDraft(guidelineId: string, content: Draft, madeFrom: PdfRef, userId: string | null): Promise<void>
   hasUnsavedChanges(guidelineId: string): Promise<boolean>
@@ -69,9 +69,9 @@ export interface ChecklistVersions {
   setMadeFrom(guidelineId: string, versionId: string): Promise<void>
 }
 
-/** Refuses changes by hand while an AI update is working on the checklist. */
+/** Refuses changes by hand while an AI update is working on the checklist, and replacing the draft while its result is reviewed. */
 export interface EditGuard {
-  assertEditable(guidelineId: string): Promise<void>
+  assertEditable(guidelineId: string, what?: 'edit' | 'replace'): Promise<void>
 }
 
 export interface ChecklistVersionDeps {
@@ -108,7 +108,7 @@ function changesBetween(older: readonly VersionItem[], newer: readonly VersionIt
 }
 
 /** The categories in use: kept in their order, new ones at the end. */
-function tidy(categories: readonly string[], items: readonly VersionItem[]): string[] {
+export function tidyCategories(categories: readonly string[], items: readonly VersionItem[]): string[] {
   const used = new Set(items.map((i) => i.category))
   const kept = categories.filter((c) => used.has(c))
   return [...kept, ...[...used].filter((c) => !kept.includes(c))]
@@ -133,7 +133,7 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
     const at = stamp()
     try {
       await repo.insertSaved({
-        id: newId(), guidelineId, major: 1, minor: 0, items, categories: tidy(await repo.liveCategories(guidelineId), items),
+        id: newId(), guidelineId, major: 1, minor: 0, items, categories: tidyCategories(await repo.liveCategories(guidelineId), items),
         basedOnVersionId: first?.id ?? null, basedOnVersionNo: first?.versionNo ?? null, basedOnLabel: first?.label ?? null,
         restoredFrom: null, createdBy: null, createdAt: at, updatedAt: at,
       })
@@ -188,10 +188,11 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
     return { id: newId(), guidelineId, major: null, minor: null, ...content, ...NO_PDF, restoredFrom: null, createdBy: userId, createdAt: at, updatedAt: at }
   }
 
-  async function changeDraft(guidelineId: string, change: (draft: Draft) => Draft, userId: string | null): Promise<void> {
+  async function changeDraft(guidelineId: string, change: (draft: Draft, latest: Draft) => Draft, userId: string | null): Promise<void> {
     const found = await repo.getDraft(guidelineId)
-    const draft = found ?? newDraft(guidelineId, contentOf((await ensureFirst(guidelineId))[0]), userId)
-    const content = change({ items: draft.items, categories: draft.categories })
+    const latest = contentOf((await ensureFirst(guidelineId))[0])
+    const draft = found ?? newDraft(guidelineId, latest, userId)
+    const content = change({ items: draft.items, categories: draft.categories }, latest)
     await putDraft({ ...draft, ...content, ...(found ? { updatedAt: stampAfter(found.updatedAt) } : {}) }, found?.updatedAt ?? null)
   }
 
@@ -231,7 +232,7 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
     await guard.assertEditable(guidelineId)
     await changeDraft(guidelineId, (draft) => {
       const items = change(draft)
-      return { items, categories: tidy(draft.categories, items) }
+      return { items, categories: tidyCategories(draft.categories, items) }
     }, userId)
     return view(guidelineId)
   }
@@ -262,7 +263,7 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
 
   /** An older version's questions as the draft, still made from its own PDF, so the PDFs after it are still offered. */
   async function draftOf(guidelineId: string, versionId: string, userId: string): Promise<void> {
-    await guard.assertEditable(guidelineId)
+    await guard.assertEditable(guidelineId, 'replace')
     const old = await savedVersion(guidelineId, versionId)
     const latest = (await ensureFirst(guidelineId))[0]
     const draft = await replaceable(guidelineId, latest)
