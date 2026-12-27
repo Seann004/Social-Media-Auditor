@@ -5,7 +5,7 @@
 import { auditMemoryOf } from './appAuditItem.js'
 import { accountsNow, isoIn, make, planOf, save, usableOf, withKinds, type AppHolder, type Progress, type Turn } from './appAuditMoves.js'
 import { auditStateOf, isAppLeft, nextMove, type AuditState } from './appAuditPlan.js'
-import { checklistOf, dropCutShort, earlierAnswers, fromStore, saveState, StoreAway } from './appAuditStore.js'
+import { checklistOf, dropCutShort, earlierAnswers, fillInAll, fromStore, saveState, StoreAway } from './appAuditStore.js'
 import { endAudit } from './appAuditEnd.js'
 import { auditTokenCap } from './appBudget.js'
 import { whyNothingSaved } from './appCollect.js'
@@ -95,7 +95,7 @@ async function progressOf(turn: Turn, state: AuditState, leftChanged: AppChange[
   const memory = await fromStore(ctx, () => auditMemoryOf(ctx, appRepo, app, turn.platform))
   if (memory.screens.walks.length === 0 && answers.length === 0 && state.waiting.length === 0) throw new RunFailure(await whyNoScreens(ctx))
   const results = new Map(answers.map((s) => [s.itemId, s.suggestedResult]))
-  return save(turn, { state, results, memory, judged: new Map(), kinds: null, accounts: [], isSigningIn: false, leftChanged }, { categoriesTotal: turn.total })
+  return save(turn, { state: await fillInAll(ctx, state, answers), results, memory, judged: new Map(), kinds: null, accounts: [], isSigningIn: false, leftChanged }, { categoriesTotal: turn.total })
 }
 
 /** Whether somebody has ended the audit: with Stop, or by submitting the answers. */

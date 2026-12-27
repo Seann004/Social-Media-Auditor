@@ -77,9 +77,10 @@ async function evidencePaths(suggestion: Suggestion, repo: EvidenceRepository): 
   return paths
 }
 
-async function signEvidence(
+/** Those pictures with addresses that last as long as the answer needs them. One that can't be signed is left out. */
+export async function signEvidence(
   suggestion: Suggestion,
-  deps: DecisionDeps,
+  deps: Pick<DecisionDeps, 'repo' | 'screenshots'>,
 ): Promise<EvidenceImage[]> {
   const images: EvidenceImage[] = []
   for (const path of await evidencePaths(suggestion, deps.repo)) {

@@ -138,7 +138,8 @@ export interface Decision {
   decision: 'accepted' | 'overridden'
   finalResult: AnswerStatus
   overrideReason: string | null
-  origin: 'card' | 'answer_button' | 'auto_match'
+  /** `auto_match`: an answer that was there already said the same. `auto_fill`: an audit filled the answer in. Neither is a person's doing. */
+  origin: 'card' | 'answer_button' | 'auto_match' | 'auto_fill'
   decidedAt: string
 }
 

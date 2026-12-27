@@ -194,6 +194,7 @@ describe('validation', () => {
 
   it.each([
     [{ decision: 'maybe', origin: 'card' }],
+    [{ decision: 'accepted', origin: 'auto_fill' }],
     [{ decision: 'accepted', origin: 'auto_match' }],
     [{ decision: 'accepted' }],
     [{ decision: 'overridden', origin: 'card', finalResult: 'bogus', overrideReason: 'because' }],

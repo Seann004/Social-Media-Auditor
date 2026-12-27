@@ -3,7 +3,7 @@
  * earlier runs stay for the rest, and people are told. An end that the server's stop cut off is finished, not begun again.
  */
 import { auditStateOf, isAppLeft, usableNow, withReconnected, type AuditState } from './appAuditPlan.js'
-import { answerTwins, checklistOf, dropCutShort, earlierAnswers, fromStore, saveState, StoreAway } from './appAuditStore.js'
+import { answerTwins, checklistOf, dropCutShort, earlierAnswers, fillInAll, fromStore, saveState, StoreAway } from './appAuditStore.js'
 import { auditMaxUsd } from './appBudget.js'
 import { NOBODY_CONNECTED } from './appCollect.js'
 import { configuredApp, leftChangedOf, NEEDS_RECONNECTING, setupOf } from './appRunSetup.js'
@@ -56,15 +56,16 @@ async function begin(ctx: RunCtx, { state, picked, answers, stop, why }: Begun):
   const plan = planDuplicates(picked, await readDuplicateGroups(ctx))
   const earlier = await earlierAnswers(ctx)
   let own = answers
-  let proven: readonly string[] = state.proven
   for (const answer of answers) {
     // The server may have stopped between an item and those that are the same requirement.
     const copies = await answerTwins(ctx, plan, answer, earlier, (id) => own.some((s) => s.itemId === id))
     own = [...own, ...copies]
-    if (state.proven.includes(answer.itemId)) proven = [...proven, ...copies.map((s) => s.itemId)]
   }
 
   const isAnswered = (id: string): boolean => own.some((s) => s.itemId === id)
+  // One that is the same requirement as a proven one has a copy of its answer.
+  const copied = state.proven.flatMap((id) => (plan.twinsOf.get(id) ?? []).map((t) => t.id)).filter(isAnswered)
+  const { proven, filled } = await fillInAll(ctx, { ...state, proven: [...new Set([...state.proven, ...copied])] }, own)
   const left = new Set(state.unchecked.flatMap((id) => [id, ...(plan.twinsOf.get(id) ?? []).map((t) => t.id)]))
   const unchecked = picked.map((i) => i.id).filter((id) => !isAnswered(id) || left.has(id))
   const isAnyNotLookedFor = stop === null && state.unchecked.some(isAnswered)
@@ -72,10 +73,10 @@ async function begin(ctx: RunCtx, { state, picked, answers, stop, why }: Begun):
   const answered = own.filter((s) => s.suggestedResult !== null).length
   await saveState(
     ctx,
-    { ...state, proven: [...proven], answered, reasons, ending: stop ?? 'done' },
+    { ...state, proven, filled, answered, reasons, ending: stop ?? 'done' },
     { uncheckedItemIds: unchecked, categoriesTotal: picked.length, categoriesDone: picked.filter((i) => isAnswered(i.id)).length },
   )
-  return { ending: { stop, unchecked, reasons, answered, filled: state.filled }, answers: own }
+  return { ending: { stop, unchecked, reasons, answered, filled }, answers: own }
 }
 
 /** Tells people, and only then ends the run: nobody is told twice, but a notice that was never sent would be lost. */

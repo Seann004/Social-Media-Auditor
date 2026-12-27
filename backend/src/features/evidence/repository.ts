@@ -87,7 +87,7 @@ export interface NewDecision {
   decision: 'accepted' | 'overridden'
   finalResult: AnswerStatus
   overrideReason: string | null
-  origin: 'card' | 'answer_button' | 'auto_match'
+  origin: Decision['origin']
 }
 
 export interface EvidenceRepository {

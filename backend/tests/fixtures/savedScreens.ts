@@ -2,13 +2,13 @@ import { markOf, type CollectState } from '../../src/features/evidence/appCollec
 import { SYSTEM_STEP, sweepDetail } from '../../src/features/evidence/appSteps.js'
 import type { AppRepository } from '../../src/features/evidence/appRepository.js'
 import type { AppAction, AppSource, AppStep, AppStepOutcome, TestAccount } from '../../src/features/evidence/appTypes.js'
-import type { EvidenceRepository, RunPatch } from '../../src/features/evidence/repository.js'
+import type { EvidenceRepository, RunPatch, ScreenshotStore } from '../../src/features/evidence/repository.js'
 import type { EvidenceRun } from '../../src/features/evidence/types.js'
 import { PROJECT_ID } from './appWorld.js'
 
 /** What a run that saves an app's screens leaves behind, made by hand: quicker than walking the practice app. */
 export interface SavedStores {
-  repo: EvidenceRepository
+  repo: EvidenceRepository & Pick<ScreenshotStore, 'upload'>
   appRepo: AppRepository
 }
 
@@ -55,6 +55,8 @@ const addressOf = (at: string): string => new URL(at, SAVED_APP).href
 
 /** One page with its text, as a step's page or a help page is stored. `line`: the step's own line, its first passage. */
 async function addPage({ repo }: SavedStores, runId: string, { at, title, texts = [] }: SavedPage, line: string | null): Promise<string> {
+  const screenshotPath = `shots/${encodeURIComponent(at)}.jpg`
+  await repo.upload(screenshotPath, Buffer.from('a picture'))
   const page = await repo.addPage(runId, {
     url: addressOf(at),
     finalUrl: null,
@@ -64,7 +66,7 @@ async function addPage({ repo }: SavedStores, runId: string, { at, title, texts 
     title: title ?? at,
     text: texts.join('\n'),
     accessibilitySnapshot: null,
-    screenshotPath: `shots/${encodeURIComponent(at)}.jpg`,
+    screenshotPath,
     contentHash: null,
   })
   const passages = [...(line === null ? [] : [{ position: 0, kind: 'text' as const, text: line }]), ...texts.map((text, i) => ({ position: i + 1, kind: 'text' as const, text }))]

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { afterNext, failNext, resetTables, tables } from '../../helpers/fakeSupabase.js'
+import { createAuditData } from '../../../src/features/evidence/auditData.js'
+import { recordDecision, type DecisionDeps, type DecisionInput } from '../../../src/features/evidence/decisions.js'
+import { afterNext, failNext, resetTables, supabase, tables } from '../../helpers/fakeSupabase.js'
 import { answer, coreWorld, P, PG, PI1, PI2, U } from '../../fixtures/coreWorld.js'
 import { AI_PICTURE, AI_REASON, autoFill, fillIn, heldAnswer } from '../../fixtures/filledAnswers.js'
 
@@ -174,5 +176,44 @@ describe('the AI fills in while an auditor saves', () => {
     afterNext('Audit_Result', 'update', () => fillIn())
     await save()
     expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.aud, result: 'partially' })])
+  })
+})
+
+describe('an auditor decides on an answer the AI filled in', () => {
+  const suggestion = { id: 's1', runId: 'run1', projectId: P, itemId: PI1, suggestedResult: 'yes' as const, reason: AI_REASON, confidence: 'high' as const, flags: [], passageIdsSent: [], originSuggestionId: null, source: 'app' as const, quotes: [{ id: 'q1', passageId: 'x', pageId: null, quoteText: 'Private account: on', verified: true, highlightScreenshotPath: 'p/run1/a.png' }] }
+  const repo = {
+    getSuggestion: async () => suggestion,
+    addDecision: async (input: object) => {
+      const row = { ...input, id: 'theirs', decidedAt: '2026-12-27T10:00:00.000Z' }
+      tables.AI_Suggestion_Decision.push(row)
+      return row
+    },
+  }
+  const deps = { repo, screenshots: { signedUrl: async () => 'https://store.test/a.png?again' }, audit: createAuditData({ db: async () => db, client: () => supabase as never }) } as unknown as DecisionDeps
+  const decide = (input: Partial<DecisionInput>) => recordDecision({ suggestionId: 's1', userId: U.aud, decision: 'accepted', origin: 'card', ...input }, deps)
+
+  beforeEach(() => fillIn())
+
+  it('keeps it: the answer and the decision are theirs, with one picture', async () => {
+    await decide({})
+    expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.aud, result: 'compliant', findings: AI_REASON, evidenceImages: [AI_PICTURE] })])
+    expect((await db.fetchAuditResults(P)).map((r) => r.filledByAi)).toEqual([false])
+    expect((await filledAnswersOf(P)).itemIds.size).toBe(0)
+  })
+
+  it('keeps it with a note and a finding they had typed', async () => {
+    await decide({ origin: 'answer_button', notes: 'Checked', findings: 'On my phone too' })
+    expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.aud, notes: 'Checked', findings: 'On my phone too' })])
+  })
+
+  it('changes it with a reason: their answer, without the AI’s reason and picture', async () => {
+    await decide({ decision: 'overridden', finalResult: 'non_compliant', overrideReason: 'It was off for me' })
+    expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.aud, result: 'non_compliant', findings: null, evidenceImages: [] })])
+  })
+
+  it('changes nothing without a reason, or when a request calls itself the AI’s', async () => {
+    await expect(decide({ decision: 'overridden', finalResult: 'non_compliant' })).rejects.toMatchObject({ status: 422 })
+    await expect(decide({ origin: 'auto_fill' as never })).rejects.toMatchObject({ status: 422 })
+    expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.head })])
   })
 })
