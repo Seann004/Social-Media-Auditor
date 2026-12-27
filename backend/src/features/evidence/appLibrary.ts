@@ -33,7 +33,7 @@ export interface SavedScreens {
   walks: SavedWalk[]
   /** The runs these walks are of, newest first. */
   runIds: string[]
-  /** The settings sections the walks opened, as a check takes them (sweptSettings). */
+  /** The settings sections that a visit needn't open again, as a check takes them (sweptSettings): those of the complete walks. */
   swept: ReadonlySet<string>
   /** When the oldest account's screens were saved. */
   oldest: string | null
@@ -99,8 +99,9 @@ export async function savedScreensOf(deps: LibraryDeps, projectId: string, { sou
   const savings = (await deps.repo.listCollectRuns(projectId, COLLECT_RUNS_READ)).map((run) => ({ run, state: collectStateOf(run) }))
   const stepsOf = stepsOfRuns(deps.appRepo)
   const walks = (await Promise.all(accounts.map((who) => newestWalkOf(deps, savings, who, markOf(who, source), stepsOf)))).flatMap((walk) => walk ?? [])
-  const sweptBy = ({ runId, accountId }: SavedWalk): string[] =>
-    savings.flatMap(({ run, state }) => (run.id === runId ? state.swept.filter((key) => key.startsWith(`${accountId}|`)) : []))
+  // After a walk that was cut short a section is missing. A visit opens them all, or it would say so without having seen that one.
+  const sweptBy = ({ runId, accountId, isComplete }: SavedWalk): string[] =>
+    savings.flatMap(({ run, state }) => (isComplete && run.id === runId ? state.swept.filter((key) => key.startsWith(`${accountId}|`)) : []))
   return {
     walks,
     runIds: savings.map(({ run }) => run.id).filter((id) => walks.some((w) => w.runId === id)),

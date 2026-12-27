@@ -103,6 +103,13 @@ describe('the saved screens an audit reads', () => {
     expect(await screensOf(screens, TEEN)).toEqual(['/settings/privacy'])
   })
 
+  it('of a walk that was cut short leave its settings to be opened again', async () => {
+    const run = await aSaving(1, { walked: ['teen', 'adult'], swept: ['teen|/settings', 'adult|/settings'], notes: { teen: 'Teen 15: The page reports suspicious activity or a locked account.' } })
+    await savePages(stores, run.id, TEEN, [{ at: '/settings' }])
+    await savePages(stores, run.id, ADULT, [{ at: '/settings' }])
+    expect([...(await read()).swept]).toEqual(['adult|/settings'])
+  })
+
   it('leave out a page that stopped the walk, and what belongs to no account', async () => {
     const run = await aSaving(1, { walked: ['teen'] })
     await savePages(stores, run.id, TEEN, [{ at: '/settings/privacy' }, { at: '/captcha', outcome: 'blocked' }])
