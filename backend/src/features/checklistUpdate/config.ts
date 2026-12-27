@@ -8,3 +8,6 @@ export const JUDGE_TIMEOUT_MS = 15 * 60_000
 /** A running update says so this often. One that was silent for longer than SILENT_MS lost its server. */
 export const BEAT_MS = 15_000
 export const SILENT_MS = 2 * 60_000
+
+/** How long to wait before each new try to keep a result that is paid for. */
+export const KEEP_WAITS_MS: readonly number[] = [1_000, 5_000, 15_000]

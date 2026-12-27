@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { WholeDocumentError } from '../generator/failure.js'
 import type { PdfRef, VersionItem } from '../guidelineTracking/checklistVersionRepository.js'
-import type { ChecklistVersions, Draft } from '../guidelineTracking/checklistVersions.js'
+import { tidyCategories, type ChecklistVersions, type Draft } from '../guidelineTracking/checklistVersions.js'
 import type { GuidelineVersion } from '../guidelineTracking/repository.js'
 import { TrackingError } from '../guidelineTracking/trackingError.js'
 import type { PdfText } from '../guidelineTracking/types.js'
-import { BEAT_MS, SILENT_MS } from './config.js'
-import { canUndo, isUndecided, withDecision, withQuestion } from './decide.js'
+import { BEAT_MS, KEEP_WAITS_MS, SILENT_MS } from './config.js'
+import { canUndo, isLeft, needsReview, withDecision, withQuestion } from './decide.js'
 import { UpdateOpenError, type UpdateKind, type UpdateRepository, type UpdateRow, type UpdateStatus, type Usage } from './repository.js'
 import type { Decision, QuestionDecision, UpdateResult } from './types.js'
 
@@ -38,6 +38,7 @@ export interface UpdateJobsDeps {
   create(input: Work): Promise<Made>
   now?: () => Date
   newId?: () => string
+  wait?: (ms: number) => Promise<void>
 }
 
 export interface UpdateJobs {
@@ -46,6 +47,8 @@ export interface UpdateJobs {
   latest(guidelineId: string): Promise<UpdateJob | null>
   /** Puts the question back as it was before the update. */
   undo(guidelineId: string, itemId: string, userId: string | null): Promise<void>
+  /** Uses an undone change of the update after all. */
+  redo(guidelineId: string, itemId: string, userId: string | null): Promise<void>
   decide(guidelineId: string, itemId: string, decision: 'remove' | 'keep', userId: string | null): Promise<void>
   /** The draft of the review was saved or discarded. */
   finishReview(guidelineId: string, how: 'saved' | 'discarded'): Promise<void>
@@ -70,11 +73,10 @@ function reasonOf(err: unknown): string {
 }
 
 const logged = (what: string, err: unknown) => console.error(`[checklist-update] ${what}:`, err instanceof Error ? err.message : err)
-const sameQuestion = (a: VersionItem, b: VersionItem) => JSON.stringify(a) === JSON.stringify(b)
-const changesNothing = ({ was, now }: QuestionDecision) => was !== null && now !== null && sameQuestion(was, now)
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref() })
 
 export function createUpdateJobs(deps: UpdateJobsDeps): UpdateJobs {
-  const { repo, versions, now = () => new Date(), newId = randomUUID } = deps
+  const { repo, versions, now = () => new Date(), newId = randomUUID, wait = pause } = deps
   const stamp = () => now().toISOString()
   const silentSince = () => new Date(now().getTime() - SILENT_MS).toISOString()
   const running = new Map<string, () => void>()
@@ -95,7 +97,15 @@ export function createUpdateJobs(deps: UpdateJobsDeps): UpdateJobs {
   /** The newest update as it really stands: a silent one stopped, and a review without its draft is over. */
   async function current(guidelineId: string): Promise<UpdateRow | null> {
     const row = await repo.latest(guidelineId)
-    if (row?.status === 'running' && Date.parse(row.beatAt) < Date.parse(silentSince())) await close(row, 'stopped', LOST)
+    const isSilent = row?.status === 'running' && Date.parse(row.beatAt) < Date.parse(silentSince())
+    // What is paid for is finished, not thrown away.
+    if (isSilent && row.result) {
+      if (running.has(row.id)) return row
+      await settlePaid(row, row.result).catch((err: unknown) => {
+        if (!(err instanceof TrackingError)) throw err
+        return close(row, 'failed', err.message)
+      })
+    } else if (isSilent) await close(row, 'stopped', LOST)
     else if (row?.status === 'review' && (await versions.list(guidelineId)).draft === null) {
       const made = await versions.madeFromOf(guidelineId)
       await close(row, made !== null && made.id === row.toVersionId ? 'saved' : 'discarded')
@@ -152,16 +162,49 @@ export function createUpdateJobs(deps: UpdateJobsDeps): UpdateJobs {
     return deps.update({ ...work, items, categories, before: await deps.textOf(guidelineId, row.fromVersionId!) })
   }
 
-  async function finish(row: UpdateRow, { draft, result }: Made): Promise<void> {
-    const paid = { result, costUsd: result.costUsd }
-    // Also the last look at whether the update is still wanted.
-    if (!(await repo.patch(row.id, { ...paid, beatAt: stamp() }, 'running'))) return
-    if (result.questions.every(changesNothing)) {
+  /** Tries again after a short database error. A refusal is final. */
+  async function insist<T>(work: () => Promise<T>): Promise<T> {
+    for (const ms of KEEP_WAITS_MS) {
+      try {
+        return await work()
+      } catch (err) {
+        if (err instanceof TrackingError) throw err
+        logged('Could not keep a paid update yet', err)
+        await wait(ms)
+      }
+    }
+    return work()
+  }
+
+  /** The draft as the kept result has it. */
+  async function draftFrom(guidelineId: string, { questions }: UpdateResult): Promise<Draft> {
+    const items = questions.flatMap((q) => q.now ?? q.was ?? [])
+    return { items, categories: tidyCategories(await versions.currentCategories(guidelineId), items) }
+  }
+
+  /** Opens the review of a result that is kept already. Can be done again after it failed halfway. */
+  async function settlePaid(row: UpdateRow, result: UpdateResult, made?: Draft): Promise<void> {
+    if (!needsReview(result)) {
       await repo.patch(row.id, { status: 'nothing_changed', finishedAt: stamp() }, 'running')
       return
     }
-    await versions.fillDraft(row.guidelineId, draft, { id: row.toVersionId, versionNo: row.toVersionNo, label: row.toLabel }, row.startedBy)
+    if (!(await versions.isDraftFrom(row.guidelineId, row.toVersionId))) {
+      const draft = made ?? await draftFrom(row.guidelineId, result)
+      await versions.fillDraft(row.guidelineId, draft, { id: row.toVersionId, versionNo: row.toVersionNo, label: row.toLabel }, row.startedBy)
+    }
     await repo.patch(row.id, { status: 'review' }, 'running')
+  }
+
+  async function finish(row: UpdateRow, { draft, result }: Made): Promise<void> {
+    // Also the last look at whether the update is still wanted.
+    if (!(await insist(() => repo.patch(row.id, { result, costUsd: result.costUsd, beatAt: stamp() }, 'running')))) return
+    try {
+      await insist(() => settlePaid(row, result, draft))
+    } catch (err) {
+      if (err instanceof TrackingError) throw err
+      // The result is kept: the next look at this update finishes it.
+      logged(`The paid update of guideline ${row.guidelineId} waits for the database`, err)
+    }
   }
 
   async function run(row: UpdateRow, apiKey: string): Promise<void> {
@@ -199,9 +242,11 @@ export function createUpdateJobs(deps: UpdateJobsDeps): UpdateJobs {
     await versions.changeDraft(guidelineId, (draft, latest) => withQuestion(draft, latest, question.itemId, to, order), userId)
     const decided = withDecision(result, question.itemId, decision)
     await repo.patch(row.id, { result: decided }, 'review')
-    if (decided.questions.some(isUndecided) || await versions.hasUnsavedChanges(guidelineId)) return
+    if (decided.questions.some(isLeft)) return
     await close(row, 'nothing_changed')
-    await versions.discard(guidelineId)
+    // Edits by hand stay, but they are no update to the newer PDF.
+    if (await versions.hasUnsavedChanges(guidelineId)) await versions.forgetUpdate(guidelineId)
+    else await versions.discard(guidelineId)
   }
 
   return {
@@ -243,6 +288,13 @@ export function createUpdateJobs(deps: UpdateJobsDeps): UpdateJobs {
       await change(row, question, 'undone', question.was, userId)
     }),
 
+    redo: (guidelineId, itemId, userId) => inLine(guidelineId, async () => {
+      const row = await inReview(guidelineId)
+      const question = row.result.questions.find((q) => q.itemId === itemId && q.decision === 'undone')
+      if (!question) throw new TrackingError(404, 'This change was not undone. Reload the page.')
+      await change(row, question, 'applied', question.now, userId)
+    }),
+
     decide: (guidelineId, itemId, decision, userId) => inLine(guidelineId, async () => {
       const row = await inReview(guidelineId)
       const question = row.result.questions.find((q) => q.itemId === itemId && q.kind === 'remove')
@@ -256,7 +308,8 @@ export function createUpdateJobs(deps: UpdateJobsDeps): UpdateJobs {
     async finishReview(guidelineId, how) {
       try {
         const row = await repo.latest(guidelineId)
-        if (row?.status === 'review') await close(row, how)
+        const hadNothing = how === 'discarded' && !row?.result?.questions.some(isLeft)
+        if (row?.status === 'review') await close(row, hadNothing ? 'nothing_changed' : how)
       } catch (err) {
         // The checklist is saved or discarded already; the next look at the update finds that out.
         logged('Could not close a review', err)

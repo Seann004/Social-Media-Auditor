@@ -6,6 +6,9 @@ import type { PdfText } from '../guidelineTracking/types.js'
 
 /** Finds the clause a checklist question was written from: by its quote, or by the number printed in the document. */
 
+/** A run of sentences: its first and last one. */
+export interface Stretch { from: number; to: number }
+
 /** quote: word for word. alike: in nearly the same words. number: only its printed number fits. */
 export interface Place {
   page: number
@@ -103,8 +106,8 @@ export function placesOfWords(index: TextIndex, words: readonly string[]): Place
   return places
 }
 
-/** The stretch of about the quote's length that shares the most with it. */
-export function mostAlike(index: TextIndex, words: readonly string[]): Place | null {
+/** The stretch of about the quote's length that shares the most with it. With `through`: only one that touches one of these. */
+export function mostAlike(index: TextIndex, words: readonly string[], through?: readonly Stretch[]): Place | null {
   const wanted = new Set(phrasesOf(words))
   if (wanted.size === 0) return null
   const starts = new Set([...wanted].flatMap((phrase) => index.holders.get(phrase) ?? []))
@@ -115,6 +118,7 @@ export function mostAlike(index: TextIndex, words: readonly string[]): Place | n
     for (let to = from; to < index.words.length && size < words.length * 1.5; to += 1) {
       size += index.words[to].length
       for (const phrase of phrasesOf(index.words[to])) if (wanted.has(phrase)) seen.add(phrase)
+      if (through && !through.some((t) => t.from <= to && from <= t.to)) continue
       const share = seen.size / wanted.size
       if (share > best.share || (share === best.share && size < best.size)) best = { share, size, from, to }
     }

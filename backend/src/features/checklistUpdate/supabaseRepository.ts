@@ -65,7 +65,7 @@ export function createSupabaseUpdateRepository(db: SupabaseClient): UpdateReposi
       return (changed ?? []).length > 0
     },
     async stopSilent(before, patch) {
-      const changed = read<unknown[]>('stopSilent', await db.from(TABLE).update(dbSafe(patch)).eq('status', 'running').lt('beatAt', before).select('id'))
+      const changed = read<unknown[]>('stopSilent', await db.from(TABLE).update(dbSafe(patch)).eq('status', 'running').is('result', null).lt('beatAt', before).select('id'))
       return (changed ?? []).length
     },
     async isPdfInUse(versionId) {

@@ -25,3 +25,14 @@ export const withDecision = (result: UpdateResult, itemId: string, decision: Dec
 
 export const canUndo = (q: QuestionDecision): boolean => q.decision === 'applied' && (q.kind === 'changed' || q.kind === 'clause_updated' || q.kind === 'new')
 export const isUndecided = (q: QuestionDecision): boolean => q.decision === 'waiting'
+
+const sameQuestion = (a: VersionItem, b: VersionItem) => JSON.stringify(a) === JSON.stringify(b)
+export const changesNothing = ({ was, now }: QuestionDecision): boolean => was !== null && now !== null && sameQuestion(was, now)
+
+/** Whether an admin has something to look at: a changed question, or something that Claude did not judge. */
+export const needsReview = ({ questions, outcomes }: UpdateResult): boolean =>
+  !questions.every(changesNothing) || questions.some((q) => q.notJudged) || outcomes.some((o) => o.outcome === 'not_judged')
+
+/** Whether the checklist still differs through this update, or an admin still has to decide. */
+export const isLeft = (q: QuestionDecision): boolean =>
+  isUndecided(q) || q.decision === 'removed' || (q.decision === 'applied' && !changesNothing(q))

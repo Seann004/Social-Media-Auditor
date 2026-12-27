@@ -18,7 +18,7 @@ export function createMemoryChecklistUpdates(): { repo: UpdateRepository; rows: 
       return true
     },
     stopSilent: async (before, patch) => {
-      const lost = rows.filter((r) => r.status === 'running' && r.beatAt < before)
+      const lost = rows.filter((r) => r.status === 'running' && r.result === null && r.beatAt < before)
       lost.forEach((r) => Object.assign(r, patch))
       return lost.length
     },

@@ -139,10 +139,16 @@ function weighPassage(text: string, isNew: boolean): Verdict | null {
   return isNew ? verdict('stricter', `A new ${what} was added.`) : verdict('looser', `A ${what} was deleted.`)
 }
 
+/** Moved text can be reworded too. Its printed number is no part of what it says. */
+function weighMoved(before: string, after: string): Verdict | null {
+  const [old, now] = [before, after].map((text) => text.replace(ITEM_NUMBER, ''))
+  return isSameLetters(old, now) ? verdict('same', 'The text moved. Its words did not change.') : weighRewording(old, now)
+}
+
 /** What a change means, when fixed rules can tell. Null when it takes reading. */
 export function meaningByRules({ type, before, after }: Judged): Meaning | null {
   const found =
-    type === 'moved' ? verdict('same', 'The text moved. Its words did not change.')
+    type === 'moved' && before && after ? weighMoved(before.text, after.text)
     : before && after ? weighRewording(before.text, after.text)
     : weighPassage((after ?? before)?.text ?? '', after !== null)
   return found && { ...found, by: 'rules' }

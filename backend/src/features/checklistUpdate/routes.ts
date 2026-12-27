@@ -32,6 +32,12 @@ export function addChecklistUpdateRoutes(router: Router, jobs: UpdateJobs, versi
     res.json(await reviewed(guidelineId))
   }))
 
+  router.post(`${base}/items/:itemId/redo`, admin, handle(async (req, res) => {
+    const { guidelineId, itemId } = req.params
+    await jobs.redo(guidelineId, itemId, req.user!.userId)
+    res.json(await reviewed(guidelineId))
+  }))
+
   router.post(`${base}/items/:itemId/removal`, admin, handle(async (req, res) => {
     const { guidelineId, itemId } = req.params
     await jobs.decide(guidelineId, itemId, parse(removalBody, req.body).decision, req.user!.userId)

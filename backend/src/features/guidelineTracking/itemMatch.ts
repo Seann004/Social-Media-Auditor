@@ -12,12 +12,12 @@ function rowsOf(words: readonly string[]): Set<string> {
   return rows
 }
 
-/** How much of the shorter text is in the longer one, from 0 to 1. */
-export function shared(a: string, b: string): number {
-  const [short, long] = [wordsOf(a), wordsOf(b)].sort((x, y) => x.length - y.length)
-  if (short.length < MIN_WORDS) return 0
-  const [inShort, inLong] = [rowsOf(short), rowsOf(long)]
-  return [...inShort].filter((row) => inLong.has(row)).length / inShort.size
+/** How much of a text is in a quote, from 0 to 1. A quote of only a part of it does not cover the rest. */
+function heldIn(text: string, quote: string): number {
+  const words = wordsOf(text)
+  if (words.length < MIN_WORDS) return 0
+  const [own, quoted] = [rowsOf(words), rowsOf(wordsOf(quote))]
+  return [...own].filter((row) => quoted.has(row)).length / own.size
 }
 
 /** The lines of an item's clause: its headings, and the text itself. Wrapped text counts as one. */
@@ -27,6 +27,6 @@ const isHeading = (line: string): boolean => line.includes('->')
 /** The clause without the headings that the checklists put above it. */
 export const clauseBody = (text: string | null): string => clauseLines(text ?? '').filter((line) => !isHeading(line)).join(' ')
 
-/** Whether the checklist has a question about this text already. */
-export const isCovered = (text: string, items: readonly { verbatimClauseText: string | null }[]): boolean =>
-  items.some((item) => shared(text, clauseBody(item.verbatimClauseText)) >= COVERED)
+/** The questions whose clause holds this text already. */
+export const covering = <T extends { verbatimClauseText: string | null }>(text: string, items: readonly T[]): T[] =>
+  items.filter((item) => heldIn(text, clauseBody(item.verbatimClauseText)) >= COVERED)

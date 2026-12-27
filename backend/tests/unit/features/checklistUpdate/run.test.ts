@@ -239,6 +239,99 @@ describe('what is asked', () => {
   })
 })
 
+describe('a rule that moved', () => {
+  const FILLER = ['5.1 Services must publish their rules in words that a child can read.', '5.2 Services must name one person who answers for child safety.', '5.3 Services must train every moderator before the first day of work.']
+
+  it('goes to Claude when it was reworded on the way', async () => {
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', '24 months'), outcome: 'changes_question', reason: 'Longer.', questions: [idOf(sent, 'Q', '12 months?')] }] }),
+      questions: (sent) => ({ questions: [{ id: idOf(sent, 'Q', '12 months?'), decision: 'changed', reason: 'Longer.', changes: [idOf(sent, 'C', '24 months')], question: 'Are reports kept for 24 months?' }] }),
+    })
+    const { result } = await update([keep], [REPORT, KEEP, ...FILLER, LAST], [REPORT, ...FILLER, LAST, KEEP_LONGER.replace('4.2', '9.2')])
+    expect(of(result.questions, 'id-keep')).toMatchObject({ kind: 'changed', now: { itemDescription: 'Are reports kept for 24 months?', reference: '9.2' } })
+  })
+})
+
+describe('text that the guideline repeats', () => {
+  const RULE = 'Services must test the safety settings of the service once each year.'
+  const [FIRST, SECOND] = [`3.1 ${RULE}`, `5.1 ${RULE}`]
+  const yearly = question('id-yearly', 'Are the settings tested once each year?', RULE, { reference: '5.1' })
+  const EXTRA = '5.2 Services must send the outcome of the safety test to the regulator.'
+
+  it('leaves a question with its own clause when that did not change', async () => {
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'to the regulator'), outcome: 'changes_question', reason: 'About the test.', questions: [idOf(sent, 'Q', 'tested once')] }] }),
+      questions: (sent) => ({ questions: [{ id: idOf(sent, 'Q', 'tested once'), decision: 'same', reason: 'Still once each year.', changes: [] }] }),
+    })
+    const { draft } = await update([yearly], [FIRST, REPORT, SECOND, LAST], [FIRST, REPORT, SECOND, EXTRA, LAST])
+    expect(draft.items[0]).toMatchObject({ reference: '5.1', verbatimClauseText: SECOND })
+  })
+
+  it('follows the clause that changed, not its twin that did not', async () => {
+    const TWICE = SECOND.replace('once', 'twice')
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'twice each'), outcome: 'changes_question', reason: 'More often.', questions: [idOf(sent, 'Q', 'tested once')] }] }),
+      questions: (sent) => ({ questions: [{ id: idOf(sent, 'Q', 'tested once'), decision: 'changed', reason: 'More often.', changes: [idOf(sent, 'C', 'twice each')], question: 'Are the settings tested twice each year?' }] }),
+    })
+    const { draft } = await update([yearly], [FIRST, REPORT, SECOND, LAST], [FIRST, REPORT, TWICE, LAST])
+    expect(sentOf(bodiesOf('questions')[0])).toContain(`"newClause": "${TWICE}"`)
+    expect(draft.items[0]).toMatchObject({ itemDescription: 'Are the settings tested twice each year?', reference: '5.1', verbatimClauseText: TWICE })
+  })
+})
+
+describe('what Claude left out', () => {
+  it('marks a question without an answer, also when another one was answered', async () => {
+    const other = question('id-other', 'Is every record of a report complete?', KEEP.slice(4), { reference: '4.2' })
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', '24 months'), outcome: 'changes_question', reason: 'Longer.', questions: [idOf(sent, 'Q', '12 months?'), idOf(sent, 'Q', 'complete?')] }] }),
+      questions: (sent) => (sent.includes('12 months?') ? { questions: [{ id: idOf(sent, 'Q', '12 months?'), decision: 'changed', reason: 'Longer.', changes: [idOf(sent, 'C', '24 months')], question: 'Are reports kept for 24 months?' }] } : { questions: [] }),
+    })
+    const { result } = await update([keep, other], [KEEP], [KEEP_LONGER])
+    expect(of(result.questions, 'id-other')).toMatchObject({ kind: 'same', notJudged: true, reason: expect.stringContaining('look at it yourself'), changes: [{ after: expect.stringContaining('24 months') }] })
+    expect(of(result.questions, 'id-keep').notJudged).toBeUndefined()
+  })
+
+  it('says so when the clause of a question was not found in the older PDF', async () => {
+    const lost = question('id-lost', 'Is it kind?', null)
+    answers({ changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'gambling'), outcome: 'not_a_rule', reason: 'x' }] }) })
+    const { result } = await update([lost], [REPORT, LAST], [REPORT, ADS, LAST])
+    expect(of(result.questions, 'id-lost')).toMatchObject({ kind: 'same', reason: expect.stringContaining('was not found in the older PDF') })
+  })
+
+  it('names a requirement that got no question, next to one that did', async () => {
+    const wanted = ['Services must not show gambling adverts to children.', 'Services must delete location records of children.']
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'gambling'), outcome: 'new_requirement', reason: 'New.', requirements: wanted.map((statement) => ({ section: 'Safety', statement, level: 'requirement' })) }] }),
+      checks: { checks: [{ requirementId: 'R1', text: 'Are gambling adverts kept away?' }] },
+    })
+    const { draft, result } = await update([report], [REPORT, LAST], [REPORT, ADS, LAST])
+    expect(draft.items).toHaveLength(2)
+    expect(result.outcomes[0]).toMatchObject({ outcome: 'not_judged', reason: expect.stringContaining(wanted[1]), itemIds: [draft.items[1].itemId] })
+  })
+
+  it('believes Claude about a new rule of which the checklist quotes only the start', async () => {
+    const start = question('id-start', 'Can users be blocked?', 'Services must give children a simple way')
+    const LONG = '4.5 Services must give children a simple way to block other users, and must delete every location record of the child within ten days.'
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'block other users'), outcome: 'new_requirement', reason: 'New.', requirements: [{ section: 'Safety', statement: 'Services must delete location records of children.', level: 'requirement' }] }] }),
+      checks: { checks: [{ requirementId: 'R1', text: 'Are location records deleted within ten days?' }] },
+    })
+    expect((await update([start], [REPORT, LAST], [REPORT, LONG, LAST])).draft.items).toHaveLength(2)
+  })
+
+  it('takes no change as a reason that was not shown with the question', async () => {
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'gambling'), outcome: 'not_a_rule', reason: 'x' }, { id: idOf(sent, 'C', '24 months'), outcome: 'changes_question', reason: 'x', questions: [idOf(sent, 'Q', '12 months?')] }, { id: idOf(sent, 'C', 'the parent'), outcome: 'changes_question', reason: 'x', questions: [idOf(sent, 'Q', 'Is the child told')] }] }),
+      questions: (sent) => ({ questions: [
+        ...(sent.includes('12 months?') ? [{ id: idOf(sent, 'Q', '12 months?'), decision: 'changed', reason: 'x', changes: ['C2'], question: 'Are reports kept for 24 months?' }] : []),
+        ...(sent.includes('Is the child told') ? [{ id: idOf(sent, 'Q', 'Is the child told'), decision: 'same', reason: 'x', changes: [] }] : []),
+      ] }),
+    })
+    const { result } = await update([keep, tell], [REPORT, KEEP, TELL, LAST], [REPORT, KEEP_LONGER, TELL.replace('the child', 'the parent'), LAST])
+    expect(of(result.questions, 'id-keep')).toMatchObject({ kind: 'same', notJudged: true })
+  })
+})
+
 describe('when Claude fails', () => {
   const run = () => update([report], [REPORT, LAST], [REPORT, ADS, LAST])
   it.each([

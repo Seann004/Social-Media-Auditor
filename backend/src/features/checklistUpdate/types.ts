@@ -25,6 +25,8 @@ export interface QuestionDecision {
   reason: string | null
   changes: EvidenceChange[]
   decision: Decision
+  /** Claude gave no clear answer: it stayed as it was, but nobody checked it. */
+  notJudged?: true
 }
 
 /** What became of a guideline change. */

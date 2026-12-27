@@ -39,7 +39,7 @@ let jobs: ReturnType<typeof createUpdateJobs>
 let pdfIds: string[]
 let key: string
 let now: Date
-let runs: { finish: (outcome?: 'full' | 'removal' | 'nothing') => Promise<void>; fail: (err: Error) => Promise<void>; input: { items: readonly VersionItem[] } }[]
+let runs: { finish: (outcome?: keyof typeof OUTCOMES) => Promise<void>; fail: (err: Error) => Promise<void>; input: { items: readonly VersionItem[] } }[]
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 const result = (questions: object[]) => ({ questions, outcomes: [], costUsd: 0.6, inputTokens: 1, outputTokens: 1 }) as never
@@ -50,6 +50,7 @@ const OUTCOMES = {
     { itemId: 'n', kind: 'new', was: null, now: NEW, reason: 'New rule.', changes: evidence, decision: 'applied' },
   ]) },
   removal: { draft: { items: [A, B], categories: ['Safety'] }, result: result([{ itemId: 'b', kind: 'remove', was: B, now: null, reason: 'Gone.', changes: evidence, decision: 'waiting' }]) },
+  unjudged: { draft: { items: [A, B], categories: ['Safety'] }, result: { ...(result([]) as object), outcomes: [{ change: evidence[0], outcome: 'not_judged', reason: 'No answer.', itemIds: [] }] } },
   nothing: { draft: { items: [A, B], categories: ['Safety'] }, result: result([]) },
 }
 
@@ -74,7 +75,7 @@ beforeEach(async () => {
   })
   jobs = createUpdateJobs({
     repo: updates.repo, versions, listPdfs: tracking.repo.listVersions, textOf: tracker.textOf, apiKey: () => key, now: clock,
-    update: pretend, create: (input) => pretend({ ...input, items: [] }),
+    wait: async () => {}, update: pretend, create: (input) => pretend({ ...input, items: [] }),
   })
   app = express()
   app.use(express.json())
@@ -233,6 +234,37 @@ describe('while it runs', () => {
     expect((await versions.list(G)).draft).toBeNull()
   })
 
+  it('asks for a review when Claude did not judge every change, also when no question changed', async () => {
+    await start()
+    await settle()
+    await runs[0].finish('unjudged')
+    expect(await latest()).toMatchObject({ status: 'review', result: { outcomes: [{ outcome: 'not_judged' }] } })
+  })
+
+  it('keeps the paid result through a short database error', async () => {
+    await start()
+    await settle()
+    const patch = updates.repo.patch
+    let failures = 2
+    updates.repo.patch = async (id, change, status) => {
+      if (change.status === 'review' && failures > 0) { failures -= 1; throw new Error('connection lost') }
+      return patch(id, change, status)
+    }
+    await runs[0].finish()
+    expect((await latest()).status).toBe('review')
+    expect(await texts()).toContain('Is age verified twice?')
+  })
+
+  it('finishes a paid update whose server stopped just before the review', async () => {
+    const { result: paid } = OUTCOMES.full
+    updates.rows.push({ id: 'paid', guidelineId: G, kind: 'update', fromVersionId: pdfIds[0], fromVersionNo: 1, fromLabel: null, toVersionId: pdfIds[1], toVersionNo: 2, toLabel: null, status: 'running', reason: null, result: paid, costUsd: 0.6, startedBy: null, startedAt: now.toISOString(), beatAt: now.toISOString(), finishedAt: null } satisfies UpdateRow)
+    now = new Date(now.getTime() + 121_000)
+    await jobs.stopLost()
+    expect((await latest()).status).toBe('review')
+    expect(await texts()).toEqual(['Is age verified twice?', 'Are records kept?', 'Is there a report button?'])
+    expect((await versions.list(G)).next).toBe('2.0')
+  })
+
   it('ends without a review when nothing has to change', async () => {
     await start()
     await settle()
@@ -279,6 +311,37 @@ describe('the review', () => {
     expect((await latest()).status).toBe('nothing_changed')
     expect((await versions.list(G)).draft).toBeNull()
     expect(await saved()).toEqual(['1.0'])
+  })
+
+  it('leaves only your own edits, as v1.1, after every change of the update is undone', async () => {
+    await toReview()
+    await send('patch', '/checklist-draft/items/b', { itemDescription: 'Are records kept well?' })
+    for (const path of ['a/undo', 'n/undo']) await send('post', `/checklist-update/items/${path}`)
+    await send('post', '/checklist-update/items/b/removal', { decision: 'keep' })
+    expect((await latest()).status).toBe('nothing_changed')
+    expect(await texts()).toEqual(['Is age verified?', 'Are records kept well?'])
+    await send('post', '/checklist-draft/save')
+    expect(await saved()).toEqual(['1.1', '1.0'])
+  })
+
+  it('uses an undone change again', async () => {
+    await toReview()
+    for (const id of ['a', 'n']) {
+      await send('post', `/checklist-update/items/${id}/undo`)
+      expect((await send('post', `/checklist-update/items/${id}/redo`)).status).toBe(200)
+    }
+    expect(await texts()).toEqual(['Is age verified twice?', 'Are records kept?', 'Is there a report button?'])
+    expect((await latest()).result.questions.map((q: { decision: string }) => q.decision)).toEqual(['applied', 'waiting', 'applied'])
+    expect((await send('post', '/checklist-update/items/a/redo')).status).toBe(404)
+    expect((await send('post', '/checklist-update/items/a/redo', undefined, 'head_auditor')).status).toBe(403)
+  })
+
+  it('is over without a change when it had nothing to save', async () => {
+    await start()
+    await settle()
+    await runs[0].finish('unjudged')
+    await jobs.finishReview(G, 'discarded')
+    expect((await latest()).status).toBe('nothing_changed')
   })
 
   it('also when the only thing was a removal that is kept', async () => {

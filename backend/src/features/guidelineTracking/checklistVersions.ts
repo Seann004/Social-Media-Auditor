@@ -63,6 +63,10 @@ export interface ChecklistVersions {
   changeDraft(guidelineId: string, change: (draft: Draft, latest: Draft) => Draft, userId: string | null): Promise<void>
   /** Puts a finished AI update in the draft. The next save takes the number of its PDF (v2.0). */
   fillDraft(guidelineId: string, content: Draft, madeFrom: PdfRef, userId: string | null): Promise<void>
+  /** Whether the draft holds a finished AI update from this PDF. */
+  isDraftFrom(guidelineId: string, versionId: string | null): Promise<boolean>
+  /** The draft holds only edits by hand from now on: the next save counts on from the last version (v1.1). */
+  forgetUpdate(guidelineId: string): Promise<void>
   hasUnsavedChanges(guidelineId: string): Promise<boolean>
   /** The PDF the current checklist was made from, with its number of today. Null when that is not known. */
   madeFromOf(guidelineId: string): Promise<PdfRef | null>
@@ -372,6 +376,16 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
     async fillDraft(guidelineId, content, { id, versionNo, label }, userId) {
       const old = await replaceable(guidelineId, (await ensureFirst(guidelineId))[0])
       await replaceDraft({ ...newDraft(guidelineId, content, userId), basedOnVersionId: id, basedOnVersionNo: versionNo, basedOnLabel: label }, old)
+    },
+
+    async isDraftFrom(guidelineId, versionId) {
+      const draft = await repo.getDraft(guidelineId)
+      return isUpdate(draft) && draft!.basedOnVersionId === versionId
+    },
+
+    async forgetUpdate(guidelineId) {
+      const draft = await repo.getDraft(guidelineId)
+      if (draft && isUpdate(draft)) await putDraft({ ...draft, ...NO_PDF, updatedAt: stampAfter(draft.updatedAt) }, draft.updatedAt)
     },
 
     async hasUnsavedChanges(guidelineId) {

@@ -116,7 +116,14 @@ describe('text that came, went or moved', () => {
     })
   it('sees no new meaning in a move, or in punctuation and capitals', () => {
     expect(meaningByRules(change('moved', 'Accounts are private.', 'Accounts are private.'))?.direction).toBe('same')
+    expect(meaningByRules(change('moved', '4.2 Accounts are private.', '9.2 Accounts are private.'))).toMatchObject({ direction: 'same', reason: expect.stringContaining('moved') })
     expect(direction('Services must verify, age', 'services must verify age.')).toBe('same')
+  })
+
+  it('weighs moved text whose words changed too', () => {
+    const [old, now] = ['4.2 Services must keep reports for at least 12 months.', '9.2 Services must keep reports for at least 24 months.']
+    expect(meaningByRules(change('moved', old, now))?.direction).toBe('stricter')
+    expect(meaningByRules(change('moved', old, '9.2 Services may delete reports when a parent asks.'))).toBeNull()
   })
 })
 

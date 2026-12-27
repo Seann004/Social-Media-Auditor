@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createFollower } from '../../../../src/features/checklistUpdate/follow.js'
 import { createTextIndex, locateQuestions } from '../../../../src/features/checklistUpdate/places.js'
 import { sortQuestions } from '../../../../src/features/checklistUpdate/sortQuestions.js'
 import type { VersionItem } from '../../../../src/features/guidelineTracking/checklistVersionRepository.js'
@@ -12,7 +13,8 @@ const TELL = '4.3 Services must tell the child within two days what happened wit
 async function sort(items: VersionItem[], before: string[], after: string[] | string[][]) {
   const [old, now] = [await documentOf(before), await documentOf(...(Array.isArray(after[0]) ? after as string[][] : [after as string[]]))]
   const [a, b] = [createTextIndex(old), createTextIndex(now)]
-  return sortQuestions({ items, before: locateQuestions(items, a), beforeText: a, afterText: b, changes: await changesOf(old, now) })
+  const changes = await changesOf(old, now)
+  return sortQuestions({ items, before: locateQuestions(items, a), changes, follower: createFollower(a, b, changes) })
 }
 const locate = async (item: VersionItem, ...lines: string[]) => locateQuestions([item], createTextIndex(await documentOf(lines))).get(item.itemId)
 

@@ -63,6 +63,7 @@ const Answer = z.object({
   directHarm: z.unknown().optional(),
 })
 
+/** `known`: the changes that were given with this question. */
 function readAnswer(raw: unknown, known: ReadonlySet<string>): QuestionAnswer | null {
   const parsed = Answer.safeParse(raw)
   if (!parsed.success) return null
@@ -79,7 +80,7 @@ function readAnswer(raw: unknown, known: ReadonlySet<string>): QuestionAnswer | 
 
 export async function judgeQuestions(input: ClaudeInput & { questions: readonly JudgedQuestion[] }, deps: ClaudeCallDeps): Promise<{ answers: Map<string, QuestionAnswer> } & Tokens> {
   const things = input.questions.map((q, i) => ({ ...q, id: `Q${i + 1}` }))
-  const known = new Set(input.questions.flatMap((q) => q.changes.map((c) => `C${c.id}`)))
+  const given = new Map(things.map((q) => [q.id, new Set(q.changes.map((c) => `C${c.id}`))]))
   const { answers, ...tokens } = await askInParts(input, {
     things,
     perPart: QUESTIONS_PER_PART,
@@ -94,7 +95,7 @@ export async function judgeQuestions(input: ClaudeInput & { questions: readonly 
       return `<changes>\n${JSON.stringify(changes.map(changeEntry), null, 1)}\n</changes>\n<questions>\n${JSON.stringify(questions, null, 1)}\n</questions>`
     },
     list: 'questions',
-    read: (raw) => readAnswer(raw, known),
+    read: (raw) => readAnswer(raw, given.get((raw as { id: string }).id)!),
   }, deps)
   return { answers: new Map(things.flatMap((q) => { const found = answers.get(q.id); return found ? [[q.item.itemId, found] as const] : [] })), ...tokens }
 }
