@@ -12,6 +12,8 @@ const db = await import('../../../src/services/dbService.js')
 
 const PHOTO = { url: 'https://store.test/photo.png', name: 'photo.png' }
 const rowsOf = (itemId = PI1) => tables.Audit_Result.filter((r) => r.itemId === itemId)
+/** Another auditor takes the AI's answer over right after it was read. What was read stays as it was. */
+const takenOverMeanwhile = () => afterNext('Audit_Result', 'select', () => { tables.Audit_Result = tables.Audit_Result.map((r) => (r.userId === U.head ? { ...r, userId: U.aud2 } : r)) })
 
 beforeEach(() => { resetTables(coreWorld()) })
 
@@ -98,7 +100,7 @@ describe('takeOverFilledAnswer', () => {
 
   it('leaves the answer to the first of two auditors who save at the same moment', async () => {
     fillIn()
-    afterNext('Audit_Result', 'select', () => { rowsOf()[0].userId = U.aud2 })
+    takenOverMeanwhile()
     await takeOverFilledAnswer(P, PI1, U.aud, 'compliant')
     expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.aud2, findings: AI_REASON })])
   })
@@ -106,7 +108,7 @@ describe('takeOverFilledAnswer', () => {
   it('removes nothing that another auditor has just taken over', async () => {
     fillIn()
     tables.Audit_Result.push(answer(P, PI1, U.aud, 'partially'))
-    afterNext('Audit_Result', 'select', () => { rowsOf()[0].userId = U.aud2 })
+    takenOverMeanwhile()
     await takeOverFilledAnswer(P, PI1, U.aud, null)
     expect(rowsOf().map((r) => r.userId)).toEqual([U.aud2, U.aud])
   })
