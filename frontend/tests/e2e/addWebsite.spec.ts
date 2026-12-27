@@ -6,6 +6,7 @@ import { ADMIN, GUIDELINE, installCoreStub, seedCoreSession } from './coreStub'
 
 const OTHER = { ...GUIDELINE, guidelineId: 'g-other', guidelineName: 'Privacy Rules', shortName: 'PR' }
 const NEW_PDF = 'https://new-regulator.test/code.pdf'
+const REFUSING_PAGE = 'https://closed-regulator.test/codes'
 const DEEPER_PAGE = 'https://new-regulator.test/industry/basic-online-safety-expectations'
 const DEEPER_PDF = 'https://new-regulator.test/files/bose-regulatory-guidance.pdf'
 /** A typed page with no PDF of its own: the guidance is on the page it links to. */
@@ -21,7 +22,7 @@ const DEEPER_PREVIEW = {
 const row = (guidelineId: string, tracked: boolean) => ({
   guidelineId, versionCount: tracked ? 1 : 0, latestVersionNo: tracked ? 1 : null, latestLabel: null, tracked, url: tracked ? 'https://regulator.test/code.pdf' : null,
   frequency: tracked ? 'weekly' : null, nextCheckAt: null, lastStatus: tracked ? 'first_version' : null, lastDetail: null, lastCheckedAt: tracked ? '2026-12-01T09:00:00Z' : null,
-  unreviewed: false, pendingUpdates: 0,
+  unreviewed: false, waitingPdfs: 0,
 })
 const done = (guidelineId: string) => ({
   guidelineId,
@@ -49,6 +50,7 @@ async function installWebsitesStub(page: Page, start: 'empty' | 'one') {
     }
     if (at === 'POST /guideline-tracking/preview') {
       const { url } = request.postDataJSON()
+      if (url === REFUSING_PAGE) return json(route, { kind: 'blocked', url, problem: 'refused', reason: 'The website refuses automated visits (HTTP 403).' })
       return json(route, url === DEEPER_PAGE ? DEEPER_PREVIEW : { kind: 'pdf', url, pageCount: 3 })
     }
     if (at === 'POST /guideline-tracking/guidelines') {
@@ -112,7 +114,7 @@ test('creates a guideline of my own from its website', async ({ page }) => {
   expect(stub.sent.at(-1)).toEqual({ at: 'POST /guideline-tracking/guidelines', body: { name: 'Youth Platform Code', url: NEW_PDF, mode: 'file', frequency: 'weekly' } })
 })
 
-for (const width of [390, 1440]) {
+for (const width of [390, 820, 1440]) {
   test(`tracks a PDF found one level below the typed page, ${width} wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
     const stub = await openPage(page, 'empty')
@@ -141,6 +143,23 @@ for (const width of [390, 1440]) {
     expect(stub.sent.at(-1)).toEqual({ at: 'POST /guideline-tracking/guidelines', body: { name: 'BOSE guidance', url: DEEPER_PAGE, mode: 'link', documentUrl: DEEPER_PDF, frequency: 'weekly' } })
   })
 
+  test(`a website that refuses the app is not added, and says why, ${width} wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const stub = await openPage(page, 'empty')
+    await page.getByRole('button', { name: 'Add website' }).click()
+    const add = page.getByRole('dialog', { name: 'Add website' })
+    await add.getByRole('radio', { name: 'Create my own' }).check()
+    await add.getByLabel('Name of the guideline').fill('Closed code')
+    await add.getByRole('button', { name: 'Next' }).click()
+    const track = page.getByRole('dialog', { name: 'Track a web address' })
+    await track.getByLabel('Web address').fill(REFUSING_PAGE)
+    await track.getByRole('button', { name: 'Open address' }).click()
+    await expect(track.getByRole('alert')).toContainText('It was not added')
+    await expect(track.getByRole('alert')).toContainText('The website refuses automated visits (HTTP 403).')
+    await expect(track.getByRole('button', { name: 'Start tracking' })).toHaveCount(0)
+    expect(stub.sent.map((s) => s.at)).toEqual(['POST /guideline-tracking/preview'])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  })
 
   test(`the empty page and the dialog fit a screen ${width} wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
