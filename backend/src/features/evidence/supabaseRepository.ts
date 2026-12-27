@@ -257,6 +257,11 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
       const row = unwrap('latestResultRunOfSource', await q.order('createdAt', { ascending: false }).limit(1).maybeSingle())
       return row ? toRun(row) : null
     },
+    async latestAudit(projectId) {
+      const q = admin.from('Evidence_Run').select('*').eq('projectId', projectId).eq('kind', 'audit').in('status', RESULT)
+      const row = unwrap('latestAudit', await q.order('createdAt', { ascending: false }).limit(1).maybeSingle())
+      return row ? toRun(row) : null
+    },
     async countRunsSince(projectId, iso) {
       const res = await admin
         .from('Evidence_Run')

@@ -8,8 +8,11 @@ import {
   APP_STEP_INPUT_TOKENS,
   APP_STEP_OUTPUT_TOKENS,
   APP_TOKENS_PER_ITEM,
+  AUDIT_ITEMS_PER_VISIT,
   AUDIT_MAX_USD,
+  AUDIT_READ_USD,
   AUDIT_VISIT_TOKENS,
+  AUDIT_VISIT_USD,
   USD_PER_1000_TOKENS,
 } from './config.js'
 
@@ -55,4 +58,19 @@ export function auditMaxUsd(env: Record<string, string | undefined> = process.en
 /** The tokens such an audit may use. */
 export function auditTokenCap(env: Record<string, string | undefined> = process.env): number {
   return Math.floor((auditMaxUsd(env) * 1_000) / USD_PER_1000_TOKENS)
+}
+
+export type AiProvider = 'claude' | 'groq'
+
+export interface AuditEstimate {
+  low: number
+  high: number
+}
+
+/** About what an audit of this many items costs, in whole US dollars, never over its limit. Null when the AI isn't paid for. */
+export function auditEstimate(items: number, provider: AiProvider | null, maxUsd: number): AuditEstimate | null {
+  if (provider !== 'claude') return null
+  const reading = items * AUDIT_READ_USD
+  const visiting = (items / AUDIT_ITEMS_PER_VISIT) * AUDIT_VISIT_USD
+  return { low: Math.min(maxUsd, Math.floor(reading)), high: Math.min(maxUsd, Math.ceil(reading + visiting)) }
 }

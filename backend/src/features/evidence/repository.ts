@@ -105,12 +105,14 @@ export interface EvidenceRepository {
   createRun(input: NewRun): Promise<EvidenceRun>
   updateRun(id: string, patch: RunPatch): Promise<EvidenceRun>
   getRun(id: string): Promise<EvidenceRun | null>
-  /** This one and the four below leave out the runs that only save an app's screens: they answer nothing. See listCollectRuns. */
+  /** This one and those below leave out the runs that only save an app's screens: they answer nothing. See listCollectRuns. */
   latestRun(projectId: string): Promise<EvidenceRun | null>
   /** Latest run with status completed or partial. */
   latestResultRun(projectId: string): Promise<EvidenceRun | null>
   /** Latest completed or partial run of one source (a run with no source is a pages run). */
   latestResultRunOfSource(projectId: string, source: RunSource): Promise<EvidenceRun | null>
+  /** Latest completed or partial audit of the whole checklist. */
+  latestAudit(projectId: string): Promise<EvidenceRun | null>
   countRunsSince(projectId: string, iso: string): Promise<number>
   /** Latest run that is queued, capturing or assessing. */
   activeRun(projectId: string): Promise<EvidenceRun | null>

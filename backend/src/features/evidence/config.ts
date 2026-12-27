@@ -270,6 +270,11 @@ export const AUDIT_MAX_CUT_OFF = 3
 export const AUDIT_MAX_USD = 15
 /** What 1,000 tokens of the app checks have cost with Claude, questions and answers together. */
 export const USD_PER_1000_TOKENS = 0.0036
+/** What one item of an audit costs, in US dollars, when it is read from the saved screens, and what looking for one in the app adds. */
+export const AUDIT_READ_USD = 0.044
+export const AUDIT_VISIT_USD = 0.185
+/** Of how many items one is expected to need such a visit, at most. */
+export const AUDIT_ITEMS_PER_VISIT = 3
 /** The longest one turn of an audit takes, whatever else happens: a turn ends by itself after SITTING_MS. */
 export const AUDIT_TIMEOUT_MS = 5_400_000
 /** Turns after which an audit ends with the answers it has, however little each one got done. */

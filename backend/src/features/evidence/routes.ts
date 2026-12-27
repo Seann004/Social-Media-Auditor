@@ -21,7 +21,7 @@ import { repoSuggestionInfo, type RepoSuggestionInfo } from './repoSuggestionInf
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import { createProjectLock, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
 import { startReassess, startRun, sweepStaleRuns, type RunStartDeps, type StartOutcome } from './runStart.js'
-import type { CapturedPage, PageSummary, Suggestion } from './types.js'
+import type { CapturedPage, EvidenceRun, PageSummary, Suggestion } from './types.js'
 import type { UrlGuard } from './urlGuard.js'
 import { latestDecisionViews, toDecisionView, toPageView, toRunView, toSuggestionView } from './views.js'
 
@@ -104,6 +104,16 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
       console.error(`[evidence] run ${runId}: could not read the code behind repo suggestions`, err instanceof Error ? err.message : err)
       return new Map()
     }
+  }
+
+  /** The last results, and over them what an audit that is still going on has answered so far. */
+  const currentSuggestions = async (projectId: string): Promise<{ run: EvidenceRun | null; found: Suggestion[] }> => {
+    const [last, active] = [await repo.latestResultRun(projectId), await repo.activeRun(projectId)]
+    const found = last ? await repo.listSuggestions(last.id) : []
+    const fresh = active?.kind === 'audit' ? await repo.listSuggestions(active.id) : []
+    if (fresh.length === 0) return { run: last, found }
+    const isAnswered = new Set(fresh.map((s) => s.itemId))
+    return { run: last ?? active, found: [...found.filter((s) => !isAnswered.has(s.itemId)), ...fresh] }
   }
 
   const answerStart = (res: Response, outcome: StartOutcome): void => {
@@ -197,7 +207,8 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
       // A lost run is failed here too, so the page that polls can offer a new run.
       await sweepStaleRuns(runDeps, req.params.id)
       const run = await repo.latestRun(req.params.id)
-      const pages = run ? await repo.listPageSummaries(run.capturedInRunId) : []
+      // An audit's pages are the hundreds of screens its visits saw, and nothing lists them.
+      const pages = run && run.kind !== 'audit' ? await repo.listPageSummaries(run.capturedInRunId) : []
       res.json({ run: run ? toRunView(run) : null, pages: pages.map(toPageView) })
     }),
   )
@@ -207,12 +218,11 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     ...common,
     onProject(BOTH),
     route(async (req, res) => {
-      const run = await repo.latestResultRun(req.params.id)
+      const { run, found } = await currentSuggestions(req.params.id)
       if (!run) {
         res.json({ run: null, suggestions: [], decisions: [] })
         return
       }
-      const found = await repo.listSuggestions(run.id)
       // By the ids the quotes name: a copy carried from another capture keeps its page link.
       const pageIds = [...new Set(found.flatMap((s) => s.quotes.map((q) => q.pageId)).filter((id): id is string => id !== null))]
       const summaries = pageIds.length > 0 ? await repo.getPageSummaries(pageIds) : []

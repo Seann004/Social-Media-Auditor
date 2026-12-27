@@ -68,10 +68,13 @@ export interface AuditData {
   listDuplicateGroups?(projectId: string): Promise<string[][]>
   getProjectAccess(projectId: string, userId: string, role: string): Promise<ProjectAccess | null>
   getSubmissionStatus(projectId: string): Promise<SubmissionStatus | null>
+  /** Moves a draft project to "in progress". Any other stays as it is. */
+  activateProject(projectId: string): Promise<void>
   applyAnswer(input: ApplyAnswerInput): Promise<AppliedAnswer>
 }
 
 export interface AuditDb {
+  activateProject(projectId: string): Promise<void>
   fetchProjectChecklistItems(projectId: string): Promise<DbChecklistItem[]>
   fetchAuditResults(projectId: string): Promise<DbAuditResult[]>
   upsertAuditResult(
@@ -185,6 +188,10 @@ export function createAuditData(opts: AuditDataOptions = {}): AuditData {
         helpText: i.helpText,
         evidenceSource: evidenceSourceOf(i.evidenceSource),
       }))
+    },
+
+    async activateProject(projectId) {
+      await (await db()).activateProject(projectId)
     },
 
     async listDuplicateGroups(projectId) {

@@ -1,6 +1,7 @@
 import express, { type Express } from 'express'
 import { createSessions, type Sessions } from '../auth/session.js'
 import type { AppliedAnswer, AuditData, ProjectAccess, ProjectInfo } from './auditData.js'
+import { createAutoAuditRouter, type AutoAuditRouterDeps } from './autoAuditRoutes.js'
 import { createAppRouter, type AppRouterDeps } from './appRoutes.js'
 import type { AppRepository } from './appRepository.js'
 import { createMemoryAppRepository } from './memoryAppRepository.js'
@@ -49,6 +50,8 @@ export interface FakeAudit extends AuditData {
   submission: Map<string, SubmissionStatus | null>
   applied: unknown[]
   projects: ProjectInfo[]
+  /** The projects that were moved to "in progress". */
+  activated: string[]
 }
 
 export function makeAudit(): FakeAudit {
@@ -58,6 +61,7 @@ export function makeAudit(): FakeAudit {
     [P3, 'not_submitted'],
   ])
   const applied: unknown[] = []
+  const activated: string[] = []
   const projects: ProjectInfo[] = [
     { projectId: P1, title: 'Audit one', platform: 'Example', headAuditorId: USERS.head.userId },
     { projectId: P2, title: 'Audit two', platform: 'Example', headAuditorId: USERS.headP2.userId },
@@ -67,6 +71,7 @@ export function makeAudit(): FakeAudit {
     submission,
     applied,
     projects,
+    activated,
     async listChecklistItems() {
       return [
         { id: 'item-1', guidelineId: 'g-1', category: 'Privacy', name: 'Item 1', text: 'Is it private?', helpText: '' },
@@ -93,6 +98,9 @@ export function makeAudit(): FakeAudit {
     async getSubmissionStatus(projectId) {
       return submission.has(projectId) ? (submission.get(projectId) ?? null) : null
     },
+    async activateProject(projectId) {
+      activated.push(projectId)
+    },
     async applyAnswer(input): Promise<AppliedAnswer> {
       applied.push(input)
       return { itemId: input.itemId, status: input.result, findings: input.findingsIfEmpty ?? null, evidenceImages: input.addImages ?? [] }
@@ -111,6 +119,11 @@ export interface World {
   enqueued: string[]
   queue: RunQueue
   sessions: Sessions
+  /** The runs this server is working on, for a stop. */
+  working: Set<string>
+  stopped: string[]
+  /** The audits that were ended here, and why. */
+  ended: [string, 'stopped' | 'lost'][]
   guardsMade: { count: number }
   token(user: TestUser): string
   auth(user: TestUser): { Authorization: string }
@@ -128,6 +141,7 @@ export interface WorldOptions {
   deps?: Partial<EvidenceRouterDeps>
   /** Replaces settings of the app router only, e.g. the guard and browser of a sign-in window. */
   appDeps?: Partial<AppRouterDeps>
+  autoDeps?: Partial<AutoAuditRouterDeps>
 }
 
 export function makeWorld(opts: WorldOptions = {}): World {
@@ -144,6 +158,10 @@ export function makeWorld(opts: WorldOptions = {}): World {
     guardsMade.count += 1
     return createUrlGuard({ lookup })
   }
+  const working = new Set<string>()
+  const stopped: string[] = []
+  const ended: World['ended'] = []
+  const secretKey = opts.secretKey === undefined ? TEST_SECRET_KEY : opts.secretKey
   const app = express()
   app.use(
     '/api',
@@ -171,13 +189,35 @@ export function makeWorld(opts: WorldOptions = {}): World {
       sessions,
       acquire,
       aiConfigured: opts.aiConfigured ?? true,
-      secretKey: opts.secretKey === undefined ? TEST_SECRET_KEY : opts.secretKey,
+      secretKey,
       requestsPerMinute: opts.requestsPerMinute,
       ...opts.appDeps,
     }),
+    createAutoAuditRouter({
+      repo,
+      appRepo,
+      audit,
+      queue,
+      server: TEST_SERVER,
+      sessions,
+      acquire,
+      provider: opts.aiConfigured === false ? null : 'claude',
+      secretKey,
+      requestsPerMinute: opts.requestsPerMinute,
+      stopRun(runId) {
+        if (!working.has(runId)) return false
+        stopped.push(runId)
+        return true
+      },
+      async endAudit(run, stop) {
+        ended.push([run.id, stop])
+        await repo.updateRun(run.id, { status: 'partial' })
+      },
+      ...opts.autoDeps,
+    }),
   )
   const token = (user: TestUser) => sessions.sign(user)
-  return { app, repo, appRepo, audit, enqueued, queue, sessions, guardsMade, token, auth: (u) => ({ Authorization: `Bearer ${token(u)}` }) }
+  return { app, repo, appRepo, audit, enqueued, queue, sessions, working, stopped, ended, guardsMade, token, auth: (u) => ({ Authorization: `Bearer ${token(u)}` }) }
 }
 
 /** A finished run with one page and one suggestion carrying one quote. */

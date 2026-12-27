@@ -20,7 +20,7 @@ import type { RepoRepository } from './repoRepository.js'
 import { unfinishedRepoItems } from './repoRunPlan.js'
 import type { EvidenceRepository } from './repository.js'
 import { unfinishedCategories } from './runPlan.js'
-import type { EvidenceRun, RunScope } from './types.js'
+import type { EvidenceRun, RunKind, RunScope } from './types.js'
 
 export interface RunStartDeps {
   repo: EvidenceRepository
@@ -39,9 +39,13 @@ export interface RunStartDeps {
   now?: () => number
 }
 
-export type StartOutcome =
-  | { ok: true; run: EvidenceRun }
-  | { ok: false; status: 400 | 404 | 409 | 429; error: string }
+export interface Refusal {
+  ok: false
+  status: 400 | 404 | 409 | 429
+  error: string
+}
+
+export type StartOutcome = { ok: true; run: EvidenceRun } | Refusal
 
 const STALE_ERROR = 'This run was lost: the server stopped hearing from it. Start a new run.'
 const RUN_IN_PROGRESS = 'A run is already in progress for this project.'
@@ -53,7 +57,7 @@ const APP_NOT_CONFIGURED = "Checking inside the app isn't configured on this ser
 const NEVER_OPENED_IN_CODE = 'The unchecked items were never opened in the code; start a new code run to check them.'
 const CODE_NOT_CONFIGURED = "Reading code repositories isn't configured on this server."
 
-const refuse = (status: 400 | 404 | 409 | 429, error: string): StartOutcome => ({ ok: false, status, error })
+export const refuse = (status: Refusal['status'], error: string): Refusal => ({ ok: false, status, error })
 
 /** How long a run may take: an app run has its own, longer limit, and so has one turn of an audit or of saving an app's screens. A repo run has a pages run's. */
 export function runTimeoutMsOf(run: Pick<EvidenceRun, 'source'> & Partial<Pick<EvidenceRun, 'kind'>>): number {
@@ -110,7 +114,31 @@ export interface NewRunPlan {
 
 export type Prepared =
   | { refusal: StartOutcome }
-  | { refusal?: undefined; capturedInRunId?: string; source?: RunSource; checkedItemIds?: string[]; promptVersion?: string }
+  | {
+      refusal?: undefined
+      capturedInRunId?: string
+      source?: RunSource
+      kind?: RunKind
+      checkedItemIds?: string[]
+      promptVersion?: string
+      /** What comes before the run is made, once nothing refuses it any more. */
+      beforeRun?: () => Promise<void>
+    }
+
+/** Why the project's answers can't change any more, or null. */
+export async function submittedRefusal({ audit }: Pick<RunStartDeps, 'audit'>, projectId: string): Promise<Refusal | null> {
+  const submission = await audit.getSubmissionStatus(projectId)
+  if (submission === null) return refuse(404, 'The project no longer exists.')
+  return LOCKED_SUBMISSION_STATUSES.includes(submission) ? refuse(409, 'The audit has been submitted, so its answers can no longer change.') : null
+}
+
+/** Why the project may start no more runs today, or null. */
+export async function dailyLimitRefusal({ repo, now }: Pick<RunStartDeps, 'repo' | 'now'>, projectId: string): Promise<Refusal | null> {
+  const since = new Date((now ?? Date.now)() - RUNS_WINDOW_MS).toISOString()
+  const dailyLimit = maxRunsPerProjectPerDay()
+  if ((await repo.countRunsSince(projectId, since)) < dailyLimit) return null
+  return refuse(429, `This project has used its ${dailyLimit} runs for today. Try again tomorrow.`)
+}
 
 /** The checks shared by a new run and a re-assess, then the run itself, all under the project's lock. */
 export async function createAndQueue(deps: RunStartDeps, plan: NewRunPlan, prepare: () => Promise<Prepared>): Promise<StartOutcome> {
@@ -125,19 +153,14 @@ export async function createAndQueue(deps: RunStartDeps, plan: NewRunPlan, prepa
 
 /** The same for a caller that holds the project's lock. */
 export async function createUnderLock(deps: RunStartDeps, plan: NewRunPlan, prepare: () => Promise<Prepared>): Promise<StartOutcome> {
-  const submission = await deps.audit.getSubmissionStatus(plan.projectId)
-  if (submission === null) return refuse(404, 'The project no longer exists.')
-  if (LOCKED_SUBMISSION_STATUSES.includes(submission)) {
-    return refuse(409, 'The audit has been submitted, so its answers can no longer change.')
-  }
+  const submitted = await submittedRefusal(deps, plan.projectId)
+  if (submitted !== null) return submitted
   const prepared = await prepare()
   if (prepared.refusal) return prepared.refusal
   if (await sweepStaleRuns(deps, plan.projectId)) return refuse(409, RUN_IN_PROGRESS)
-  const since = new Date((deps.now ?? Date.now)() - RUNS_WINDOW_MS).toISOString()
-  const dailyLimit = maxRunsPerProjectPerDay()
-  if ((await deps.repo.countRunsSince(plan.projectId, since)) >= dailyLimit) {
-    return refuse(429, `This project has used its ${dailyLimit} runs for today. Try again tomorrow.`)
-  }
+  const overLimit = await dailyLimitRefusal(deps, plan.projectId)
+  if (overLimit !== null) return overLimit
+  await prepared.beforeRun?.()
   const run = await deps.repo.createRun({
     projectId: plan.projectId,
     startedBy: plan.userId,
@@ -145,6 +168,7 @@ export async function createUnderLock(deps: RunStartDeps, plan: NewRunPlan, prep
     server: deps.server,
     ...(prepared.capturedInRunId ? { capturedInRunId: prepared.capturedInRunId } : {}),
     ...(prepared.source ? { source: prepared.source } : {}),
+    ...(prepared.kind ? { kind: prepared.kind } : {}),
     ...(prepared.checkedItemIds ? { checkedItemIds: prepared.checkedItemIds } : {}),
     ...(prepared.promptVersion ? { promptVersion: prepared.promptVersion } : {}),
   })
@@ -220,6 +244,8 @@ export function startReassess(
     if (from.status !== 'completed' && from.status !== 'partial') {
       return { refusal: refuse(409, 'Only a finished run can be assessed again.') }
     }
+    // It judges as it goes, and what it left is done by another audit.
+    if (from.kind === 'audit') return { refusal: refuse(409, 'Use Audit the rest instead.') }
     const latest = await deps.repo.latestResultRun(projectId)
     if (!latest || latest.capturedInRunId !== from.capturedInRunId) {
       return { refusal: refuse(409, 'A newer run has replaced these results. Reload the page and assess again from the latest run.') }

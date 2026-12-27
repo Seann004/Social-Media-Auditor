@@ -178,6 +178,21 @@ describe.each(variants)('evidence repository (%s)', (variant, factory) => {
     expect(await h.repo.countRunsSince(h.projectId, '2000-01-01T00:00:00.000Z')).toBe(1)
   })
 
+  it('latestAudit gives the newest audit that ended with answers, and no other kind of run', async () => {
+    expect(await h.repo.latestAudit(h.projectId)).toBeNull()
+    const first = await newRun({ source: 'app', kind: 'audit' })
+    await h.repo.updateRun(first.id, { status: 'completed' })
+    const second = await newRun({ source: 'app', kind: 'audit' })
+    await h.repo.updateRun(second.id, { status: 'partial', uncheckedItemIds: ['i-2'] })
+    for (const over of [{ kind: 'audit' }, { kind: 'audit' }, { kind: 'check' }, { kind: 'collect' }] as const) {
+      const run = await newRun({ source: 'app', ...over })
+      await h.repo.updateRun(run.id, { status: over.kind === 'audit' ? 'failed' : 'completed' })
+    }
+    await newRun({ source: 'app', kind: 'audit' })
+    expect(await h.repo.latestAudit(h.projectId)).toMatchObject({ id: second.id, uncheckedItemIds: ['i-2'] })
+    expect(await h.repo.latestAudit(randomUUID())).toBeNull()
+  })
+
   it('listCollectRuns gives the runs that save screens only, newest first, whatever became of them', async () => {
     expect(await h.repo.listCollectRuns(h.projectId, 5)).toEqual([])
     const first = await newRun({ source: 'app', kind: 'collect' })

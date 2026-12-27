@@ -1,3 +1,4 @@
+import { auditStateOf } from './appAuditPlan.js'
 import type { EvidenceRepository } from './repository.js'
 import { latestDecisionPerItem } from './decisions.js'
 import type { RepoSuggestionInfo } from './repoSuggestionInfo.js'
@@ -7,8 +8,21 @@ import type { AccessStatus, AnswerStatus, Decision, EvidenceRun, PageSummary, Su
 /** What only the server needs to know: which server works on the run, and how it carries on. */
 type ServerOnly = 'server' | 'lastSeenAt' | 'resumeAfter' | 'stopRequestedAt' | 'stopRequestedBy' | 'jobState'
 
+/** How far an audit of the whole checklist is. */
+export interface AuditView {
+  /** Items with an answer, and those filled in. */
+  answered: number
+  filled: number
+  /** Items that are open after the saved screens: they are looked for in the app. */
+  waiting: number
+  /** When it goes on, while it waits for a time. */
+  continuesAt: string | null
+  /** Somebody pressed Stop, and it hasn't ended yet. */
+  stopping: boolean
+}
+
 /** A run as the browser sees it: categories by name, never by key. */
-export type RunView = Omit<EvidenceRun, 'unassessedCategories' | ServerOnly> & { unassessedCategories: string[] }
+export type RunView = Omit<EvidenceRun, 'unassessedCategories' | ServerOnly> & { unassessedCategories: string[]; audit: AuditView | null }
 
 export interface PageView {
   id: string
@@ -55,10 +69,22 @@ export interface DecisionView {
   suggestedResult: SuggestedResult | null
 }
 
+function toAuditView(run: EvidenceRun): AuditView | null {
+  if (run.kind !== 'audit') return null
+  const { answered, filled, waiting } = auditStateOf(run)
+  return {
+    answered,
+    filled,
+    waiting: waiting.length,
+    continuesAt: run.status === 'queued' ? run.resumeAfter : null,
+    stopping: run.stopRequestedAt !== null && run.finishedAt === null,
+  }
+}
+
 export function toRunView(run: EvidenceRun): RunView {
   const names = [...new Set(run.unassessedCategories.map(categoryNameOf))]
   const { server: _server, lastSeenAt: _seen, resumeAfter: _after, stopRequestedAt: _stop, stopRequestedBy: _by, jobState: _state, ...rest } = run
-  return { ...rest, unassessedCategories: names }
+  return { ...rest, unassessedCategories: names, audit: toAuditView(run) }
 }
 
 export function toPageView(page: PageSummary): PageView {

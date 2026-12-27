@@ -18,7 +18,7 @@ import { insidePage, liveClickBody, liveDragBody, liveKeysBody, replayLiveInput,
 import { startAppRun } from './appRunStart.js'
 import { setupProjectOf, takeOverAddress, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
 import { INPUT_FAILED } from './appSignInLive.js'
-import type { AgeGroup, TestAccount, TestAccountPatch } from './appTypes.js'
+import type { AgeGroup, AppStep, TestAccount, TestAccountPatch } from './appTypes.js'
 import { toAppChangeView, toAppSourceView, toAppStepView, toSavedScreensView, toSharedAccountView, toTestAccountView, type SavedScreensView, type SharedFromView } from './appViews.js'
 import type { AuditData, ProjectAccess } from './auditData.js'
 import { activeCollect, activeRunsOf } from './autoAuditStart.js'
@@ -39,7 +39,7 @@ import { createProjectQueue, fail, invalid, jsonErrorHandler, notFound, projectG
 import { PROJECT_BUSY, type RunStartDeps, type StartOutcome } from './runStart.js'
 import { encryptSecret, secretAad } from './secrets.js'
 import { liveRunOf, liveState, noteInput, noteWatched, type LiveRun } from './liveRun.js'
-import type { PageSummary } from './types.js'
+import type { PageSummary, Suggestion } from './types.js'
 import type { UrlGuard } from './urlGuard.js'
 import { toRunView } from './views.js'
 
@@ -263,6 +263,15 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     const [newest] = await repo.listCollectRuns(projectId, 1)
     const saved = setup === null ? { pageCount: 0, oldest: null } : await savedScreensOf({ repo, appRepo }, projectId, setup)
     return toSavedScreensView(saved, saving, newest)
+  }
+
+  /** The saved screens an audit's answer was read from: the steps that its quotes' pages belong to, whichever run took them. */
+  const stepsQuoted = async ({ quotes }: Suggestion): Promise<AppStep[]> => {
+    const pageIds = new Set(quotes.flatMap((q) => q.pageId ?? []))
+    const quoted = await Promise.all([...pageIds].map((id) => repo.getPage(id)))
+    const runIds = [...new Set(quoted.flatMap((page) => page?.runId ?? []))]
+    const steps = (await Promise.all(runIds.map((id) => appRepo.listSteps(id)))).flat()
+    return steps.filter((s) => s.pageId !== null && pageIds.has(s.pageId))
   }
 
   const answerStart = (res: Response, outcome: StartOutcome): void => {
@@ -565,10 +574,11 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       if (!origin || origin.source !== 'app') return notFound(res, NO_STEPS)
       const run = await repo.getRun(origin.runId)
       if (!run) return notFound(res, NO_STEPS)
-      const [steps, changes] = await Promise.all([
+      const [own, changes] = await Promise.all([
         appRepo.listSteps(run.capturedInRunId, suggestion.itemId),
         appRepo.listChanges(run.capturedInRunId, { itemId: suggestion.itemId }),
       ])
+      const steps = own.length === 0 && run.kind === 'audit' ? await stepsQuoted(origin) : own
       const pageIds = [...new Set(steps.map((s) => s.pageId).filter((id): id is string => id !== null))]
       const pages = new Map<string, PageSummary>((pageIds.length > 0 ? await repo.getPageSummaries(pageIds) : []).map((p) => [p.id, p]))
       res.json({ steps: steps.map((s) => toAppStepView(s, pages)), changes: changes.map(toAppChangeView) })

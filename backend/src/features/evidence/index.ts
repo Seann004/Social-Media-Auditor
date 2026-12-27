@@ -6,10 +6,12 @@ import { appUrlOf } from '../notifications/appUrl.js'
 import { createBrevoMailer } from '../notifications/email.js'
 import { createNotifier } from '../notifications/notifier.js'
 import { createSupabaseNotificationRepository } from '../notifications/supabaseRepository.js'
+import type { AiProvider } from './appBudget.js'
 import type { AppRepository } from './appRepository.js'
 import { createAppRouter } from './appRoutes.js'
 import { createEmbedder } from '../../lib/embedder.js'
 import { verifyClaim } from './claimCheck.js'
+import { createAutoAuditRouter } from './autoAuditRoutes.js'
 import { createAuditData, type AuditData } from './auditData.js'
 import { DEFAULT_CLAUDE_MODEL, MAX_ROUTE_PARAM_LENGTH, ROUTE_ID_PATTERN } from './config.js'
 import { createEvidenceNotices, type EvidenceNotices } from './evidenceNotices.js'
@@ -27,6 +29,7 @@ import { parseSecretKey } from './secrets.js'
 import { createSupabaseAppRepository } from './supabaseAppRepository.js'
 import { createSupabaseRepoRepository } from './supabaseRepoRepository.js'
 import { createSupabaseRepository, createSupabaseScreenshotStore } from './supabaseRepository.js'
+import type { EvidenceRun } from './types.js'
 import { createUrlGuard } from './urlGuard.js'
 
 export interface EvidenceModule {
@@ -63,7 +66,7 @@ export const NOT_CONFIGURED_MESSAGE =
 export const DEFAULT_EVIDENCE_MODEL = 'openai/gpt-oss-120b'
 
 export interface AiChoice {
-  provider: 'claude' | 'groq' | null
+  provider: AiProvider | null
   apiKey: string
   model: string
 }
@@ -104,6 +107,10 @@ const EVIDENCE_PATHS = [
   '/projects/:id/app-runs',
   '/projects/:id/evidence-runs/:runId/app-changes',
   '/suggestions/:id/steps',
+  '/projects/:id/audits',
+  '/projects/:id/audits/:runId/stop',
+  '/projects/:id/audit-offer',
+  '/evidence/audit-offer',
   '/projects/:id/repo-source',
   '/projects/:id/repo-runs',
   '/suggestions/:id/code',
@@ -144,7 +151,7 @@ const disabled = (): EvidenceModule => ({
 })
 
 /**
- * Builds the evidence feature: the evidence, app, repo and item kinds routers, the job queue and the start-up step.
+ * Builds the evidence feature: the evidence, app, audit, repo and item kinds routers, the job queue and the start-up step.
  * Importing this file opens no connection and starts no browser; that happens when a job runs.
  * The routes accept the app login token (`POST /api/auth/login`), checked with JWT_SECRET. Without a
  * JWT_SECRET of at least 32 characters, or without the service key, the feature is off (its routes
@@ -192,7 +199,8 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
     queue,
     server,
   })
-  const endLostAudit: RunStartDeps['endLostAudit'] = (run) => endAuditNow(run, jobDeps(), 'lost')
+  const endAudit = (run: EvidenceRun, stop: 'stopped' | 'lost'): Promise<void> => endAuditNow(run, jobDeps(), stop)
+  const endLostAudit: RunStartDeps['endLostAudit'] = (run) => endAudit(run, 'lost')
   const keeper = createRunKeeper({ repo, queue, server, onStopRequested: stopRun, onLost: abandonRun })
   // One lock for both routers: a page run and an app run of a project never start at the same time.
   const acquire = createProjectLock()
@@ -217,6 +225,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
         requestsPerMinute,
       }),
       createAppRouter({ repo, appRepo, audit, queue, server, endLostAudit, guard, sessions, acquire, aiConfigured, secretKey, requestsPerMinute, notices }),
+      createAutoAuditRouter({ repo, appRepo, audit, queue, server, endLostAudit, endAudit, stopRun, sessions, acquire, provider, secretKey, requestsPerMinute }),
       createRepoRouter({ repo, repoRepo, audit, queue, server, endLostAudit, sessions, acquire, aiConfigured, requestsPerMinute }),
       createItemKindRouter({ audit, sessions, aiConfigured, apiKey, model, requestsPerMinute }),
     ],

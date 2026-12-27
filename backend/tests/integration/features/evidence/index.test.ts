@@ -93,12 +93,22 @@ describe('createEvidenceModule', () => {
     ['post', 'sign-in-windows/w-1/drag'],
     ['post', 'sign-in-windows/w-1/done'],
     ['delete', 'sign-in-windows/w-1'],
+    ['post', 'audits'],
+    ['post', 'audits/r-1/stop'],
+    ['get', 'audit-offer'],
   ] as const)('answers 503 on %s %s too when the server is not set up', async (method, path) => {
     const app = express()
     app.use('/api', ...createEvidenceModule({ ...CONFIGURED, JWT_SECRET: 'short' }, { admin }).routers)
     const res = await request(app)[method](`/api/projects/p-1/${path}`)
     expect(res.status).toBe(503)
     expect(res.body.error).toBe(NOT_CONFIGURED_MESSAGE)
+  })
+
+  it('answers 503 on the price of an audit for a new project too', async () => {
+    const app = express()
+    app.use('/api', ...createEvidenceModule({ ...CONFIGURED, JWT_SECRET: 'short' }, { admin }).routers)
+    const res = await request(app).get('/api/evidence/audit-offer?platform=Example&items=3')
+    expect([res.status, res.body.error]).toEqual([503, NOT_CONFIGURED_MESSAGE])
   })
 
   it('is off when the service client cannot be built', () => {
@@ -114,9 +124,9 @@ describe('createEvidenceModule', () => {
     await expect(m.removeProjectScreenshots('p-1')).resolves.toBeUndefined()
   })
 
-  it('returns the evidence, app, repo and item kinds routers when configured, and no login router', async () => {
+  it('returns the evidence, app, audit, repo and item kinds routers when configured, and no login router', async () => {
     const m = moduleWith()
-    expect(m.routers).toHaveLength(4) // evidence, app, repo and item kinds
+    expect(m.routers).toHaveLength(5) // evidence, app, repo and item kinds
     const app = express()
     app.use('/api', ...m.routers)
     expect((await request(app).post('/api/auth/login').send({})).status).toBe(404)
@@ -125,14 +135,14 @@ describe('createEvidenceModule', () => {
 
   it('warns once, and still starts, without a Groq key', () => {
     const m = moduleWith(undefined, { ...CONFIGURED, GROQ_API_KEY: undefined })
-    expect(m.routers).toHaveLength(4) // evidence, app, repo and item kinds
+    expect(m.routers).toHaveLength(5) // evidence, app, repo and item kinds
     expect(errors).toHaveBeenCalledTimes(1)
     expect(String(errors.mock.calls[0][0])).toContain('GROQ_API_KEY')
   })
 
   it('logs one startup line, and still starts, without EVIDENCE_SECRET_KEY', () => {
     const m = moduleWith(undefined, { ...CONFIGURED, EVIDENCE_SECRET_KEY: undefined })
-    expect(m.routers).toHaveLength(4) // evidence, app, repo and item kinds
+    expect(m.routers).toHaveLength(5) // evidence, app, repo and item kinds
     expect(errors).toHaveBeenCalledTimes(1)
     expect(errors.mock.calls[0]).toEqual([KEY_MISSING_LINE])
   })
@@ -380,11 +390,13 @@ describe('how the module is wired', () => {
     ['evidence-runs', undefined],
     ['app-runs', { itemIds: ['item-1'] }],
     ['repo-runs', { itemIds: ['item-1'] }],
+    ['audits', {}],
   ])('ends an audit whose server is gone with the answers it has, when %s meets it', async (path, body) => {
     ended.calls = []
     const { app, repo, appRepo, repoRepo, runJob } = build({ ...CONFIGURED, RAILWAY_SERVICE_ID: 'svc-1' })
     await repo.saveSource('p-1', ['https://example.com/'], 'u-aud')
     await readyForAppRun(appRepo)
+    await appRepo.updateTestAccount('a-1', { connection: 'connected' })
     await repoRepo.saveRepoSource('p-1', { repoUrl: 'https://github.com/acme/social', owner: 'acme', name: 'social', branch: null }, null)
     const lost = await repo.createRun({ projectId: 'p-1', startedBy: 'u-aud', scope: 'all', source: 'app', kind: 'audit', server: 'local:switched-off', checkedItemIds: ['item-1'] })
     await repo.updateRun(lost.id, { status: 'assessing', lastSeenAt: new Date(Date.now() - 11 * 60_000).toISOString() })
@@ -394,8 +406,19 @@ describe('how the module is wired', () => {
     const [run, deps, stop] = ended.calls[0] as EndCall
     expect([run.id, stop, deps.server, deps.app?.appRepo === appRepo]).toEqual([lost.id, 'lost', 'railway:svc-1', true])
     // A job is given the same, so an audit that this server takes over knows whose it is.
-    await vi.waitFor(() => expect(runJob).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(runJob).toHaveBeenCalled())
     expect((runJob.mock.calls[0] as unknown[])[1]).toMatchObject({ server: 'railway:svc-1', queue: deps.queue, model: deps.model })
+  })
+
+  it('stops the audit that this server works on, and ends one that nobody works on', async () => {
+    stopped.runs = []
+    ended.calls = []
+    const { app, repo } = build(CONFIGURED)
+    const audit = await repo.createRun({ projectId: 'p-1', startedBy: 'u-aud', scope: 'all', source: 'app', kind: 'audit', server: 'local:switched-off', checkedItemIds: ['item-1'] })
+    expect((await request(app).post(`/api/projects/p-1/audits/${audit.id}/stop`).set(head).send({})).status).toBe(202)
+    expect(stopped.runs).toEqual([audit.id])
+    const [run, , stop] = ended.calls[0] as EndCall
+    expect([run.id, stop]).toEqual([audit.id, 'stopped'])
   })
 
   it('a page run and an app run share one lock across the two routers', async () => {

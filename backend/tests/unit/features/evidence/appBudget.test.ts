@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { auditMaxUsd, auditTokenCap, itemTokenLimit, ONE_STEP_TOKENS, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
+import { auditEstimate, auditMaxUsd, auditTokenCap, itemTokenLimit, ONE_STEP_TOKENS, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
 import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM, AUDIT_VISIT_TOKENS } from '../../../../src/features/evidence/config.js'
 
 describe('runTokenCap', () => {
@@ -64,5 +64,21 @@ describe('what one audit may cost', () => {
   it.each([undefined, '', '  ', 'fifteen', '0', '-3', 'Infinity', '15 dollars'])('is 15 dollars when the server says %s', (value) => {
     expect(auditMaxUsd({ EVIDENCE_AUDIT_MAX_USD: value })).toBe(15)
     expect(auditTokenCap({ EVIDENCE_AUDIT_MAX_USD: value })).toBe(4_166_666)
+  })
+})
+
+describe('auditEstimate', () => {
+  it.each([
+    [122, 15, { low: 5, high: 13 }],
+    [3, 15, { low: 0, high: 1 }],
+    [0, 15, { low: 0, high: 0 }],
+    [400, 15, { low: 15, high: 15 }],
+    [122, 7.5, { low: 5, high: 7.5 }],
+  ])('for %i items with a limit of %d dollars', (items, limit, price) => {
+    expect(auditEstimate(items, 'claude', limit)).toEqual(price)
+  })
+
+  it.each(['groq', null] as const)('is none with another AI (%s)', (provider) => {
+    expect(auditEstimate(122, provider, 15)).toBeNull()
   })
 })

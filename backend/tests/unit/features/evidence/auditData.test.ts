@@ -28,6 +28,7 @@ function fakeClient(tables: Record<string, Row[]>) {
 }
 
 const db: AuditDb = {
+  activateProject: async () => undefined,
   upsertAuditResult: async () => ({}),
   fetchProjectChecklistItems: async () => [
     {
@@ -151,6 +152,17 @@ describe('the projects an account can serve', () => {
     expect((await audit.listSiblingProjects('head-2', 'Instagram')).map((p) => p.projectId)).toEqual(['p4'])
     failNext('Audit_Project')
     await expect(audit.listSiblingProjects('head-1', 'Instagram')).rejects.toThrow('Could not list the projects: database unavailable')
+  })
+})
+
+describe('activateProject', () => {
+  it('moves the project along as the project page does, and says so when that fails', async () => {
+    const moved: string[] = []
+    const audit = createAuditData({ db: async () => ({ ...db, activateProject: async (id) => void moved.push(id) }) })
+    await audit.activateProject('p1')
+    expect(moved).toEqual(['p1'])
+    const failing = createAuditData({ db: async () => ({ ...db, activateProject: async () => Promise.reject(new Error('database unavailable')) }) })
+    await expect(failing.activateProject('p1')).rejects.toThrow('database unavailable')
   })
 })
 

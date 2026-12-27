@@ -6,7 +6,7 @@
 import { ALL_NEED_RECONNECTING, ALL_NEED_RECONNECTING_ELSEWHERE } from './appConnection.js'
 import type { AppRepository } from './appRepository.js'
 import type { AppSource, TestAccount } from './appTypes.js'
-import type { AuditData } from './auditData.js'
+import type { AuditData, ProjectInfo } from './auditData.js'
 import type { RunStartDeps } from './runStart.js'
 
 export interface ProjectSetup {
@@ -39,10 +39,22 @@ async function heldBy({ appRepo }: SharedSetupDeps, holderId: string): Promise<P
 
 /** The other project whose connected account was seen signed in last, which this one is offered. Looks only: nothing is linked. */
 export async function connectedSetupFor(deps: SharedSetupDeps, projectId: string): Promise<string | null> {
-  const siblings = await siblingsOf(deps, projectId)
-  if (siblings.length === 0) return null
+  return lastConnectedAmong(deps, await siblingsOf(deps, projectId))
+}
+
+/** The same for a project that doesn't exist yet: which of this head auditor's projects would lend it its accounts. */
+export async function connectedProjectOf(deps: SharedSetupDeps, headAuditorId: string, platform: string): Promise<ProjectInfo | null> {
+  const projects = await deps.audit.listSiblingProjects(headAuditorId, platform)
+  const holderId = await lastConnectedAmong(deps, projects.map((p) => p.projectId))
+  if (holderId === null || (await heldBy(deps, holderId)) === null) return null
+  return projects.find((p) => p.projectId === holderId) ?? null
+}
+
+/** The one of these projects whose connected account was seen signed in last. */
+async function lastConnectedAmong({ appRepo }: Pick<SharedSetupDeps, 'appRepo'>, projectIds: string[]): Promise<string | null> {
+  if (projectIds.length === 0) return null
   const seenAt = (a: TestAccount): number => Date.parse(a.connectionCheckedAt ?? '') || 0
-  const connected = (await deps.appRepo.listAccountsOfProjects(siblings)).filter((a) => a.connection === 'connected')
+  const connected = (await appRepo.listAccountsOfProjects(projectIds)).filter((a) => a.connection === 'connected')
   return connected.reduce<TestAccount | null>((last, a) => (last !== null && seenAt(last) >= seenAt(a) ? last : a), null)?.projectId ?? null
 }
 
