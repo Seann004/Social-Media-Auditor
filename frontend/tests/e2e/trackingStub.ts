@@ -204,9 +204,9 @@ export async function installTrackingStub(page: Page, seed: TrackingSeed = {}) {
       job = { ...reviewJob(), kind, status: 'running', result: null }
       return json(route, { update: job })
     }
-    const undone = new RegExp(`^POST /guidelines/${ID}/checklist-update/items/([^/]+)/(undo|removal)$`).exec(at)
+    const undone = new RegExp(`^POST /guidelines/${ID}/checklist-update/items/([^/]+)/(undo|redo|removal)$`).exec(at)
     if (undone && job?.result) {
-      const decision = undone[2] === 'undo' ? 'undone' : (request.postDataJSON() as { decision: string }).decision === 'remove' ? 'removed' : 'kept'
+      const decision = undone[2] === 'undo' ? 'undone' : undone[2] === 'redo' ? 'applied' : (request.postDataJSON() as { decision: string }).decision === 'remove' ? 'removed' : 'kept'
       job = { ...job, result: { ...job.result, questions: job.result.questions.map((q) => (q.itemId === undone[1] ? { ...q, decision } : q)) } }
       draft = reviewDraft(job.result!.questions)
       return json(route, { update: job, draft })

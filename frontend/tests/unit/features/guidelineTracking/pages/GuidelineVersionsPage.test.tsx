@@ -19,6 +19,7 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   fetchVersionFile: vi.fn(),
   fetchKnownSources: vi.fn(),
   fetchFoundPdfs: vi.fn(),
+  acceptFoundPdf: vi.fn(),
   fetchChecklistUpdate: vi.fn(),
   startChecklistUpdate: vi.fn(),
   compareVersions: vi.fn(),
@@ -306,6 +307,15 @@ describe('GuidelineVersionsPage', () => {
     const settings = screen.getByRole('region', { name: 'Tracking settings' })
     expect(within(settings).queryByRole('button', { name: /Upload/ })).not.toBeInTheDocument()
     expect(await within(settings).findByRole('listitem', { name: 'Code, version 3' })).toBeInTheDocument()
+  })
+
+  it('lets nothing else start while a found PDF is being saved', async () => {
+    api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [foundPdf('p1', { label: 'Code, version 3' })] })
+    api.acceptFoundPdf.mockReturnValue(new Promise(() => {}))
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Use as new version' }))
+    for (const name of ['Check now', 'Change website', 'Stop tracking', 'Upload new version']) expect(screen.getByRole('button', { name })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: 'How often it is checked' })).toBeDisabled()
   })
 
   it('asks before it saves an upload that seems to be another document', async () => {

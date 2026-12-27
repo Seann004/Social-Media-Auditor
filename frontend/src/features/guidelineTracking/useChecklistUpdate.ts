@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchChecklistUpdate } from './api'
+import { fetchChecklistUpdate, isNotThere, messageOf } from './api'
 import type { ChecklistUpdateJob } from './types'
 
 const LOOK_EVERY_MS = 5_000
@@ -8,16 +8,28 @@ const LOOK_EVERY_MS = 5_000
 export function useChecklistUpdate(guidelineId: string) {
   const [job, setJob] = useState<ChecklistUpdateJob | null>(null)
   const [isLoaded, setIsLoaded] = useState(false)
+  const [isOffered, setIsOffered] = useState(true)
+  /** Why it is not known whether an update runs or waits for its review. */
+  const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const isRunning = job?.status === 'running'
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchChecklistUpdate(guidelineId, controller.signal)
-      .then(({ update }) => !controller.signal.aborted && setJob(update))
-      // Not worth a message: the server itself refuses what does not fit.
-      .catch(() => {})
-      .finally(() => !controller.signal.aborted && setIsLoaded(true))
+    const loaded = (update: ChecklistUpdateJob | null, offered: boolean) => {
+      if (controller.signal.aborted) return
+      setJob(update)
+      setIsOffered(offered)
+      setError(null)
+      setIsLoaded(true)
+    }
+    fetchChecklistUpdate(guidelineId, controller.signal).then(
+      ({ update }) => loaded(update, true),
+      (err: unknown) => {
+        if (isNotThere(err)) loaded(null, false)
+        else if (!controller.signal.aborted) setError(messageOf(err))
+      },
+    )
     return () => controller.abort()
   }, [guidelineId, attempt])
 
@@ -37,5 +49,5 @@ export function useChecklistUpdate(guidelineId: string) {
   }, [guidelineId, isRunning])
 
   const reload = useCallback(() => setAttempt((n) => n + 1), [])
-  return { job, setJob, isLoaded, reload }
+  return { job, setJob, isLoaded, isOffered, error, reload }
 }

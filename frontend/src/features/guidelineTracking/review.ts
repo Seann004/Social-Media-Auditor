@@ -2,7 +2,7 @@ import type { ChangeOutcome, ChecklistDraft, ChecklistUpdateJob, QuestionDecisio
 
 /** Your own questions, added during the review, stand beside what the update did. */
 export type ReviewKind = QuestionKind | 'own'
-export type ReviewFilter = 'all' | QuestionKind
+export type ReviewFilter = 'all' | 'not_judged' | QuestionKind
 
 export interface ReviewRow {
   kind: ReviewKind
@@ -15,7 +15,7 @@ export interface ReviewRow {
 
 export const FILTERS: readonly { key: ReviewFilter; label: string }[] = [
   { key: 'all', label: 'All' }, { key: 'changed', label: 'Changed' }, { key: 'new', label: 'New' },
-  { key: 'remove', label: 'Remove?' }, { key: 'clause_updated', label: 'Clause updated' }, { key: 'same', label: 'Same' },
+  { key: 'remove', label: 'Remove?' }, { key: 'not_judged', label: 'Not judged' }, { key: 'clause_updated', label: 'Clause updated' }, { key: 'same', label: 'Same' },
 ]
 
 const isSame = (a: VersionQuestion, b: VersionQuestion): boolean =>
@@ -33,9 +33,24 @@ export function reviewRows(questions: readonly QuestionDecision[], { items }: Pi
   return [...rows, ...items.filter((i) => !known.has(i.itemId)).map((question): ReviewRow => ({ kind: 'own', decision: null, question, isEdited: false }))]
 }
 
-export const inFilter = (rows: readonly ReviewRow[], filter: ReviewFilter): ReviewRow[] => rows.filter((row) => filter === 'all' || row.kind === filter)
+export const inFilter = (rows: readonly ReviewRow[], filter: ReviewFilter): ReviewRow[] => rows.filter((row) => filter === 'all' || (filter === 'not_judged' ? row.decision?.notJudged === true : row.kind === filter))
 
 export const firstFilter = (rows: readonly ReviewRow[]): ReviewFilter => FILTERS.find(({ key }) => key !== 'all' && inFilter(rows, key).length > 0)?.key ?? 'all'
+
+/** Whether the checklist still differs through this question, or it still has to be decided. */
+const isLeft = ({ kind, decision }: ReviewRow): boolean =>
+  decision?.decision === 'waiting' || decision?.decision === 'removed' || (decision?.decision === 'applied' && kind !== 'same')
+
+/** What an undo costs besides the change itself, when that is worth asking about first. */
+export function undoWarning(rows: readonly ReviewRow[], itemId: string): string | null {
+  const own = rows.find((row) => row.question.itemId === itemId)
+  const others = rows.filter((row) => row !== own && isLeft(row)).length
+  const lines = [
+    own?.isEdited ? 'Your own edit of this question is lost.' : '',
+    others === 0 ? 'This is the last change of the update. Undoing it ends the review, and a new update is paid for again.' : '',
+  ].filter(Boolean)
+  return lines.length > 0 ? lines.join(' ') : null
+}
 
 /** The guideline changes no question came from, the ones Claude did not judge first. */
 export function withoutQuestion({ questions, outcomes }: NonNullable<ChecklistUpdateJob['result']>): ChangeOutcome[] {

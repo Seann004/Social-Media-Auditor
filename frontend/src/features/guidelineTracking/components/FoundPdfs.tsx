@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { CaretRightIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
-import { acceptFoundPdf, bringBackFoundPdf, dismissFoundPdf, fetchFoundPdfs, messageOf } from '../api'
+import { acceptFoundPdf, bringBackFoundPdf, dismissFoundPdf, fetchFoundPdfs, isNotThere, messageOf } from '../api'
 import type { FoundPdf, TrackingState } from '../types'
 import { ErrorNote } from './Dialog'
 import FoundPdfRow, { type FoundPdfActions } from './FoundPdfRow'
@@ -39,7 +39,7 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
         setPdfs(foundPdfs)
         setLoadError(null)
       })
-      .catch((err: unknown) => !controller.signal.aborted && setLoadError(messageOf(err)))
+      .catch((err: unknown) => !controller.signal.aborted && !isNotThere(err) && setLoadError(messageOf(err)))
     return () => controller.abort()
   }, [guidelineId, checkId, attempt])
 

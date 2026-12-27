@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle } from 'react'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,7 +13,7 @@ vi.mock('../../../../../src/features/guidelineTracking/components/PdfPane', () =
     useImperativeHandle(ref, () => ({ show: (place: number) => shown(label, place) }))
     return (
       <div aria-label={label} role="group" data-zoom={zoom} data-active={activeId ?? ''}>
-        {[...marks.values()].flat().map((m) => <button key={m.changeId} type="button" onClick={() => onSelect?.(m.changeId)} onMouseEnter={() => onHover?.(m.changeId)} onMouseLeave={() => onHover?.(null)}>mark {m.changeId}</button>)}
+        {[...marks.values()].flat().map((m) => <button key={m.changeId} data-points type="button" onClick={() => onSelect?.(m.changeId)} onMouseEnter={() => onHover?.(m.changeId)} onMouseLeave={() => onHover?.(null)}>mark {m.changeId}</button>)}
         <button type="button" onClick={() => onGo?.(1)}>go to 1</button>
         <button type="button" onClick={() => onPlace?.(0.5)}>scroll</button>
       </div>
@@ -28,7 +28,7 @@ vi.mock('../../../../../src/features/guidelineTracking/components/LinedUpPane', 
     const ids = [...new Set([...marks.before.values(), ...marks.after.values()].flat().map((m) => m.changeId))]
     return (
       <div aria-label="Lined up" role="group" data-zoom={zoom} data-side={side} data-active={activeId ?? ''}>
-        {ids.map((id) => <button key={id} type="button" onClick={() => onSelect(id)} onMouseEnter={() => onHover(id)} onMouseLeave={() => onHover(null)}>lined mark {id}</button>)}
+        {ids.map((id) => <button key={id} data-points type="button" onClick={() => onSelect(id)} onMouseEnter={() => onHover(id)} onMouseLeave={() => onHover(null)}>lined mark {id}</button>)}
       </div>
     )
   }),
@@ -126,6 +126,21 @@ describe('ComparePage', () => {
     expect(line()).toBe('Reworded · page 1')
     await user.unhover(within(await here()).getByRole('button', { name: 'mark 1' }))
     expect(await there()).toHaveAttribute('data-active', '')
+  })
+
+  it('leaves the change pointed at when the arrows move on', async () => {
+    const user = open()
+    await user.hover(within(await before()).getByRole('button', { name: 'mark 3' }))
+    fireEvent.click(button('Next change'))
+    expect(await after()).toHaveAttribute('data-active', '1')
+  })
+
+  it('goes dark when a mark is gone from under the pointer', async () => {
+    const user = open()
+    await user.hover(within(await before()).getByRole('button', { name: 'mark 3' }))
+    // Scrolled away: the browser says what is under the pointer now, not that the mark was left.
+    fireEvent.mouseOver(await before())
+    expect(await after()).toHaveAttribute('data-active', '')
   })
 
   it('keeps a change that was clicked after the pointer leaves it', async () => {
@@ -320,6 +335,15 @@ describe('the two versions lined up', () => {
     await user.click(button('Show in the older version'))
     expect(linedUp).toHaveBeenLastCalledWith(1, 'before')
     expect(await lined()).toHaveAttribute('data-side', 'before')
+  })
+
+  it('shows where moved text is on the side a phone switches to', async () => {
+    const [first, ...rest] = comparison().changes
+    api.compareVersions.mockResolvedValue(comparison({ ...ROWS, changes: [{ ...first, type: 'moved' }, ...rest] }))
+    const user = open()
+    await user.click(within(await lined()).getByRole('button', { name: 'lined mark 1' }))
+    await user.click(button('Older'))
+    expect(linedUp).toHaveBeenLastCalledWith(1, 'before')
   })
 
   it('zooms the lined-up view', async () => {

@@ -33,7 +33,16 @@ export default function ChecklistUpdateAction({ guidelineId, pdfs, list, job, is
     return isAdmin ? <Link to={checklistPath(guidelineId)} className={buttonClasses('primary', 'xs')}>Review changes</Link> : null
   }
   if (current?.basedOn && !current.basedOn.deleted && current.basedOn.versionNo === newest.versionNo) return <Settled>Checklist made from this version</Settled>
-  if (current && job?.status === 'nothing_changed' && job.to.id === newest.id) return <Settled>Checked, nothing to change</Settled>
+  // Only while the checklist is still made from the PDF that was compared.
+  const isChecked = job?.status === 'nothing_changed' && job.to.id === newest.id && (!current?.basedOn || current.basedOn.versionNo === job.from?.versionNo)
+  if (current && isChecked) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <Settled>Checked, nothing to change</Settled>
+        {isAdmin && <Button variant="ghost" size="xs" onClick={() => onOpen('update')}>Check again</Button>}
+      </div>
+    )
+  }
   if (!isAdmin || (current && pdfs.length < 2)) return null
 
   const wentWrong = (job?.status === 'failed' || job?.status === 'stopped') && job.to.id === newest.id ? job.reason : null

@@ -43,7 +43,7 @@ export default function ChangesWithoutQuestion({ guidelineId, job, outcomes, tex
                   <span className={`${BADGE} mr-2 ${outcome === 'not_judged' ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-slate-50 text-slate-600 ring-slate-200'}`}>{LABEL[outcome]}</span>
                   {reason}
                 </p>
-                {outcome === 'covered' && itemIds.map((id) => textOf(id) && <p key={id} className="text-xs text-slate-500 break-words">By the question: {textOf(id)}</p>)}
+                {itemIds.map((id) => textOf(id) && <p key={id} className="text-xs text-slate-500 break-words">{outcome === 'covered' ? 'By the question' : 'About the question'}: {textOf(id)}</p>)}
                 <GuidelineEvidence guidelineId={guidelineId} job={job} change={change} />
               </li>
             ))}

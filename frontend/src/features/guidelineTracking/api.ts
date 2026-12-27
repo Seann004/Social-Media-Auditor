@@ -173,8 +173,14 @@ type Reviewed = { update: ChecklistUpdateJob | null; draft: ChecklistDraft }
 /** Puts a question back as it was before the update. */
 export const undoUpdateChange = (guidelineId: string, itemId: string) =>
   call<Reviewed>(`${updatePath(guidelineId)}/items/${encodeURIComponent(itemId)}/undo`, { method: 'POST' })
+/** Uses an undone change of the update after all. */
+export const redoUpdateChange = (guidelineId: string, itemId: string) =>
+  call<Reviewed>(`${updatePath(guidelineId)}/items/${encodeURIComponent(itemId)}/redo`, { method: 'POST' })
 export const decideRemoval = (guidelineId: string, itemId: string, decision: 'remove' | 'keep') =>
   call<Reviewed>(`${updatePath(guidelineId)}/items/${encodeURIComponent(itemId)}/removal`, { method: 'POST', json: { decision } })
+
+/** An older server, as during a release, does not know this address yet. */
+export const isNotThere = (err: unknown): boolean => err instanceof TrackingApiError && err.status === 404
 
 /** What to show the user for any failure. */
 export const messageOf = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong. Try again.')

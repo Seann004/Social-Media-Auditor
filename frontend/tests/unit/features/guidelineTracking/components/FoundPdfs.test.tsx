@@ -52,6 +52,13 @@ describe('FoundPdfs', () => {
     expect(within(rows[0]).getByRole('link', { name: /Code, version 3/ })).toHaveAttribute('href', likely.url)
   })
 
+  it('shows nothing on a server that has no list yet', async () => {
+    api.fetchFoundPdfs.mockRejectedValue(new trackingApi.TrackingApiError(404, 'That was not found.'))
+    open()
+    await waitFor(() => expect(api.fetchFoundPdfs).toHaveBeenCalled())
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+
   it('folds away other documents, the ones seen before and the ones turned down', async () => {
     api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [
       likely, foundPdf('x', { label: 'A letter', flag: 'different', share: 0.02 }), foundPdf('y', { label: 'A form', flag: 'different', share: 0.01 }),

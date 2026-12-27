@@ -54,10 +54,17 @@ describe('what the newest PDF says about its checklist', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('says that nothing had to change, only for the PDF that was checked', () => {
-    open({ job: updateJob({ status: 'nothing_changed' }) })
+  it('says that nothing had to change, only for the PDF that was checked', async () => {
+    const { onOpen } = open({ job: updateJob({ status: 'nothing_changed' }) })
     expect(screen.getByText('Checked, nothing to change')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(onOpen).toHaveBeenCalledWith('update')
+  })
+
+  it('offers the update again when the checklist is made from another PDF than the one that was checked', () => {
+    open({ list: madeFrom(1), job: updateJob({ status: 'nothing_changed', from: { id: 'v2', versionNo: 2, label: null }, to: { id: 'v3', versionNo: 3, label: null } }), pdfs: [version(3), version(2), version(1)] })
+    expect(screen.queryByText('Checked, nothing to change')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update checklist with AI' })).toBeInTheDocument()
   })
 
   it('offers the update again when another PDF came after the one that was checked', () => {

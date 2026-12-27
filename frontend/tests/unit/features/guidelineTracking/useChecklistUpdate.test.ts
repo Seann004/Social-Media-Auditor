@@ -43,6 +43,23 @@ describe('useChecklistUpdate', () => {
     expect(result.current.job?.status).toBe('review')
   })
 
+  it('says when it could not be looked up, and tries again', async () => {
+    api.fetchChecklistUpdate.mockRejectedValueOnce(new trackingApi.TrackingApiError(0, 'Could not reach the server.')).mockResolvedValue({ update: updateJob({ status: 'review' }) })
+    const { result } = renderHook(() => useChecklistUpdate('G1'))
+    await waitFor(() => expect(result.current.error).toBe('Could not reach the server.'))
+    expect(result.current.isLoaded).toBe(false)
+    act(() => result.current.reload())
+    await waitFor(() => expect(result.current.job?.status).toBe('review'))
+    expect(result.current).toMatchObject({ isLoaded: true, error: null, isOffered: true })
+  })
+
+  it('counts a server that has no updates yet as one without an update', async () => {
+    api.fetchChecklistUpdate.mockRejectedValue(new trackingApi.TrackingApiError(404, 'That was not found.'))
+    const { result } = renderHook(() => useChecklistUpdate('G1'))
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    expect(result.current).toMatchObject({ job: null, error: null, isOffered: false })
+  })
+
   it('does not look again when nothing runs, or after the page is left', async () => {
     api.fetchChecklistUpdate.mockResolvedValue({ update: null })
     const { result, unmount } = renderHook(() => useChecklistUpdate('G1'))

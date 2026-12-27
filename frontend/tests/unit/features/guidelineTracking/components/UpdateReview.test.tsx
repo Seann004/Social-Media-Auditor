@@ -20,7 +20,7 @@ const draftOf = (questions: readonly QuestionDecision[]): ChecklistDraft => ({
 })
 
 function open(questions: readonly QuestionDecision[] = ALL, { outcomes = [], draft = draftOf(questions), job = {} }: { outcomes?: ChangeOutcome[]; draft?: ChecklistDraft; job?: Partial<ChecklistUpdateJob> } = {}) {
-  const on = { onAdd: vi.fn(), onEdit: vi.fn(), onUndo: vi.fn(), onDecide: vi.fn() }
+  const on = { onAdd: vi.fn(), onEdit: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn(), onRemove: vi.fn(), onDecide: vi.fn() }
   render(
     <MemoryRouter>
       <UpdateReview guidelineId="G1" draft={draft} busy={false} {...on}
@@ -84,6 +84,49 @@ describe('UpdateReview', () => {
     expect(card('Is data kept safe?').getByText('2.1 → 2.3')).toBeInTheDocument()
   })
 
+  it('shows every field that changed, and the help and answers of a new question', async () => {
+    const was = question('a', 'Is age checked?', { itemName: 'Age', helpText: 'Ask for the log.', answerOptions: 'Yes/No', verbatimClauseText: 'Services check age.' })
+    const now = { ...was, itemName: 'Age check', helpText: 'Look at the sign-up screen.', answerOptions: 'Yes/No/Partly', verbatimClauseText: 'Services check age before sign-up.' }
+    const { user } = open([decision('a', 'changed', { was, now }), decision('n', 'new', { was: null, now: question('n', 'Is there a report button?', { helpText: 'Open a post.', answerOptions: 'Yes/No' }) })])
+    const changed = card('Is age checked?')
+    for (const text of ['Age → Age check', 'Ask for the log.', 'Look at the sign-up screen.', 'Yes/No → Yes/No/Partly', 'Services check age.', 'Services check age before sign-up.']) expect(changed.getByText(text)).toBeInTheDocument()
+    await show(user, /^New/)
+    expect(card('Is there a report button?').getByText('Open a post.')).toBeInTheDocument()
+    expect(card('Is there a report button?').getByText('Yes/No')).toBeInTheDocument()
+  })
+
+  it('marks what Claude did not judge, with a filter of its own', async () => {
+    const { user } = open([CHANGED, { ...SAME, notJudged: true, reason: 'Claude gave no clear answer.' }])
+    await show(user, /^Not judged 1/)
+    expect(names()).toEqual(['Is there a contact?'])
+    expect(card('Is there a contact?').getByText('Not judged')).toBeInTheDocument()
+  })
+
+  it('asks first when an undo loses your own edit, or ends the review', async () => {
+    const mine = draftOf([CHANGED, NEW])
+    const { user, onUndo } = open([CHANGED, NEW], { draft: { ...mine, items: mine.items.map((i) => (i.itemId === 'a' ? { ...i, itemDescription: 'My words?' } : i)) } })
+    await user.click(card('My words?').getByRole('button', { name: 'Undo' }))
+    expect(onUndo).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent(/your own edit/i)
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Undo the change' }))
+    expect(onUndo).toHaveBeenCalledWith('a')
+  })
+
+  it('asks first when it is the last change', async () => {
+    const { user, onUndo } = open([CHANGED, SAME])
+    await user.click(card('Is age checked before sign-up?').getByRole('button', { name: 'Undo' }))
+    expect(onUndo).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent(/last change/i)
+  })
+
+  it('removes a question you added yourself', async () => {
+    const draft = draftOf(ALL)
+    const { user, onRemove } = open(ALL, { draft: { ...draft, items: [...draft.items, { ...question('own', 'My own question?'), status: 'added' }] } })
+    await show(user, /^All/)
+    await user.click(card('My own question?').getByRole('button', { name: 'Remove' }))
+    expect(onRemove).toHaveBeenCalledWith('own')
+  })
+
   it('edits, and undoes', async () => {
     const { user, onEdit, onUndo } = open()
     const changed = card('Is age checked before sign-up?')
@@ -101,12 +144,14 @@ describe('UpdateReview', () => {
     expect(mine.queryByText('Is age checked before sign-up?')).not.toBeInTheDocument()
   })
 
-  it('shows an undone change as undone, with no Undo', async () => {
+  it('shows an undone change as undone, and can use it again', async () => {
     const undone = { ...CHANGED, decision: 'undone' as const }
-    open([undone], { draft: draftOf([{ ...undone, now: undone.was }]) })
+    const { user, onRedo } = open([undone], { draft: draftOf([{ ...undone, now: undone.was }]) })
     const back = card('Is age checked?')
     expect(back.getByText('Undone')).toBeInTheDocument()
     expect(back.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
+    await user.click(back.getByRole('button', { name: 'Use it again' }))
+    expect(onRedo).toHaveBeenCalledWith('a')
   })
 
   it('shows what hangs on a question before it is removed, and lets you change your mind', async () => {
@@ -140,13 +185,14 @@ describe('UpdateReview', () => {
   it('lists the guideline changes that led to no question, the ones not judged first', async () => {
     const outcome = (id: number, over: Partial<ChangeOutcome>): ChangeOutcome => ({ change: evidence(id), outcome: 'wording', reason: null, itemIds: [], ...over })
     const { user } = open(ALL, { outcomes: [
-      outcome(1, { outcome: 'changes_question', itemIds: ['a'] }), outcome(7, { reason: 'Only a comma.' }), outcome(8, { outcome: 'not_judged' }), outcome(9, { outcome: 'covered', reason: 'Asked already.', itemIds: ['s'] }),
+      outcome(1, { outcome: 'changes_question', itemIds: ['a'] }), outcome(7, { reason: 'Only a comma.' }), outcome(8, { outcome: 'not_judged', itemIds: ['c'] }), outcome(9, { outcome: 'covered', reason: 'Asked already.', itemIds: ['s'] }),
     ] })
     expect(screen.getByText(/1 of them was not judged/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '3 guideline changes without a question' }))
     const rows = within(screen.getByRole('list', { name: 'Guideline changes without a question' })).getAllByRole('listitem')
     expect(rows).toHaveLength(3)
     expect(rows[0]).toHaveTextContent('Not judged')
+    expect(rows[0]).toHaveTextContent('Is data kept safe?')
     expect(rows[1]).toHaveTextContent('Only the wording')
     expect(rows[1]).toHaveTextContent('Only a comma.')
     expect(rows[2]).toHaveTextContent('Covered already')

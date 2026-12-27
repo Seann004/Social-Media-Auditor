@@ -306,6 +306,8 @@ export interface QuestionDecision {
   changes: EvidenceChange[]
   /** waiting, removed and kept: a suggested removal before and after an admin decided. */
   decision: 'applied' | 'undone' | 'waiting' | 'removed' | 'kept'
+  /** Claude gave no clear answer: it stayed as it was, but nobody checked it. */
+  notJudged?: boolean
 }
 
 /** What became of a guideline change. */

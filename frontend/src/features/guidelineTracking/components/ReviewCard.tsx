@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowUUpLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { ArrowUUpLeftIcon, ArrowUUpRightIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import type { ReviewKind, ReviewRow } from '../review'
 import type { ChecklistUpdateJob, VersionQuestion } from '../types'
@@ -24,6 +24,10 @@ export interface ReviewActions {
   busy: boolean
   onEdit: (question: VersionQuestion) => void
   onUndo: (itemId: string) => void
+  /** Uses an undone change after all. */
+  onRedo: (itemId: string) => void
+  /** Takes a question you added yourself out again. */
+  onRemove: (itemId: string) => void
   onDecide: (itemId: string, decision: 'remove' | 'keep') => void
 }
 
@@ -34,7 +38,7 @@ interface ReviewCardProps extends ReviewActions {
 }
 
 /** One question of the review: what it was, what it is now, and which change of the guideline is behind it. */
-export default function ReviewCard({ guidelineId, job, row, busy, onEdit, onUndo, onDecide }: ReviewCardProps) {
+export default function ReviewCard({ guidelineId, job, row, busy, onEdit, onUndo, onRedo, onRemove, onDecide }: ReviewCardProps) {
   const { kind, decision, question, isEdited } = row
   const [done, was] = [decision?.decision, decision?.was ?? null]
   const badge = done === 'undone' || done === 'removed' || done === 'kept' ? { label: DONE[done], tone: GREY } : KIND[kind]
@@ -45,6 +49,7 @@ export default function ReviewCard({ guidelineId, job, row, busy, onEdit, onUndo
     <li aria-label={question.itemDescription} className="px-5 md:px-6 py-4 space-y-2.5">
       <p className="flex flex-wrap items-center gap-1.5 text-2xs text-slate-500">
         <span className={`${BADGE} ${badge.tone}`}>{badge.label}</span>
+        {decision?.notJudged && <span className={`${BADGE} bg-amber-50 text-amber-700 ring-amber-200`}>Not judged</span>}
         {isEdited && <span className={`${BADGE} ${GREY}`}>Edited by you</span>}
         <span>{question.category}</span><span aria-hidden>·</span><span>{capital(question.severity)}</span>
         {question.reference && <><span aria-hidden>·</span><span>{question.reference}</span></>}
@@ -54,6 +59,7 @@ export default function ReviewCard({ guidelineId, job, row, busy, onEdit, onUndo
         {isOut ? <s className="text-slate-400">{question.itemDescription}</s> : <span className="font-medium text-slate-900">{question.itemDescription}</span>}
       </Line>
       {was && done !== 'undone' && <FieldChanges was={was} now={question} />}
+      {kind === 'new' && !isOut && <NewFields question={question} />}
       {decision?.reason && <Line name="Why">{decision.reason}</Line>}
       {decision && decision.changes.length > 0 && (
         <Line name="Guideline"><div className="space-y-3">{decision.changes.map((c) => <GuidelineEvidence key={c.id} guidelineId={guidelineId} job={job} change={c} />)}</div></Line>
@@ -67,6 +73,8 @@ export default function ReviewCard({ guidelineId, job, row, busy, onEdit, onUndo
         {kind === 'remove' && done !== 'kept' && <Button variant="secondary" size="xs" disabled={busy} onClick={() => onDecide(question.itemId, 'keep')}>Keep</Button>}
         {!isOut && kind !== 'remove' && <Button variant="secondary" size="xs" disabled={busy} onClick={() => onEdit(question)}><PencilSimpleIcon size={13} aria-hidden />Edit</Button>}
         {canUndo && <Button variant="ghost" size="xs" disabled={busy} onClick={() => onUndo(question.itemId)}><ArrowUUpLeftIcon size={13} aria-hidden />Undo</Button>}
+        {done === 'undone' && <Button variant="secondary" size="xs" disabled={busy} onClick={() => onRedo(question.itemId)}><ArrowUUpRightIcon size={13} aria-hidden />Use it again</Button>}
+        {kind === 'own' && <Button variant="danger-outline" size="xs" disabled={busy} onClick={() => onRemove(question.itemId)}>Remove</Button>}
       </div>
     </li>
   )
@@ -88,8 +96,30 @@ function FieldChanges({ was, now }: { was: VersionQuestion; now: VersionQuestion
     { name: 'Clause', from: was.reference ?? 'none', to: now.reference ?? 'none' },
     { name: 'Severity', from: capital(was.severity), to: capital(now.severity) },
     { name: 'Category', from: was.category, to: now.category },
+    { name: 'Name', from: was.itemName ?? 'none', to: now.itemName ?? 'none' },
+    { name: 'Answers', from: was.answerOptions ?? 'none', to: now.answerOptions ?? 'none' },
   ].filter(({ from, to }) => from !== to)
-  return <>{changed.map(({ name, from, to }) => <Line key={name} name={name}>{`${from} → ${to}`}</Line>)}</>
+  const long = [
+    { name: 'Help', from: was.helpText, to: now.helpText },
+    { name: 'Quote', from: was.verbatimClauseText, to: now.verbatimClauseText },
+  ].filter(({ from, to }) => (from ?? '') !== (to ?? ''))
+  return (
+    <>
+      {changed.map(({ name, from, to }) => <Line key={name} name={name}>{`${from} → ${to}`}</Line>)}
+      {long.map(({ name, from, to }) => (
+        <Line key={name} name={name}>
+          {from && <p className="whitespace-pre-line text-slate-500 line-through decoration-slate-300">{from}</p>}
+          {to ? <p className="whitespace-pre-line">{to}</p> : <p className="text-slate-500">Taken out</p>}
+        </Line>
+      ))}
+    </>
+  )
+}
+
+/** What auditors see with a new question, besides its text. */
+function NewFields({ question: { itemName, helpText, answerOptions } }: { question: VersionQuestion }) {
+  const fields = [{ name: 'Name', text: itemName }, { name: 'Help', text: helpText }, { name: 'Answers', text: answerOptions }]
+  return <>{fields.map(({ name, text }) => text && <Line key={name} name={name}><p className="whitespace-pre-line">{text}</p></Line>)}</>
 }
 
 /** Links and audits cannot get the question back once it is removed. */

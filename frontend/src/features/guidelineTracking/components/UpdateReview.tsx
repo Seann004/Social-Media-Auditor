@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { PlusIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { shownDate } from '../format'
-import { firstFilter, inFilter, price, reviewRows, withoutQuestion, type ReviewFilter } from '../review'
+import { firstFilter, inFilter, price, reviewRows, undoWarning, withoutQuestion, type ReviewFilter } from '../review'
 import type { ChecklistDraft, ChecklistUpdateJob } from '../types'
 import ChangesWithoutQuestion, { More } from './ChangesWithoutQuestion'
+import ConfirmDialog from './ConfirmDialog'
 import ReviewCard, { type ReviewActions } from './ReviewCard'
 import ReviewFilters from './ReviewFilters'
 import { CARD } from './styles'
@@ -24,8 +25,14 @@ export default function UpdateReview({ guidelineId, job, draft, onAdd, ...action
   const rows = reviewRows(result.questions, draft)
   const [filter, setFilter] = useState<ReviewFilter>(() => firstFilter(rows))
   const [limit, setLimit] = useState(SHOWN_AT_ONCE)
+  const [asking, setAsking] = useState<{ itemId: string; text: string } | null>(null)
   const shown = inFilter(rows, filter)
   const textOf = (itemId: string) => rows.find((r) => r.question.itemId === itemId)?.question.itemDescription
+  function undo(itemId: string) {
+    const text = undoWarning(rows, itemId)
+    if (text) setAsking({ itemId, text })
+    else actions.onUndo(itemId)
+  }
   const facts = [
     job.from ? `From version ${job.from.versionNo} to version ${job.to.versionNo}` : `Made from version ${job.to.versionNo}`,
     shownDate(job.finishedAt ?? job.startedAt), price(job.costUsd),
@@ -46,10 +53,15 @@ export default function UpdateReview({ guidelineId, job, draft, onAdd, ...action
         </div>
         {shown.length === 0
           ? <p className="text-sm text-slate-500 px-5 md:px-6 py-8 text-center">No question here.</p>
-          : <ul aria-label="Questions" className="divide-y divide-slate-100">{shown.slice(0, limit).map((row) => <ReviewCard key={row.question.itemId} guidelineId={guidelineId} job={job} row={row} {...actions} />)}</ul>}
+          : <ul aria-label="Questions" className="divide-y divide-slate-100">{shown.slice(0, limit).map((row) => <ReviewCard key={row.question.itemId} guidelineId={guidelineId} job={job} row={row} {...actions} onUndo={undo} />)}</ul>}
         <More left={shown.length - limit} onMore={() => setLimit(limit + SHOWN_AT_ONCE)} />
       </section>
       <ChangesWithoutQuestion guidelineId={guidelineId} job={job} outcomes={withoutQuestion(result)} textOf={textOf} />
+      {asking && (
+        <ConfirmDialog title="Undo this change?" action="Undo the change" onClose={() => setAsking(null)} onConfirm={async () => actions.onUndo(asking.itemId)}>
+          <p>{asking.text}</p>
+        </ConfirmDialog>
+      )}
     </div>
   )
 }

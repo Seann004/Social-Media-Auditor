@@ -91,6 +91,7 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
     const change = all.find((c) => c.id === changeId)
     if (!change) return
     setSelectedId(changeId)
+    setHoveredId(null)
     // Lined up, each side shows where every change is, so the open one stays. Whole pages open the side that has the text.
     setSide((shown) => (isLinedUp || change[shown] ? shown : change.after ? 'after' : 'before'))
     showChange(change)
@@ -100,9 +101,15 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
     const change = all.find((c) => c.id === changeId)
     if (!change) return
     setSelectedId(changeId)
+    setHoveredId(null)
     setSide(where)
     showChange(change, where)
   }, [all, showChange])
+  /** A phone's switch between the two. Moved text is somewhere else on the other side. */
+  const switchTo = (where: Side) => {
+    setSide(where)
+    if (isLinedUp && selected?.type === 'moved') showChange(selected, where)
+  }
   const goBefore = useCallback((changeId: number) => goTo(changeId, 'before'), [goTo])
   const goAfter = useCallback((changeId: number) => goTo(changeId, 'after'), [goTo])
 
@@ -126,6 +133,11 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
     shownLinedUp.current = isLinedUp
     if (selected) showChange(selected)
   }, [isLinedUp, selected, showChange])
+
+  // A mark that scrolls away under the pointer is never "left", so what the pointer is on now decides.
+  const lookUnder = ({ target }: { target: EventTarget }) => {
+    if (hoveredId !== null && !(target instanceof Element && target.closest('[data-points]'))) setHoveredId(null)
+  }
 
   const pane = { guidelineId, zoom, activeId, hoveredId, onSelect: select, onHover: setHoveredId }
   const versionOf = (id: string) => versions.find((v) => v.id === id)
@@ -160,12 +172,12 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
       {isRewritten && <RewrittenNotice />}
       <div className="md:hidden flex border-b border-slate-200 bg-white shrink-0" role="group" aria-label="What to show">
         {(['before', 'after'] as const).map((key) => (
-          <button key={key} type="button" aria-pressed={side === key} onClick={() => setSide(key)} className={tabClass(side === key)}>
+          <button key={key} type="button" aria-pressed={side === key} onClick={() => switchTo(key)} className={tabClass(side === key)}>
             {sideName(key)}
           </button>
         ))}
       </div>
-      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-1 md:grid-cols-2">
+      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-1 md:grid-cols-2" onMouseOver={lookUnder} onMouseLeave={() => setHoveredId(null)}>
         {isLinedUp ? (
           <section aria-label="Both versions" className="flex md:col-span-2 flex-col min-h-0 min-w-0">
             <div className="grid grid-cols-1 md:grid-cols-2 bg-white border-b border-slate-200 shrink-0">

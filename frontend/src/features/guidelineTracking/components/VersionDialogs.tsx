@@ -65,7 +65,7 @@ export default function VersionDialogs({ dialog, guidelineId: id, state, suggest
           onState((await deleteVersion(id, dialog.version.id)).state)
           onSaid(null)
         }}>
-          <p><strong className="text-slate-800">{versionTitle(dialog.version)}</strong> and its document are removed for everyone, with the list of checklist updates it led to. The checklist itself stays as it is. This cannot be undone.</p>
+          <p><strong className="text-slate-800">{versionTitle(dialog.version)}</strong> and its document are removed for everyone. The checklist itself stays as it is. This cannot be undone.</p>
         </ConfirmDialog>
       )
     default:

@@ -15,6 +15,7 @@ type Pointing = Pick<PageMarksProps, 'onSelect' | 'onHover'>
 
 /** What the mouse does on any sign of a change. */
 export const pointing = (changeId: number, { onSelect, onHover }: Pointing) => ({
+  'data-points': true,
   onClick: () => onSelect?.(changeId),
   onMouseEnter: () => onHover?.(changeId),
   onMouseLeave: () => onHover?.(null),

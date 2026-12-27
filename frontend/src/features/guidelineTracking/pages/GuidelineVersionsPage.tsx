@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
@@ -43,7 +43,9 @@ function VersionsOf({ id }: { id: string }) {
   const [params, setParams] = useSearchParams()
   const suggested = useKnownSources(isAdmin).get(id)
   const [dialog, setDialog] = useState<OpenDialog | null>(null)
-  const [busy, setBusy] = useState<'check' | 'review' | 'found' | null>(null)
+  const [busy, setBusy] = useState<'check' | 'review' | null>(null)
+  const [isFoundBusy, setIsFoundBusy] = useState(false)
+  const isBusy = busy !== null || isFoundBusy
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [checklist, setChecklist] = useState<ChecklistVersionList | null>(null)
   const update = useChecklistUpdate(id)
@@ -114,8 +116,6 @@ function VersionsOf({ id }: { id: string }) {
     }
   }
 
-  const onFoundWorking = useCallback((isWorking: boolean) => setBusy(isWorking ? 'found' : null), [])
-
   const check = () => run('check', async () => {
     const done = await checkNow(id)
     tell(done.check)
@@ -144,13 +144,13 @@ function VersionsOf({ id }: { id: string }) {
           {outcome && (outcome.failed ? <ErrorNote>{outcome.text}</ErrorNote> : (
             <p role="status" className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5">{outcome.text}</p>
           ))}
-          <Notice state={state} isAdmin={isAdmin} busy={busy !== null}
+          <Notice state={state} isAdmin={isAdmin} busy={isBusy}
             onReviewed={(v) => run('review', async () => (await editVersion(id, v.id, { reviewed: true })).state)} />
           <ChecklistCard guidelineId={id} list={checklist} isAdmin={isAdmin} />
-          <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} onCheck={check}
+          <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} disabled={isBusy} onCheck={check}
             onFrequency={async (frequency) => setState((await setFrequency(id, frequency)).state)}
             onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })}>
-            <FoundPdfs guidelineId={id} isAdmin={isAdmin} disabled={busy !== null} checkId={state.checks[0]?.id ?? null} onWorking={onFoundWorking}
+            <FoundPdfs guidelineId={id} isAdmin={isAdmin} disabled={busy !== null} checkId={state.checks[0]?.id ?? null} onWorking={setIsFoundBusy}
               onSaved={(after, text) => { setState(after); setOutcome({ failed: false, text }) }} />
           </SourceCard>
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_24rem] gap-5 items-start">
@@ -158,7 +158,7 @@ function VersionsOf({ id }: { id: string }) {
               <div className="flex flex-wrap items-center justify-between gap-3 px-5 md:px-6 py-4 border-b border-slate-100">
                 <h2 id="history-title" className="text-base font-semibold text-slate-900">Version history</h2>
                 {isAdmin && (
-                  <Button variant="secondary" size="xs" onClick={() => setDialog({ kind: 'upload' })} disabled={busy !== null}>
+                  <Button variant="secondary" size="xs" onClick={() => setDialog({ kind: 'upload' })} disabled={isBusy}>
                     <UploadSimpleIcon size={14} aria-hidden />Upload new version
                   </Button>
                 )}
@@ -168,11 +168,11 @@ function VersionsOf({ id }: { id: string }) {
                   No PDF version is saved yet. {isAdmin ? 'Track the web address above, or upload the PDF.' : 'An admin can track its web address or upload the PDF.'}
                 </p>
               ) : (
-                <VersionList guidelineId={id} versions={state.versions} isAdmin={isAdmin} busy={busy !== null}
+                <VersionList guidelineId={id} versions={state.versions} isAdmin={isAdmin} busy={isBusy}
                   onView={(version) => setDialog({ kind: 'view', version })}
                   onRename={(version) => setDialog({ kind: 'rename', version })}
                   onDelete={(version) => setDialog({ kind: 'delete', version })} checklist={checklistRows}
-                  latestAction={checklist && update.isLoaded && (
+                  latestAction={checklist && update.isLoaded && update.isOffered && (
                     <ChecklistUpdateAction guidelineId={id} pdfs={state.versions} list={checklist} job={update.job} isAdmin={isAdmin} onOpen={setAsking} />
                   )} />
               )}

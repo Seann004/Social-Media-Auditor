@@ -172,6 +172,18 @@ describe('LinedUpPane', () => {
     expect(container.querySelector('[data-side="after"]')).toBeNull()
   })
 
+  it('brings moved text to where the side shown on a phone has it', () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} }))
+    const [first, ...others] = COMPARED.changes
+    // On page 1 of the older version, on page 2 of the newer one.
+    const moved = { ...first, type: 'moved' as const, after: { ...first.after!, page: 2, rects: first.after!.rects.map((r) => ({ ...r, page: 2 })) } }
+    const { ref, pane } = show({ side: 'before', compared: { ...COMPARED, changes: [moved, ...others], rows: [row([0, 2], [0, 2])] } })
+    act(() => ref.current?.show(1))
+    const older = pane().scrollTop
+    act(() => ref.current?.show(1, 'after'))
+    expect(pane().scrollTop).toBeGreaterThan(older)
+  })
+
   it('says which page each side is on at the reading line', () => {
     const { ref, container } = show()
     const pages = () => [...container.querySelectorAll('[data-pages]')].map((p) => `${p.getAttribute('data-pages')}: ${p.textContent}`)

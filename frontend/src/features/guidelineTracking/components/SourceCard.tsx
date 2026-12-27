@@ -12,6 +12,8 @@ interface SourceCardProps {
   publisher?: string
   isAdmin: boolean
   checking: boolean
+  /** While something else on the page is at work. */
+  disabled: boolean
   onCheck: () => void
   onFrequency: (frequency: Frequency) => Promise<void>
   onSetUp: () => void
@@ -19,6 +21,8 @@ interface SourceCardProps {
   /** The PDFs that checks found, below the settings. */
   children?: ReactNode
 }
+
+const WAIT_FOR_SAVE = 'Wait until the change is saved'
 
 const isDue = (source: GuidelineSource): boolean => source.nextCheckAt !== null && new Date(source.nextCheckAt).getTime() <= Date.now()
 
@@ -37,7 +41,7 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 }
 
 /** Where the official document is, how often it is checked, and how the last check went. */
-export default function SourceCard({ source, publisher, isAdmin, checking, onCheck, onFrequency, onSetUp, onStop, children }: SourceCardProps) {
+export default function SourceCard({ source, publisher, isAdmin, checking, disabled, onCheck, onFrequency, onSetUp, onStop, children }: SourceCardProps) {
   return (
     <section aria-labelledby="source-title" className={`${CARD} p-5 md:p-6`}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -46,22 +50,22 @@ export default function SourceCard({ source, publisher, isAdmin, checking, onChe
         </h2>
         {isAdmin && source && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" size="xs" onClick={onStop} disabled={checking}>Stop tracking</Button>
-            <Button variant="secondary" size="xs" onClick={onSetUp} disabled={checking}>Change website</Button>
-            <Button size="xs" onClick={onCheck} disabled={checking}>
+            <Button variant="ghost" size="xs" onClick={onStop} disabled={disabled}>Stop tracking</Button>
+            <Button variant="secondary" size="xs" onClick={onSetUp} disabled={disabled}>Change website</Button>
+            <Button size="xs" onClick={onCheck} disabled={disabled}>
               <ArrowsClockwiseIcon size={14} weight="bold" className={checking ? 'animate-spin' : ''} aria-hidden />
               {checking ? 'Checking…' : 'Check now'}
             </Button>
           </div>
         )}
       </div>
-      {source ? <Tracked source={source} isAdmin={isAdmin} checking={checking} onFrequency={onFrequency} /> : <Untracked publisher={publisher} isAdmin={isAdmin} onSetUp={onSetUp} />}
+      {source ? <Tracked source={source} isAdmin={isAdmin} waitFor={checking ? WAIT_FOR_CHECK : disabled ? WAIT_FOR_SAVE : null} onFrequency={onFrequency} /> : <Untracked publisher={publisher} isAdmin={isAdmin} onSetUp={onSetUp} />}
       {source && children}
     </section>
   )
 }
 
-function Tracked({ source, isAdmin, checking, onFrequency }: { source: GuidelineSource } & Pick<SourceCardProps, 'isAdmin' | 'checking' | 'onFrequency'>) {
+function Tracked({ source, isAdmin, waitFor, onFrequency }: { source: GuidelineSource; waitFor: string | null } & Pick<SourceCardProps, 'isAdmin' | 'onFrequency'>) {
   return (
     <>
       <a href={source.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 max-w-full text-sm font-medium text-blue-600 hover:text-blue-700 rounded-md ${FOCUS}`}>
@@ -71,7 +75,7 @@ function Tracked({ source, isAdmin, checking, onFrequency }: { source: Guideline
         <Fact name="Document">{source.mode === 'link' ? source.documentLabel : source.mode === 'page' ? 'The text of this page' : 'The PDF at this address'}</Fact>
         <Fact name="Checked">
           {isAdmin
-            ? <FrequencySelect label="How often it is checked" value={source.frequency} disabledReason={checking ? WAIT_FOR_CHECK : null} onChange={onFrequency} />
+            ? <FrequencySelect label="How often it is checked" value={source.frequency} disabledReason={waitFor} onChange={onFrequency} />
             : FREQUENCY_LABEL[source.frequency]}
         </Fact>
         <Fact name="Last check">{source.lastCheckedAt ? shownTime(source.lastCheckedAt) : 'Not yet'}</Fact>

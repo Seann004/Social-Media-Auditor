@@ -119,7 +119,9 @@ const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparis
     [comparison.rows, comparison.textBoxes, pdfs.before.sizes, pdfs.after.sizes, pageWidth, types],
   )
   const { view, show, showPlace, scrolled } = useLinedUpView(box, layout, pageWidth, comparison.changes, size.height)
-  useImperativeHandle(ref, () => ({ show, showPlace }), [show, showPlace])
+  // One side alone, as on a phone, shows where that side has the change: moved text is in two places.
+  const shownSide = isWide ? undefined : side
+  useImperativeHandle(ref, () => ({ show: (changeId, at = shownSide) => show(changeId, at), showPlace }), [show, showPlace, shownSide])
   const hovered = useMemo(() => comparison.changes.find((c) => c.id === hoveredId) ?? null, [comparison.changes, hoveredId])
 
   const width = sides.length * pageWidth + (sides.length + 1) * GAP
