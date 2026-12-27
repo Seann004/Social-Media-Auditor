@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { readRule, type Duty, type Quantity } from './ruleWords.js'
 import type { Change } from './types.js'
 
@@ -48,11 +47,6 @@ const ITEM_NUMBER = /^\s*(?:\(?[\dA-Za-z]{1,3}(?:\.\d+)*[.)]\s*|\d+(?:\.\d+)*\s+
 const SAYS_SOMETHING = /\b(?:not|no|only|never|except|ban|banned|prohibited)\b/i
 
 const verdict = (direction: Direction, reason: string): Verdict => ({ direction, reason })
-
-/** The fixed name of a change's texts, so that what was found out about it can be kept. */
-export function changeKey({ type, before, after }: Judged): string {
-  return createHash('sha256').update(JSON.stringify([type, before?.text ?? null, after?.text ?? null])).digest('hex').slice(0, 40)
-}
 
 function weighDuty(old: Duty, now: Duty): Verdict {
   const said = `"${old.text}" became "${now.text}"`

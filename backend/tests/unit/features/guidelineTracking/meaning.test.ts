@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeKey, meaningByRules } from '../../../../src/features/guidelineTracking/meaning.js'
+import { meaningByRules } from '../../../../src/features/guidelineTracking/meaning.js'
 import type { ChangeType } from '../../../../src/features/guidelineTracking/types.js'
 
 const side = (text: string | null) => (text === null ? null : { page: 1, text, rects: [] })
@@ -120,15 +120,9 @@ describe('text that came, went or moved', () => {
   })
 })
 
-describe('changeKey', () => {
+describe('split words', () => {
   it('sees no new meaning in a word that is only split or joined differently', () => {
     expect(direction('Services should follow the recom- mendations on sign-up.', 'Services should follow the recommendations on sign up.')).toBe('same')
     expect(direction('Users under 1 8 are asked first by the provider.', 'Users under 18 are asked first by the provider.')).not.toBe('same')
-  })
-  it('stays the same for the same texts and differs otherwise', () => {
-    const a = changeKey(change('modified', 'A.', 'B.'))
-    expect(changeKey(change('modified', 'A.', 'B.'))).toBe(a)
-    expect(changeKey(change('modified', 'A.', 'C.'))).not.toBe(a)
-    expect(changeKey(change('removed', 'A.B.', null))).not.toBe(changeKey(change('added', null, 'A.B.')))
   })
 })
