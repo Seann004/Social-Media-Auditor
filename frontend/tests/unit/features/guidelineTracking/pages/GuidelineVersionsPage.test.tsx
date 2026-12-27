@@ -10,6 +10,7 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   fetchTracking: vi.fn(),
   previewAddress: vi.fn(),
   trackAddress: vi.fn(),
+  setFrequency: vi.fn(),
   stopTracking: vi.fn(),
   checkNow: vi.fn(),
   uploadVersion: vi.fn(),
@@ -70,6 +71,22 @@ describe('GuidelineVersionsPage', () => {
     expect(within(card).getByText('The code (PDF)')).toBeInTheDocument()
     expect(within(card).getByText('Every week')).toBeInTheDocument()
     expect(within(card).getByText('No change since the last version.')).toBeInTheDocument()
+  })
+
+  it('changes how often it is checked, and shows the new date', async () => {
+    api.setFrequency.mockResolvedValue({ state: state({ source: source({ frequency: 'daily', nextCheckAt: '2030-01-05T09:00:00Z' }) }) })
+    const user = open()
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'How often it is checked' }), 'Every day')
+    expect(api.setFrequency).toHaveBeenCalledWith('G1', 'daily')
+    expect(await screen.findByText(/5 Jan 2030/)).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'How often it is checked' })).toHaveDisplayValue('Every day')
+  })
+
+  it('cannot change it while a check runs', async () => {
+    api.checkNow.mockReturnValue(new Promise(() => {}))
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Check now' }))
+    expect(screen.getByRole('combobox', { name: 'How often it is checked' })).toBeDisabled()
   })
 
   it('names the version a check saved by its number today, and says nothing once it is deleted', async () => {

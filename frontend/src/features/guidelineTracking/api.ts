@@ -1,7 +1,7 @@
 import { BASE_URL } from '../../lib/db'
 import { useStore } from '../../store/useStore'
 import type {
-  BlockedBy,
+  BlockedBy, Frequency,
   ChecklistDraft, ChecklistVersionList, DraftQuestionEdit, NewDraftQuestion, SavedChecklistVersion, VersionQuestion,
   GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
 } from './types'
@@ -110,6 +110,7 @@ export const trackAddress = (guidelineId: string, request: TrackRequest) => call
 export const previewNewAddress = (name: string, url: string) => call<Preview>('/guideline-tracking/preview', { method: 'POST', json: { name, url } })
 export const trackNewGuideline = (name: string, request: TrackRequest) =>
   call<Checked & { guidelineId: string }>('/guideline-tracking/guidelines', { method: 'POST', json: { name, ...request } })
+export const setFrequency = (guidelineId: string, frequency: Frequency) => call<Changed>(`${of(guidelineId)}/tracking`, { method: 'PATCH', json: { frequency } })
 export const stopTracking = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking`, { method: 'DELETE' })
 export const dismissPossible = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking/possible`, { method: 'DELETE' })
 export const checkNow = (guidelineId: string) => call<Checked>(`${of(guidelineId)}/tracking/check`, { method: 'POST' })

@@ -26,6 +26,9 @@ export const FREQUENCY_LABEL: Readonly<Record<Frequency, string>> = {
   manual: 'Only when I check',
 }
 
+/** Why the frequency cannot be changed during a check. */
+export const WAIT_FOR_CHECK = 'Wait until the check is finished.'
+
 export function changeSummary(counts: ChangeCounts): string {
   const said = CHANGE_ORDER.filter((type) => counts[type] > 0).map((type) => `${counts[type]} ${CHANGE_STYLE[type].label.toLowerCase()}`)
   return said.length > 0 ? said.join(' · ') : 'No wording changed'

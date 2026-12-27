@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
-import { checkNow, editChecklistVersion, editVersion, fetchChecklistVersions, messageOf } from '../api'
+import { checkNow, editChecklistVersion, editVersion, fetchChecklistVersions, messageOf, setFrequency } from '../api'
 import ChecklistCard from '../components/ChecklistCard'
 import ChecklistVersionDialog from '../components/ChecklistVersionDialog'
 import ChecklistVersionGroup from '../components/ChecklistVersionGroup'
@@ -142,6 +142,7 @@ function VersionsOf({ id }: { id: string }) {
             onReviewed={(v) => run('review', async () => (await editVersion(id, v.id, { reviewed: true })).state)} />
           <ChecklistCard guidelineId={id} isAdmin={isAdmin} />
           <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} onCheck={check}
+            onFrequency={async (frequency) => setState((await setFrequency(id, frequency)).state)}
             onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })} />
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_24rem] gap-5 items-start">
             <section aria-labelledby="history-title" className={CARD}>

@@ -2,9 +2,10 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowsClockwiseIcon, ArrowSquareOutIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
-import { checkTone, FREQUENCY_LABEL, shownTime, versionTitle } from '../format'
+import { checkTone, FREQUENCY_LABEL, shownTime, versionTitle, WAIT_FOR_CHECK } from '../format'
 import { versionsPath } from '../paths'
-import type { GuidelineOverview } from '../types'
+import type { Frequency, GuidelineOverview } from '../types'
+import FrequencySelect from './FrequencySelect'
 import PossibleVersion from './PossibleVersion'
 import { BADGE, FOCUS } from './styles'
 
@@ -12,7 +13,7 @@ interface WebsiteRowProps {
   guideline: { id: string; name: string }
   overview: GuidelineOverview | undefined
   /** Null for someone who can only look. */
-  actions: { onCheck: () => void; isChecking: boolean; disabled: boolean; onAccept: () => void; onDismiss: () => void } | null
+  actions: { onCheck: () => void; onFrequency: (frequency: Frequency) => Promise<void>; isChecking: boolean; disabled: boolean; onAccept: () => void; onDismiss: () => void } | null
 }
 
 const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).host : url)
@@ -54,9 +55,12 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
       <Fact name="Latest version">
         {latest ?? <span className="text-slate-500">No version yet</span>}
       </Fact>
-      <Fact name={overview?.frequency ? FREQUENCY_LABEL[overview.frequency] : 'Checks'}>
+      <Fact name="Checks">
         {overview?.tracked
-          ? <><span className="block text-xs text-slate-600">Last: {overview.lastCheckedAt ? shownTime(overview.lastCheckedAt) : 'not yet'}</span>
+          ? <>{overview.frequency && (actions
+                ? <FrequencySelect label={`How often ${guideline.name} is checked`} value={overview.frequency} disabledReason={actions.isChecking ? WAIT_FOR_CHECK : null} onChange={actions.onFrequency} />
+                : <span className="block">{FREQUENCY_LABEL[overview.frequency]}</span>)}
+              <span className="block text-xs text-slate-600 mt-1">Last: {overview.lastCheckedAt ? shownTime(overview.lastCheckedAt) : 'not yet'}</span>
               {overview.nextCheckAt && <span className="block text-xs text-slate-600">Next: {shownTime(overview.nextCheckAt)}</span>}</>
           : <span className="text-slate-500">None</span>}
       </Fact>

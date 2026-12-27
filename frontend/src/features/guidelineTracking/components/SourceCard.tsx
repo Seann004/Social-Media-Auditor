@@ -1,7 +1,8 @@
 import { ArrowSquareOutIcon, ArrowsClockwiseIcon, GlobeIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
-import { checkTone, FREQUENCY_LABEL, shownTime } from '../format'
-import type { GuidelineSource } from '../types'
+import { checkTone, FREQUENCY_LABEL, shownTime, WAIT_FOR_CHECK } from '../format'
+import type { Frequency, GuidelineSource } from '../types'
+import FrequencySelect from './FrequencySelect'
 import { BADGE, CARD, FOCUS } from './styles'
 
 interface SourceCardProps {
@@ -11,6 +12,7 @@ interface SourceCardProps {
   isAdmin: boolean
   checking: boolean
   onCheck: () => void
+  onFrequency: (frequency: Frequency) => Promise<void>
   onSetUp: () => void
   onStop: () => void
 }
@@ -32,7 +34,7 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
 }
 
 /** Where the official document is, how often it is checked, and how the last check went. */
-export default function SourceCard({ source, publisher, isAdmin, checking, onCheck, onSetUp, onStop }: SourceCardProps) {
+export default function SourceCard({ source, publisher, isAdmin, checking, onCheck, onFrequency, onSetUp, onStop }: SourceCardProps) {
   return (
     <section aria-labelledby="source-title" className={`${CARD} p-5 md:p-6`}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -50,12 +52,12 @@ export default function SourceCard({ source, publisher, isAdmin, checking, onChe
           </div>
         )}
       </div>
-      {source ? <Tracked source={source} /> : <Untracked publisher={publisher} isAdmin={isAdmin} onSetUp={onSetUp} />}
+      {source ? <Tracked source={source} isAdmin={isAdmin} checking={checking} onFrequency={onFrequency} /> : <Untracked publisher={publisher} isAdmin={isAdmin} onSetUp={onSetUp} />}
     </section>
   )
 }
 
-function Tracked({ source }: { source: GuidelineSource }) {
+function Tracked({ source, isAdmin, checking, onFrequency }: { source: GuidelineSource } & Pick<SourceCardProps, 'isAdmin' | 'checking' | 'onFrequency'>) {
   return (
     <>
       <a href={source.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 max-w-full text-sm font-medium text-blue-600 hover:text-blue-700 rounded-md ${FOCUS}`}>
@@ -63,7 +65,11 @@ function Tracked({ source }: { source: GuidelineSource }) {
       </a>
       <dl className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-6 gap-y-3 mt-4">
         <Fact name="Document">{source.mode === 'link' ? source.documentLabel : source.mode === 'page' ? 'The text of this page' : 'The PDF at this address'}</Fact>
-        <Fact name="Checked">{FREQUENCY_LABEL[source.frequency]}</Fact>
+        <Fact name="Checked">
+          {isAdmin
+            ? <FrequencySelect label="How often it is checked" value={source.frequency} disabledReason={checking ? WAIT_FOR_CHECK : null} onChange={onFrequency} />
+            : FREQUENCY_LABEL[source.frequency]}
+        </Fact>
         <Fact name="Last check">{source.lastCheckedAt ? shownTime(source.lastCheckedAt) : 'Not yet'}</Fact>
         <Fact name="Next check">{nextCheckText(source)}</Fact>
       </dl>

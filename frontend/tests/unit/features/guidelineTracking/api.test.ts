@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { compareVersions, fetchTracking, fetchVersionFile, previewAddress, previewNewAddress, TrackingApiError, trackNewGuideline, uploadVersion } from '../../../../src/features/guidelineTracking/api'
+import { compareVersions, fetchTracking, fetchVersionFile, previewAddress, previewNewAddress, setFrequency, TrackingApiError, trackNewGuideline, uploadVersion } from '../../../../src/features/guidelineTracking/api'
 import { useStore } from '../../../../src/store/useStore'
 
 const send = vi.fn()
@@ -44,6 +44,13 @@ describe('guideline tracking api', () => {
     expect([createUrl, created.method, JSON.parse(created.body)]).toEqual([
       expect.stringMatching(/\/guideline-tracking\/guidelines$/), 'POST', { name: 'New Code', url: 'https://x.test/a.pdf', mode: 'file', frequency: 'weekly' },
     ])
+  })
+
+  it('changes only how often a website is checked', async () => {
+    send.mockResolvedValue(reply({ state: {} }))
+    await setFrequency('G1', 'daily')
+    const [url, init] = send.mock.calls[0]
+    expect([url, init.method, JSON.parse(init.body)]).toEqual([expect.stringMatching(/\/guidelines\/G1\/tracking$/), 'PATCH', { frequency: 'daily' }])
   })
 
   it("shows the server's own sentence when it refuses", async () => {

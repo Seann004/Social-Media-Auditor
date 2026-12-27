@@ -10,6 +10,7 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   checkNow: vi.fn(),
   previewAddress: vi.fn(),
   trackAddress: vi.fn(),
+  setFrequency: vi.fn(),
   previewNewAddress: vi.fn(),
   trackNewGuideline: vi.fn(),
   uploadVersion: vi.fn(),
@@ -115,6 +116,14 @@ describe('WebsitesPage', () => {
     expect(api.checkNow).toHaveBeenCalledWith('G2')
     expect(await screen.findByRole('status')).toHaveTextContent('Privacy Code: No change since the last version.')
     expect(api.fetchOverview).toHaveBeenCalledTimes(2)
+  })
+
+  it('changes how often one website is checked', async () => {
+    api.setFrequency.mockResolvedValue({ state: state() })
+    const user = open()
+    await user.selectOptions(await within(await row('Privacy Code')).findByRole('combobox', { name: 'How often Privacy Code is checked' }), 'Only when I check')
+    expect(api.setFrequency).toHaveBeenCalledWith('G2', 'manual')
+    await waitFor(() => expect(api.fetchOverview).toHaveBeenCalledTimes(2))
   })
 
   it('checks all tracked websites one after another, and goes on when one fails', async () => {
@@ -254,6 +263,8 @@ describe('WebsitesPage', () => {
 
   it('lets a head auditor look, not change', async () => {
     open('head_auditor')
+    expect(await within(await row('Children Code')).findByText('Every week')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
     expect(await within(await row('Children Code')).findByText('New version')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Add|Check|Track|Upload/ })).not.toBeInTheDocument()
     expect(api.fetchKnownSources).not.toHaveBeenCalled()

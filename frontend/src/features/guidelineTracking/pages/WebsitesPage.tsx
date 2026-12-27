@@ -3,7 +3,7 @@ import { ArrowsClockwiseIcon, PlusIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { useIsOpen } from '../../../hooks/useIsOpen'
 import { useStore } from '../../../store/useStore'
-import { checkNow, dismissPossible, messageOf, trackAddress } from '../api'
+import { checkNow, dismissPossible, messageOf, setFrequency, trackAddress } from '../api'
 import AddWebsiteDialog from '../components/AddWebsiteDialog'
 import { ErrorNote } from '../components/Dialog'
 import { BackLink } from '../components/PageHeader'
@@ -132,7 +132,7 @@ export default function WebsitesPage() {
               {(g) => (
                 <WebsiteRow key={g.id} guideline={g} overview={overview.get(g.id)}
                   actions={isAdmin ? {
-                    onCheck: () => void check([g]), isChecking: checking?.id === g.id, disabled: checking !== null,
+                    onCheck: () => void check([g]), onFrequency: async (frequency) => { await setFrequency(g.id, frequency); reload() }, isChecking: checking?.id === g.id, disabled: checking !== null,
                     onAccept: () => void decide(g, true), onDismiss: () => void decide(g, false),
                   } : null} />
               )}
