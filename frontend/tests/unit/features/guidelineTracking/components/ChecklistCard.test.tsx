@@ -19,7 +19,7 @@ beforeEach(() => vi.clearAllMocks())
 
 describe('ChecklistCard', () => {
   it('shows the current checklist version and links to the checklist versions page', async () => {
-    api.fetchChecklistVersions.mockResolvedValue({ versions: [version], draft: { changes: { added: 1, edited: 0, removed: 0 }, updatedAt: '' }, next: '1.3' })
+    api.fetchChecklistVersions.mockResolvedValue({ versions: [version], draft: { changes: { added: 1, edited: 0, removed: 0 }, updatedAt: '', madeFrom: 1 }, next: '1.3' })
     show(false)
     const card = await screen.findByRole('region', { name: 'Checklist' })
     expect(within(card).getByText(/Checklist v1\.2/)).toBeInTheDocument()
@@ -29,7 +29,7 @@ describe('ChecklistCard', () => {
   })
 
   it('tells admins about unsaved changes', async () => {
-    api.fetchChecklistVersions.mockResolvedValue({ versions: [version], draft: { changes: { added: 1, edited: 2, removed: 0 }, updatedAt: '' }, next: '1.3' })
+    api.fetchChecklistVersions.mockResolvedValue({ versions: [version], draft: { changes: { added: 1, edited: 2, removed: 0 }, updatedAt: '', madeFrom: 1 }, next: '1.3' })
     show(true)
     expect(await screen.findByText('Unsaved changes: 1 added, 2 edited')).toBeInTheDocument()
   })

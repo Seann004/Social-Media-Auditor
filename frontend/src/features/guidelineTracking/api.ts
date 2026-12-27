@@ -142,6 +142,9 @@ export const discardDraft = (guidelineId: string) => call<ChecklistDraft>(draftP
 export const saveDraft = (guidelineId: string) => call<SavedChecklistVersion>(`${draftPath(guidelineId)}/save`, { method: 'POST' })
 export const restoreChecklistVersion = (guidelineId: string, versionId: string) =>
   call<SavedChecklistVersion>(`${checklistVersionPath(guidelineId, versionId)}/restore`, { method: 'POST' })
+/** Puts an older version's questions in the draft, unsaved. */
+export const editChecklistVersion = (guidelineId: string, versionId: string) =>
+  call<ChecklistDraft>(`${checklistVersionPath(guidelineId, versionId)}/edit`, { method: 'POST' })
 
 /** What to show the user for any failure. */
 export const messageOf = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong. Try again.')

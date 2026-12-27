@@ -298,7 +298,8 @@ export interface ChecklistVersionSummary {
 export interface ChecklistVersionList {
   /** Newest first: the first is the library's checklist today. */
   versions: ChecklistVersionSummary[]
-  draft: { changes: ChecklistChangeCount; updatedAt: string } | null
+  /** madeFrom: the number of the PDF version the draft's questions come from. */
+  draft: { changes: ChecklistChangeCount; updatedAt: string; madeFrom: number | null } | null
   /** The number the next save gets. */
   next: string
 }

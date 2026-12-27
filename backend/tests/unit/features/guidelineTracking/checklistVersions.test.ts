@@ -403,3 +403,89 @@ describe('a new PDF version number', () => {
     expect((await versions.freezeBeforeNewPdf(G))?.number).toBe('2.0')
   })
 })
+
+describe('editing from an older version', () => {
+  async function toV11() {
+    await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
+    await versions.save(G, ADMIN)
+    return (await versions.list(G)).versions
+  }
+
+  it('puts its questions and categories in the draft and saves nothing', async () => {
+    const [, v10] = await toV11()
+    const view = await versions.draftFrom(G, v10.id, ADMIN)
+    expect(view.items.map((i) => [i.itemId, i.itemDescription, i.status])).toEqual([['a', 'Is age checked?', 'edited'], ['b', 'Is data minimised?', 'same']])
+    expect(view.categories).toEqual(['Age', 'Data'])
+    expect(view.next).toBe('1.2')
+    expect(memory.saved).toHaveLength(2)
+    expect(memory.live.get(G)!.find((i) => i.itemId === 'a')!.itemDescription).toBe('Is age verified?')
+  })
+
+  it('saves as the next minor, restoring that version', async () => {
+    const [, v10] = await toV11()
+    await versions.draftFrom(G, v10.id, ADMIN)
+    await versions.editItem(G, 'b', { itemDescription: 'Is data kept short?' }, ADMIN)
+    expect((await versions.save(G, ADMIN)).number).toBe('1.2')
+    expect((await versions.list(G)).versions[0].restoredFrom).toBe('1.0')
+  })
+
+  it('refuses while there are unsaved changes, and keeps them', async () => {
+    const [, v10] = await toV11()
+    await versions.editItem(G, 'b', { itemDescription: 'Unsaved?' }, ADMIN)
+    await expect(versions.draftFrom(G, v10.id, ADMIN)).rejects.toMatchObject({ status: 409, message: 'Save or discard your changes first.' })
+    expect(memory.drafts.get(G)!.items[1].itemDescription).toBe('Unsaved?')
+  })
+
+  it('refuses the current version, and answers "not found" for an unknown one or one of another guideline', async () => {
+    const [v11] = await toV11()
+    await expect(versions.draftFrom(G, v11.id, ADMIN)).rejects.toMatchObject({ status: 409 })
+    await expect(versions.draftFrom(G, 'nope', ADMIN)).rejects.toMatchObject({ status: 404 })
+    await expect(versions.draftFrom('g2', v11.id, ADMIN)).rejects.toMatchObject({ status: 404 })
+  })
+})
+
+describe('made from the PDF its questions come from', () => {
+  function wrapped() {
+    return withChecklistDraft(createMemoryReview([item('x', 'Old live question?')]).repo, versions)
+  }
+
+  async function toV20() {
+    pdfs = [{ id: 'p1', versionNo: 1, label: 'Edition 1.0' }]
+    await versions.list(G)
+    pdfs.push({ id: 'p2', versionNo: 2, label: 'Edition 2.0' })
+    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    await versions.save(G, ADMIN)
+    return (await versions.list(G)).versions
+  }
+
+  it('a restored v1.0 saves as v2.1 but stays made from Version 1', async () => {
+    const [, v10] = await toV20()
+    expect((await versions.restore(G, v10.id, ADMIN)).number).toBe('2.1')
+    expect((await versions.list(G)).versions[0].basedOn).toEqual({ versionNo: 1, label: 'Edition 1.0', deleted: false })
+  })
+
+  it('editing from v1.0 also stays made from Version 1', async () => {
+    const [, v10] = await toV20()
+    await versions.draftFrom(G, v10.id, ADMIN)
+    await versions.editItem(G, 'b', { itemDescription: 'Is data kept short?' }, ADMIN)
+    expect((await versions.save(G, ADMIN)).number).toBe('2.1')
+    expect((await versions.list(G)).versions[0].basedOn?.versionNo).toBe(1)
+  })
+
+  it('accepting a Version 2 change into a draft started from v1.0 makes it made from Version 2 again', async () => {
+    const [, v10] = await toV20()
+    await versions.draftFrom(G, v10.id, ADMIN)
+    await wrapped().patchItem(G, 'b', { itemDescription: 'Is data kept short?' })
+    expect((await versions.save(G, ADMIN)).number).toBe('2.1')
+    expect((await versions.list(G)).versions[0].basedOn?.versionNo).toBe(2)
+  })
+
+  it('the draft summary says which PDF the draft is made from', async () => {
+    pdfs = [{ id: 'p1', versionNo: 1, label: null }]
+    await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
+    expect((await versions.list(G)).draft?.madeFrom).toBe(1)
+    pdfs.push({ id: 'p2', versionNo: 2, label: null })
+    await wrapped().patchItem(G, 'b', { itemDescription: 'Is data kept short?' })
+    expect((await versions.list(G)).draft?.madeFrom).toBe(2)
+  })
+})

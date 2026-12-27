@@ -23,7 +23,8 @@ export interface SavedSummary {
 
 export interface VersionList {
   versions: SavedSummary[]
-  draft: { changes: ChangeCount; updatedAt: string } | null
+  /** madeFrom: the number of the PDF version the draft's questions come from. */
+  draft: { changes: ChangeCount; updatedAt: string; madeFrom: number | null } | null
   /** The number the next save gets. */
   next: string
 }
@@ -54,6 +55,8 @@ export interface ChecklistVersions {
   discard(guidelineId: string): Promise<void>
   save(guidelineId: string, userId: string | null): Promise<{ id: string; number: string }>
   restore(guidelineId: string, versionId: string, userId: string): Promise<{ id: string; number: string }>
+  /** Puts an older version's questions in the draft, unsaved, to be edited and saved as the next version. */
+  draftFrom(guidelineId: string, versionId: string, userId: string): Promise<DraftView>
   /** Saves unsaved changes as v1.x before a new PDF's suggestions arrive. Null when there were none. */
   freezeBeforeNewPdf(guidelineId: string): Promise<{ id: string; number: string } | null>
   items(guidelineId: string, versionId: string): Promise<{ number: string; items: VersionItem[] }>
@@ -142,7 +145,7 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
       const { basedOnVersionId, basedOnVersionNo, basedOnLabel } = draft
       return { major: basedOnVersionNo, minor: 0, basedOnVersionId, basedOnVersionNo, basedOnLabel }
     }
-    const { basedOnVersionId, basedOnVersionNo, basedOnLabel } = latest
+    const { basedOnVersionId, basedOnVersionNo, basedOnLabel } = draft?.basedOnVersionNo != null ? draft : latest
     return { major: latest.major!, minor: latest.minor! + 1, basedOnVersionId, basedOnVersionNo, basedOnLabel }
   }
 
@@ -166,15 +169,17 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
 
   async function changeDraft(guidelineId: string, change: (draft: Draft) => Draft, userId: string | null, { fromNewPdf = false } = {}): Promise<void> {
     const draft = await startDraft(guidelineId, userId)
-    const marked = fromNewPdf && draft.basedOnVersionNo === null ? await newerPdf(guidelineId) : null
+    const marked = fromNewPdf ? await newerPdf(guidelineId, draft) : null
     await repo.putDraft({ ...draft, ...marked, ...change({ items: draft.items, categories: draft.categories }), updatedAt: stamp() })
   }
 
-  /** The newest PDF, as "made from" fields, when it is newer than the latest saved version. */
-  async function newerPdf(guidelineId: string) {
+  /** The newest PDF, as "made from" fields, when it is newer than the PDF the draft's questions come from. */
+  async function newerPdf(guidelineId: string, draft: ChecklistVersion) {
     const latest = (await repo.listSaved(guidelineId))[0]
     const newest = (await pdfsNewestFirst(guidelineId))[0]
-    if (!latest || !newest || newest.versionNo <= latest.major!) return null
+    if (!latest || !newest) return null
+    const madeFrom = draft.basedOnVersionNo ?? latest.basedOnVersionNo ?? latest.major!
+    if (newest.versionNo <= madeFrom) return null
     return { basedOnVersionId: newest.id, basedOnVersionNo: newest.versionNo, basedOnLabel: newest.label }
   }
 
@@ -229,6 +234,17 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
     return { id: version.id, number: numberOf(version) }
   }
 
+  /** An older version's questions as the draft, still made from its own PDF, so the PDFs after it are still offered. */
+  async function draftOf(guidelineId: string, versionId: string, userId: string): Promise<void> {
+    const old = await savedVersion(guidelineId, versionId)
+    const latest = contentOf((await ensureFirst(guidelineId))[0])
+    const draft = await repo.getDraft(guidelineId)
+    if (draft && differs(draft, latest)) throw new TrackingError(409, 'Save or discard your changes first.')
+    if (!differs(old, latest)) throw new TrackingError(409, 'This version is already the current checklist.')
+    const at = stamp()
+    await repo.putDraft({ ...old, id: draft?.id ?? newId(), major: null, minor: null, restoredFrom: old.id, createdBy: userId, createdAt: at, updatedAt: at })
+  }
+
   async function savedVersion(guidelineId: string, versionId: string): Promise<ChecklistVersion> {
     const found = await repo.getSaved(guidelineId, versionId)
     if (!found || found.major === null) throw new TrackingError(404, 'This checklist version does not exist. Reload the page.')
@@ -252,7 +268,11 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
           itemCount: v.items.length,
           changes: saved[at + 1] ? changesBetween(saved[at + 1].items, v.items) : null,
         })),
-        draft: draft ? { changes: changesBetween(contentOf(saved[0]).items, draft.items), updatedAt: draft.updatedAt } : null,
+        draft: draft ? {
+          changes: changesBetween(contentOf(saved[0]).items, draft.items),
+          updatedAt: draft.updatedAt,
+          madeFrom: draft.basedOnVersionNo ?? saved[0]?.basedOnVersionNo ?? null,
+        } : null,
         next: numberOf(await nextNumber(guidelineId, saved[0], await repo.getDraft(guidelineId))),
       }
     },
@@ -290,17 +310,13 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
     save,
 
     async restore(guidelineId, versionId, userId) {
-      const old = await savedVersion(guidelineId, versionId)
-      const latest = contentOf((await ensureFirst(guidelineId))[0])
-      const draft = await repo.getDraft(guidelineId)
-      if (draft && differs(draft, latest)) throw new TrackingError(409, 'Save or discard your changes first.')
-      if (!differs(old, latest)) throw new TrackingError(409, 'This version is already the current checklist.')
-      const at = stamp()
-      await repo.putDraft({
-        ...old, id: draft?.id ?? newId(), major: null, minor: null, basedOnVersionId: null, basedOnVersionNo: null, basedOnLabel: null,
-        restoredFrom: old.id, createdBy: userId, createdAt: at, updatedAt: at,
-      })
+      await draftOf(guidelineId, versionId, userId)
       return save(guidelineId, userId)
+    },
+
+    async draftFrom(guidelineId, versionId, userId) {
+      await draftOf(guidelineId, versionId, userId)
+      return view(guidelineId)
     },
 
     async freezeBeforeNewPdf(guidelineId) {

@@ -1,10 +1,12 @@
-import { useState } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
-import { checkNow, editVersion, messageOf } from '../api'
+import { checkNow, editChecklistVersion, editVersion, fetchChecklistVersions, messageOf } from '../api'
 import ChecklistCard from '../components/ChecklistCard'
+import ChecklistVersionDialog from '../components/ChecklistVersionDialog'
+import ChecklistVersionGroup from '../components/ChecklistVersionGroup'
 import CheckLog from '../components/CheckLog'
 import { ErrorNote } from '../components/Dialog'
 import NewVersionNotice from '../components/NewVersionNotice'
@@ -13,8 +15,10 @@ import SourceCard from '../components/SourceCard'
 import { CARD } from '../components/styles'
 import UpdatesCard from '../components/UpdatesCard'
 import VersionDialogs, { type OpenDialog } from '../components/VersionDialogs'
-import VersionList from '../components/VersionList'
-import type { GuidelineCheck, GuidelineVersion, TrackingState } from '../types'
+import VersionList, { type ChecklistUnderPdfs } from '../components/VersionList'
+import { checklistPath } from '../paths'
+import type { ChecklistVersionList, ChecklistVersionSummary, GuidelineCheck, GuidelineVersion, TrackingState } from '../types'
+import { exportChecklistVersion } from '../versionExcel'
 import { useKnownSources } from '../useKnownSources'
 import { useTracking } from '../useTracking'
 
@@ -41,6 +45,50 @@ function VersionsOf({ id }: { id: string }) {
   const [dialog, setDialog] = useState<OpenDialog | null>(null)
   const [busy, setBusy] = useState<'check' | 'review' | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [checklist, setChecklist] = useState<ChecklistVersionList | null>(null)
+  const [viewing, setViewing] = useState<ChecklistVersionSummary | null>(null)
+  const [checklistBusy, setChecklistBusy] = useState<string | null>(null)
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchChecklistVersions(id, controller.signal)
+      .then((found) => !controller.signal.aborted && setChecklist(found))
+      // Not worth a message: the PDF history works without it.
+      .catch(() => {})
+    return () => controller.abort()
+  }, [id])
+
+  /** A checklist action's failure shows on the page, like the others. */
+  async function onChecklist(version: ChecklistVersionSummary, work: () => Promise<void>) {
+    setChecklistBusy(version.id)
+    setOutcome(null)
+    try {
+      await work()
+    } catch (err) {
+      setOutcome({ failed: true, text: messageOf(err) })
+    } finally {
+      setChecklistBusy(null)
+    }
+  }
+
+  const downloadChecklist = (version: ChecklistVersionSummary) => onChecklist(version, async () => {
+    if (!guideline) throw new Error('This guideline is not loaded yet. Reload the page.')
+    await exportChecklistVersion(guideline, version.id)
+  })
+
+  /** From the current version: straight to the editor. From an older one: its questions become the draft first. */
+  function editChecklist(version: ChecklistVersionSummary) {
+    if (version.id === checklist?.versions[0]?.id) return navigate(checklistPath(id))
+    void onChecklist(version, async () => {
+      await editChecklistVersion(id, version.id)
+      navigate(checklistPath(id))
+    })
+  }
+
+  const checklistRows: ChecklistUnderPdfs | undefined = checklist ? {
+    list: checklist, isAdmin, busyId: checklistBusy, onView: setViewing, onEdit: editChecklist, onDownload: downloadChecklist,
+  } : undefined
 
   function close() {
     setDialog(null)
@@ -111,12 +159,19 @@ function VersionsOf({ id }: { id: string }) {
                 <VersionList guidelineId={id} versions={state.versions} isAdmin={isAdmin} busy={busy !== null}
                   onView={(version) => setDialog({ kind: 'view', version })}
                   onRename={(version) => setDialog({ kind: 'rename', version })}
-                  onDelete={(version) => setDialog({ kind: 'delete', version })} />
+                  onDelete={(version) => setDialog({ kind: 'delete', version })} checklist={checklistRows} />
               )}
+              {checklistRows && state.versions.length > 0 && <ChecklistWithoutPdf guidelineId={id} pdfs={state.versions} checklist={checklistRows} />}
             </section>
             <CheckLog checks={state.checks} versions={state.versions} />
           </div>
         </div>
+      )}
+
+      {viewing && checklist && (
+        <ChecklistVersionDialog guidelineId={id} versionId={viewing.id} number={viewing.number}
+          previousId={checklist.versions[checklist.versions.findIndex((v) => v.id === viewing.id) + 1]?.id ?? null}
+          downloading={checklistBusy !== null} onDownload={() => downloadChecklist(viewing)} onClose={() => setViewing(null)} />
       )}
 
       {state && (
@@ -146,6 +201,22 @@ function Skeleton() {
     <div className="space-y-5 animate-pulse" aria-label="Loading">
       <div className={`${CARD} h-40`} />
       <div className={`${CARD} h-64`} />
+    </div>
+  )
+}
+
+/** Checklist versions whose PDF is gone or was never kept: they have no row above to sit under. */
+function ChecklistWithoutPdf({ guidelineId, pdfs, checklist: { list, ...actions } }: { guidelineId: string; pdfs: readonly GuidelineVersion[]; checklist: ChecklistUnderPdfs }) {
+  const kept = new Set(pdfs.map((v) => v.versionNo))
+  const versions = list.versions.filter((v) => !v.basedOn || v.basedOn.deleted || !kept.has(v.basedOn.versionNo))
+  const draft = list.draft && (list.draft.madeFrom === null || !kept.has(list.draft.madeFrom)) ? list.draft : null
+  if (versions.length === 0 && !(actions.isAdmin && draft)) return null
+  const label = 'Checklist versions without a PDF in this list'
+  return (
+    <div className="px-5 md:px-6 py-4 border-t border-slate-100">
+      <p className="text-xs font-semibold text-slate-600">{label}</p>
+      <ChecklistVersionGroup guidelineId={guidelineId} label={label} versions={versions} currentId={list.versions[0]?.id ?? null}
+        draft={draft} collapsible={false} startOpen {...actions} />
     </div>
   )
 }

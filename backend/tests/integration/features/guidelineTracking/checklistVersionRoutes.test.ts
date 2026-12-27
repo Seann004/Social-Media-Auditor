@@ -76,8 +76,9 @@ describe('the draft', () => {
       head.del('/checklist-draft'),
       head.post('/checklist-draft/save'),
       head.post('/checklist-versions/x/restore'),
+      head.post('/checklist-versions/x/edit'),
     ])
-    expect(answers.map((a) => a.status)).toEqual([403, 403, 403, 403, 403, 403, 403, 403])
+    expect(answers.map((a) => a.status)).toEqual([403, 403, 403, 403, 403, 403, 403, 403, 403])
   })
 
   it('edits, adds, removes, brings back, saves and restores, answering with the new state', async () => {
@@ -141,5 +142,19 @@ describe('the draft', () => {
     const current = (await admin.get('/checklist-versions')).body.versions[0].id
     const same = await admin.post(`/checklist-versions/${current}/restore`)
     expect([same.status, same.body.error]).toEqual([409, 'This version is already the current checklist.'])
+  })
+
+  it('starts the draft from an older version, and refuses while there are unsaved changes', async () => {
+    const admin = as('admin')
+    await admin.patch('/checklist-draft/items/a', { itemDescription: 'Is age verified?' })
+    const saved = await admin.post('/checklist-draft/save')
+    const first = saved.body.list.versions[1].id
+    const started = await admin.post(`/checklist-versions/${first}/edit`)
+    expect(started.status).toBe(200)
+    expect(started.body.next).toBe('1.2')
+    expect(started.body.items.find((i: { itemId: string }) => i.itemId === 'a').itemDescription).toBe('Is age checked?')
+    await admin.patch('/checklist-draft/items/b', { itemDescription: 'Unsaved?' })
+    const refused = await admin.post(`/checklist-versions/${first}/edit`)
+    expect([refused.status, refused.body.error]).toEqual([409, 'Save or discard your changes first.'])
   })
 })

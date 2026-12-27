@@ -68,4 +68,9 @@ export function addChecklistVersionRoutes(router: Router, versions: ChecklistVer
     const { guidelineId, versionId } = req.params
     res.json(await savedAnswer(guidelineId, await versions.restore(guidelineId, versionId, req.user!.userId)))
   }))
+
+  router.post(`${base}/checklist-versions/:versionId/edit`, admin, handle(async (req, res) => {
+    const { guidelineId, versionId } = req.params
+    res.json(await versions.draftFrom(guidelineId, versionId, req.user!.userId))
+  }))
 }
