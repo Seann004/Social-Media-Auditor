@@ -80,7 +80,7 @@ async function screensFor(deps: AutoAuditDeps, projectId: string, setup: Project
   const connected = setup.accounts.filter((a) => a.connection === 'connected').map((a) => a.id)
   const saved = await savedScreensOf(deps, projectId, setup)
   if (connected.length === 0 && saved.walks.length === 0) return { refusal: refuse(400, CONNECT_FIRST) }
-  return { refusal: null, isSavingNeeded: connected.length > 0 && !areFresh(saved, connected, (deps.now ?? Date.now)()) }
+  return { refusal: null, isSavingNeeded: !areFresh(saved, connected, (deps.now ?? Date.now)()) }
 }
 
 /** The items on the checklist now, and those of them that the last audit didn't check, both in its order. */

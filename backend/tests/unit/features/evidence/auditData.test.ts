@@ -203,6 +203,15 @@ describe('answers the AI fills in', () => {
     expect(rows()).toEqual([expect.objectContaining({ userId: U.aud, findings: 'It is off.' })])
   })
 
+  it('removes nothing that an auditor took over while another one answered', async () => {
+    afterNext('Audit_Result', 'insert', () => {
+      tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant'))
+      afterNext('Audit_Result', 'select', () => { tables.Audit_Result[0].userId = U.aud2 })
+    })
+    expect(await audit.fillAnswer(input)).toBe(false)
+    expect(rows().map((r) => r.userId)).toEqual([U.aud2, U.aud])
+  })
+
   it('a head auditor’s own answer stays', async () => {
     failNext('Audit_Result', 'insert', { code: '23505', message: 'duplicate key value violates unique constraint' })
     expect(await audit.fillAnswer(input)).toBe(false)

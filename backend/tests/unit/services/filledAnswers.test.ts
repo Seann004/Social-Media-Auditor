@@ -96,6 +96,27 @@ describe('takeOverFilledAnswer', () => {
     expect(tables.Audit_Result).toEqual(before)
   })
 
+  it('leaves the answer to the first of two auditors who save at the same moment', async () => {
+    fillIn()
+    afterNext('Audit_Result', 'select', () => { rowsOf()[0].userId = U.aud2 })
+    await takeOverFilledAnswer(P, PI1, U.aud, 'compliant')
+    expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.aud2, findings: AI_REASON })])
+  })
+
+  it('removes nothing that another auditor has just taken over', async () => {
+    fillIn()
+    tables.Audit_Result.push(answer(P, PI1, U.aud, 'partially'))
+    afterNext('Audit_Result', 'select', () => { rowsOf()[0].userId = U.aud2 })
+    await takeOverFilledAnswer(P, PI1, U.aud, null)
+    expect(rowsOf().map((r) => r.userId)).toEqual([U.aud2, U.aud])
+  })
+
+  it('never removes the answer when the head auditor holding it saves something', async () => {
+    fillIn()
+    await takeOverFilledAnswer(P, PI1, U.head, 'compliant')
+    expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.head, findings: AI_REASON })])
+  })
+
   it.each(['select', 'update', 'delete'] as const)('says so when the %s fails', async (op) => {
     fillIn()
     if (op === 'delete') tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant'))

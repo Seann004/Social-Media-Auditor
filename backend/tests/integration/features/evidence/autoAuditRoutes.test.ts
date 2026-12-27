@@ -137,6 +137,24 @@ describe('starting an audit', () => {
     expect(await queuedKinds()).toEqual(['collect', 'audit'])
   })
 
+  it('is refused while something starts on the project whose accounts it uses', async () => {
+    await account()
+    const real = world.audit.listChecklistItems.bind(world.audit)
+    let borrower: request.Response | null = null
+    world.audit.listChecklistItems = async (id) => {
+      if (id === P1) borrower ??= await request(world.app).post(at('audits', P3)).set(as('head')).send({})
+      return real(id)
+    }
+    expect((await start()).status).toBe(202)
+    expect(borrower).toMatchObject({ status: 409, body: { error: 'Something else is starting on this project. Try again in a moment.' } })
+  })
+
+  it('can be started right after a refusal', async () => {
+    expect((await start()).status).toBe(400)
+    await account()
+    expect((await start()).status).toBe(202)
+  })
+
   it('is refused for somebody of another project, and with a scope nobody knows', async () => {
     await account()
     expect((await request(world.app).post(at('audits')).set(as('auditorP2')).send({})).status).toBe(403)

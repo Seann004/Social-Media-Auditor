@@ -168,6 +168,12 @@ describe('fillProvenAnswers', () => {
     expect((await decisions()).map(([, origin]) => origin)).toEqual(origins)
   })
 
+  it('says nothing about a person when nobody answered and it could not be written', async () => {
+    deps.audit.fillAnswer = async () => false
+    expect(await fill([await stored()])).toEqual([])
+    expect((await decisions()).map(([, origin]) => origin)).toEqual(['auto_fill'])
+  })
+
   it('looks again before each item, so an answer given meanwhile is left alone', async () => {
     const real = deps.audit.fillAnswer
     deps.audit.fillAnswer = async (input) => {

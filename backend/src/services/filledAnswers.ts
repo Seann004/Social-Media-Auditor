@@ -43,12 +43,12 @@ async function readDecisions(projectId: string, itemId?: string): Promise<Decisi
   }
 }
 
-/** The items whose latest decision is the AI's own. Ties go to the later one in the list. */
+/** The items whose latest decision is the AI's own. */
 function filledItems(decisions: readonly DecisionRow[]): Set<string> {
   const latest = new Map<string, DecisionRow>()
   for (const d of decisions) {
     const current = latest.get(d.itemId)
-    if (!current || Date.parse(d.decidedAt) >= Date.parse(current.decidedAt)) latest.set(d.itemId, d)
+    if (!current || Date.parse(d.decidedAt) > Date.parse(current.decidedAt)) latest.set(d.itemId, d)
   }
   return new Set([...latest.values()].filter((d) => d.origin === 'auto_fill').map((d) => d.itemId))
 }
@@ -78,7 +78,7 @@ interface ItemAnswers {
 
 async function answersOn(projectId: string, itemId: string, userId: string): Promise<ItemAnswers> {
   const filled = await readFilled(projectId, itemId)
-  if (!filled.itemIds.has(itemId) || filled.holderId === '' || filled.holderId === userId) return { holderId: '', held: null, hasOwn: false }
+  if (!filled.itemIds.has(itemId) || filled.holderId === userId) return { holderId: '', held: null, hasOwn: false }
   const { data, error } = await supabase.from('Audit_Result').select('resultId, userId, result, findings, evidenceImages').eq('projectId', projectId).eq('itemId', itemId)
   if (error) throw error
   const rows = (data ?? []) as (HeldAnswer & { userId: string })[]
