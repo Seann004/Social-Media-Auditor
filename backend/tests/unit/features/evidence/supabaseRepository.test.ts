@@ -13,7 +13,7 @@ function builder(result: unknown, log: string[], name: string): any {
     get(_t, prop) {
       if (prop === 'then') return (res: (v: unknown) => unknown) => Promise.resolve(result).then(res)
       return (...args: unknown[]) => {
-        log.push(`${name}.${String(prop)}(${args.map((a) => (typeof a === 'string' ? a : '')).join(',')})`)
+        log.push(`${name}.${String(prop)}(${args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(',')})`)
         return proxy
       }
     },
@@ -194,7 +194,7 @@ describe('supabase repository without a database', () => {
 
     it('listCollectRuns asks for them only, the newest first', async () => {
       const log = await readWith((repo) => repo.listCollectRuns('p', 5))
-      expect(log).toEqual(expect.arrayContaining(['q.eq(projectId,p)', 'q.eq(kind,collect)', 'q.order(createdAt,)', 'q.limit()']))
+      expect(log).toEqual(expect.arrayContaining(['q.eq(projectId,p)', 'q.eq(kind,collect)', 'q.order(createdAt,{"ascending":false})', 'q.limit(5)']))
     })
   })
 
@@ -268,6 +268,14 @@ describe('supabase repository without a database', () => {
       expect(reads.ranges[0]).toEqual([0, SUPABASE_READ_PAGE_SIZE - 1])
       expect(reads.orders).toContain('decidedAt')
       expect(reads.orders).toContain('id')
+    })
+
+    it('listPageSummaries returns every page of a run that saved many screens, in the order they were saved', async () => {
+      const reads = newReads()
+      const rows: Row[] = Array.from({ length: 1_250 }, (_, i) => ({ id: `p${i}`, url: `https://app.test/${i}` }))
+      const repo = createSupabaseRepository({ from: () => cappedTable(rows, reads) } as unknown as SupabaseClient)
+      expect((await repo.listPageSummaries('r')).map((p) => p.id)).toEqual(rows.map((r) => r.id))
+      expect(reads.orders.slice(0, 2)).toEqual(['capturedAt', 'id'])
     })
 
     it('listDecisions stops when a full page turns out to be the last', async () => {

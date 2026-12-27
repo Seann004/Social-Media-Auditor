@@ -547,7 +547,6 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
       for (const id of anew) noteSignedIn(id, false)
       await closeSessions((id) => !stays.has(id))
       states = without(states, (id) => anew.has(id))
-      lastSaved = without(lastSaved, (id) => anew.has(id))
     },
     async resetAll() {
       await Promise.all(

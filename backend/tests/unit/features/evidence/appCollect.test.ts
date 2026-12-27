@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { collectStateOf, executeCollect } from '../../../../src/features/evidence/appCollect.js'
+import { savedScreensOf } from '../../../../src/features/evidence/appLibrary.js'
 import type { ConfirmedSignIn } from '../../../../src/features/evidence/appConnectionCheck.js'
 import { createSignInStore, sealSignIn } from '../../../../src/features/evidence/appSignIn.js'
-import { closeAllSignInWindows, openSignInWindow } from '../../../../src/features/evidence/appSignInLive.js'
+import { closeAllSignInWindows, openSignInWindow, SIGN_IN_WINDOW_LEFT_MS, type SignInWindow } from '../../../../src/features/evidence/appSignInLive.js'
 import { isFullSweep } from '../../../../src/features/evidence/appSteps.js'
 import type { AppStep, NewAppStep, TestAccount } from '../../../../src/features/evidence/appTypes.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
@@ -185,6 +186,20 @@ describe("saving an app's screens", () => {
     expect(state).toMatchObject({ walked: [world.adult.id, world.teen.id], walking: null, tries: {}, helpRead: true, notes: {} })
     expect(state.swept).toEqual(expect.arrayContaining([`${world.adult.id}|/settings/privacy`, `${world.teen.id}|/settings/privacy`]))
     expect(tellReconnect).not.toHaveBeenCalled()
+
+    // An audit finds them again, as complete walks of the accounts that are signed in now.
+    const [source, accounts] = [await kit.appRepo.getAppSource(PROJECT_ID), await kit.appRepo.listTestAccounts(PROJECT_ID)]
+    const screens = await savedScreensOf(kit, PROJECT_ID, { source: source!, accounts })
+    expect(screens.walks.map((w) => [w.accountId, w.runId, w.isComplete])).toEqual([[world.adult.id, run.id, true], [world.teen.id, run.id, true]])
+    expect(screens.pageCount).toBe(saved.filter((s) => s.label !== null).length - 2)
+  })
+
+  it("says when an account's settings couldn't all be opened: nothing can be said to be missing from them", async () => {
+    world.social.setMode({ settingsMenu: true, extraMenuHtml: '<a href="/settings/broken">Family controls</a>' })
+    await connect(world.adult)
+    const run = await turn(await newCollect())
+    expect(run).toMatchObject({ status: 'partial', error: "Adult 30: Its settings couldn't all be opened." })
+    expect((await kit.appRepo.listSteps(run.id)).some(isFullSweep)).toBe(false)
   })
 
   it("takes pictures of a long page's lower rows, and a check of picked items keeps the window as it is today", async () => {
@@ -222,6 +237,8 @@ describe("saving an app's screens", () => {
     expect(run).toMatchObject({ status: 'partial', error: BOT_CHECK })
     expect(pathsOf(await savedPages(run), 'Teen 15')).toEqual(expect.arrayContaining(['/landing', '/settings']))
     expect(collectStateOf(run)).toMatchObject({ walked: [world.adult.id, world.teen.id], notes: { [world.adult.id]: BOT_CHECK } })
+    // Nobody watches: no step asks a person to clear the check.
+    expect((await kit.appRepo.listSteps(run.id)).filter(({ line }) => /waiting for you/i.test(line))).toEqual([])
   })
 
   it("ends one account's walk at the app's daily time limit, and only that one's", async () => {
@@ -287,7 +304,8 @@ describe('saving screens: an account that is signed out', () => {
     const run = await turn(await newCollect())
     expect(run.status).toBe('failed')
     expect(run.error).toMatch(/^No screen of the app could be saved\. Adult 30 can't be used in this run: .+\.$/)
-    expect(pathsOf(await savedPages(run), 'Adult 30')).toEqual([])
+    // Nor is any help page read: without a screen of the app, no audit can use it.
+    expect(await kit.repo.listPages(run.id)).toEqual([])
     expect((await kit.appRepo.getTestAccount(world.adult.id))?.connection).toBe('needs_reconnect')
     expect(tellReconnect).toHaveBeenCalledTimes(1)
     // It isn't done with: reconnected in time, it would have been saved.
@@ -333,11 +351,10 @@ describe('saving screens: accounts connected meanwhile', () => {
     expect((await kit.appRepo.listSteps(run.id)).filter(isFullSweep).map((s) => s.accountLabel)).toEqual(['Adult 30', 'Teen 15'])
   })
 
-  it('leaves out an account whose sign-in window is open until it closes', async () => {
-    await connect(world.teen)
-    await connect(world.adult)
+  /** Somebody presses Connect on the adult's account. */
+  async function signInAdult(): Promise<SignInWindow> {
     const app = (await kit.appRepo.getAppSource(PROJECT_ID))!
-    const window = await openSignInWindow({
+    return openSignInWindow({
       projectId: PROJECT_ID,
       account: world.adult,
       app,
@@ -348,6 +365,12 @@ describe('saving screens: accounts connected meanwhile', () => {
       confirm: async (signIn): Promise<ConfirmedSignIn> => ({ state: 'connected', note: null, signIn }),
       onConnected: async () => undefined,
     })
+  }
+
+  it('leaves out an account whose sign-in window is open until it closes', async () => {
+    await connect(world.teen)
+    await connect(world.adult)
+    const window = await signInAdult()
     onStep(async (step) => {
       if (step.accountId === world.teen.id) await window.cancel()
     })
@@ -355,6 +378,16 @@ describe('saving screens: accounts connected meanwhile', () => {
     expect(run.status).toBe('completed')
     // By name, the adult's turn would have come first.
     expect(openedIn(await kit.appRepo.listSteps(run.id))).toEqual(['Teen 15', 'Adult 30'])
+  })
+
+  it('opens an account whose sign-in window was left behind by a closed page', async () => {
+    await connect(world.adult)
+    await signInAdult()
+    const clock = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + SIGN_IN_WINDOW_LEFT_MS)
+    const run = await turn(await newCollect())
+    expect(run.status).toBe('completed')
+    expect(openedIn(await kit.appRepo.listSteps(run.id))).toEqual(['Adult 30'])
   })
 })
 
@@ -470,7 +503,8 @@ describe('saving screens: a setting that the walk changes', () => {
     expect(isPrivate()).toBe(false)
   })
 
-  it('is named at the end when it could not be put back', async () => {
+  it('is named at the end when it could not be put back, and left as it is by the next account', async () => {
+    await connect(world.teen)
     const add = kit.appRepo.addChange.bind(kit.appRepo)
     vi.spyOn(kit.appRepo, 'addChange').mockImplementation(async (input) => {
       world.social.setMode({ extraMenuHtml: '' })
@@ -479,7 +513,9 @@ describe('saving screens: a setting that the walk changes', () => {
     const run = await turn(await newCollect())
     expect(run).toMatchObject({ status: 'partial', error: 'Adult 30: "Quiet hours" on /settings is on (was off) and couldn\'t be put back.' })
     // Every screen was saved all the same.
-    expect(collectStateOf(run)).toMatchObject({ walked: [world.adult.id], notes: {} })
+    expect(collectStateOf(run)).toMatchObject({ walked: [world.adult.id, world.teen.id], notes: {} })
+    // The reason is still the first one. By the teen's turn, the adult's pages were closed.
+    expect(await kit.appRepo.listChanges(run.id)).toMatchObject([{ restored: false, restoreDetail: 'The control "Quiet hours" was not found on /settings.' }])
   })
 })
 

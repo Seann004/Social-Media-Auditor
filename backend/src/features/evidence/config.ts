@@ -247,6 +247,14 @@ export const COLLECT_MAX_TRIES = 2
 /** Nobody is waited for at a bot check while screens are saved, but one that clears by itself gets this long. */
 export const COLLECT_BLOCK_WAIT_MS = 15_000
 
+// Reading the saved screens back
+/** Saved screens older than this are saved again before an audit reads them. */
+export const SCREENS_FRESH_MS = 604_800_000
+/** An account whose walk was cut short isn't walked again within this time: what stopped it would stop it again. */
+export const SCREENS_RETRY_MS = 86_400_000
+/** How many of a project's newest savings are looked through for the last complete walk of each account. */
+export const COLLECT_RUNS_READ = 20
+
 // Long jobs work in turns, so that other runs get theirs
 /** The longest turn. The browser's memory is freed after it. */
 export const SITTING_MS = 3_600_000

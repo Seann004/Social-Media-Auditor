@@ -11,16 +11,17 @@ import { requireSession, type Sessions } from '../auth/session.js'
 import { usesAccounts } from './appConnection.js'
 import { addConnectRoutes, IN_USE_ELSEWHERE, isSavingOnly, runsElsewhere, SAVING_SCREENS, whyAccountIsBusy, whyInUse } from './appConnectRoutes.js'
 import type { ConfirmInput } from './appConnectionCheck.js'
+import { savedScreensOf } from './appLibrary.js'
 import { checkLoginDomains, isPublicSuffix } from './appLoginDomains.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
 import { insidePage, liveClickBody, liveDragBody, liveKeysBody, replayLiveInput, type LiveInput } from './appLiveInput.js'
 import { startAppRun } from './appRunStart.js'
-import { setupProjectOf, takeOverAddress, type SharedSetupDeps } from './appSharedSetup.js'
+import { setupProjectOf, takeOverAddress, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
 import { INPUT_FAILED } from './appSignInLive.js'
 import type { AgeGroup, TestAccount, TestAccountPatch } from './appTypes.js'
-import { toAppChangeView, toAppSourceView, toAppStepView, toSharedAccountView, toTestAccountView, type SharedFromView } from './appViews.js'
+import { toAppChangeView, toAppSourceView, toAppStepView, toSavedScreensView, toSharedAccountView, toTestAccountView, type SavedScreensView, type SharedFromView } from './appViews.js'
 import type { AuditData, ProjectAccess } from './auditData.js'
-import { activeRunsOf } from './autoAuditStart.js'
+import { activeCollect, activeRunsOf } from './autoAuditStart.js'
 import {
   API_REQUESTS_PER_MINUTE,
   APP_MAX_HANDLES,
@@ -253,6 +254,15 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     return { projectId: holder?.projectId ?? null, title: holder?.title ?? null }
   }
 
+  /** The screens of the app that this project's own runs saved. */
+  async function savedScreensView(projectId: string, setup: ProjectSetup | null): Promise<SavedScreensView> {
+    // First: a saving that was lost with its server is ended here, and says so.
+    const saving = await activeCollect(runDeps, projectId)
+    const [newest] = await repo.listCollectRuns(projectId, 1)
+    const saved = setup === null ? { pageCount: 0, oldest: null } : await savedScreensOf({ repo, appRepo }, projectId, setup)
+    return toSavedScreensView(saved, saving, newest)
+  }
+
   const answerStart = (res: Response, outcome: StartOutcome): void => {
     if (outcome.ok) res.status(202).json({ run: toRunView(outcome.run) })
     else fail(res, outcome.status, outcome.error)
@@ -275,6 +285,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
         accounts: views,
         sharedFrom: setup !== null && isShared ? await sharedFrom(res, setup.source.projectId) : null,
         secretKeyConfigured: deps.secretKey !== null,
+        ...(await savedScreensView(req.params.id, setup)),
       })
     }),
   )

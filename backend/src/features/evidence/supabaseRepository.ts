@@ -322,15 +322,10 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
       return (rows ?? []) as CapturedPage[]
     },
     async listPageSummaries(capturedInRunId) {
-      const rows = unwrap(
-        'listPageSummaries',
-        await admin
-          .from('Evidence_Page')
-          .select(PAGE_SUMMARY_COLUMNS)
-          .eq('runId', capturedInRunId)
-          .order('capturedAt', { ascending: true }),
+      const rows = await readAllRows('listPageSummaries', (from, to) =>
+        admin.from('Evidence_Page').select(PAGE_SUMMARY_COLUMNS).eq('runId', capturedInRunId).order('capturedAt', { ascending: true }).order('id').range(from, to),
       )
-      return (rows ?? []) as PageSummary[]
+      return rows as PageSummary[]
     },
     async getPage(id) {
       const row = unwrapById('getPage', await admin.from('Evidence_Page').select('*').eq('id', id).maybeSingle())

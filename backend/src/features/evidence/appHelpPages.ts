@@ -14,7 +14,7 @@ import { storePage } from './runnerCapture.js'
 import { logRunProblem, type RunCtx } from './runnerShared.js'
 import { APP_HELP_PASSAGES } from './config.js'
 import type { EvidenceRepository } from './repository.js'
-import type { CapturedPage, Passage } from './types.js'
+import type { PageSummary, Passage } from './types.js'
 
 /** One run's help pages: the run to search, and which of its pages are help pages. */
 export interface HelpSource {
@@ -78,27 +78,50 @@ function addressWords(url: string | undefined): string {
   }
 }
 
-const readable = (pages: readonly CapturedPage[]): CapturedPage[] => pages.filter((p) => p.accessStatus === 'ok')
+/** The pages of one run. */
+interface RunPages {
+  runId: string
+  pages: readonly PageSummary[]
+}
+
+const addressOf = (page: PageSummary): string => page.finalUrl ?? page.url
+const keyOf = (page: PageSummary): string => helpPageKey(addressOf(page))
+const readable = (pages: readonly PageSummary[]): PageSummary[] => pages.filter((p) => p.accessStatus === 'ok')
+
+/** The runs without the pages that a run before them has too. */
+function withoutRepeats(runs: readonly RunPages[]): RunPages[] {
+  const seen = new Set<string>()
+  return runs.map(({ runId, pages }) => {
+    const fresh = pages.filter((p) => !seen.has(keyOf(p)))
+    fresh.forEach((p) => seen.add(keyOf(p)))
+    return { runId, pages: fresh }
+  })
+}
 
 /**
- * The help pages for the judge of an app run: those the app run (`appRunId`, the run whose steps are judged) read itself,
- * which are its pages that no step points to, and those of the project's latest finished pages run. Undefined when neither has any.
+ * The help pages for the judge of items checked in the app: those that these app runs read themselves, which are their pages that
+ * no step of theirs points to (of two copies the one of the run named first), and those of the project's latest finished pages
+ * run. Undefined when there are none.
  */
-export async function loadHelpPages(repo: EvidenceRepository, appRepo: AppRepository, projectId: string, appRunId: string): Promise<HelpPages | undefined> {
-  const stepPages = new Set((await appRepo.listSteps(appRunId)).flatMap((s) => (s.pageId === null ? [] : [s.pageId])))
-  const runPages = await repo.listPages(appRunId)
+export async function helpPagesOfRuns(repo: EvidenceRepository, appRepo: AppRepository, projectId: string, runIds: readonly string[]): Promise<HelpPages | undefined> {
+  const stepPages = new Set((await Promise.all(runIds.map((id) => appRepo.listSteps(id)))).flat().flatMap((s) => s.pageId ?? []))
+  const runs = await Promise.all(runIds.map(async (runId): Promise<RunPages> => ({ runId, pages: await repo.listPageSummaries(runId) })))
   // An extra copy of a screen a step shows is the app itself, not a help page.
-  const stepAddresses = new Set(runPages.filter((p) => stepPages.has(p.id)).map((p) => helpPageKey(p.finalUrl ?? p.url)))
-  const found = readable(runPages).filter((p) => !stepPages.has(p.id) && !stepAddresses.has(helpPageKey(p.finalUrl ?? p.url)))
+  const stepAddresses = new Set(runs.flatMap(({ pages }) => pages.filter((p) => stepPages.has(p.id)).map(keyOf)))
+  const found = runs.map(({ runId, pages }) => ({ runId, pages: readable(pages).filter((p) => !stepPages.has(p.id) && !stepAddresses.has(keyOf(p))) }))
   const pagesRun = await repo.latestResultRunOfSource(projectId, 'pages')
-  const listed = pagesRun === null ? [] : readable(await repo.listPages(pagesRun.capturedInRunId))
-  const sources = [
-    ...(found.length === 0 ? [] : [{ runId: appRunId, pageIds: new Set(found.map((p) => p.id)) }]),
-    ...(pagesRun === null || listed.length === 0 ? [] : [{ runId: pagesRun.capturedInRunId, pageIds: new Set(listed.map((p) => p.id)) }]),
-  ]
+  const listed = pagesRun === null ? [] : [{ runId: pagesRun.capturedInRunId, pages: readable(await repo.listPageSummaries(pagesRun.capturedInRunId)) }]
+  const sources = [...withoutRepeats(found), ...listed].filter(({ pages }) => pages.length > 0)
   if (sources.length === 0) return undefined
-  return { sources, urlOf: new Map([...found, ...listed].map((p) => [p.id, p.finalUrl ?? p.url])) }
+  return {
+    sources: sources.map(({ runId, pages }) => ({ runId, pageIds: new Set(pages.map((p) => p.id)) })),
+    urlOf: new Map(sources.flatMap(({ pages }) => pages.map((p) => [p.id, addressOf(p)] as const))),
+  }
 }
+
+/** The same for one app run: the one whose steps are judged. */
+export const loadHelpPages = (repo: EvidenceRepository, appRepo: AppRepository, projectId: string, appRunId: string): Promise<HelpPages | undefined> =>
+  helpPagesOfRuns(repo, appRepo, projectId, [appRunId])
 
 export interface HelpReadInput {
   /** The help links the app showed. */

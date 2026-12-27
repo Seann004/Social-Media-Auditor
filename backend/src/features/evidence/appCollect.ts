@@ -2,6 +2,7 @@
  * Saves an app's screens, for the audits that read them instead of opening the app: for each connected account every settings
  * section and the main pages, then the app's help pages. No AI is asked.
  */
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { leftChangedLine, type CheckOutcome } from './appCheck.js'
 import { plainNameOf, signInOffers } from './appConnection.js'
@@ -16,7 +17,7 @@ import { LOGIN_PATH } from './appSafetyWords.js'
 import { signInWindowOfProject } from './appSignInLive.js'
 import { unusableReason } from './appSignInWatch.js'
 import { isFullSweep, pathOf } from './appSteps.js'
-import type { AppElement, AppStep, AppView, TestAccount } from './appTypes.js'
+import type { AppElement, AppSource, AppStep, AppView, TestAccount } from './appTypes.js'
 import type { AssessItem } from './assess.js'
 import {
   APP_MAX_TOKENS_PER_RUN,
@@ -51,7 +52,6 @@ const HELP_CUT_OFF = 'Reading the help pages was cut off twice.'
 const HELP_TOO_LONG = 'Reading the help pages took too long, so some are missing.'
 const cutOffTwice = (label: string): string => `${label}: Saving its screens was cut off twice.`
 const tookTooLong = (label: string): string => `${label}: Saving its screens took too long, so some are missing.`
-const notRead = (label: string): string => `${label}: None of its pages could be read.`
 const notAllSettings = (label: string): string => `${label}: Its settings couldn't all be opened.`
 
 /** How far a run has come: kept on the run, so that it goes on after a restart or another run's turn. */
@@ -68,9 +68,11 @@ export interface CollectState {
   helpRead: boolean
   /** Why the walk of an account (or HELP) stopped early, as a sentence. */
   notes: Record<string, string>
+  /** Whose screens they are, per account (see markOf). */
+  marks: Record<string, string>
 }
 
-const EMPTY_STATE: CollectState = { walked: [], walking: null, tries: {}, swept: [], helpLinks: [], helpRead: false, notes: {} }
+const EMPTY_STATE: CollectState = { walked: [], walking: null, tries: {}, swept: [], helpLinks: [], helpRead: false, notes: {}, marks: {} }
 
 const stateSchema = z.object({
   walked: z.array(z.string()),
@@ -80,12 +82,24 @@ const stateSchema = z.object({
   helpLinks: z.array(z.object({ name: z.string(), url: z.string() })),
   helpRead: z.boolean(),
   notes: z.record(z.string(), z.string()),
+  marks: z.record(z.string(), z.string()),
 })
 
 /** The progress a run has kept. One that can't be read starts again: its pages are saved once more, which harms nothing. */
 export function collectStateOf(run: Pick<EvidenceRun, 'jobState'>): CollectState {
   const kept = stateSchema.safeParse(run.jobState)
   return kept.success ? kept.data : EMPTY_STATE
+}
+
+const MARK_LENGTH = 16
+
+/**
+ * A mark of the login and the app that screens were saved from. An account given another login or age, or another app address, has
+ * another mark, so its older screens are never taken for its own.
+ */
+export function markOf({ id, loginName, ageGroup, age }: Pick<TestAccount, 'id' | 'loginName' | 'ageGroup' | 'age'>, { appUrl }: Pick<AppSource, 'appUrl'>): string {
+  const site = parseUrl(appUrl)?.host.replace(/^www\./, '') ?? appUrl
+  return createHash('sha256').update(JSON.stringify([id, loginName, ageGroup, age, site])).digest('hex').slice(0, MARK_LENGTH)
 }
 
 /** The app and the account whose pages are looked at. */
@@ -139,7 +153,8 @@ async function saveState(ctx: RunCtx, state: CollectState): Promise<CollectState
 const stepsOf = (ctx: RunCtx, appRepo: AppRepository): Promise<AppStep[]> => appRepo.listSteps(ctx.run.id)
 /** Positions go on over all accounts and turns of the run. `steps`: in position order. */
 const nextPosition = (steps: readonly AppStep[]): number => (steps.at(-1)?.position ?? 0) + 1
-const isScreenSaved = (step: AppStep): boolean => step.pageId !== null && step.outcome === 'done'
+/** Whether the step shows a page of the app, and not one that stopped the walk. */
+export const isScreenSaved = (step: AppStep): boolean => step.pageId !== null && step.outcome === 'done'
 
 /** The next account to open: a connected one whose walk isn't over, and that nobody signs in at the moment. */
 async function nextAccount(ctx: RunCtx, appRepo: AppRepository, { walked }: CollectState): Promise<TestAccount | null> {
@@ -191,7 +206,6 @@ function whyIncomplete({ pool }: CheckSetup, { id, label }: TestAccount, outcome
   const { unusable } = pool.stateOf(id)
   if (unusable !== null) return `${unusableReason(label, unusable)}.`
   if (outcome.stop !== null) return tookTooLong(label)
-  if (!outcome.steps.some(isScreenSaved)) return notRead(label)
   return outcome.steps.some(isFullSweep) ? null : notAllSettings(label)
 }
 
@@ -204,7 +218,13 @@ export async function collectAccount(ctx: RunCtx, setup: CheckSetup, who: TestAc
   const left = { walked: [...state.walked, who.id], walking: null, tries: without(state.tries, who.id) }
   if (tried >= COLLECT_MAX_TRIES) return saveState(ctx, { ...state, ...left, notes: { ...state.notes, [who.id]: cutOffTwice(who.label) } })
 
-  const started: CollectState = { ...state, walking: who.id, tries: { ...state.tries, [who.id]: tried + 1 }, notes: without(state.notes, who.id) }
+  const started: CollectState = {
+    ...state,
+    walking: who.id,
+    tries: { ...state.tries, [who.id]: tried + 1 },
+    notes: without(state.notes, who.id),
+    marks: { ...state.marks, [who.id]: markOf(who, setup.source) },
+  }
   await saveState(ctx, started)
   const own = setupFor(setup, who)
   let outcome: CheckOutcome | null = null

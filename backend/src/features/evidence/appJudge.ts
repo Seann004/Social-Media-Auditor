@@ -25,7 +25,8 @@ const SEARCH_INCOMPLETE = 'The search was not complete, so no answer is suggeste
 
 /** What the judge's copy of a step line says in place of the text the AI typed (ruling A20). */
 const TYPED_IN_LINE = 'typed text into'
-const STEP_LINE_POSITION = 0
+/** The position of a step's own line among the passages of its page: SafetyAudit's words, not the app's. */
+export const STEP_LINE_POSITION = 0
 /** How many of the most relevant pages are read whole before the judge turns to the rest. */
 const FULL_PAGES = 3
 const EDGE_PUNCTUATION = /^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu

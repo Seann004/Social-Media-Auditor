@@ -1,7 +1,8 @@
 /** What the browser is shown of app evidence. A test account's view never carries its password or ciphertext. */
+import type { SavedScreens } from './appLibrary.js'
 import { isLookFurtherHint, LOOK_FURTHER } from './appSteps.js'
 import type { AccountConnection, AgeGroup, AppChange, AppSource, AppStep, AppStepOutcome, TestAccount } from './appTypes.js'
-import type { PageSummary } from './types.js'
+import type { EvidenceRun, PageSummary } from './types.js'
 
 export interface TestAccountView {
   id: string
@@ -32,6 +33,15 @@ export interface AppSourceView {
   appUrl: string
   loginDomains: string[]
   updatedAt: string
+}
+
+export interface SavedScreensView {
+  /** How many there are, and when those of the oldest account were saved. Null when there are none. */
+  screens: { count: number; savedAt: string } | null
+  /** Whether they are being saved now. */
+  saving: boolean
+  /** Why the last saving left something out, as a sentence. */
+  savingProblem: string | null
 }
 
 export interface AppStepView {
@@ -85,6 +95,15 @@ export function toSharedAccountView(account: TestAccount): TestAccountView {
 
 export function toAppSourceView(source: AppSource): AppSourceView {
   return { appUrl: source.appUrl, loginDomains: [...source.loginDomains], updatedAt: source.updatedAt }
+}
+
+/** `saving`: the run that saves screens now. `newest`: the last one there was, going on or not. */
+export function toSavedScreensView({ pageCount, oldest }: Pick<SavedScreens, 'pageCount' | 'oldest'>, saving: EvidenceRun | null, newest: EvidenceRun | undefined): SavedScreensView {
+  return {
+    screens: oldest === null ? null : { count: pageCount, savedAt: oldest },
+    saving: saving !== null,
+    savingProblem: saving === null ? (newest?.error ?? null) : null,
+  }
 }
 
 /** The marker of a refused step in its line, after the step number and account. */

@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { helpPassagesFor, loadHelpPages, type HelpPages } from '../../../../src/features/evidence/appHelpPages.js'
+import { describe, expect, it, vi } from 'vitest'
+import { helpPagesOfRuns, helpPassagesFor, loadHelpPages, type HelpPages } from '../../../../src/features/evidence/appHelpPages.js'
 import type { AppRepository } from '../../../../src/features/evidence/appRepository.js'
+import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
 import type { EvidenceRepository } from '../../../../src/features/evidence/repository.js'
 import type { AssessItem } from '../../../../src/features/evidence/assess.js'
+import { saveHelpPage, savePages, type SavedStores } from '../../../fixtures/savedScreens.js'
 
 const item: AssessItem = {
   id: 'item-1',
@@ -152,5 +154,63 @@ describe('loadHelpPages', () => {
     const appRun = await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
     const step = await repo.addPage(appRun.id, pageOf('https://app.test/home'))
     expect(await loadHelpPages(repo, stepsOn([step.id]), PROJECT_ID, appRun.id)).toBeUndefined()
+  })
+})
+
+describe('helpPagesOfRuns', () => {
+  const TEEN = { id: 'teen', label: 'Teen 15' }
+  const world = (): SavedStores => ({ repo: createMemoryRepository(), appRepo: createMemoryAppRepository() })
+  const aSaving = async ({ repo }: SavedStores): Promise<string> => (await repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all', source: 'app', kind: 'collect' })).id
+
+  it('reads the help pages of every given run, and never a page of the app itself', async () => {
+    const stores = world()
+    const [older, newer] = [await aSaving(stores), await aSaving(stores)]
+    await savePages(stores, older, TEEN, [{ at: '/settings/privacy' }])
+    const limits = await saveHelpPage(stores, older, { at: 'https://help.app.test/limits' })
+    await savePages(stores, newer, TEEN, [{ at: '/settings/alerts' }])
+    // An extra copy of a screen, and one that the other run's walk opened, are the app's own too.
+    await saveHelpPage(stores, newer, { at: '/settings/alerts' })
+    await saveHelpPage(stores, newer, { at: '/settings/privacy' })
+    const teens = await saveHelpPage(stores, newer, { at: 'https://help.app.test/teens' })
+
+    const help = await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, [newer, older])
+    expect(help?.sources).toEqual([{ runId: newer, pageIds: new Set([teens]) }, { runId: older, pageIds: new Set([limits]) }])
+    expect([...(help?.urlOf ?? [])]).toEqual([[teens, 'https://help.app.test/teens'], [limits, 'https://help.app.test/limits']])
+  })
+
+  it('takes the newest copy of a page that several runs read, however its link was followed', async () => {
+    const stores = world()
+    const [older, newer] = [await aSaving(stores), await aSaving(stores)]
+    await saveHelpPage(stores, older, { at: 'https://help.app.test/teens?helpref=menu' })
+    const kept = await saveHelpPage(stores, newer, { at: 'https://help.app.test/teens' })
+    expect((await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, [newer, older]))?.sources).toEqual([{ runId: newer, pageIds: new Set([kept]) }])
+  })
+
+  it("adds the pages of the project's latest finished pages run, and leaves out a page that didn't load", async () => {
+    const stores = world()
+    const listedRun = await stores.repo.createRun({ projectId: PROJECT_ID, startedBy: null, scope: 'all' })
+    const listed = await stores.repo.addPage(listedRun.id, pageOf('https://app.test/privacy-policy'))
+    await stores.repo.updateRun(listedRun.id, { status: 'completed' })
+    const saving = await aSaving(stores)
+    await stores.repo.addPage(saving, pageOf('https://help.app.test/blocked', 'blocked'))
+    expect((await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, [saving]))?.sources).toEqual([{ runId: listedRun.id, pageIds: new Set([listed.id]) }])
+    expect((await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, []))?.sources).toHaveLength(1)
+  })
+
+  it('reads no page whole: an audit asks for them again and again', async () => {
+    const stores = world()
+    const saving = await aSaving(stores)
+    await saveHelpPage(stores, saving, { at: 'https://help.app.test/teens' })
+    const whole = vi.spyOn(stores.repo, 'listPages')
+    expect(await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, [saving])).toBeDefined()
+    expect(whole).not.toHaveBeenCalled()
+  })
+
+  it('gives nothing when no run has a help page', async () => {
+    const stores = world()
+    const saving = await aSaving(stores)
+    await savePages(stores, saving, TEEN, [{ at: '/settings/privacy' }])
+    expect(await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, [saving])).toBeUndefined()
+    expect(await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, [])).toBeUndefined()
   })
 })

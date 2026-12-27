@@ -1,6 +1,11 @@
 import request from 'supertest'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeWorld, P1, P3, USERS, type World } from '../../../../src/features/evidence/routesTestKit.js'
+import { markOf } from '../../../../src/features/evidence/appCollect.js'
+import type { AppSource, TestAccount } from '../../../../src/features/evidence/appTypes.js'
+import type { RunPatch } from '../../../../src/features/evidence/repository.js'
+import { makeWorld, P1, P3, TEST_SERVER, USERS, type World } from '../../../../src/features/evidence/routesTestKit.js'
+import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
+import { savePages } from '../../../fixtures/savedScreens.js'
 
 /**
  * One set of test accounts for every project of a head auditor on an app, over the server's real addresses. P1 holds the
@@ -72,6 +77,67 @@ describe('a project whose head auditor connected the app in another one', () => 
     const body = await setup('head', P1)
     expect(body.sharedFrom).toBeNull()
     expect(body.accounts[0].loginName).toBe(LOGIN)
+  })
+})
+
+describe('what the set-up says about the saved screens', () => {
+  const HOUR = 3_600_000
+  /** A saving of the account's screens that walked it, by hand. */
+  async function aSaving(project: string, patch: RunPatch = {}, notes: Record<string, string> = {}): Promise<EvidenceRun> {
+    const [source, account] = [(await world.appRepo.getAppSource(P1)) as AppSource, (await world.appRepo.getTestAccount(accountId)) as TestAccount]
+    const run = await world.repo.createRun({ projectId: project, startedBy: null, scope: 'all', source: 'app', kind: 'collect', server: TEST_SERVER })
+    const jobState = { walked: [accountId], walking: null, tries: {}, swept: [], helpLinks: [], helpRead: true, notes, marks: { [accountId]: markOf(account, source) } }
+    return world.repo.updateRun(run.id, { status: 'completed', finishedAt: new Date().toISOString(), jobState, ...patch })
+  }
+  const screensOf = async (project: string) => {
+    const { screens, saving, savingProblem } = await setup('head', project)
+    return { screens, saving, savingProblem }
+  }
+
+  it('is nothing before any were saved', async () => {
+    expect(await screensOf(P1)).toEqual({ screens: null, saving: false, savingProblem: null })
+  })
+
+  it('is how many there are and from when, once they are saved', async () => {
+    const run = await aSaving(P1)
+    const [, last] = await savePages(world, run.id, { id: accountId, label: 'Teen 15' }, [{ at: '/settings/privacy' }, { at: '/settings/alerts' }])
+    expect(await screensOf(P1)).toEqual({ screens: { count: 2, savedAt: last.createdAt }, saving: false, savingProblem: null })
+  })
+
+  it('is that they are being saved, with what is there already, and no old problem', async () => {
+    const before = await aSaving(P1, { status: 'partial', error: 'Teen 15: The page asks to prove the visitor is human.' })
+    await savePages(world, before.id, { id: accountId, label: 'Teen 15' }, [{ at: '/settings/privacy' }])
+    const now = await world.repo.createRun({ projectId: P1, startedBy: null, scope: 'all', source: 'app', kind: 'collect', server: TEST_SERVER })
+    expect(await screensOf(P1)).toMatchObject({ screens: { count: 1 }, saving: true, savingProblem: null })
+    await world.repo.updateRun(now.id, { status: 'completed', finishedAt: new Date().toISOString() })
+    expect(await screensOf(P1)).toMatchObject({ saving: false, savingProblem: null })
+  })
+
+  it('is why some are missing, or all: nobody would see it elsewhere', async () => {
+    const problem = 'Teen 15: The page asks to prove the visitor is human.'
+    await aSaving(P1, { status: 'partial', error: problem }, { [accountId]: problem })
+    expect(await screensOf(P1)).toEqual({ screens: null, saving: false, savingProblem: problem })
+  })
+
+  it('is not that they are being saved when their server stopped long ago', async () => {
+    const lost = await world.repo.createRun({ projectId: P1, startedBy: null, scope: 'all', source: 'app', kind: 'collect', server: 'railway:gone' })
+    await world.repo.updateRun(lost.id, { status: 'capturing', lastSeenAt: new Date(Date.now() - HOUR).toISOString() })
+    expect(await screensOf(P1)).toEqual({ screens: null, saving: false, savingProblem: "Saving the app's screens was cut off: its server stopped." })
+  })
+
+  it("is about the project's own: screens belong to the project that saved them", async () => {
+    const run = await aSaving(P1)
+    await savePages(world, run.id, { id: accountId, label: 'Teen 15' }, [{ at: '/settings/privacy' }])
+    expect(await screensOf(P3)).toEqual({ screens: null, saving: false, savingProblem: null })
+    const own = await aSaving(P3)
+    await savePages(world, own.id, { id: accountId, label: 'Teen 15' }, [{ at: '/settings/privacy' }, { at: '/settings/alerts' }])
+    expect(await screensOf(P3)).toMatchObject({ screens: { count: 2 }, saving: false })
+  })
+
+  it('is nothing for a project without an app', async () => {
+    const bare = makeWorld()
+    const { body } = await request(bare.app).get(at(P1, 'app-setup')).set(bare.auth(USERS.head))
+    expect(body).toMatchObject({ app: null, accounts: [], screens: null, saving: false, savingProblem: null })
   })
 })
 

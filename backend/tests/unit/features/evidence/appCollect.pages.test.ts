@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectStateOf, mainPagesOf, type CollectState } from '../../../../src/features/evidence/appCollect.js'
+import { collectStateOf, mainPagesOf, markOf, type CollectState } from '../../../../src/features/evidence/appCollect.js'
 import type { AppElement, AppView } from '../../../../src/features/evidence/appTypes.js'
 import { APP_RUN_TIMEOUT_MS } from '../../../../src/features/evidence/config.js'
 import { runTimeoutMsOf } from '../../../../src/features/evidence/runStart.js'
@@ -46,6 +46,7 @@ describe('the main pages of an app', () => {
     ['does something when opened', 'Quiet', 'https://www.app.test/mode?action=delete'],
     ['is on another site', 'Partner', 'https://partner.test/explore'],
     ['asks for a security code', 'Security', 'https://www.app.test/protect'],
+    ['asks for one by its address', 'Protection', 'https://www.app.test/two-factor'],
     ['is the start page', 'Start', 'https://www.app.test/start'],
     ['is the front page', 'Home', 'https://www.app.test/'],
     ['names no place', 'Learn more', 'https://www.app.test/about-us'],
@@ -73,8 +74,22 @@ describe('the time a turn may take', () => {
   })
 })
 
+describe('the mark that saved screens carry', () => {
+  const TEEN = { id: 'a-1', loginName: 'teen.login@example.test', ageGroup: 'under_18', age: 15 } as const
+
+  it('is the same for the same login and app, however the app is written', () => {
+    const mark = markOf(TEEN, { appUrl: 'https://www.app.test/start' })
+    expect(markOf({ ...TEEN }, { appUrl: 'https://app.test' })).toBe(mark)
+    expect(markOf(TEEN, { appUrl: 'https://other.test' })).not.toBe(mark)
+  })
+
+  it('tells nobody the login name', () => {
+    expect(markOf(TEEN, { appUrl: 'https://app.test' })).toMatch(/^[0-9a-f]{16}$/)
+  })
+})
+
 describe('the progress a run keeps', () => {
-  const EMPTY: CollectState = { walked: [], walking: null, tries: {}, swept: [], helpLinks: [], helpRead: false, notes: {} }
+  const EMPTY: CollectState = { walked: [], walking: null, tries: {}, swept: [], helpLinks: [], helpRead: false, notes: {}, marks: {} }
 
   it('starts empty', () => {
     expect(collectStateOf({ jobState: null })).toEqual(EMPTY)
@@ -89,6 +104,7 @@ describe('the progress a run keeps', () => {
       helpLinks: [{ name: 'Help Center', url: 'https://help.app.test/' }],
       helpRead: true,
       notes: { 'a-1': 'Teen 15: the page is a bot check.' },
+      marks: { 'a-1': '0123456789abcdef' },
     }
     expect(collectStateOf({ jobState: JSON.parse(JSON.stringify(state)) as Record<string, unknown> })).toEqual(state)
   })
