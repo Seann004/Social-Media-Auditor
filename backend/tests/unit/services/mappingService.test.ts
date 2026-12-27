@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
-import { tables, resetTables, failNext, supabase as fakeSupabase } from '../../helpers/fakeSupabase.js'
+import { afterNext, tables, resetTables, failNext, supabase as fakeSupabase } from '../../helpers/fakeSupabase.js'
 
 vi.mock('../../../src/config/supabase.js', async () => {
   const fake = await import('../../helpers/fakeSupabase.js')
@@ -500,6 +500,49 @@ describe('fillInSameRequirement', () => {
   it('never fails the save: a locked audit just fills nothing in', async () => {
     tables.Audit_Project.find((p) => p.projectId === 'P2')!.submissionStatus = 'pending_review'
     expect(await mapping.fillInSameRequirement('P2', USER, 'p2c')).toEqual([])
+  })
+})
+
+describe('a linked item the AI filled in', () => {
+  const HEAD = 'head-1'
+  const aiDecision = { id: 'd1', suggestionId: 's1', projectId: 'P2', itemId: 'p2a', userId: null, decision: 'accepted', finalResult: 'compliant', origin: 'auto_fill', decidedAt: '2026-12-26T10:00:00Z' }
+  const aiAnswer = { resultId: 'ai', projectId: 'P2', itemId: 'p2a', userId: HEAD, guidelineId: 'G2', result: 'compliant', notes: null, findings: 'Seen in the app', evidenceCount: 0, timeSubmitted: '2026-12-26T10:00:00Z' }
+
+  beforeEach(() => {
+    tables.Audit_Project[0].submissionStatus = 'draft'
+    tables.Audit_Project[1].headAuditorId = HEAD
+    giveProjectBothGuidelines()
+    tables.Audit_Result.push({ resultId: 'r7', projectId: 'P2', itemId: 'p2c', userId: USER, result: 'non_compliant', findings: 'No age gate', evidenceCount: 0, timeSubmitted: '2026-05-02T00:00:00Z' })
+    tables.AI_Suggestion_Decision = [{ ...aiDecision }]
+  })
+
+  const onLinked = () => tables.Audit_Result.filter((r) => r.itemId === 'p2a')
+
+  it('is neither offered nor written over', async () => {
+    tables.Audit_Result.push({ ...aiAnswer })
+    expect(await mapping.fetchProjectSuggestions('P2', USER)).toEqual([])
+    expect(await mapping.fillInSameRequirement('P2', USER, 'p2c', 'non_compliant')).toEqual([])
+    expect(onLinked()).toEqual([aiAnswer])
+  })
+
+  it('is offered again once its answer was taken back', async () => {
+    expect((await mapping.fetchProjectSuggestions('P2', USER)).map((s) => s.itemId)).toEqual(['p2a'])
+  })
+
+  it('is offered when a head auditor answered it by hand, as before', async () => {
+    tables.AI_Suggestion_Decision = []
+    tables.Audit_Result.push({ ...aiAnswer })
+    expect((await mapping.fetchProjectSuggestions('P2', USER)).map((s) => s.itemId)).toEqual(['p2a'])
+  })
+
+  it('keeps only the copied answer when the AI fills in at that very moment', async () => {
+    tables.AI_Suggestion_Decision = []
+    afterNext('Audit_Result', 'upsert', () => {
+      tables.AI_Suggestion_Decision.push({ ...aiDecision })
+      tables.Audit_Result.push({ ...aiAnswer })
+    })
+    expect((await mapping.acceptSuggestions('P2', USER, ['p2a'])).map((a) => a.itemId)).toEqual(['p2a'])
+    expect(onLinked()).toEqual([expect.objectContaining({ userId: USER, result: 'non_compliant' })])
   })
 })
 

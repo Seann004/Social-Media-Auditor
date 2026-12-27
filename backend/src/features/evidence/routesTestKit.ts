@@ -1,6 +1,6 @@
 import express, { type Express } from 'express'
 import { createSessions, type Sessions } from '../auth/session.js'
-import type { AppliedAnswer, AuditData, ProjectAccess, ProjectInfo } from './auditData.js'
+import type { AppliedAnswer, AuditData, FillAnswerInput, ProjectAccess, ProjectInfo } from './auditData.js'
 import { createAutoAuditRouter, type AutoAuditRouterDeps } from './autoAuditRoutes.js'
 import { createAppRouter, type AppRouterDeps } from './appRoutes.js'
 import type { AppRepository } from './appRepository.js'
@@ -52,6 +52,8 @@ export interface FakeAudit extends AuditData {
   projects: ProjectInfo[]
   /** The projects that were moved to "in progress". */
   activated: string[]
+  /** The answers the AI filled in. */
+  filled: FillAnswerInput[]
 }
 
 export function makeAudit(): FakeAudit {
@@ -62,6 +64,7 @@ export function makeAudit(): FakeAudit {
   ])
   const applied: unknown[] = []
   const activated: string[] = []
+  const filled: FillAnswerInput[] = []
   const projects: ProjectInfo[] = [
     { projectId: P1, title: 'Audit one', platform: 'Example', headAuditorId: USERS.head.userId },
     { projectId: P2, title: 'Audit two', platform: 'Example', headAuditorId: USERS.headP2.userId },
@@ -72,6 +75,14 @@ export function makeAudit(): FakeAudit {
     applied,
     projects,
     activated,
+    filled,
+    async fillAnswer(input) {
+      filled.push(input)
+      return true
+    },
+    async withdrawFill() {
+      return true
+    },
     async listChecklistItems() {
       return [
         { id: 'item-1', guidelineId: 'g-1', category: 'Privacy', name: 'Item 1', text: 'Is it private?', helpText: '' },

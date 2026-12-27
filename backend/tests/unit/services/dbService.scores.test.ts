@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { failNext, resetTables, tables } from '../../helpers/fakeSupabase.js'
 import { answer, coreWorld, G2, LOCKED, OTHER, P, PG, PI1, PI2, U } from '../../fixtures/coreWorld.js'
+import { fillIn } from '../../fixtures/filledAnswers.js'
 
 vi.mock('../../../src/config/supabase.js', async () => ({ supabase: (await import('../../helpers/fakeSupabase.js')).supabase }))
 
@@ -127,6 +128,18 @@ describe('computeInterRaterReliability', () => {
     expect(r.kappa).toBeLessThan(1)
     expect(r.byGuideline[PG].sharedItems).toBe(2)
     expect(r.byGuideline.pg2).toEqual({ kappa: 1, sharedItems: 1 })
+  })
+
+  it('answers the same with and without answers the AI filled in', async () => {
+    const people = () => tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant'), answer(P, PI1, U.aud2, 'non_compliant'))
+    people()
+    const without = await db.computeInterRaterReliability(P)
+
+    resetTables(coreWorld())
+    people()
+    fillIn(PI1)
+    fillIn(PI2)
+    expect(await db.computeInterRaterReliability(P)).toEqual(without)
   })
 
   it('weights a partial-versus-compliant split less than a compliant-versus-non-compliant one', () => {

@@ -13,6 +13,29 @@ export interface AnswerRow {
   result: ChecklistItemStatus
   notes: string | null
   findings: string | null
+  /** An audit filled it in, and no auditor has kept or changed it yet. */
+  filledByAi: boolean
+}
+
+/** An answer the AI fills in, held in the head auditor's name. */
+export interface FillAnswerInput {
+  projectId: string
+  itemId: string
+  guidelineId: string
+  holderId: string
+  result: AnswerStatus
+  findings: string
+  images: EvidenceImage[]
+  /** The findings of the AI's earlier answer that this one replaces; null when there is none. */
+  replacing: { findings: string | null } | null
+}
+
+export interface WithdrawFillInput {
+  projectId: string
+  itemId: string
+  holderId: string
+  /** The findings the AI wrote: with any other text the answer is a person's. */
+  findings: string | null
 }
 
 export interface AppliedAnswer {
@@ -71,6 +94,10 @@ export interface AuditData {
   /** Moves a draft project to "in progress". Any other stays as it is. */
   activateProject(projectId: string): Promise<void>
   applyAnswer(input: ApplyAnswerInput): Promise<AppliedAnswer>
+  /** False when a person's answer is there, or came at that very moment: theirs stays. */
+  fillAnswer(input: FillAnswerInput): Promise<boolean>
+  /** Takes back an answer the AI filled in. False when it is no longer the AI's. */
+  withdrawFill(input: WithdrawFillInput): Promise<boolean>
 }
 
 export interface AuditDb {
@@ -154,6 +181,9 @@ function evidenceSourceOf(value: string | null | undefined): AssessItem['evidenc
   return value === 'product' || value === 'documents' ? value : undefined
 }
 
+/** Postgres: a second row for the same project, item and person. */
+const DUPLICATE_KEY = '23505'
+
 const PROJECT_INFO = 'projectId, projectTitle, smPlatform, headAuditorId'
 const platformKey = (name: string): string => name.trim().toLowerCase()
 
@@ -164,6 +194,17 @@ function toProjectInfo(row: ProjectRow): ProjectInfo {
 function noAccessOrThrow(error: { message: string; code?: string }): null {
   if (error.code === INVALID_TEXT_REPRESENTATION) return null
   throw new Error(`Could not check project access: ${error.message}`)
+}
+
+interface AnswerFilter<Q> {
+  eq(column: string, value: string): Q
+  is(column: string, value: null): Q
+}
+
+/** Only the AI's answer as it wrote it: in the holder's name, with its own findings and nobody's note. */
+function untouchedFill<Q extends AnswerFilter<Q>>(query: Q, holderId: string, findings: string | null): Q {
+  const held = query.eq('userId', holderId).is('notes', null)
+  return findings === null ? held.is('findings', null) : held.eq('findings', findings)
 }
 
 export function createAuditData(opts: AuditDataOptions = {}): AuditData {
@@ -229,6 +270,7 @@ export function createAuditData(opts: AuditDataOptions = {}): AuditData {
         result: r.result,
         notes: r.notes,
         findings: r.findings,
+        filledByAi: r.filledByAi,
       }))
     },
 
@@ -282,6 +324,43 @@ export function createAuditData(opts: AuditDataOptions = {}): AuditData {
         .maybeSingle()
       if (error) throw new Error(`Could not read the submission status: ${error.message}`)
       return data ? ((data as { submissionStatus: SubmissionStatus }).submissionStatus ?? null) : null
+    },
+
+    async fillAnswer(input) {
+      const { projectId, itemId, holderId } = input
+      const results = () => adminClient(opts).from('Audit_Result')
+      const fail = (error: { message: string }): never => {
+        throw new Error(`Could not fill in the answer for the item: ${error.message}`)
+      }
+      const answer = { result: input.result, findings: input.findings, evidenceImages: input.images, timeSubmitted: new Date().toISOString() }
+
+      if (input.replacing) {
+        const update = results().update(answer).eq('projectId', projectId).eq('itemId', itemId)
+        const { data, error } = await untouchedFill(update, holderId, input.replacing.findings).select('resultId')
+        if (error) fail(error)
+        return (data ?? []).length > 0
+      }
+
+      const added = await results().insert({ projectId, itemId, userId: holderId, guidelineId: input.guidelineId, notes: null, ...answer }).select('resultId')
+      if (added.error?.code === DUPLICATE_KEY) return false
+      if (added.error) fail(added.error)
+      const mine = (added.data as { resultId: string }[])[0].resultId
+
+      // A person may have answered since the item was looked at: then theirs is the only one that stays.
+      const rows = await results().select('resultId,userId').eq('projectId', projectId).eq('itemId', itemId)
+      if (rows.error) fail(rows.error)
+      const now = (rows.data ?? []) as { resultId: string; userId: string }[]
+      if (now.every((r) => r.resultId === mine)) return now.some((r) => r.userId === holderId)
+      const removed = await results().delete().eq('resultId', mine).eq('userId', holderId)
+      if (removed.error) fail(removed.error)
+      return false
+    },
+
+    async withdrawFill({ projectId, itemId, holderId, findings }) {
+      const removal = adminClient(opts).from('Audit_Result').delete().eq('projectId', projectId).eq('itemId', itemId)
+      const { data, error } = await untouchedFill(removal, holderId, findings).select('resultId')
+      if (error) throw new Error(`Could not take back the answer for the item: ${error.message}`)
+      return (data ?? []).length > 0
     },
 
     async applyAnswer(input) {

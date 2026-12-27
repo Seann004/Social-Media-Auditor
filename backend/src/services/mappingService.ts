@@ -6,6 +6,8 @@ import { loadItemVectors } from './mappingEmbeddings.js'
 import { cosine, createEmbedder, type Embedder } from '../lib/embedder.js'
 import { supabase } from '../config/supabase.js'
 import { reconcileEffectiveStatus, assertProjectEditable, upsertAuditResult } from './dbService.js'
+import { filledAnswersOf, isFilledByAi, takeOverFilledAnswer } from './filledAnswers.js'
+import { fetchAllRows } from './paging.js'
 import type { ChecklistItemStatus } from '../types/index.js'
 
 export type AskModel = (systemPrompt: string, userPrompt: string) => Promise<any>
@@ -44,7 +46,6 @@ export interface MappingRow {
 
 type EvidenceImage = { url: string; name: string }
 
-const PAGE_SIZE = 1000
 const IN_CHUNK = 100
 const CANDIDATES_PER_ITEM = 5
 const MIN_SIMILARITY = 0.12
@@ -81,16 +82,7 @@ export class MappingFailedError extends Error {}
 
 export class InvalidLinkError extends Error {}
 
-export async function fetchAllRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
-  const rows: T[] = []
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await page(from, from + PAGE_SIZE - 1)
-    if (error) throw error
-    const batch = (data ?? []) as T[]
-    rows.push(...batch)
-    if (batch.length < PAGE_SIZE) return rows
-  }
-}
+export { fetchAllRows }
 
 function chunk<T>(list: T[], size = IN_CHUNK): T[][] {
   const out: T[][] = []
@@ -544,6 +536,16 @@ async function fetchSourceProjects(userId: string, platform: string, excludeProj
   return titles
 }
 
+/** The items this auditor has answered, and those the AI filled in: neither is offered an answer, or written over. */
+async function answeredItems(projectId: string, userId: string): Promise<Set<string>> {
+  const rows = await fetchAllRows<{ itemId: string; userId: string }>((from, to) => supabase
+    .from('Audit_Result').select('itemId, userId')
+    .eq('projectId', projectId)
+    .order('resultId').range(from, to))
+  const filled = await filledAnswersOf(projectId)
+  return new Set(rows.filter((r) => r.userId === userId || isFilledByAi(r, filled)).map((r) => r.itemId))
+}
+
 export async function fetchProjectSuggestions(projectId: string, userId: string): Promise<AnswerSuggestion[]> {
   const { data: project, error: projectError } = await supabase
     .from('Audit_Project')
@@ -572,18 +574,14 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
     .range(from, to))
   if (items.length === 0) return []
 
-  const [answeredRows, dismissedRows, mappings] = await Promise.all([
-    fetchAllRows<{ itemId: string }>((from, to) => supabase
-      .from('Audit_Result').select('itemId')
-      .eq('projectId', projectId).eq('userId', userId)
-      .order('resultId').range(from, to)),
+  const [answered, dismissedRows, mappings] = await Promise.all([
+    answeredItems(projectId, userId),
     fetchAllRows<{ itemId: string; sourceItemId: string | null }>((from, to) => supabase
       .from('Suggestion_Decision').select('itemId, sourceItemId')
       .eq('projectId', projectId).eq('userId', userId).eq('decision', 'dismissed')
       .order('decisionId').range(from, to)),
     fetchMappingRows(),
   ])
-  const answered = new Set(answeredRows.map((r) => r.itemId))
   const dismissed = new Set(dismissedRows.map((r) => `${r.itemId}|${r.sourceItemId}`))
 
   const links = new Map<string, { otherId: string; relation: MappingRelation }[]>()
@@ -777,6 +775,11 @@ export async function acceptSuggestions(
     .select('itemId, result, notes, findings, timeSubmitted')
   if (error) throw error
   const inserted = (data ?? []) as AcceptedAnswer[]
+  // An answer the AI filled in at this very moment doesn't stay beside the auditor's.
+  const filled = await filledAnswersOf(projectId)
+  for (const row of inserted) {
+    if (filled.itemIds.has(row.itemId)) await takeOverFilledAnswer(projectId, row.itemId, userId, row.result)
+  }
 
   if (inserted.length > 0) {
     const bySource = new Map(picked.map((s) => [s.itemId, s]))

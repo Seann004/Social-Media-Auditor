@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { failNext, resetTables, tables } from '../../helpers/fakeSupabase.js'
 import { answer, coreWorld, G, GI1, id, LI1, LOCKED, P, PG, PI1, PI2, U } from '../../fixtures/coreWorld.js'
+import { fillIn } from '../../fixtures/filledAnswers.js'
 
 vi.mock('../../../src/config/supabase.js', async () => ({ supabase: (await import('../../helpers/fakeSupabase.js')).supabase }))
 
@@ -71,6 +72,22 @@ describe('findings and evidence', () => {
   it('fetchAuditResults answers the project\'s answers and throws on failure', async () => {
     expect(await db.fetchAuditResults(P)).toHaveLength(1)
     failNext('Audit_Result')
+    await expect(db.fetchAuditResults(P)).rejects.toBeTruthy()
+  })
+})
+
+describe('answers the AI filled in', () => {
+  it('fetchAuditResults tells them apart from what people answered', async () => {
+    fillIn(PI1)
+    tables.Audit_Result.push(answer(P, PI2, U.head, 'compliant'), answer(P, PI2, U.aud, 'compliant'))
+    expect((await db.fetchAuditResults(P)).map((r) => [r.itemId, r.userId, r.filledByAi])).toEqual([[PI1, U.head, true], [PI2, U.head, false], [PI2, U.aud, false]])
+  })
+
+  it('fetchAuditResults shows none in a database without the evidence tables, and throws when the decisions cannot be read', async () => {
+    fillIn(PI1)
+    failNext('AI_Suggestion_Decision', 'select', { code: 'PGRST205', message: 'no such table' })
+    expect((await db.fetchAuditResults(P)).map((r) => r.filledByAi)).toEqual([false])
+    failNext('AI_Suggestion_Decision', 'select')
     await expect(db.fetchAuditResults(P)).rejects.toBeTruthy()
   })
 })

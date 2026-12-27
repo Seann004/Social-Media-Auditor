@@ -30,6 +30,7 @@ type Op = 'select' | 'insert' | 'upsert' | 'update' | 'delete'
 type RpcHandler = (args: Row) => { data: any; error: any }
 
 let failures: { table: string; op: Op | 'any'; error: Row }[] = []
+let afterwards: { table: string; op: Op; then: () => void }[] = []
 let rpcHandlers: Record<string, RpcHandler> = {}
 
 export function resetTables(initial: Record<string, Row[]> = {}): void {
@@ -37,6 +38,7 @@ export function resetTables(initial: Record<string, Row[]> = {}): void {
   for (const k of Object.keys(tables)) delete tables[k]
   nextId = 0
   failures = []
+  afterwards = []
   rpcHandlers = {}
   Object.assign(tables, initial)
 }
@@ -44,6 +46,11 @@ export function resetTables(initial: Record<string, Row[]> = {}): void {
 /** The next query on `table` (of kind `op`, or of any kind) answers `error` instead of running. One use each. */
 export function failNext(table: string, op: Op | 'any' = 'any', error: Row = { message: 'database unavailable' }): void {
   failures.push({ table, op, error })
+}
+
+/** Runs `then` right after the next query of that kind on `table`: something that happens at that very moment. One use each. */
+export function afterNext(table: string, op: Op, then: () => void): void {
+  afterwards.push({ table, op, then })
 }
 
 /** What `supabase.rpc(name, args)` answers. An rpc without a handler answers an error. */
@@ -149,6 +156,14 @@ class FakeQuery implements PromiseLike<{ data: any; error: any; count?: number }
   }
 
   private run(): { data: any; error: any; count?: number } {
+    const next = afterwards.findIndex((a) => a.table === this.table && a.op === this.op)
+    const [moment] = next >= 0 ? afterwards.splice(next, 1) : []
+    const answer = this.query()
+    moment?.then()
+    return answer
+  }
+
+  private query(): { data: any; error: any; count?: number } {
     const failure = failures.findIndex((f) => f.table === this.table && (f.op === 'any' || f.op === this.op))
     if (failure >= 0) {
       const [{ error }] = failures.splice(failure, 1)

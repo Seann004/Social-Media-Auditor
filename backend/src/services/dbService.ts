@@ -12,6 +12,7 @@ function escapeHtml(value: string): string {
 
 import { supabase } from '../config/supabase.js'
 
+import { filledAnswersOf, heldAnswerFor, isFilledByAi, takeOverFilledAnswer } from './filledAnswers.js'
 import type { AuditStatus, ChecklistItemStatus, Platform, Severity, SubmissionStatus, UserRole } from '../types/index.js'
 
 
@@ -152,6 +153,9 @@ export interface DbAuditResult {
 
   timeSubmitted: string
 
+
+  /** An audit filled it in, and no auditor has kept or changed it yet. */
+  filledByAi: boolean
 }
 
 
@@ -1212,6 +1216,10 @@ export class ResultNotFoundError extends Error {
 
 export async function saveAuditFindings(projectId: string, itemId: string, userId: string, findings: string): Promise<void> {
   await assertProjectEditable(projectId)
+  // Looking into the box of an answer the AI filled in changes nothing: it stays the AI's.
+  const held = await heldAnswerFor(projectId, itemId, userId)
+  if (held && ['', held.findings?.trim()].includes(findings.trim())) return
+  await takeOverFilledAnswer(projectId, itemId, userId, null)
   const { data, error } = await supabase
     .from('Audit_Result')
     .update({ findings: findings || null })
@@ -1221,19 +1229,27 @@ export async function saveAuditFindings(projectId: string, itemId: string, userI
     .select('resultId')
   if (error) throw error
   if (!data || data.length === 0) throw new ResultNotFoundError()
+  await takeOverFilledAnswer(projectId, itemId, userId, null)
 }
 
 export async function saveEvidenceImages(projectId: string, itemId: string, userId: string, images: { url: string; name: string }[]): Promise<void> {
   await assertProjectEditable(projectId)
+  // A photo added to an answer the AI filled in goes beside the AI's own pictures.
+  const held = await heldAnswerFor(projectId, itemId, userId)
+  if (held && images.length === 0) return
+  const kept = held?.evidenceImages ?? []
+  const evidenceImages = [...kept, ...images.filter((image) => !kept.some((k) => k.name === image.name))]
+  await takeOverFilledAnswer(projectId, itemId, userId, null)
   const { data, error } = await supabase
     .from('Audit_Result')
-    .update({ evidenceImages: images.length > 0 ? images : [] })
+    .update({ evidenceImages })
     .eq('projectId', projectId)
     .eq('itemId', itemId)
     .eq('userId', userId)
     .select('resultId')
   if (error) throw error
   if (!data || data.length === 0) throw new ResultNotFoundError()
+  await takeOverFilledAnswer(projectId, itemId, userId, null)
 }
 
 
@@ -1404,7 +1420,10 @@ export async function fetchAuditResults(projectId: string): Promise<DbAuditResul
 
   if (error) throw error
 
-  return (data as DbAuditResult[]) ?? []
+  const rows = (data ?? []) as Omit<DbAuditResult, 'filledByAi'>[]
+  if (rows.length === 0) return []
+  const filled = await filledAnswersOf(projectId)
+  return rows.map((row) => ({ ...row, filledByAi: isFilledByAi(row, filled) }))
 
 }
 
@@ -1440,6 +1459,7 @@ export async function upsertAuditResult(
 
   await assertProjectEditable(projectId)
   guidelineId = await resolveItemGuidelineInProject(projectId, itemId)
+  await takeOverFilledAnswer(projectId, itemId, userId, result)
 
   const { data: existing, error: existingError } = await supabase
     .from('Audit_Result')
@@ -1462,6 +1482,8 @@ export async function upsertAuditResult(
       .insert({ projectId, itemId, userId, guidelineId, result, notes: notes || null, timeSubmitted: new Date().toISOString() })
     if (error) throw error
   }
+  // The AI may have filled the item in meanwhile: only the auditor's answer stays.
+  await takeOverFilledAnswer(projectId, itemId, userId, result)
 }
 
 /** The answer this auditor has saved for an item, or null when there is none. */
@@ -1668,7 +1690,9 @@ export async function computeInterRaterReliability(projectId: string): Promise<I
     .eq('projectId', projectId)
   if (error) throw error
 
-  const rows = (data ?? []) as { itemId: string; userId: string; guidelineId: string; result: string }[]
+  const filled = await filledAnswersOf(projectId)
+  // The score compares people. An answer the AI filled in is nobody's yet.
+  const rows = ((data ?? []) as { itemId: string; userId: string; guidelineId: string; result: string }[]).filter((row) => !isFilledByAi(row, filled))
   const byGuideline: Record<string, KappaResult> = {}
   for (const gid of new Set(rows.map((r) => r.guidelineId))) {
     byGuideline[gid] = meanPairwiseKappa(rows.filter((r) => r.guidelineId === gid))
