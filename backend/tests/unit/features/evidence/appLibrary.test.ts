@@ -216,11 +216,14 @@ describe('the saved screens that fit an item', () => {
     expect(pickSavedScreens(ITEM, many, passagesOf(texts), 5)).toHaveLength(5)
   })
 
-  it('come with every record of the settings walks, however old', async () => {
+  it('come with every record of the settings walks, however old, and with each of them once', async () => {
     const sweeps = [await saveSweep(stores, 'run-1', TEEN, ['Privacy']), await saveSweep(stores, 'run-1', ADULT, ['Privacy'])]
-    const picked = pickSavedScreens(ITEM, [...sweeps, ...many], passagesOf(texts))
+    // The page a walk ended on may hold the item's words itself.
+    const ownPages = Object.fromEntries(sweeps.map((s) => [s.pageId as string, ['Disappearing messages: off']]))
+    const picked = pickSavedScreens(ITEM, [...sweeps, ...many], passagesOf({ ...texts, ...ownPages }))
     expect(picked).toHaveLength(62)
     expect(picked.slice(0, 2)).toEqual(sweeps)
+    expect(new Set(picked).size).toBe(62)
   })
 
   it("don't count words that only the app's menu holds, which is on every page", () => {

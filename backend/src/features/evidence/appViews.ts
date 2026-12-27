@@ -97,12 +97,12 @@ export function toAppSourceView(source: AppSource): AppSourceView {
   return { appUrl: source.appUrl, loginDomains: [...source.loginDomains], updatedAt: source.updatedAt }
 }
 
-/** `saving`: the run that saves screens now. `newest`: the last one there was, going on or not. */
+/** `saving`: the run that saves screens now. `newest`: the last one there was, going on or not. One that goes on has no error yet. */
 export function toSavedScreensView({ pageCount, oldest }: Pick<SavedScreens, 'pageCount' | 'oldest'>, saving: EvidenceRun | null, newest: EvidenceRun | undefined): SavedScreensView {
   return {
     screens: oldest === null ? null : { count: pageCount, savedAt: oldest },
     saving: saving !== null,
-    savingProblem: saving === null ? (newest?.error ?? null) : null,
+    savingProblem: newest?.error ?? null,
   }
 }
 
