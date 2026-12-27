@@ -7,6 +7,10 @@ import type { RunSource } from './appTypes.js'
 export type AccessStatus = 'ok' | 'error' | 'timeout' | 'login_required' | 'blocked'
 export type RunStatus = 'queued' | 'capturing' | 'assessing' | 'completed' | 'failed' | 'partial'
 export type RunScope = 'all' | 'unfinished'
+/** A check of picked items, a saving of the app's screens, or an audit of the whole checklist. */
+export type RunKind = 'check' | 'collect' | 'audit'
+/** What a long job needs to carry on after a restart. Its shape is the job's own. */
+export type JobState = Record<string, unknown>
 export type SourceType = 'url' | 'test_account' | 'journey'
 
 export type FlagType =
@@ -43,6 +47,15 @@ export interface EvidenceRun {
   promptVersion: string
   /** Where the run got its evidence: captured pages or the platform's web app. */
   source: RunSource
+  kind: RunKind
+  /** The server that works on it, by `serverName`. Null for a run stored before servers said who they are. */
+  server: string | null
+  /** The last sign of life of its server. */
+  lastSeenAt: string | null
+  /** The run waits until then, and gives no sign of life meanwhile. */
+  resumeAfter: string | null
+  stopRequestedAt: string | null
+  jobState: JobState | null
   checkedItemIds: string[]
   uncheckedItemIds: string[]
   currentItemId: string | null

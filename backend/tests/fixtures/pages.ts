@@ -38,11 +38,15 @@ export const TEST_TIMEOUT_MS = TEST_PAGE_TIMEOUT_MS * VISIT_DEADLINE_PAGE_TIMEOU
  * Keeps the capture's own console.error quiet in a test where failures are on purpose. Only a test
  * that fails has any use for the log, and it then says which step of the capture went wrong.
  * Kept in its own list: by the time onTestFailed runs, afterEach has reset the mock's record.
+ * A test that reads the log has its own spy there already. That one stays, or the test would read an empty record.
  */
 export function quietLogUnlessTestFails(): void {
   const logged: string[] = []
-  vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+  const spy = vi.isMockFunction(console.error) ? vi.mocked(console.error) : vi.spyOn(console, 'error')
+  const own = spy.getMockImplementation()
+  spy.mockImplementation((...args: unknown[]) => {
     logged.push(args.join(' '))
+    own?.(...args)
   })
   onTestFailed(() => {
     process.stderr.write(`Capture log of the failed test:\n${logged.join('\n')}\n`)

@@ -87,7 +87,7 @@ describe('a run is never left in a working status', () => {
     expect(run.status).toBe('completed')
   })
 
-  it('marks the run failed when it can never be read but can be written', async () => {
+  it('leaves a run that can not be read as it is, for the keeper to take up later, and says so in the log', async () => {
     const repo = createMemoryRepository()
     const created = await repo.createRun({ projectId: PROJECT, startedBy: 'u1', scope: 'all' })
     const get = repo.getRun.bind(repo)
@@ -101,10 +101,10 @@ describe('a run is never left in a working status', () => {
     await expect(runEvidenceJob(created.id, world.deps)).resolves.toBeUndefined()
     broken = false
 
-    const run = await repo.getRun(created.id)
-    expect(run?.status).toBe('failed')
-    expect(run?.error).toMatch(/could not be started/i)
-    expect(run?.finishedAt).not.toBeNull()
+    expect(await repo.getRun(created.id)).toEqual(created)
+    expect(logged.join('\n')).toMatch(/could not read the run/i)
+    await runEvidenceJob(created.id, world.deps)
+    expect((await repo.getRun(created.id))?.status).toBe('completed')
   })
 
   it('ends quietly, with nothing in the log, when the run vanishes while an update is retried', async () => {

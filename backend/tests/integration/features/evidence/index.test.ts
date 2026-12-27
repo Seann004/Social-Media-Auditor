@@ -13,6 +13,13 @@ import { createMemoryRepository } from '../../../../src/features/evidence/memory
 import { makeAudit } from '../../../../src/features/evidence/routesTestKit.js'
 import { resetTables, supabase, tables } from '../../../helpers/fakeSupabase.js'
 
+/** The runs the server let go because they were ended elsewhere. */
+const letGo = vi.hoisted(() => ({ runs: [] as string[] }))
+vi.mock('../../../../src/features/evidence/runner.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/features/evidence/runner.js')>()),
+  abandonRun: (runId: string) => void letGo.runs.push(runId),
+}))
+
 const SECRET_KEY = Buffer.alloc(32, 5)
 const CONFIGURED = {
   JWT_SECRET: 'a-test-secret-that-is-at-least-32-chars-long',
@@ -91,9 +98,10 @@ describe('createEvidenceModule', () => {
     expect(errors).toHaveBeenCalledTimes(1)
   })
 
-  it('the unconfigured module starts and cleans up without doing anything', async () => {
+  it('the unconfigured module starts, stops and cleans up without doing anything', async () => {
     const m = createEvidenceModule({}, { admin })
     await expect(m.start()).resolves.toBeUndefined()
+    expect(() => m.stop()).not.toThrow()
     await expect(m.removeProjectScreenshots('p-1')).resolves.toBeUndefined()
   })
 
@@ -133,18 +141,84 @@ describe('createEvidenceModule', () => {
     expect(String(thrown)).not.toContain(key)
   })
 
-  it('start fails the runs a restart left in progress', async () => {
-    const repo = createMemoryRepository()
-    const run = await repo.createRun({ projectId: 'p-1', startedBy: null, scope: 'all' })
-    await moduleWith(repo).start()
-    expect((await repo.getRun(run.id))?.status).toBe('failed')
-  })
+  describe('starting the server', () => {
+    const LIVE = { ...CONFIGURED, RAILWAY_SERVICE_ID: 'svc-1' }
+    const HERE = 'railway:svc-1'
+    afterEach(() => vi.useRealTimers())
 
-  it('start logs and does not throw when the database is down', async () => {
-    const repo = createMemoryRepository()
-    vi.spyOn(repo, 'markInterruptedRuns').mockRejectedValue(new Error('connect ETIMEDOUT'))
-    await expect(moduleWith(repo).start()).resolves.toBeUndefined()
-    expect(String(errors.mock.calls[0][1])).toContain('ETIMEDOUT')
+    /** A run under way whose server was last heard from `silentFor` ms ago. */
+    async function aRun(repo: ReturnType<typeof createMemoryRepository>, server: string | null, silentFor: number, kind: 'check' | 'audit' = 'check') {
+      const at = new Date(Date.now() - silentFor).toISOString()
+      const run = await repo.createRun({ projectId: 'p-1', startedBy: null, scope: 'all', server, kind })
+      return repo.updateRun(run.id, { status: 'capturing', startedAt: at, lastSeenAt: at })
+    }
+
+    it('fails no run at once: not its own, not one of another server, and not one from before', async () => {
+      vi.useFakeTimers()
+      const repo = createMemoryRepository()
+      const before = [await aRun(repo, HERE, 3_600_000), await aRun(repo, 'local:a-computer', 3_600_000), await aRun(repo, null, 3_600_000)]
+      const m = moduleWith(repo, LIVE)
+      await m.start()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await Promise.all(before.map((r) => repo.getRun(r.id)))).toEqual(before)
+      m.stop()
+    })
+
+    it('ends a check that this server was running before it restarted, a minute later, and nobody else\'s', async () => {
+      vi.useFakeTimers()
+      const repo = createMemoryRepository()
+      const [own, other] = [await aRun(repo, HERE, 120_000), await aRun(repo, 'local:a-computer', 120_000)]
+      const m = moduleWith(repo, LIVE)
+      await m.start()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await repo.getRun(own.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/^The server restarted/) })
+      expect(await repo.getRun(other.id)).toEqual(other)
+      m.stop()
+    })
+
+    it('gives an audit back to the queue, once, and keeps it alive while it runs', async () => {
+      vi.useFakeTimers()
+      const repo = createMemoryRepository()
+      const audit = await aRun(repo, HERE, 600_000, 'audit')
+      let finish!: () => void
+      const runJob = vi.fn(() => new Promise<void>((resolve) => void (finish = resolve)))
+      const m = createEvidenceModule(LIVE, { admin, repo, screenshots: repo, audit: makeAudit(), appRepo: createMemoryAppRepository(), runJob })
+      await m.start()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(runJob.mock.calls.map((c) => (c as unknown[])[0])).toEqual([audit.id])
+      expect(Date.now() - Date.parse((await repo.getRun(audit.id))?.lastSeenAt ?? '')).toBeLessThanOrEqual(30_000)
+      finish()
+      m.stop()
+    })
+
+    it('lets go of a run that was ended elsewhere', async () => {
+      vi.useFakeTimers()
+      const repo = createMemoryRepository()
+      const audit = await aRun(repo, HERE, 600_000, 'audit')
+      const m = createEvidenceModule(LIVE, { admin, repo, screenshots: repo, audit: makeAudit(), appRepo: createMemoryAppRepository(), runJob: () => new Promise(() => undefined) })
+      await m.start()
+      await vi.advanceTimersByTimeAsync(60_000)
+      await repo.updateRun(audit.id, { status: 'failed' })
+      expect(letGo.runs).toEqual([])
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(letGo.runs).toEqual([audit.id])
+      m.stop()
+    })
+
+    it('logs and does not throw when the database is down, and stop leaves no timer', async () => {
+      vi.useFakeTimers()
+      const repo = createMemoryRepository()
+      vi.spyOn(repo, 'listSilentRuns').mockRejectedValue(new Error('connect ETIMEDOUT'))
+      const m = moduleWith(repo, LIVE)
+      // The routers count requests with timers of their own.
+      const withoutStart = vi.getTimerCount()
+      await expect(m.start()).resolves.toBeUndefined()
+      expect(vi.getTimerCount()).toBe(withoutStart + 2)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(errors.mock.calls.flat().join(' ')).toContain('ETIMEDOUT')
+      m.stop()
+      expect(vi.getTimerCount()).toBe(withoutStart)
+    })
   })
 
   it('removeProjectScreenshots removes the project folder', async () => {
@@ -240,6 +314,20 @@ describe('how the module is wired', () => {
     await request(app).post('/api/projects/p-1/evidence-runs').set(head)
     await vi.waitFor(() => expect(runJob).toHaveBeenCalled())
     expect((runJob.mock.calls[0] as unknown as [string, { model: string }])[1].model).toBe('openai/gpt-oss-120b')
+  })
+
+  it('every kind of run belongs to the server that was asked to start it, and no answer names that server', async () => {
+    const { app, repo, appRepo, repoRepo } = build({ ...CONFIGURED, RAILWAY_SERVICE_ID: 'svc-1' })
+    await repo.saveSource('p-1', ['https://example.com/'], 'u-aud')
+    await readyForAppRun(appRepo)
+    await repoRepo.saveRepoSource('p-1', { repoUrl: 'https://github.com/acme/social', owner: 'acme', name: 'social', branch: null }, null)
+    for (const [path, body] of [['evidence-runs', undefined], ['app-runs', { itemIds: ['item-1'] }], ['repo-runs', { itemIds: ['item-1'] }]] as const) {
+      const res = await request(app).post(`/api/projects/p-1/${path}`).set(head).send(body)
+      expect([path, res.status]).toEqual([path, 202])
+      expect((await repo.getRun(res.body.run.id))?.server).toBe('railway:svc-1')
+      expect(JSON.stringify(res.body)).not.toContain('svc-1')
+      await repo.updateRun(res.body.run.id, { status: 'completed' })
+    }
   })
 
   it('starts an app run with the app repository and the secret key in the runner deps', async () => {

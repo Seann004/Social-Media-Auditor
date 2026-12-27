@@ -8,6 +8,7 @@ import type {
   PageSummary,
   Passage,
   ReviewFlag,
+  RunKind,
   RunScope,
   SuggestedResult,
   Suggestion,
@@ -46,6 +47,10 @@ export interface NewRun {
   checkedItemIds?: string[]
   /** Defaults to PROMPT_VERSION. */
   promptVersion?: string
+  /** Defaults to 'check'. */
+  kind?: RunKind
+  /** The server that will work on it. Without one, only its age tells when it was lost. */
+  server?: string
 }
 
 export type RunPatch = Partial<Omit<EvidenceRun, 'id' | 'projectId' | 'createdAt'>>
@@ -108,8 +113,15 @@ export interface EvidenceRepository {
   countRunsSince(projectId: string, iso: string): Promise<number>
   /** Latest run that is queued, capturing or assessing. */
   activeRun(projectId: string): Promise<EvidenceRun | null>
-  /** Fails every queued, capturing or assessing run. Returns how many. */
-  markInterruptedRuns(): Promise<number>
+  /** Notes a sign of life for the runs in a server's hands. Gives back those that are still its own and unfinished. */
+  beatRuns(server: string, ids: readonly string[], at: string): Promise<{ id: string; stopRequestedAt: string | null }[]>
+  /** The unfinished runs of a server last heard from before `silentSince`, oldest first, without those that wait until after `now`. */
+  listSilentRuns(server: string, silentSince: string, now: string): Promise<EvidenceRun[]>
+  /**
+   * Changes an unfinished run only while its last sign of life is still the one the caller saw. False when it
+   * isn't: somebody else took it, its server is back, or it has ended.
+   */
+  claimRun(id: string, lastSeenAt: string | null, patch: RunPatch): Promise<boolean>
 
   addPage(runId: string, page: NewPage): Promise<CapturedPage>
   listPages(capturedInRunId: string): Promise<CapturedPage[]>

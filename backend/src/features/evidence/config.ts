@@ -97,6 +97,16 @@ export const STALE_RUN_MARGIN_MS = 300_000
 /** The queue runs one job at a time, so a queued run can wait a long time. Past this it is taken to be lost. */
 export const STALE_QUEUED_RUN_MS = 6 * 60 * 60 * 1000
 export const RUNS_WINDOW_MS = 24 * 60 * 60 * 1000
+
+// Runs that outlast a restart
+/** How often a server shows that the runs in its hands are alive. */
+export const BEAT_MS = 30_000
+/** How often a server looks for runs of its own that nobody works on any more. */
+export const KEEPER_LOOK_MS = 60_000
+/** A server's own run counts as silent after this long: four signs of life were missed. */
+export const SILENT_MS = 120_000
+/** Another server's run is taken to be lost after this long, so that a restart or a slow deploy doesn't end it. */
+export const OTHER_SERVER_SILENT_MS = 600_000
 /** How many lost runs one sweep fails before it gives up. */
 export const MAX_STALE_SWEEP = 10
 

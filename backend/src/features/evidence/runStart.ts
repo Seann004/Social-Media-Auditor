@@ -7,6 +7,7 @@ import {
   LOCKED_SUBMISSION_STATUSES,
   maxRunsPerProjectPerDay,
   MAX_STALE_SWEEP,
+  OTHER_SERVER_SILENT_MS,
   RUNS_WINDOW_MS,
   RUN_TIMEOUT_MS,
   STALE_QUEUED_RUN_MS,
@@ -24,6 +25,10 @@ export interface RunStartDeps {
   audit: Pick<AuditData, 'getSubmissionStatus' | 'listChecklistItems'>
   queue: RunQueue
   acquire: (projectId: string) => (() => void) | null
+  /** This server, by `serverName`: the runs it starts are its own. */
+  server: string
+  /** Ends an audit whose server is gone, with the answers it has. Without it, such an audit fails as any lost run. */
+  endLostAudit?(run: EvidenceRun): Promise<void>
   /** For app runs and their re-assess. */
   appRepo?: AppRepository
   /** For the re-assess of repo runs. */
@@ -53,7 +58,18 @@ export function runTimeoutMsOf(run: Pick<EvidenceRun, 'source'>): number {
   return run.source === 'app' ? APP_RUN_TIMEOUT_MS : RUN_TIMEOUT_MS
 }
 
-function isStale(run: EvidenceRun, now: number): boolean {
+/** Whether a run was lost with its server, as seen from `server`. */
+export function isStale(run: EvidenceRun, now: number, server: string): boolean {
+  if (run.server === null) return isPastItsAge(run, now)
+  // Its keeper takes it up again, or ends it, within a minute or two.
+  if (run.server === server) return false
+  // One that waits for later gives no sign of life until then.
+  const heard = Math.max(Date.parse(run.lastSeenAt ?? run.createdAt), run.resumeAfter === null ? 0 : Date.parse(run.resumeAfter))
+  return now - heard > OTHER_SERVER_SILENT_MS
+}
+
+/** For a run stored before servers said who they are: only its age tells. */
+function isPastItsAge(run: EvidenceRun, now: number): boolean {
   // A queued run has not started; judge it by when it was made.
   const since = Date.parse(run.startedAt ?? run.createdAt)
   if (Number.isNaN(since)) return false
@@ -62,17 +78,22 @@ function isStale(run: EvidenceRun, now: number): boolean {
   return age > runTimeoutMsOf(run) + STALE_RUN_MARGIN_MS
 }
 
+/** What finding out whether a project has a run going needs. */
+export type SweepDeps = Pick<RunStartDeps, 'repo' | 'now' | 'server' | 'endLostAudit'>
+
 /**
  * The run that really is still going, if any. A run whose last update was lost would otherwise lock
- * the project for good, so one past its bound is failed here and no longer counts.
+ * the project for good, so one past its bound is ended here and no longer counts. One whose server
+ * comes back at that very moment is left to it.
  */
-export async function sweepStaleRuns(deps: Pick<RunStartDeps, 'repo' | 'now'>, projectId: string): Promise<EvidenceRun | null> {
+export async function sweepStaleRuns(deps: SweepDeps, projectId: string): Promise<EvidenceRun | null> {
   const now = (deps.now ?? Date.now)()
   for (let i = 0; i < MAX_STALE_SWEEP; i += 1) {
     const active = await deps.repo.activeRun(projectId)
     if (!active) return null
-    if (!isStale(active, now)) return active
-    await deps.repo.updateRun(active.id, { status: 'failed', error: STALE_ERROR, finishedAt: new Date(now).toISOString() })
+    if (!isStale(active, now, deps.server)) return active
+    if (active.kind === 'audit' && deps.endLostAudit) await deps.endLostAudit(active)
+    else await deps.repo.claimRun(active.id, active.lastSeenAt, { status: 'failed', error: STALE_ERROR, finishedAt: new Date(now).toISOString() })
   }
   return null
 }
@@ -117,6 +138,7 @@ export async function createUnderLock(deps: RunStartDeps, plan: NewRunPlan, prep
     projectId: plan.projectId,
     startedBy: plan.userId,
     scope: plan.scope,
+    server: deps.server,
     ...(prepared.capturedInRunId ? { capturedInRunId: prepared.capturedInRunId } : {}),
     ...(prepared.source ? { source: prepared.source } : {}),
     ...(prepared.checkedItemIds ? { checkedItemIds: prepared.checkedItemIds } : {}),

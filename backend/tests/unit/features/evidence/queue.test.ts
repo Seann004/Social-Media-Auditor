@@ -95,4 +95,49 @@ describe('createRunQueue', () => {
     await wide.idle()
     expect(peak).toBe(2)
   })
+
+  it('tells which runs it has in hand, running or waiting, and how many wait', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const gate = deferred()
+    const queue = createRunQueue(async (id) => {
+      await gate.promise
+      if (id === 'b') throw new Error('boom')
+    })
+    expect([queue.known(), queue.waitingCount()]).toEqual([[], 0])
+    for (const id of ['a', 'b', 'c']) queue.enqueue(id)
+    expect([queue.known(), queue.waitingCount()]).toEqual([['a', 'b', 'c'], 2])
+    gate.resolve()
+    await queue.idle()
+    expect([queue.known(), queue.waitingCount()]).toEqual([[], 0])
+  })
+
+  it('names a run once that goes to the back of the queue while it is still running', async () => {
+    const gate = deferred()
+    let turns = 0
+    const queue = createRunQueue(async (id) => {
+      turns += 1
+      if (turns === 1) queue.enqueue(id)
+      await gate.promise
+    })
+    queue.enqueue('a')
+    expect(queue.known()).toEqual(['a'])
+    gate.resolve()
+    await queue.idle()
+    expect(turns).toBe(2)
+  })
+
+  it('still has a run in hand whose next job has begun when the one before it ends', async () => {
+    const gates = [deferred(), deferred()]
+    let turns = 0
+    const queue = createRunQueue(() => gates[turns++].promise, 2)
+    queue.enqueue('a')
+    queue.enqueue('a')
+    gates[0].resolve()
+    await vi.waitFor(() => expect(turns).toBe(2))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(queue.known()).toEqual(['a'])
+    gates[1].resolve()
+    await queue.idle()
+    expect(queue.known()).toEqual([])
+  })
 })

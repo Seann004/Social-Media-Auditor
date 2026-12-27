@@ -46,6 +46,8 @@ export interface AppRouterDeps {
   appRepo: AppRepository
   audit: AuditData
   queue: RunQueue
+  /** This server, by `serverName`: the runs it starts are its own. */
+  server: string
   /** A new guard each time: a guard caches DNS answers for as long as it lives. */
   guard: () => UrlGuard
   sessions: Sessions
@@ -168,7 +170,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   const common = [requireSession(deps.sessions), userLimiter(deps.requestsPerMinute ?? API_REQUESTS_PER_MINUTE), validParams]
   const json = express.json({ limit: MAX_BODY_SIZE })
   const { authorise, onProject } = projectGate(deps.audit)
-  const runDeps: RunStartDeps & SharedSetupDeps = { repo, audit: deps.audit, queue: deps.queue, acquire: deps.acquire, appRepo }
+  const runDeps: RunStartDeps & SharedSetupDeps = { repo, audit: deps.audit, queue: deps.queue, acquire: deps.acquire, server: deps.server, appRepo }
   // Account writes of a project one at a time, so the 6-account and label checks hold. Separate from
   // the run lock: a write waits its turn instead of being refused while a run starts.
   const oneAtATime = createProjectQueue()

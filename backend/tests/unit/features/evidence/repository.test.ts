@@ -155,27 +155,6 @@ describe.each(variants)('evidence repository (%s)', (variant, factory) => {
     expect(await h.repo.countRunsSince(h.projectId, '2999-01-01T00:00:00.000Z')).toBe(0)
   })
 
-  it('markInterruptedRuns fails queued, capturing and assessing runs with "server restarted"', async () => {
-    // The method is global (no project filter), so the live variant skips it to protect real runs.
-    if (variant !== 'memory') return
-    const queued = await newRun()
-    const capturing = await newRun()
-    await h.repo.updateRun(capturing.id, { status: 'capturing' })
-    const assessing = await newRun()
-    await h.repo.updateRun(assessing.id, { status: 'assessing' })
-    const done = await newRun()
-    await h.repo.updateRun(done.id, { status: 'completed' })
-
-    expect(await h.repo.markInterruptedRuns()).toBe(3)
-    for (const r of [queued, capturing, assessing]) {
-      const got = await h.repo.getRun(r.id)
-      expect(got?.status).toBe('failed')
-      expect(got?.error).toBe('server restarted')
-      expect(got?.finishedAt).not.toBeNull()
-    }
-    expect((await h.repo.getRun(done.id))?.status).toBe('completed')
-  })
-
   it('saves and reads the source and the latest permission', async () => {
     expect(await h.repo.getSource(h.projectId)).toBeNull()
     expect(await h.repo.getPermission(h.projectId)).toBeNull()

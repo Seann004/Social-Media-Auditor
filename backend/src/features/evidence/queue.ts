@@ -5,16 +5,19 @@ export interface RunQueue {
   enqueue(runId: string): void
   /** Resolves when nothing is running or waiting. */
   idle(): Promise<void>
+  /** The runs in this server's hands: the running ones first, then those waiting, each once. */
+  known(): readonly string[]
+  waitingCount(): number
 }
 
 /** An in-process queue. A job that throws is logged and does not stop the ones after it. */
 export function createRunQueue(worker: (runId: string) => Promise<void>, concurrency: number = MAX_CONCURRENT_RUNS): RunQueue {
   const waiting: string[] = []
-  let running = 0
+  let running: readonly string[] = []
   let idleWaiters: (() => void)[] = []
 
   const settleIdle = () => {
-    if (running > 0 || waiting.length > 0) return
+    if (running.length > 0 || waiting.length > 0) return
     const waiters = idleWaiters
     idleWaiters = []
     waiters.forEach((resolve) => resolve())
@@ -29,11 +32,12 @@ export function createRunQueue(worker: (runId: string) => Promise<void>, concurr
   }
 
   const pump = () => {
-    while (running < Math.max(1, concurrency) && waiting.length > 0) {
+    while (running.length < Math.max(1, concurrency) && waiting.length > 0) {
       const runId = waiting.shift() as string
-      running += 1
+      running = [...running, runId]
       void runJob(runId).finally(() => {
-        running -= 1
+        const at = running.indexOf(runId)
+        running = running.filter((_, i) => i !== at)
         pump()
         settleIdle()
       })
@@ -46,10 +50,12 @@ export function createRunQueue(worker: (runId: string) => Promise<void>, concurr
       pump()
     },
     idle() {
-      if (running === 0 && waiting.length === 0) return Promise.resolve()
+      if (running.length === 0 && waiting.length === 0) return Promise.resolve()
       return new Promise<void>((resolve) => {
         idleWaiters.push(resolve)
       })
     },
+    known: () => [...new Set([...running, ...waiting])],
+    waitingCount: () => waiting.length,
   }
 }

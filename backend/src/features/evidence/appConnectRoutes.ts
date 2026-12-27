@@ -19,7 +19,7 @@ import type { ProjectAccess } from './auditData.js'
 import { getBrowser } from './browser.js'
 import { logCaptureFailure } from './captureLog.js'
 import { fail, invalid, notFound, route, type ProjectGate } from './routeSupport.js'
-import { PROJECT_BUSY, sweepStaleRuns, type RunStartDeps } from './runStart.js'
+import { PROJECT_BUSY, sweepStaleRuns, type SweepDeps } from './runStart.js'
 import { redactUrl } from './secrets.js'
 import type { EvidenceRun } from './types.js'
 
@@ -43,7 +43,7 @@ export interface ConnectRouteCtx {
   keyOf: () => Buffer
 }
 
-type BusyDeps = Pick<RunStartDeps, 'repo' | 'now'> & { appRepo: AppRepository }
+type BusyDeps = SweepDeps & { appRepo: AppRepository }
 
 /** The checks that other projects run with the test accounts of this one. */
 export async function checksElsewhere(deps: BusyDeps, holderProjectId: string): Promise<EvidenceRun[]> {

@@ -34,6 +34,9 @@ import {
   type RunHandle,
   type RunnerDeps,
 } from './runnerShared.js'
+import type { AppRepository } from './appRepository.js'
+import type { RepoRepository } from './repoRepository.js'
+import type { EvidenceRepository } from './repository.js'
 import type { CapturedPage, EvidenceRun, Suggestion } from './types.js'
 import type { UrlGuard } from './urlGuard.js'
 
@@ -43,7 +46,6 @@ const GENERIC_FAILURE = 'The run stopped unexpectedly. Start it again, or contac
 const NO_PAGE_READ = 'No page could be read: every page needed a login, was blocked, or returned an error.'
 const PAGES_NOT_SAVED = 'The pages were captured but could not be saved, so there was nothing to assess. Start the run again.'
 const OUT_OF_TIME_NO_PAGE = 'The run ran out of time before any page could be read.'
-const COULD_NOT_START = 'The run could not be started because it could not be read from the database. Start it again.'
 
 interface Progress {
   done: number
@@ -54,9 +56,36 @@ interface Progress {
 
 const defaultFetcher = (guard: UrlGuard, signal: AbortSignal): GithubFetcher => createGithubFetcher({ guard, signal })
 
-function resolve(deps: RunnerDeps): ResolvedDeps {
+/** How to let go of each run this server is working on. */
+const jobs = new Map<string, () => void>()
+
+/**
+ * Lets go of a run that was ended elsewhere while this server works on it. Its job stops and writes nothing more
+ * about the run. It still puts back the settings it changed in the app, and keeps the sign-ins of its accounts.
+ */
+export function abandonRun(runId: string): void {
+  jobs.get(runId)?.()
+}
+
+/** What a job writes about its run, in any of its stores. */
+const RUN_WRITES: ReadonlySet<PropertyKey> = new Set<keyof EvidenceRepository | keyof AppRepository | keyof RepoRepository>([
+  'updateRun', 'addPage', 'addPassages', 'addSuggestion', 'addDecision', 'addStep', 'saveSnapshot', 'addPieces',
+])
+
+/** A store as one job sees it: once the job was let go, its run is gone, as after the run's project was deleted. */
+function storeOfJob<T extends object>(store: T, isLetGo: () => boolean): T {
+  return new Proxy(store, {
+    get(target, name) {
+      if (isLetGo() && name === 'getRun') return async () => null
+      if (isLetGo() && RUN_WRITES.has(name)) return () => Promise.reject(new RunGoneError())
+      return Reflect.get(target, name)
+    },
+  })
+}
+
+function resolve(deps: RunnerDeps, isLetGo: () => boolean): ResolvedDeps {
   return {
-    repo: deps.repo,
+    repo: storeOfJob(deps.repo, isLetGo),
     screenshots: deps.screenshots,
     audit: deps.audit,
     guard: deps.guard,
@@ -67,9 +96,9 @@ function resolve(deps: RunnerDeps): ResolvedDeps {
     highlights: deps.highlights ?? captureHighlights,
     assessBatch: deps.assessBatch ?? defaultAssessBatch,
     retryDelaysMs: deps.retryDelaysMs ?? RUN_UPDATE_RETRY_DELAYS_MS,
-    app: deps.app ?? null,
+    app: deps.app ? { ...deps.app, appRepo: storeOfJob(deps.app.appRepo, isLetGo) } : null,
     embedder: deps.embedder ?? null,
-    code: deps.code ? { repoRepo: deps.code.repoRepo, fetcher: deps.code.fetcher ?? defaultFetcher } : null,
+    code: deps.code ? { repoRepo: storeOfJob(deps.code.repoRepo, isLetGo), fetcher: deps.code.fetcher ?? defaultFetcher } : null,
   }
 }
 
@@ -241,14 +270,12 @@ async function startContext(run: EvidenceRun, deps: ResolvedDeps, signal: AbortS
   }
 }
 
-/** Reads the run, or ends it as failed when it cannot be read. Returns null when there is nothing to run. */
+/** Reads the run. One that cannot be read stays as it is: this server's keeper finds it silent and takes it up again. Null when there is nothing to run. */
 async function readRun(runId: string, deps: ResolvedDeps): Promise<EvidenceRun | null> {
   try {
     return await readRunReliably(deps, runId)
   } catch (err) {
-    const handle: RunHandle = { run: { id: runId }, deps }
-    logRunProblem(handle, 'Could not read the run', err)
-    await fail(handle, COULD_NOT_START)
+    logRunProblem({ run: { id: runId }, deps }, 'Could not read the run, so it is taken up again later', err)
     return null
   }
 }
@@ -260,10 +287,16 @@ async function readRun(runId: string, deps: ResolvedDeps): Promise<EvidenceRun |
  * and it never rejects: whatever goes wrong ends up on the run.
  */
 export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<void> {
-  const resolved = resolve(deps)
   const controller = new AbortController()
+  let isLetGo = false
+  const letGo = (): void => {
+    isLetGo = true
+    controller.abort()
+  }
+  const resolved = resolve(deps, () => isLetGo)
   let timer: ReturnType<typeof setTimeout> | undefined
   let ctx: RunCtx | null = null
+  jobs.set(runId, letGo)
   try {
     const run = await readRun(runId, resolved)
     if (!run) return
@@ -284,5 +317,7 @@ export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<v
     }
   } finally {
     clearTimeout(timer)
+    // A run that went back to the queue may already have its next job.
+    if (jobs.get(runId) === letGo) jobs.delete(runId)
   }
 }

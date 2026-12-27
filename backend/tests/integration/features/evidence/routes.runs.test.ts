@@ -382,6 +382,20 @@ describe('review round 1', () => {
     expect((await post(world, START)).status).toBe(202)
   })
 
+  it('no answer holds what only the server needs to know about a run', async () => {
+    const world = makeWorld()
+    await withSource(world)
+    const get = (path: string) => request(world.app).get(path).set(world.auth(USERS.auditor))
+    const started = await post(world, START)
+    const { id } = started.body.run
+    await world.repo.updateRun(id, { status: 'partial', resumeAfter: ago(0), stopRequestedAt: ago(0), jobState: { done: ['item-1'] } })
+    expect(await world.repo.getRun(id)).toMatchObject({ server: expect.any(String), lastSeenAt: expect.any(String) })
+    for (const res of [started, await get(`${START}/latest`), await get(`/api/projects/${P1}/ai-suggestions`)]) {
+      expect(JSON.stringify(res.body)).toContain(id)
+      expect(JSON.stringify(res.body)).not.toMatch(/"(server|lastSeenAt|resumeAfter|stopRequestedAt|jobState)":/)
+    }
+  })
+
   it('a rejected audit may be run on again', async () => {
     const world = makeWorld()
     await withSource(world)

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { PROMPT_VERSION } from './config.js'
+import { silentAmong } from './runResume.js'
 import type {
   EvidencePermission,
   EvidenceRepository,
@@ -119,6 +120,12 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
         model: null,
         promptVersion: input.promptVersion ?? PROMPT_VERSION,
         source: input.source ?? 'pages',
+        kind: input.kind ?? 'check',
+        server: input.server ?? null,
+        lastSeenAt: new Date().toISOString(),
+        resumeAfter: null,
+        stopRequestedAt: null,
+        jobState: null,
         checkedItemIds: [...(input.checkedItemIds ?? [])],
         uncheckedItemIds: [],
         currentItemId: null,
@@ -160,15 +167,23 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
       const run = last(runs.filter((r) => r.projectId === projectId && ACTIVE.includes(r.status)))
       return run ? copy(run) : null
     },
-    async markInterruptedRuns() {
-      let count = 0
-      const now = new Date().toISOString()
+    async beatRuns(server, ids, at) {
+      const alive: { id: string; stopRequestedAt: string | null }[] = []
       runs.forEach((r, i) => {
-        if (!ACTIVE.includes(r.status)) return
-        runs[i] = { ...r, status: 'failed', error: 'server restarted', finishedAt: now }
-        count += 1
+        if (!ids.includes(r.id) || r.server !== server || !ACTIVE.includes(r.status)) return
+        runs[i] = { ...r, lastSeenAt: at }
+        alive.push({ id: r.id, stopRequestedAt: r.stopRequestedAt })
       })
-      return count
+      return alive
+    },
+    async listSilentRuns(server, silentSince, now) {
+      return copy(silentAmong(runs.filter((r) => r.server === server && ACTIVE.includes(r.status)), silentSince, now))
+    },
+    async claimRun(id, lastSeenAt, patch) {
+      const index = runs.findIndex((r) => r.id === id && ACTIVE.includes(r.status) && r.lastSeenAt === lastSeenAt)
+      if (index < 0) return false
+      runs[index] = { ...runs[index], ...copy(patch) }
+      return true
     },
 
     async addPage(runId, page: NewPage) {

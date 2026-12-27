@@ -22,6 +22,7 @@ import type {
   Suggestion,
   SuggestionQuote,
 } from './types.js'
+import { silentAmong } from './runResume.js'
 import { dbCall, dbInsert } from './supabaseRetry.js'
 import { dbSafe } from './dbText.js'
 
@@ -83,6 +84,12 @@ function toRun(row: Row): EvidenceRun {
     promptVersion: row.promptVersion ?? '',
     unassessedCategories: row.unassessedCategories ?? [],
     source: row.source ?? 'pages',
+    kind: row.kind ?? 'check',
+    server: row.server ?? null,
+    lastSeenAt: row.lastSeenAt ?? null,
+    resumeAfter: row.resumeAfter ?? null,
+    stopRequestedAt: row.stopRequestedAt ?? null,
+    jobState: row.jobState ?? null,
     checkedItemIds: row.checkedItemIds ?? [],
     uncheckedItemIds: row.uncheckedItemIds ?? [],
     currentItemId: row.currentItemId ?? null,
@@ -205,6 +212,9 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
         promptVersion: input.promptVersion ?? PROMPT_VERSION,
         source: input.source ?? 'pages',
         checkedItemIds: input.checkedItemIds ?? [],
+        kind: input.kind ?? 'check',
+        server: input.server ?? null,
+        lastSeenAt: new Date().toISOString(),
       }
       const row = required(
         'createRun',
@@ -246,18 +256,32 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
       return res.count ?? 0
     },
     activeRun: (projectId) => latestWhere('activeRun', projectId, ACTIVE),
-    async markInterruptedRuns() {
+    async beatRuns(server, ids, at) {
+      if (ids.length === 0) return []
       const rows = unwrap(
-        'markInterruptedRuns',
-        await dbCall('markInterruptedRuns', () =>
+        'beatRuns',
+        await dbCall('beatRuns', () =>
           admin
             .from('Evidence_Run')
-            .update({ status: 'failed', error: 'server restarted', finishedAt: new Date().toISOString() })
+            .update({ lastSeenAt: at })
+            .in('id', [...ids])
+            .eq('server', server)
             .in('status', ACTIVE)
-            .select('id'),
+            .select('id, stopRequestedAt'),
         ),
       )
-      return rows?.length ?? 0
+      return (rows ?? []).map((row: Row) => ({ id: row.id, stopRequestedAt: row.stopRequestedAt ?? null }))
+    },
+    async listSilentRuns(server, silentSince, now) {
+      // A server has few unfinished runs, so the times are compared here: a filter on two of them would have to be written as text.
+      const rows = unwrap('listSilentRuns', await admin.from('Evidence_Run').select('*').eq('server', server).in('status', ACTIVE))
+      return silentAmong((rows ?? []).map(toRun), silentSince, now)
+    },
+    async claimRun(id, lastSeenAt, patch) {
+      // Not sent twice: after a lost answer a second try would say false for a run that was won. Its next look takes it up instead.
+      const update = admin.from('Evidence_Run').update(patch).eq('id', id).in('status', ACTIVE)
+      const rows = unwrap('claimRun', await (lastSeenAt === null ? update.is('lastSeenAt', null) : update.eq('lastSeenAt', lastSeenAt)).select('id'))
+      return (rows ?? []).length > 0
     },
 
     async addPage(runId, page: NewPage) {

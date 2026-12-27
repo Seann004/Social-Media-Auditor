@@ -15,12 +15,13 @@ import { DEFAULT_CLAUDE_MODEL, MAX_ROUTE_PARAM_LENGTH, ROUTE_ID_PATTERN } from '
 import { createEvidenceNotices, type EvidenceNotices } from './evidenceNotices.js'
 import { createItemKindRouter } from './itemKindRoutes.js'
 import { createRunQueue } from './queue.js'
+import { createRunKeeper, serverName } from './runResume.js'
 import { createRepoRouter } from './repoRoutes.js'
 import type { RepoRepository } from './repoRepository.js'
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import { createProjectLock } from './routeSupport.js'
 import { createEvidenceRouter } from './routes.js'
-import { runEvidenceJob, type RunnerDeps } from './runner.js'
+import { abandonRun, runEvidenceJob, type RunnerDeps } from './runner.js'
 import { parseSecretKey } from './secrets.js'
 import { createSupabaseAppRepository } from './supabaseAppRepository.js'
 import { createSupabaseRepoRepository } from './supabaseRepoRepository.js'
@@ -29,8 +30,9 @@ import { createUrlGuard } from './urlGuard.js'
 
 export interface EvidenceModule {
   routers: Router[]
-  /** Fails the runs a restart left in progress. Logs instead of throwing. */
+  /** From now on this server keeps its runs alive, and takes up again those it was working on before it restarted. */
   start(): Promise<void>
+  stop(): void
   /** Best effort: logs instead of throwing. */
   removeProjectScreenshots(projectId: string): Promise<void>
 }
@@ -136,6 +138,7 @@ function noticesFor(env: Env, client: SupabaseClient, deps: { audit: AuditData; 
 const disabled = (): EvidenceModule => ({
   routers: [unconfiguredRouter()],
   start: async () => undefined,
+  stop: () => undefined,
   removeProjectScreenshots: async () => undefined,
 })
 
@@ -185,6 +188,8 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
       embedder,
     }),
   )
+  const server = serverName(env)
+  const keeper = createRunKeeper({ repo, queue, server, onLost: abandonRun })
   // One lock for both routers: a page run and an app run of a project never start at the same time.
   const acquire = createProjectLock()
   const aiConfigured = provider !== null
@@ -197,6 +202,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
         screenshots,
         audit,
         queue,
+        server,
         guard,
         sessions,
         aiConfigured,
@@ -205,17 +211,14 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
         repoRepo,
         requestsPerMinute,
       }),
-      createAppRouter({ repo, appRepo, audit, queue, guard, sessions, acquire, aiConfigured, secretKey, requestsPerMinute, notices }),
-      createRepoRouter({ repo, repoRepo, audit, queue, sessions, acquire, aiConfigured, requestsPerMinute }),
+      createAppRouter({ repo, appRepo, audit, queue, server, guard, sessions, acquire, aiConfigured, secretKey, requestsPerMinute, notices }),
+      createRepoRouter({ repo, repoRepo, audit, queue, server, sessions, acquire, aiConfigured, requestsPerMinute }),
       createItemKindRouter({ audit, sessions, aiConfigured, apiKey, model, requestsPerMinute }),
     ],
     async start() {
-      try {
-        await repo.markInterruptedRuns()
-      } catch (err) {
-        console.error('[evidence] Could not fail the runs a restart left in progress:', reasonOf(err))
-      }
+      keeper.start()
     },
+    stop: () => keeper.stop(),
     async removeProjectScreenshots(projectId) {
       if (projectId.length > MAX_ROUTE_PARAM_LENGTH || !ROUTE_ID_PATTERN.test(projectId)) {
         console.error('[evidence] Not removing screenshots: the project id has an unexpected shape.')

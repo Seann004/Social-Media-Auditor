@@ -32,6 +32,7 @@ import type { Suggestion } from './types.js'
 import type { TokenMeter } from './runnerAssess.js'
 import {
   createMeter,
+  endIfRunGone,
   isGroqLimit,
   isRunGone, loadChecklist,
   logRunProblem,
@@ -319,6 +320,7 @@ async function judgeAgain(ctx: RunCtx, w: Waiting, memory: readonly AppStep[], h
   } catch (err) {
     if (err instanceof RunGoneError) throw err
     if (isGroqLimit(err)) return 'limit'
+    await endIfRunGone(ctx)
     logRunProblem(ctx, `Could not judge item ${w.input.item.id} again; its first judgement is kept`, err)
     return null
   }
@@ -328,6 +330,7 @@ async function storeQuietly(ctx: RunCtx, j: Judgement): Promise<Suggestion | nul
   try {
     return await j.store()
   } catch (err) {
+    if (err instanceof RunGoneError) throw err
     logRunProblem(ctx, 'Could not store a judgement', err)
     return null
   }

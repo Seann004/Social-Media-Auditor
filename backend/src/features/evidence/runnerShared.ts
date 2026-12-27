@@ -96,7 +96,7 @@ export interface RunCtx extends RunHandle {
   browser(): Promise<Browser>
 }
 
-/** The project, and so this run, was deleted while the job was running. The job ends without a word. */
+/** The run was ended elsewhere, or deleted with its project, while the job was running. The job ends without a word. */
 export class RunGoneError extends Error {}
 
 /** The run is over, and this is the sentence for the auditor. */
@@ -179,7 +179,7 @@ export async function updateRun(ctx: RunHandle, patch: RunPatch): Promise<boolea
 /**
  * Updates the run, trying again after each of the configured delays. For the updates that decide
  * whether the project is locked: a run left in a working status keeps the project from starting
- * another one until the server restarts. Returns false only when every try failed.
+ * another one until this server's keeper finds it silent. Returns false only when every try failed.
  */
 export async function updateRunReliably(ctx: RunHandle, patch: RunPatch): Promise<boolean> {
   const delays = ctx.deps.retryDelaysMs

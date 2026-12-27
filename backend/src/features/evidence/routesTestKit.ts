@@ -100,6 +100,9 @@ export function makeAudit(): FakeAudit {
   }
 }
 
+/** The server the runs started over the routes belong to. */
+export const TEST_SERVER = 'local:test-kit'
+
 export interface World {
   app: Express
   repo: EvidenceRepository & ScreenshotStore
@@ -134,7 +137,7 @@ export function makeWorld(opts: WorldOptions = {}): World {
   const acquire = createProjectLock()
   const sessions = createSessions(SECRET)
   const enqueued: string[] = []
-  const queue: RunQueue = { enqueue: (id) => void enqueued.push(id), idle: async () => undefined }
+  const queue: RunQueue = { enqueue: (id) => void enqueued.push(id), idle: async () => undefined, known: () => enqueued, waitingCount: () => enqueued.length }
   const guardsMade = { count: 0 }
   const lookup = async (host: string) => [{ address: host === 'example.com' || host === 'www.example.com' ? '93.184.216.34' : '10.0.0.1' }]
   const guard = () => {
@@ -149,6 +152,7 @@ export function makeWorld(opts: WorldOptions = {}): World {
       screenshots: repo,
       audit,
       queue,
+      server: TEST_SERVER,
       guard,
       sessions,
       aiConfigured: opts.aiConfigured ?? true,
@@ -162,6 +166,7 @@ export function makeWorld(opts: WorldOptions = {}): World {
       appRepo,
       audit,
       queue,
+      server: TEST_SERVER,
       guard,
       sessions,
       acquire,

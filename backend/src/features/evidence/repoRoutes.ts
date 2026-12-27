@@ -22,6 +22,8 @@ export interface RepoRouterDeps {
   repoRepo: RepoRepository
   audit: AuditData
   queue: RunQueue
+  /** This server, by `serverName`: the runs it starts are its own. */
+  server: string
   sessions: Sessions
   /** The project lock shared with the evidence and app routers. */
   acquire: (projectId: string) => (() => void) | null
@@ -57,7 +59,7 @@ export function createRepoRouter(deps: RepoRouterDeps): Router {
   const common = [requireSession(deps.sessions), userLimiter(deps.requestsPerMinute ?? API_REQUESTS_PER_MINUTE), validParams]
   const json = express.json({ limit: MAX_BODY_SIZE })
   const { authorise, onProject } = projectGate(deps.audit)
-  const runDeps: RunStartDeps & { repoRepo: RepoRepository } = { repo, audit: deps.audit, queue: deps.queue, acquire: deps.acquire, repoRepo }
+  const runDeps: RunStartDeps & { repoRepo: RepoRepository } = { repo, audit: deps.audit, queue: deps.queue, acquire: deps.acquire, server: deps.server, repoRepo }
 
   const answerStart = (res: Response, outcome: StartOutcome): void => {
     if (outcome.ok) res.status(202).json({ run: toRunView(outcome.run) })

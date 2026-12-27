@@ -30,6 +30,8 @@ export interface EvidenceRouterDeps {
   screenshots: ScreenshotStore
   audit: AuditData
   queue: RunQueue
+  /** This server, by `serverName`: the runs it starts are its own. */
+  server: string
   /** A new guard each time: a guard caches DNS answers for as long as it lives. */
   guard: () => UrlGuard
   sessions: Sessions
@@ -85,6 +87,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     audit,
     queue: deps.queue,
     acquire,
+    server: deps.server,
     ...(deps.appRepo ? { appRepo: deps.appRepo } : {}),
     ...(deps.repoRepo ? { repoRepo: deps.repoRepo } : {}),
   }
