@@ -195,9 +195,15 @@ for (const width of [390, 820, 1024, 1280]) {
     await seedCoreSession(page, ADMIN)
     await page.goto('/guidelines')
     const row = page.getByRole('button', { name: new RegExp(GUIDELINE.guidelineName) }).first()
-    await expect(page.getByRole('link', { name: /^Versions of .*New version$/ })).toBeVisible()
-    const room = await row.getByTitle(GUIDELINE.guidelineName).evaluate((name) => name.parentElement?.getBoundingClientRect().width ?? 0)
-    expect(room).toBeGreaterThan(width < 500 ? 120 : 280)
+    const versions = page.getByRole('link', { name: /^Versions of .*New version$/ })
+    await expect(versions).toBeVisible()
+    const name = row.getByTitle(GUIDELINE.guidelineName)
+    const room = await name.evaluate((el) => el.parentElement?.getBoundingClientRect().width ?? 0)
+    expect(room).toBeGreaterThan(width < 640 ? 250 : 280)
+    // On a phone the buttons sit on their own line under the name; wider screens keep one line.
+    const [nameBox, linkBox] = [(await name.boundingBox())!, (await versions.boundingBox())!]
+    if (width < 640) expect(linkBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height)
+    else expect(linkBox.y).toBeLessThan(nameBox.y + nameBox.height)
   })
 }
 

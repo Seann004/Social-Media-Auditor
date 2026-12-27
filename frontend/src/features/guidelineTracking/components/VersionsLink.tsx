@@ -17,7 +17,7 @@ export default function VersionsLink({ guideline, overview }: VersionsLinkProps)
       to={versionsPath(guideline.id)}
       aria-label={`Versions of ${guideline.name}${news ? `: ${news.long}` : ''}`}
       title="Version history and website tracking"
-      className={`inline-flex items-center gap-1.5 px-1.5 sm:px-2 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors ${FOCUS}`}
+      className={`inline-flex items-center gap-1.5 px-2 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors ${FOCUS}`}
     >
       <ClockCounterClockwiseIcon size={16} aria-hidden />
       <span className="hidden xl:inline">Versions</span>
