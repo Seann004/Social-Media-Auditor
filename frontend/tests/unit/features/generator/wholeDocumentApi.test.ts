@@ -19,11 +19,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('estimateWholeDocumentCost', () => {
-  it('estimates the EDPB PDF (213,000 characters) at about $0.88, the review included', () => {
-    expect(estimateWholeDocumentCost(213_000, PRICES)).toBe(0.88)
+  it('estimates the EDPB PDF (213,000 characters) at about $1.20: the sections request, four parts, the merge, the checks and the review', () => {
+    expect(estimateWholeDocumentCost(213_000, PRICES)).toBe(1.2)
   })
 
-  it('estimates an empty document at $0.03, the review included', () => {
+  it('adds no sections cost for a document of exactly 60,000 characters, and adds it just above', () => {
+    expect(estimateWholeDocumentCost(60_000, PRICES)).toBe(estimateWholeDocumentCost(59_996, PRICES))
+    expect(estimateWholeDocumentCost(60_004, PRICES)).toBeGreaterThanOrEqual(estimateWholeDocumentCost(60_000, PRICES) + 0.04)
+  })
+
+  it('estimates an empty document at $0.03, all three requests included', () => {
     expect(estimateWholeDocumentCost(0, PRICES)).toBe(0.03)
   })
 })

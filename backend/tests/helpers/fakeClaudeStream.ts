@@ -13,6 +13,8 @@ export interface StreamReply {
   model?: string
   inputTokens?: number
   outputTokens?: number
+  /** Wait this long before answering, to make replies overlap or arrive out of order. */
+  delayMs?: number
 }
 
 export interface ErrorReply {
@@ -30,6 +32,10 @@ export interface FakeClaude {
   answer: (next: FakeAnswer) => void
   /** Answers for the next requests, in order; after them every request gets the `answer` default. */
   queue: (...answers: FakeAnswer[]) => void
+  /** Chooses an answer from the request body; tried before the queue. Returning undefined falls through. */
+  respond: (choose: (body: Record<string, unknown>) => FakeAnswer | undefined) => void
+  /** The most requests that were being answered at the same time. */
+  maxInFlight: () => number
   close: () => Promise<void>
 }
 
@@ -80,19 +86,27 @@ export async function startFakeClaude(): Promise<FakeClaude> {
   const bodies: Record<string, unknown>[] = []
   let next: FakeAnswer = streamReply('{"items":[]}')
   const queued: FakeAnswer[] = []
+  let chooser: ((body: Record<string, unknown>) => FakeAnswer | undefined) | undefined
+  let inFlight = 0
+  let peak = 0
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     let raw = ''
     req.on('data', (chunk) => (raw += chunk))
     req.on('end', () => {
       const body = JSON.parse(raw || '{}') as Record<string, unknown>
       bodies.push(body)
-      const reply = queued.shift() ?? next
+      const reply = chooser?.(body) ?? queued.shift() ?? next
       if (reply.kind === 'error') {
         res.writeHead(reply.status, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ type: 'error', error: { type: reply.type, message: reply.message } }))
         return
       }
-      writeStream(res, reply, String(body.model ?? 'claude-sonnet-5-5'))
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      setTimeout(() => {
+        writeStream(res, reply, String(body.model ?? 'claude-sonnet-5-5'))
+        inFlight -= 1
+      }, reply.delayMs ?? 0)
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -105,6 +119,10 @@ export async function startFakeClaude(): Promise<FakeClaude> {
     queue: (...answers) => {
       queued.push(...answers)
     },
+    respond: (choose) => {
+      chooser = choose
+    },
+    maxInFlight: () => peak,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
 }

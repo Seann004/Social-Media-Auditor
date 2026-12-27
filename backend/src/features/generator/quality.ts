@@ -3,6 +3,7 @@
  * can see where it needs a look before saving. Each measure flags items to look at; none is a verdict.
  */
 import { normaliseForMatch } from '../evidence/quotes.js'
+import type { RequirementCoverage } from './coverage.js'
 import type { Severity } from './severity.js'
 
 export interface QualityItem {
@@ -25,6 +26,8 @@ export interface QualityReport {
   splitLists: string[][]
   categories: { total: number; oneItem: string[] }
   severity: Record<Severity, number>
+  /** Which step-one requirements got a check; missing from runs made before two-step extraction. */
+  requirements?: RequirementCoverage
 }
 
 // The joined-question measure used for the earlier baselines: a leading condition, brackets and example lists are
@@ -146,7 +149,7 @@ function severitySpread(items: readonly QualityItem[]): Record<Severity, number>
   return { critical: count('critical'), major: count('major'), minor: count('minor') }
 }
 
-export function buildQualityReport(items: readonly QualityItem[], documentText: string): QualityReport {
+export function buildQualityReport(items: readonly QualityItem[], documentText: string, coverage?: RequirementCoverage): QualityReport {
   return {
     quotes: { found: items.filter((item) => item.quoteFound).length, total: items.length },
     severalThings: items.filter((item) => item.checkKind === 'single' && mayAskSeveralThings(item.text)).map((item) => item.id),
@@ -154,5 +157,6 @@ export function buildQualityReport(items: readonly QualityItem[], documentText: 
     splitLists: findSplitLists(items, documentText),
     categories: categoryCounts(items),
     severity: severitySpread(items),
+    ...(coverage === undefined ? {} : { requirements: coverage }),
   }
 }

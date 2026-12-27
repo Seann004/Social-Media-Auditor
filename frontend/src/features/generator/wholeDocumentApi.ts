@@ -36,6 +36,15 @@ export interface QualityReport {
   /** How many categories there are, and the names of those with only one item. */
   categories: { total: number; oneItem: string[] }
   severity: Record<Severity, number>
+  /** Which requirements the first step found got a check. Missing from results made before two-step extraction. */
+  requirements?: RequirementCoverage
+}
+
+export interface RequirementCoverage {
+  found: number
+  withCheck: number
+  without: { id: string; statement: string }[]
+  several: string[]
 }
 
 export interface WholeDocumentResult {
@@ -87,9 +96,17 @@ const PROMPT_TOKENS = 1500
 const MAX_OUTPUT_TOKENS = 128_000
 const CHARS_PER_TOKEN = 4
 const OUTPUT_SHARE = 1
-/** The review reads the checks and their passages and rewrites the ones it changes: shares of the first reply. */
+/** Step one reads the document and writes a short list of its requirements: a share of the document's tokens. */
+const REQUIREMENTS_SHARE = 0.25
+/** The review reads the checks and their passages and rewrites the ones it changes: shares of the checks reply. */
 const REVIEW_INPUT_SHARE = 0.3
 const REVIEW_OUTPUT_SHARE = 0.35
+/** Step one reads a longer document in parts of this many characters, after a short request that finds its sections. */
+const PART_MAX_CHARS = 60_000
+const SECTIONS_OUTPUT_TOKENS = 1000
+/** The merge request reads the list's ids and statements (about 40% of the list) and writes a few groups. */
+const MERGE_INPUT_SHARE = 0.4
+const MERGE_OUTPUT_TOKENS = 1000
 
 export function getWholeDocumentInfo(): Promise<WholeDocumentInfo> {
   return request<WholeDocumentInfo>('/generator/whole-document/info')
@@ -104,14 +121,25 @@ export function getWholeDocumentJob(jobId: string): Promise<JobView> {
 }
 
 /**
- * A rough cost in US dollars, to the cent: about 4 characters a token, a first reply as long as the input, then the
- * review, which reads about 30% and writes about 35% of that reply.
+ * A rough cost in US dollars, to the cent, at about 4 characters a token: step one reads the document and writes a
+ * list a quarter as long; step two reads that list and writes checks as long as the document; then the review reads
+ * about 30% and writes about 35% of the checks. A document over one part adds the sections request (it reads the
+ * whole document and writes a short list), the instructions sent with each further part, and the merge request.
  */
 export function estimateWholeDocumentCost(chars: number, prices: Pick<WholeDocumentInfo, 'inputPerMTok' | 'outputPerMTok'>): number {
-  const input = Math.ceil(chars / CHARS_PER_TOKEN) + PROMPT_TOKENS
-  const output = Math.min(MAX_OUTPUT_TOKENS, Math.round(input * OUTPUT_SHARE))
-  const reviewInput = Math.round(output * REVIEW_INPUT_SHARE) + PROMPT_TOKENS
-  const reviewOutput = Math.round(output * REVIEW_OUTPUT_SHARE)
-  const usd = ((input + reviewInput) * prices.inputPerMTok + (output + reviewOutput) * prices.outputPerMTok) / 1_000_000
+  const documentTokens = Math.ceil(chars / CHARS_PER_TOKEN) + PROMPT_TOKENS
+  const listTokens = Math.round(documentTokens * REQUIREMENTS_SHARE)
+  const checksTokens = Math.min(MAX_OUTPUT_TOKENS, Math.round(documentTokens * OUTPUT_SHARE))
+  const checksInput = listTokens + PROMPT_TOKENS
+  const reviewInput = Math.round(checksTokens * REVIEW_INPUT_SHARE) + PROMPT_TOKENS
+  const reviewOutput = Math.round(checksTokens * REVIEW_OUTPUT_SHARE)
+  const parts = Math.max(1, Math.ceil(chars / PART_MAX_CHARS))
+  const sectionsInput = parts > 1 ? documentTokens : 0
+  const sectionsOutput = parts > 1 ? SECTIONS_OUTPUT_TOKENS : 0
+  const mergeInput = parts > 1 ? Math.round(listTokens * MERGE_INPUT_SHARE) + PROMPT_TOKENS : 0
+  const mergeOutput = parts > 1 ? MERGE_OUTPUT_TOKENS : 0
+  const input = documentTokens + (parts - 1) * PROMPT_TOKENS + sectionsInput + mergeInput + checksInput + reviewInput
+  const output = listTokens + checksTokens + reviewOutput + sectionsOutput + mergeOutput
+  const usd = (input * prices.inputPerMTok + output * prices.outputPerMTok) / 1_000_000
   return Math.round(usd * 100) / 100
 }

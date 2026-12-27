@@ -113,3 +113,11 @@ describe('severity spread', () => {
     expect(report(items).severity).toEqual({ critical: 1, major: 2, minor: 0 })
   })
 })
+
+describe('requirements coverage in the report', () => {
+  it('has no requirements part without coverage, and carries it when given', () => {
+    expect(buildQualityReport([], '')).not.toHaveProperty('requirements')
+    const coverage = { found: 1, withCheck: 1, without: [], several: [] }
+    expect(buildQualityReport([], '', coverage).requirements).toEqual(coverage)
+  })
+})

@@ -156,3 +156,41 @@ describe('QualityReport: the Review row', () => {
     expect(firstRow()).toHaveTextContent('Quotes found')
   })
 })
+
+describe('QualityReport requirements row', () => {
+  const coverage = (over: Partial<NonNullable<QualityReportData['requirements']>> = {}) => ({
+    found: 142, withCheck: 142, without: [], several: [], ...over,
+  })
+  const review: ReviewSummary = { status: 'reviewed', answeredBy: 'claude-sonnet-5-5', checked: 142, split: 0, splitInto: 0, severitiesChanged: 0, ignored: 0 }
+  const missing = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `R${i + 1}`, statement: `Statement ${i + 1}.` }))
+
+  it('ticks when every requirement has a check', () => {
+    show({ requirements: coverage() })
+    expect(within(row('Requirements')).getByText('142 found · 142 with a check')).toBeInTheDocument()
+    expect(hasTick('Requirements')).toBe(true)
+  })
+
+  it('warns in amber and names the requirements without a check', () => {
+    show({ requirements: coverage({ withCheck: 139, without: [{ id: 'R17', statement: 'a' }, { id: 'R52', statement: 'b' }, { id: 'R90', statement: 'c' }] }) })
+    const value = within(row('Requirements')).getByText('142 found · 3 without a check (R17, R52, R90)')
+    expect(value.className).toContain('text-amber')
+    expect(hasWarning('Requirements')).toBe(true)
+  })
+
+  it('names the first 6 and then "…" when more are missing', () => {
+    show({ requirements: coverage({ withCheck: 134, without: missing(8) }) })
+    expect(within(row('Requirements')).getByText('142 found · 8 without a check (R1, R2, R3, R4, R5, R6, …)')).toBeInTheDocument()
+  })
+
+  it('has no Requirements row for an older result without coverage', () => {
+    show()
+    expect(screen.queryByText('Requirements')).toBeNull()
+  })
+
+  it('comes first, before the Review row', () => {
+    render(<QualityReport report={{ ...CLEAN, requirements: coverage() }} items={ITEMS} review={review} />)
+    const labels = screen.getAllByRole('listitem').map((li) => li.textContent ?? '')
+    expect(labels[0]).toContain('Requirements')
+    expect(labels[1]).toContain('Review')
+  })
+})

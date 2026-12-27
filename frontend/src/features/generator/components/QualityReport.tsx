@@ -1,6 +1,6 @@
 /** The "Quality checks" panel shown above a Full document result before it is saved: flags, not verdicts. */
 import { Check, Warning } from '@phosphor-icons/react'
-import type { FailureReason, QualityReport as QualityReportData, ReviewSummary } from '../wholeDocumentApi'
+import type { FailureReason, QualityReport as QualityReportData, RequirementCoverage, ReviewSummary } from '../wholeDocumentApi'
 import type { FlagItem } from '../qualityFlags'
 
 /** How many item numbers a row names before it only says there are more. */
@@ -65,6 +65,18 @@ function reviewRow(review: ReviewSummary): Row {
   return { label: 'Review', value: parts.length === 0 ? 'no changes' : parts.join(' · '), status: 'ok' }
 }
 
+/** The requirements row: how many of step one's requirements got a check, naming those that did not. */
+function requirementsRow(coverage: RequirementCoverage): Row {
+  const { found, withCheck, without } = coverage
+  if (without.length === 0) return { label: 'Requirements', value: `${found} found · ${withCheck} with a check`, status: 'ok' }
+  return {
+    label: 'Requirements',
+    value: `${found} found · ${without.length} without a check (${listed(without.map((r) => r.id), SEVERAL_SHOWN)})`,
+    status: 'look',
+    warn: true,
+  }
+}
+
 function rows(report: QualityReportData, codeOf: (id: string) => string): Row[] {
   const { quotes, severalThings, repeats, splitLists, categories, severity } = report
   const splitChecks = splitLists.reduce((sum, list) => sum + list.length, 0)
@@ -115,7 +127,11 @@ export default function QualityReport({
         <p className="text-[10px] text-slate-400">Flags to look at before saving, not verdicts.</p>
       </div>
       <ul className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
-        {[...(review === undefined ? [] : [reviewRow(review)]), ...rows(report, codeOf)].map((row) => (
+        {[
+          ...(report.requirements === undefined ? [] : [requirementsRow(report.requirements)]),
+          ...(review === undefined ? [] : [reviewRow(review)]),
+          ...rows(report, codeOf),
+        ].map((row) => (
           <li key={row.label} className="flex items-start gap-1.5 min-w-0">
             <StatusIcon status={row.status} />
             <span className="text-slate-500 shrink-0">{row.label}</span>

@@ -27,7 +27,7 @@ export default function WholeDocumentStart({ fileName, pages, chars, estimateUsd
         {mode === 'claude' ? (
           <>
             <p className="mt-3 text-sm font-medium text-slate-600">Estimated cost: about ${estimateUsd.toFixed(2)}</p>
-            <p className="mt-1 text-xs text-slate-400">Claude reads the whole document in one request. This can take several minutes.</p>
+            <p className="mt-1 text-xs text-slate-400">Claude lists the document's requirements, then writes and reviews one check for each. This can take several minutes.</p>
           </>
         ) : (
           <p className="mt-3 text-xs text-slate-500">

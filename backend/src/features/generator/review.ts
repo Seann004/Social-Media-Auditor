@@ -12,7 +12,7 @@ import { ClaudeLimitError, claudeFailure, clientFor, FALLBACK_BETA, parseJsonRep
 import { REVIEW_EFFORT, REVIEW_MAX_TOKENS, REVIEW_TIMEOUT_MS } from './config.js'
 import { CHECK_DEFINITION, FACT_DEFINITIONS } from './definition.js'
 import { readHarm, readLevel, severityFor } from './severity.js'
-import type { FailureReason } from './wholeDocument.js'
+import type { FailureReason } from './failure.js'
 
 /** A check as the first request wrote it, before severity, numbering and the quote check. */
 export interface DraftCheck {
@@ -27,6 +27,8 @@ export interface DraftCheck {
   directHarm?: unknown
   evidenceSource?: unknown
   answerOptions?: unknown
+  /** The step-one requirement the check was written for; split parts keep it. */
+  requirementId?: string
 }
 
 /** One part of a split check; it takes its parent's section, reference and passage. */
@@ -137,6 +139,7 @@ function partFrom(parent: DraftCheck, part: ReviewPart): DraftCheck {
     section: parent.section,
     reference: parent.reference,
     verbatimClauseText: parent.verbatimClauseText,
+    ...(parent.requirementId === undefined ? {} : { requirementId: parent.requirementId }),
     itemName: part.itemName,
     text: part.text,
     helpText: part.helpText,
