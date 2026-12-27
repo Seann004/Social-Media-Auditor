@@ -4,10 +4,10 @@
  */
 import { callAiJson, type AiPart } from './aiCall.js'
 import type { AuditMemory } from './appAuditItem.js'
-import { APP_NO_STEPS_REASON, confirmClaims, unprovenRule, type Judgement } from './appJudge.js'
-import { readMapPages, type AppMap, type MapPage } from './appMap.js'
+import { APP_NO_STEPS_REASON, confirmClaims, STEP_LINE_POSITION, unprovenRule, type Judgement } from './appJudge.js'
+import { readMapPages, withoutNames, type AppMap, type MapPage } from './appMap.js'
 import { SETTINGS_SWEEP_DONE } from './appSteps.js'
-import type { StoppedBy } from './appTypes.js'
+import type { AppStep, StoppedBy } from './appTypes.js'
 import type { AssessedItem, AssessItem } from './assess.js'
 import type { ClaimRests, QuoteAccount } from './claimCheck.js'
 import { APP_JUDGE_TOKENS, MAP_MAX_INPUT_TOKENS, MAP_MAX_PICTURES, MAX_OUTPUT_TOKENS_PER_CALL } from './config.js'
@@ -15,7 +15,7 @@ import { isAboutDefault } from './flags.js'
 import type { ItemPlace } from './itemPlaceTypes.js'
 import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture } from './mapPrompt.js'
 import { decideResult, placeIsComplete, type Decision } from './resultRule.js'
-import { draftQuotes, hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, storeRound, storeSuggestion, withAddition, withoutEvidence, type BatchContext, type Round, type TokenMeter } from './runnerAssess.js'
+import { draftQuotes, hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, storeRound, storeSuggestion, takeCloseUps, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { abortable, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { Passage } from './types.js'
 
@@ -32,6 +32,10 @@ export interface MapAnswerInput {
   /** Where the item can be checked. Null: not sorted yet. */
   place: ItemPlace | null
   stoppedBy: StoppedBy | null
+  /** What was just done in the app for this item. */
+  steps?: readonly AppStep[]
+  /** Takes close-ups of the quotes, while the pages of these steps are still open. */
+  highlighter?: Highlighter
   meter: TokenMeter
   /** The run's token cap. The first question is always asked; a further one only if it still fits. */
   cap: number
@@ -74,16 +78,17 @@ async function picturesOf(ctx: RunCtx, book: MapBook, labels: readonly string[])
   return read.flat()
 }
 
-async function askOfPages(ctx: RunCtx, { item, meter, cap }: MapAnswerInput, book: MapBook): Promise<Reply | null> {
+async function askOfPages(ctx: RunCtx, { item, meter, cap, memory, steps = [] }: MapAnswerInput, book: MapBook): Promise<Reply | null> {
   const hasRoom = (): boolean => meter.used() + APP_JUDGE_TOKENS <= cap
-  const question = questionParts(book, item)
+  const taken = steps.map((s) => withoutNames(s.line, memory.accounts))
+  const question = questionParts(book, item, taken)
   const first = (await ask(ctx, meter, question)) ?? (hasRoom() ? await ask(ctx, meter, question) : null)
   if (first === null) return null
   const fromText: Reply = { reply: first, seen: new Map() }
   if (first.wantPictures.length === 0 || !hasRoom()) return fromText
   const pictures = await picturesOf(ctx, book, first.wantPictures)
   if (pictures.length === 0) return fromText
-  const second = await ask(ctx, meter, questionParts(book, item, pictures))
+  const second = await ask(ctx, meter, questionParts(book, item, taken, pictures))
   return second === null ? fromText : { reply: second, seen: new Map(pictures.map((p) => [p.label, p.jpeg])) }
 }
 
@@ -210,6 +215,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     found: new Map([[item.id, selected.length]]),
     results: [],
     isUnproven: unprovenRule([...walked, ...memory.visited, ...memory.typed]),
+    takesCloseUp: (p) => p.position !== STEP_LINE_POSITION,
     defaultItem: (itemId) => itemId === item.id && isAboutDefault(`${item.name ?? ''} ${item.text}`),
   }
   const quotes = answer.reply.quotes.map((q) => ({ passageId: book.passageOf.get(q.passageId)?.id ?? null, text: q.text }))
@@ -223,15 +229,18 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
   const isAnswered = results[0]?.suggestedResult !== null
   const proof = results.flatMap((r) => (isAnswered ? draftQuotes(r, byId, round) : [])).flatMap((d) => (d.verified && d.passage !== undefined ? [{ pageId: d.passage.pageId, text: d.text }] : []))
   const result = results[0]?.suggestedResult ?? null
-  const judgement: Judgement = {
+  const judgement = (highlighter: Highlighter | null): Judgement => ({
     result,
     // What a picture shows can't be quoted, and looking in the app again would show the same picture.
     verifiedAnswer: !isDoubted && (hasVerifiedAnswer(round, item.id) || (isByPicture && (result === 'yes' || result === 'no'))),
     backed: !isDoubted && (hasBackedAnswer(round, item.id) || isByPicture),
     proven: isProvenAnswer(round, batch, item.id),
     proof,
-    store: async (addition) => (await storeRound(ctx, round, batch, null, addition))[0] ?? null,
-    hold: async () => judgement,
-  }
-  return judgement
+    store: async (addition) => (await storeRound(ctx, round, batch, highlighter, addition))[0] ?? null,
+    hold: async () => {
+      const paths = await takeCloseUps(ctx, round, highlighter)
+      return judgement(async () => paths)
+    },
+  })
+  return judgement(input.highlighter ?? null)
 }

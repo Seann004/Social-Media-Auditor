@@ -39,6 +39,8 @@ export interface EvidenceRouterDeps {
   sessions: Sessions
   /** False when neither CLAUDE_API_KEY nor GROQ_API_KEY is set: runs cannot start, everything else works. */
   aiConfigured: boolean
+  /** Whether that AI is Claude (RunStartDeps). */
+  hasClaude?: boolean
   /** One lock per process, shared with the app router so that a page run and an app run never start together. Defaults to a lock of its own. */
   acquire?: (projectId: string) => (() => void) | null
   /** For the re-assess of an app run. Without it, an app run's unfinished cannot be re-assessed. */
@@ -91,6 +93,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     acquire,
     server: deps.server,
     endLostAudit: deps.endLostAudit,
+    hasClaude: deps.hasClaude,
     ...(deps.appRepo ? { appRepo: deps.appRepo } : {}),
     ...(deps.repoRepo ? { repoRepo: deps.repoRepo } : {}),
   }

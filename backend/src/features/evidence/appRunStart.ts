@@ -2,7 +2,7 @@
 import { lockSetup, rememberSharedSetup, whyNobodyCanBeUsed, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
 import { isWindowInUse, WINDOW_OPEN } from './appSignInLive.js'
 import { APP_MAX_ITEMS_PER_RUN, APP_PROMPT_VERSION } from './config.js'
-import { createUnderLock, PROJECT_BUSY, type Prepared, type RunStartDeps, type StartOutcome } from './runStart.js'
+import { createUnderLock, NEEDS_CLAUDE, PROJECT_BUSY, type Prepared, type RunStartDeps, type StartOutcome } from './runStart.js'
 
 const WINDOW_OPEN_ELSEWHERE = 'A sign-in window is open on the project these test accounts belong to. Finish or cancel it there first.'
 
@@ -31,6 +31,7 @@ export async function startAppRun(deps: AppRunDeps, projectId: string, userId: s
   if (locked === null) return { ok: false, status: 409, error: PROJECT_BUSY }
   const { setup } = locked
   const prepare = async (): Promise<Prepared> => {
+    if (deps.hasClaude === false) return refusal(NEEDS_CLAUDE, 409)
     const refused = await setupRefusal(deps, projectId, setup)
     if (refused !== null) return refused
     const picked = new Set(itemIds)

@@ -35,6 +35,8 @@ export interface RunStartDeps {
   appRepo?: AppRepository
   /** For the re-assess of repo runs. */
   repoRepo?: RepoRepository
+  /** Whether the server's AI is Claude, which alone can read a whole app at once. False refuses every check of an app. */
+  hasClaude?: boolean
   /** For tests. Defaults to the clock. */
   now?: () => number
 }
@@ -54,6 +56,7 @@ export const PROJECT_BUSY = 'Something else is starting on this project. Try aga
 const NOTHING_UNFINISHED = 'Nothing is unfinished.'
 const NEVER_OPENED = 'The unchecked items were never opened in the app; start a new app run to check them.'
 const APP_NOT_CONFIGURED = "Checking inside the app isn't configured on this server."
+export const NEEDS_CLAUDE = 'App checks need Claude. Add a Claude key first.'
 const NEVER_OPENED_IN_CODE = 'The unchecked items were never opened in the code; start a new code run to check them.'
 const CODE_NOT_CONFIGURED = "Reading code repositories isn't configured on this server."
 
@@ -250,6 +253,7 @@ export function startReassess(
     if (!latest || latest.capturedInRunId !== from.capturedInRunId) {
       return { refusal: refuse(409, 'A newer run has replaced these results. Reload the page and assess again from the latest run.') }
     }
+    if (from.source === 'app' && deps.hasClaude === false) return { refusal: refuse(409, NEEDS_CLAUDE) }
     if (from.source === 'app' || from.source === 'repo') {
       const check = from.source === 'app' ? refusalIfNoAppItemUnfinished : refusalIfNoRepoItemUnfinished
       const refusal = scope === 'unfinished' ? await check(deps, from) : null

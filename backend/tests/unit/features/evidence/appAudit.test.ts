@@ -18,6 +18,7 @@ import {
   NOT_SHOWN,
   patchOf,
   POSTS,
+  PROOF,
   RECORDS,
   STARTER,
   WORDS,
@@ -152,7 +153,7 @@ describe('an audit of the whole checklist', () => {
     kit.judge.current = (input) => {
       times += 1
       const { results, ...given } = judge(input)
-      const over: Partial<AssessedItem> = times === 1 ? { suggestedResult: 'partially', reason: 'A part of it shows.', quotes: [] } : { suggestedResult: null, reason: NOT_SHOWN, quotes: [] }
+      const over: Partial<AssessedItem> = times === 1 ? { suggestedResult: 'partially', reason: 'A part of it shows.', quotes: [{ passageId: input.passages.find((p) => p.text.includes(PROOF.posts.text))?.id ?? null, text: PROOF.posts.text }] } : { suggestedResult: null, reason: NOT_SHOWN, quotes: [] }
       return { ...given, results: results.map((r) => ({ ...r, ...over })) }
     }
     const run = await w.turn(await w.newAudit())

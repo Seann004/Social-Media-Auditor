@@ -79,7 +79,7 @@ describe('an item judged from the saved screens', () => {
       { label: 'Adult 30', ageGroup: 'adult', age: 30, untouched: false },
     ])
     const sent = asked.passages.find((p) => p.text === PRIVATE_TEXT)
-    expect(asked.passageSources?.get(sent?.id ?? '')).toEqual({ account: 'Adult 30', step: 1, fromEarlierItem: true })
+    expect(asked.passageSources?.get(sent?.id ?? '')).toEqual({ account: 'Adult 30', step: 1 })
   })
 
   it('finds the one screen that shows it among many', async () => {
@@ -89,11 +89,14 @@ describe('an item judged from the saved screens', () => {
   })
 
   it.each<[string, boolean, 'no' | null]>([
-    ['is answered when every settings section of an account was opened', true, 'no'],
+    ['is answered when every settings section of an account was opened and the official pages were read', true, 'no'],
     ['stays open when they were not', false, null],
   ])('a "no" because nothing was found %s', async (_what, isSwept, result) => {
     await savePages(kit, saving.id, TEEN, [{ at: '/settings/alerts', texts: [QUIET_TEXT] }])
-    if (isSwept) await saveSweep(kit, saving.id, TEEN, ['Alerts'])
+    if (isSwept) {
+      await saveSweep(kit, saving.id, TEEN, ['Alerts'])
+      for (const n of [1, 2, 3]) await saveHelpPage(kit, saving.id, { at: `https://help.app.test/page-${n}`, texts: [`Help page ${n} is about colours.`] })
+    }
     kit.judge.current = answering({ suggestedResult: 'no', notFoundAfterSearch: true }, [QUIET_TEXT])
     const judgement = await read(await memoryOf())
     expect(judgement.result).toBe(result)
@@ -273,7 +276,7 @@ describe('an answer that an earlier run gave the item', () => {
     ['it had no quote', () => earlier({ quotes: [] })],
   ])("isn't kept when %s: the audit's reason is stored, with why it wasn't looked for", async (_what, given) => {
     const stored = await keepEarlierAnswer(kit.ctx, await judged(NO_ANSWER), await given(), ADDED)
-    expect(stored).toMatchObject({ suggestedResult: null, reason: `No screen shows it. ${ADDED}`, originSuggestionId: null })
+    expect(stored).toMatchObject({ suggestedResult: null, reason: expect.stringMatching(new RegExp(`No screen shows it\\. ${ADDED}$`)), originSuggestionId: null })
   })
 
   it('is left out when the item was taken off the checklist meanwhile', async () => {

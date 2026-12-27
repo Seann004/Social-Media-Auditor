@@ -239,15 +239,10 @@ describe('what an audit would cost', () => {
     expect(await offer()).toEqual({ ready: true, reason: null, items: 2, unfinished: 0, estimate: { low: 0, high: 1 }, limitUsd: 15, from: null })
   })
 
-  it('has no price with the free AI', async () => {
-    await open({ autoDeps: { provider: 'groq' } })
-    await account()
-    expect(await offer()).toMatchObject({ ready: true, estimate: null, limitUsd: null })
-  })
-
   it.each([
     ['AI', { aiConfigured: false }, 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'],
     ['its secret key', { secretKey: null }, 'EVIDENCE_SECRET_KEY'],
+    ['a Claude key, with the free AI only', { autoDeps: { provider: 'groq' } }, 'App checks need Claude. Add a Claude key first.'],
   ] as [string, WorldOptions, string][])('says so on a server without %s, and starts nothing', async (_what, options, words) => {
     await open(options)
     await account()

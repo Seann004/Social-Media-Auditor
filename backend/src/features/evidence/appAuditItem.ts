@@ -6,8 +6,9 @@ import { visitTokenLimit } from './appBudget.js'
 import type { CheckOutcome } from './appCheck.js'
 import { isScreenSaved, nextPosition } from './appCollect.js'
 import type { HelpPages } from './appHelpPages.js'
-import { groupByPage, judgeRound, liveHighlighter, type JudgeInput, type Judgement } from './appJudge.js'
+import { groupByPage, liveHighlighter, type Judgement } from './appJudge.js'
 import { pickSavedScreens, savedScreensOf, type SavedScreens } from './appLibrary.js'
+import { appMapOf } from './appMap.js'
 import type { AppRepository } from './appRepository.js'
 import { changedAccountsOf, checkInApp, helpPagesOf, memoryStepsOf, pagesOf, putBack, seenScreenLines, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
 import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
@@ -19,6 +20,7 @@ import { APP_SEEN_SCREENS_LINES, AUDIT_MAX_VISITS, AUDIT_VISIT_TIMEOUT_MS } from
 import type { ItemKind } from './itemKinds.js'
 import { judgeOrStop } from './itemRun.js'
 import { agentAccountOf } from './loginKind.js'
+import { answerFromMap, type MapAnswerInput } from './mapAnswer.js'
 import { storeSuggestion, type TokenMeter } from './runnerAssess.js'
 import { copyOf, type StopReason } from './runnerFinish.js'
 import { endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
@@ -60,14 +62,16 @@ async function textsOf(ctx: RunCtx, steps: readonly AppStep[]): Promise<Map<stri
   return groupByPage(await ctx.deps.repo.listPassagesOfPages(steps.flatMap((s) => s.pageId ?? [])))
 }
 
-const helpOf = (ctx: RunCtx, appRepo: AppRepository, { runIds }: SavedScreens): Promise<HelpPages | undefined> => helpPagesOf(ctx, appRepo, [ctx.run.id, ...runIds])
+export const helpOf = (ctx: RunCtx, appRepo: AppRepository, { runIds }: SavedScreens): Promise<HelpPages | undefined> => helpPagesOf(ctx, appRepo, [ctx.run.capturedInRunId, ...runIds])
 
 /**
  * The memory with a visit's steps: the screens it saved, but none of an account whose settings it changed, since they may show
- * what was put back afterwards. That all settings of an account were opened is kept once.
+ * what was put back afterwards. That all settings of an account were opened is kept once. `isOwn`: for the visited item itself,
+ * which is judged from those screens too.
  */
-export async function withVisit(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, itemId: string, steps: readonly AppStep[]): Promise<AuditMemory> {
-  const saved = memoryStepsOf(steps.filter(isScreenSaved), await changedAccountsOf(ctx, { appRepo }, itemId, steps))
+export async function withVisit(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, itemId: string, steps: readonly AppStep[], isOwn = false): Promise<AuditMemory> {
+  const changed = isOwn ? new Set<string>() : await changedAccountsOf(ctx, { appRepo }, itemId, steps, ctx.run.capturedInRunId)
+  const saved = memoryStepsOf(steps.filter(isScreenSaved), changed)
   const records = [...walkSteps(memory), ...memory.visited, ...saved].filter(isFullSweep)
   const isRepeated = (step: AppStep): boolean => isFullSweep(step) && records.find((r) => r.accountId === step.accountId) !== step
   const added = saved.filter((s) => !isRepeated(s))
@@ -85,7 +89,7 @@ function visitsIn(steps: readonly AppStep[]): Map<string, AppStep[]> {
   return new Map([...itemIds].map((id) => [id, steps.filter((s) => s.itemId === id)]))
 }
 
-/** What the audit knows of the app, from what is stored: at its start, and when a server takes it over. */
+/** What a run knows of the app, from what is stored: at its start, when a server takes an audit over, and when a run is judged again. */
 export async function auditMemoryOf(ctx: RunCtx, appRepo: AppRepository, app: Pick<ProjectSetup, 'source' | 'accounts'>, platform: string): Promise<AuditMemory> {
   const screens = await savedScreensOf({ repo: ctx.deps.repo, appRepo }, ctx.run.projectId, app)
   let memory: AuditMemory = {
@@ -98,26 +102,28 @@ export async function auditMemoryOf(ctx: RunCtx, appRepo: AppRepository, app: Pi
     help: await helpOf(ctx, appRepo, screens),
     accounts: app.accounts.map(agentAccountOf),
   }
-  for (const [itemId, steps] of visitsIn(await appRepo.listSteps(ctx.run.id))) memory = await withVisit(ctx, appRepo, memory, itemId, steps)
+  for (const [itemId, steps] of visitsIn(await appRepo.listSteps(ctx.run.capturedInRunId))) memory = await withVisit(ctx, appRepo, memory, itemId, steps)
   return memory
 }
 
 /** The screens the item is judged from, those that fit it best last. */
-const screensFor = (item: AssessItem, memory: AuditMemory): AppStep[] => pickSavedScreens(item, [...walkSteps(memory), ...memory.visited], memory.passages)
+export const screensFor = (item: AssessItem, memory: AuditMemory): AppStep[] => pickSavedScreens(item, [...walkSteps(memory), ...memory.visited], memory.passages)
 
-/** What the judge is told of the audit, whether or not the item was visited. */
-const knownFor = (item: AssessItem, memory: AuditMemory, screens: readonly AppStep[]): Pick<JudgeInput, 'item' | 'platform' | 'helpPages' | 'accounts' | 'earlierSteps' | 'otherSteps'> => ({
-  item,
-  platform: memory.platform,
-  helpPages: memory.help,
-  accounts: memory.accounts,
-  earlierSteps: screens,
-  otherSteps: memory.typed,
-})
+/** Answers the item from every saved page. The app isn't opened. */
+export async function answerFromSavedScreens(ctx: RunCtx, item: AssessItem, memory: AuditMemory, meter: TokenMeter, cap: number): Promise<Judgement> {
+  return answerFromMap(ctx, { item, map: await appMapOf(ctx, memory), memory, place: item.place ?? null, stoppedBy: null, meter, cap })
+}
 
-/** Judges the item from the saved screens. The app isn't opened. */
-export function answerFromSavedScreens(ctx: RunCtx, item: AssessItem, memory: AuditMemory, meter: TokenMeter, cap: number): Promise<Judgement> {
-  return judgeRound(ctx, { ...knownFor(item, memory, screensFor(item, memory)), steps: [], evidenceSteps: [], stoppedBy: null, highlighter: null, meter, maxTokens: cap })
+export interface AfterCheck extends Pick<MapAnswerInput, 'stoppedBy' | 'highlighter' | 'meter' | 'cap'> {
+  item: AssessItem
+  /** Everything that was done in the app for the item. */
+  steps: readonly AppStep[]
+}
+
+/** Answers the item from what was done in the app for it, and from every page known before. */
+export async function answerAfterCheck(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, { item, ...check }: AfterCheck): Promise<Judgement> {
+  const known = await withVisit(ctx, appRepo, memory, item.id, check.steps, true)
+  return answerFromMap(ctx, { ...check, item, map: await appMapOf(ctx, known), memory: known, place: item.place ?? null })
 }
 
 /** Whether the item needs no visit: a yes or no with a quote that was found, or a question that doesn't apply. */
@@ -171,15 +177,15 @@ async function lookInApp(ctx: RunCtx, setup: CheckSetup, item: AssessItem, memor
 }
 
 /** Judges the item from what the visit saw and the screens known before. */
-async function judgeVisit(ctx: RunCtx, setup: CheckSetup, known: ReturnType<typeof knownFor>, { steps, evidenceSteps, stoppedBy, stop }: CheckOutcome): Promise<Pick<Visit, 'judgement' | 'stop'>> {
+async function judgeVisit(ctx: RunCtx, setup: CheckSetup, item: AssessItem, known: AuditMemory, { steps, stoppedBy, stop }: CheckOutcome): Promise<Pick<Visit, 'judgement' | 'stop'>> {
   if (stop === 'error' || stop === 'no_account') return { judgement: null, stop: null }
   if (stop !== null && stop !== 'timeout') return { judgement: null, stop }
   const isCutOff = stop === 'timeout' || stoppedBy !== null
   if (isCutOff && !steps.some(isScreenSaved)) return { judgement: null, stop: null }
-  const { meter, runCap: maxTokens } = setup
+  const { meter, runCap: cap } = setup
   const highlighter = liveHighlighter(ctx, setup.pool, steps, await pagesOf(ctx, steps))
-  const judged = await judgeOrStop(ctx, { meter, maxTokens }, async () => {
-    const judgement = await judgeRound(ctx, { ...known, accounts: setup.agents, steps, evidenceSteps, stoppedBy, highlighter, meter, maxTokens })
+  const judged = await judgeOrStop(ctx, { meter, maxTokens: cap }, async () => {
+    const judgement = await answerAfterCheck(ctx, setup.appRepo, known, { item, steps, stoppedBy, highlighter, meter, cap })
     // Its close-ups are taken now, while its pages are still open.
     return judgement.hold()
   })
@@ -212,7 +218,7 @@ async function setAsideBy(ctx: RunCtx, setup: CheckSetup, usable: ReadonlySet<st
 }
 
 /** The memory with the visit. When its screens can't be read back, the item keeps its answer and the others go without them. */
-async function rememberVisit(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, itemId: string, steps: readonly AppStep[]): Promise<AuditMemory> {
+export async function rememberVisit(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, itemId: string, steps: readonly AppStep[]): Promise<AuditMemory> {
   try {
     return await withVisit(ctx, appRepo, memory, itemId, steps)
   } catch (err) {
@@ -241,7 +247,7 @@ export async function visitForMissingEvidence(ctx: RunCtx, setup: CheckSetup, it
     const hasSearchedHelp = outcome.steps.some((s) => s.action.type === 'search_help' && s.outcome === 'done')
     const help = hasSearchedHelp ? ((await helpOf(ctx, appRepo, memory.screens)) ?? memory.help) : memory.help
     const known: AuditMemory = { ...memory, help, swept: outcome.sweptSettings }
-    const judged = await judgeVisit(ctx, setup, knownFor(item, known, screens), outcome)
+    const judged = await judgeVisit(ctx, setup, item, known, outcome)
     visit = { ...judged, memory: await rememberVisit(ctx, appRepo, known, item.id, outcome.steps), setAside: await setAsideBy(ctx, setup, input.usable, outcome, since) }
   } finally {
     stillChanged = await putBack(ctx, setup, item.id)

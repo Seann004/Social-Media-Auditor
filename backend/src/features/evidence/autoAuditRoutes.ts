@@ -7,6 +7,7 @@ import type { AuditData, ProjectAccess } from './auditData.js'
 import { offerAudit, offerForNewProject, startAudit, stopAudit, type AutoAuditDeps } from './autoAuditStart.js'
 import { API_REQUESTS_PER_MINUTE, MAX_BODY_SIZE } from './config.js'
 import { fail, invalid, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
+import { NEEDS_CLAUDE } from './runStart.js'
 import { toRunView } from './views.js'
 
 export interface AutoAuditRouterDeps extends Omit<AutoAuditDeps, 'audit'> {
@@ -35,7 +36,7 @@ export function createAutoAuditRouter(deps: AutoAuditRouterDeps): Router {
   const common = [requireSession(deps.sessions), userLimiter(deps.requestsPerMinute ?? API_REQUESTS_PER_MINUTE), validParams]
   const json = express.json({ limit: MAX_BODY_SIZE })
   const { onProject } = projectGate(deps.audit)
-  const notSetUp = deps.provider === null ? AI_NOT_CONFIGURED : deps.secretKey === null ? APP_NOT_CONFIGURED : null
+  const notSetUp = deps.provider === null ? AI_NOT_CONFIGURED : deps.provider !== 'claude' ? NEEDS_CLAUDE : deps.secretKey === null ? APP_NOT_CONFIGURED : null
   const needsSetUp: RequestHandler = (_req, res, next) => {
     if (notSetUp === null) next()
     else fail(res, 503, notSetUp)

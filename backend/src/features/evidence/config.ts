@@ -148,10 +148,7 @@ export const APP_HELP_PASSAGES = 10
 export const APP_MAX_HELP_LINKS = 5
 /** How many help pages an app run reads in all, from the help links its checks found (no AI). */
 export const APP_MAX_HELP_PAGES = 30
-/**
- * What one checked item may use, step and judge calls together: a real-app item used about 40 000 (2026-12-10). An app run's
- * cap is this per item (see appBudget.ts), never more than APP_MAX_TOKENS_PER_RUN.
- */
+/** What one visit to the app for an item may use, its steps and its judge together: a real-app item used about 40 000 (2026-12-10). */
 export const APP_TOKENS_PER_ITEM = 50_000
 
 /**
@@ -165,8 +162,13 @@ export const APP_JUDGE_TOKENS = 15_000
 export const MAP_MAX_INPUT_TOKENS = 150_000
 /** How many pages' pictures the AI may ask for, for one item. */
 export const MAP_MAX_PICTURES = 4
+/** What a run of picked items may cost, in US dollars: this per item, and this in all. */
+export const APP_RUN_ITEM_USD = 0.4
+export const APP_RUN_MAX_USD = 2
+/** About what 1,000 tokens cost, reading and writing together (Claude, December 2026). */
+export const USD_PER_1000_TOKENS = 0.0036
 /** The most any one app run may use, however many items it checks. */
-export const APP_MAX_TOKENS_PER_RUN = 400_000
+export const APP_MAX_TOKENS_PER_RUN = Math.floor((APP_RUN_MAX_USD * 1_000) / USD_PER_1000_TOKENS)
 export const APP_MAX_ITEMS_PER_RUN = 10
 
 // Step prompt budget
@@ -274,8 +276,6 @@ export const AUDIT_MAX_VISITS = 2
 export const AUDIT_MAX_CUT_OFF = 3
 /** What one audit of a whole checklist may cost, in US dollars, unless the server sets EVIDENCE_AUDIT_MAX_USD. */
 export const AUDIT_MAX_USD = 15
-/** What 1,000 tokens of the app checks have cost with Claude, questions and answers together. */
-export const USD_PER_1000_TOKENS = 0.0036
 /** What one item of an audit costs, in US dollars, when it is read from the saved screens, and what looking for one in the app adds. */
 export const AUDIT_READ_USD = 0.044
 export const AUDIT_VISIT_USD = 0.185

@@ -3,7 +3,7 @@ import { auditStateOf, type AuditState } from '../../../../src/features/evidence
 import type { AssessedItem } from '../../../../src/features/evidence/assess.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { resetLiveRuns } from '../../../../src/features/evidence/liveRun.js'
-import { ACTIVITY, createAuditWorld, FAMILY, HEAD, LIMIT, lookAt, NOT_SHOWN, patchOf, POSTS, STARTER, WORDS, type AuditWorld, type AuditWorldOptions, type Call } from '../../../fixtures/auditWorld.js'
+import { ACTIVITY, createAuditWorld, FAMILY, HEAD, LIMIT, lookAt, NOT_SHOWN, patchOf, POSTS, PROOF, STARTER, WORDS, type AuditWorld, type AuditWorldOptions, type Call } from '../../../fixtures/auditWorld.js'
 import { on, openPath } from '../../../fixtures/checkWorld.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 
@@ -35,7 +35,7 @@ function nth(n: number, fits: (call: Call) => boolean): (call: Call) => boolean 
     return seen === n
   }
 }
-const isJudging = ({ name }: Call): boolean => name === 'assessBatch'
+const isJudging = ({ name }: Call): boolean => name === 'askMap'
 const isStepFor = (itemId: string) => ({ name, args }: Call): boolean => name === 'addStep' && (args[0] as { itemId: string }).itemId === itemId
 const isAnswerTo = (itemId: string) => ({ name, args }: Call): boolean => name === 'addSuggestion' && (args[0] as { itemId: string }).itemId === itemId
 /** The first change of the run that is written after such a call. */
@@ -63,11 +63,14 @@ function judgingInTurn(answers: Record<string, Partial<AssessedItem>[]>): void {
     if (own === undefined) return given
     const time = asked[id] ?? 0
     asked = { ...asked, [id]: time + 1 }
-    return { ...given, results: given.results.map((r) => ({ ...r, ...own[Math.min(time, own.length - 1)] })) }
+    const over = own[Math.min(time, own.length - 1)]
+    const [shown] = input.passages.filter((p) => p.text.includes(PROOF.posts.text))
+    const quotes = over.suggestedResult === null || shown === undefined ? [] : [{ passageId: shown.id, text: PROOF.posts.text }]
+    return { ...given, results: given.results.map((r) => ({ ...r, ...over, quotes })) }
   }
 }
-const PARTLY: Partial<AssessedItem> = { suggestedResult: 'partially', reason: 'A part of it shows.', quotes: [] }
-const NOT_FOUND: Partial<AssessedItem> = { suggestedResult: null, reason: NOT_SHOWN, quotes: [] }
+const PARTLY: Partial<AssessedItem> = { suggestedResult: 'partially', reason: 'A part of it shows.' }
+const NOT_FOUND: Partial<AssessedItem> = { suggestedResult: null, reason: NOT_SHOWN }
 
 describe('an audit whose server stops', () => {
   it('goes on with the next item, and pays for none twice', async () => {

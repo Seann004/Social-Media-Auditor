@@ -6,6 +6,7 @@ import { createMemoryRepository } from '../../src/features/evidence/memoryReposi
 import type { ResolvedDeps, RunCtx } from '../../src/features/evidence/runnerShared.js'
 import type { EvidenceRun } from '../../src/features/evidence/types.js'
 import { PROJECT_ID } from './appWorld.js'
+import { askingJudge } from './mapAi.js'
 import { fakeAudit, item } from './runnerWorld.js'
 
 /** Judging without the app: memory stores, a stand-in AI, and a browser that must never be opened. */
@@ -56,6 +57,10 @@ export async function createJudgeKit(items: AssessItem[] = [PRIVATE_ITEM]): Prom
   const browser = vi.fn(async (): Promise<never> => {
     throw new Error('judging must never open a browser')
   })
+  const assessBatch: ResolvedDeps['assessBatch'] = async (input) => {
+    asked.push(input)
+    return judge.current(input)
+  }
   const deps: ResolvedDeps = {
     repo,
     screenshots: repo,
@@ -66,13 +71,11 @@ export async function createJudgeKit(items: AssessItem[] = [PRIVATE_ITEM]): Prom
     browserProvider: browser,
     capture: async () => undefined,
     highlights: async () => new Map(),
-    assessBatch: async (input) => {
-      asked.push(input)
-      return judge.current(input)
-    },
+    assessBatch,
     app: {
       appRepo,
       secretKey: null,
+      askMap: askingJudge(() => items, assessBatch),
       get verifyClaim() {
         return secondCheck.current
       },

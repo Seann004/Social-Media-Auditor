@@ -205,6 +205,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
   // One lock for both routers: a page run and an app run of a project never start at the same time.
   const acquire = createProjectLock()
   const aiConfigured = provider !== null
+  const hasClaude = provider === 'claude'
   const requestsPerMinute = options.requestsPerMinute
 
   return {
@@ -219,12 +220,13 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
         guard,
         sessions,
         aiConfigured,
+        hasClaude,
         acquire,
         appRepo,
         repoRepo,
         requestsPerMinute,
       }),
-      createAppRouter({ repo, appRepo, audit, queue, server, endLostAudit, guard, sessions, acquire, aiConfigured, secretKey, requestsPerMinute, notices }),
+      createAppRouter({ repo, appRepo, audit, queue, server, endLostAudit, guard, sessions, acquire, aiConfigured, hasClaude, secretKey, requestsPerMinute, notices }),
       createAutoAuditRouter({ repo, appRepo, audit, queue, server, endLostAudit, endAudit, stopRun, sessions, acquire, provider, secretKey, requestsPerMinute }),
       createRepoRouter({ repo, repoRepo, audit, queue, server, endLostAudit, sessions, acquire, aiConfigured, requestsPerMinute }),
       createItemKindRouter({ audit, sessions, aiConfigured, apiKey, model, requestsPerMinute }),

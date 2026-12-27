@@ -42,6 +42,14 @@ afterAll(async () => {
 const OPEN_TEEN: AppAction = { type: 'switch_account', account: 'Teen 15' }
 const OPEN_ADULT: AppAction = { type: 'switch_account', account: 'Adult 30' }
 const TOGGLE_PRIVATE = [...signIn('Teen 15'), openPath('/settings'), on('switch', 'Private account', 'toggle')]
+/** Every question about an item, in order: the last one is asked after it was looked for in the app. */
+const askedAbout = (itemId: string): AssessInput[] => kit.judged.filter((j) => j.items[0]?.id === itemId)
+const textsOf = (input: AssessInput | undefined): string => (input?.passages ?? []).map((p) => p.text).join(' ')
+/** This answer, quoting the first words of the first page. */
+const quotingFirst = (input: AssessInput, over: Partial<AssessedItem>): AssessedItem => {
+  const [shown] = input.passages.filter((p) => p.text.split(/\s+/).length >= 3)
+  return judged(input.items[0]?.id ?? '', { ...over, quotes: [{ passageId: shown.id, text: shown.text }] })
+}
 const ids = (list: { itemId: string }[]) => list.map((s) => s.itemId)
 const sorted = (list: string[]) => [...list].sort()
 
@@ -100,7 +108,7 @@ describe('executeAppRun, a capture run', () => {
     const run = await kit.run({ checkedItemIds: ['i3', 'i1'] })
     expect(run.status).toBe('completed')
     expect([...new Set(kit.prompts.map((p) => p.item.id))]).toEqual(['i1', 'i3'])
-    expect(kit.judged.map((j) => j.items.map((i) => i.id))).toEqual([['i1'], ['i3']])
+    expect(kit.judged.map((j) => j.items.map((i) => i.id))).toEqual([['i1'], ['i3'], ['i3']])
     expect(ids(await kit.suggestions(run.id))).toEqual(['i1', 'i3'])
     expect(run.categoriesTotal).toBe(2)
     expect(run.categoriesDone).toBe(2)
@@ -141,8 +149,8 @@ describe('executeAppRun, a capture run', () => {
     const step = (n: number) => ({ currentStep: n, tokensUsed: expect.any(Number) })
     const progress = patches.filter((p) => 'currentItemId' in p || 'currentStep' in p)
     expect(progress).toEqual([
-      // The first check's first finish is refused as too early (step 2) and the second is accepted (step 3). The second check
-      // may finish at once (step 2): the first check's screens are in the run memory.
+      // Each check's first finish is refused as too early (step 2) and the second is accepted (step 3): the screens saved
+      // before didn't answer the item, so they don't count as looked for.
       { currentItemId: 'i1', currentStep: 0 },
       step(1),
       step(2),
@@ -150,6 +158,7 @@ describe('executeAppRun, a capture run', () => {
       { currentItemId: 'i3', currentStep: 0 },
       step(1),
       step(2),
+      step(3),
       expect.objectContaining({ currentItemId: null }),
     ])
     expect(run.currentItemId).toBeNull()
@@ -196,7 +205,7 @@ describe('executeAppRun, a capture run', () => {
     kit.scripts.i3 = [OPEN_TEEN, ...wander]
     const run = await kit.run({ checkedItemIds: ['i1', 'i2', 'i3'] })
     expect(run.status).toBe('completed')
-    expect(kit.judged.map((j) => j.items[0].id)).toEqual(['i1', 'i2', 'i3'])
+    expect(kit.judged.map((j) => j.items[0].id)).toEqual(['i1', 'i2', 'i2', 'i3', 'i3'])
     expect(run.tokensUsed).toBeLessThanOrEqual(runTokenCap(3) + 1_000)
   })
 
@@ -212,8 +221,8 @@ describe('executeAppRun, a capture run', () => {
   })
 
   it('never spends more than one AI call past the cap, counting step and judge calls on the meter', async () => {
-    kit.stepTokens.current = 50_000
-    kit.judgeTokens.current = 50_000
+    kit.stepTokens.current = runTokenCap(1)
+    kit.judgeTokens.current = runTokenCap(1)
     kit.scripts.i1 = [OPEN_TEEN]
     kit.scripts.i2 = [OPEN_TEEN]
     kit.scripts.i3 = [OPEN_ADULT]
@@ -224,11 +233,11 @@ describe('executeAppRun, a capture run', () => {
       expect(spent).toBeLessThan(cap)
       spent += call.tokens
     }
-    // i1 passes its share in one step and is judged; i2 does the same, but the cap is reached before its judge call.
+    // i1 passes its share in one step and is judged; i2 is asked from the pages i1 opened, which reaches the cap: it isn't looked for.
     expect(kit.aiCalls.map((c) => [c.kind, c.itemId])).toEqual([
       ['step', 'i1'],
       ['judge', 'i1'],
-      ['step', 'i2'],
+      ['judge', 'i2'],
     ])
     expect(run.tokensUsed).toBe(cap)
     expect(run.status).toBe('partial')
@@ -603,7 +612,8 @@ describe('executeAppRun, judging missed items again at the end', () => {
     kit.scripts.i1 = [OPEN_TEEN]
     kit.scripts.i3 = [OPEN_ADULT]
     await kit.run({ checkedItemIds: ['i1', 'i3'] })
-    expect(kit.judged.map((j) => j.items[0]?.id)).toEqual(['i1', 'i3'])
+    // i3 is asked from the pages i1 opened, and again once it was looked for.
+    expect(kit.judged.map((j) => j.items[0]?.id)).toEqual(['i1', 'i3', 'i3'])
   })
 
   it('stores every waiting first judgement when the token cap stops the run', async () => {
@@ -655,23 +665,23 @@ describe('executeAppRun, judging missed items again at the end', () => {
 })
 
 describe('executeAppRun, the run memory', () => {
-  it('a later item is judged with the pages an earlier item opened, marked as from an earlier item', async () => {
+  it('a later item is judged with the pages an earlier item opened', async () => {
     kit.scripts.i1 = [...signIn('Teen 15'), openPath('/settings')]
     kit.scripts.i3 = [OPEN_TEEN]
     await kit.run({ checkedItemIds: ['i1', 'i3'] })
-    const later = kit.judged[1]
-    const earlierIds = [...(later.passageSources ?? new Map()).entries()].filter(([, s]) => 'fromEarlierItem' in s && s.fromEarlierItem === true).map(([id]) => id)
-    const earlierTexts = later.passages.filter((p) => earlierIds.includes(p.id)).map((p) => p.text).join(' ')
-    expect(earlierTexts).toMatch(/Private account/i)
+    expect(askedAbout('i3')).toHaveLength(2)
+    for (const asked of askedAbout('i3')) expect(textsOf(asked)).toMatch(/Private account/i)
   })
 
   it('leaves out of the run memory the pages of an account an earlier item changed a setting on', async () => {
     kit.scripts.i1 = [...TOGGLE_PRIVATE]
     kit.scripts.i3 = [OPEN_ADULT]
     await kit.run({ checkedItemIds: ['i1', 'i3'] })
-    const later = kit.judged[1]
-    const fromEarlier = [...(later.passageSources ?? new Map()).values()].filter((s) => 'fromEarlierItem' in s && s.fromEarlierItem === true)
-    expect(fromEarlier.filter((s) => 'account' in s && s.account === 'Teen 15')).toEqual([])
+    expect(textsOf(askedAbout('i1').at(-1))).toMatch(/Private account/i)
+    expect(askedAbout('i3').length).toBeGreaterThan(0)
+    const accounts = askedAbout('i3').flatMap((j) => [...(j.passageSources?.values() ?? [])]).flatMap((s) => ('account' in s ? [s.account] : []))
+    expect(accounts).toContain('Adult 30')
+    expect(accounts).not.toContain('Teen 15')
   })
 
   it('a later item\'s explorer is told the screens earlier items already saw', async () => {
@@ -692,7 +702,7 @@ describe('executeAppRun, a re-assess', () => {
     const first = await kit.run({ checkedItemIds: ['i1', 'i3'] })
     kit.browserProvider.mockClear()
     const stepPrompts = kit.prompts.length
-    kit.judge.current = (input) => ({ results: input.items.map((i) => judged(i.id, { suggestedResult: 'no' })), missingItemIds: [], tokensUsed: 10 })
+    kit.judge.current = (input) => ({ results: [quotingFirst(input, { suggestedResult: 'no' })], missingItemIds: [], tokensUsed: 10 })
     const again = await kit.run({ checkedItemIds: ['i1', 'i3'], capturedInRunId: first.id })
     expect(kit.browserProvider).not.toHaveBeenCalled()
     expect(kit.prompts.length).toBe(stepPrompts)
@@ -711,19 +721,16 @@ describe('executeAppRun, a re-assess', () => {
     const first = await kit.run({ checkedItemIds: ['i1', 'i3'] })
     kit.judged.length = 0
     await kit.run({ checkedItemIds: ['i1', 'i3'], capturedInRunId: first.id })
-    const forI3 = kit.judged.find((j) => j.items[0].id === 'i3')
-    const fromEarlier = [...(forI3?.passageSources?.values() ?? [])].filter((src) => 'fromEarlierItem' in src && src.fromEarlierItem === true)
-    expect(fromEarlier.length).toBeGreaterThan(0)
-    const forI1 = kit.judged.find((j) => j.items[0].id === 'i1')
-    expect([...(forI1?.passageSources?.values() ?? [])].some((src) => 'fromEarlierItem' in src && src.fromEarlierItem === true)).toBe(false)
+    expect(kit.judged.map((j) => j.items[0].id)).toEqual(['i1', 'i3'])
+    expect(textsOf(askedAbout('i3')[0])).toMatch(/Private account/i)
   })
 
   it('re-assess unfinished only judges checked items with steps and no suggestion', async () => {
     kit.scripts.i1 = [OPEN_TEEN]
     kit.scripts.i2 = [OPEN_TEEN]
     kit.judge.current = (input) => {
-      if (input.items[0].id === 'i2') throw new GroqLimitError(3_600)
-      return { results: input.items.map((i) => judged(i.id)), missingItemIds: [], tokensUsed: 10 }
+      if (input.items[0].id === 'i2' && kit.prompts.some((p) => p.item.id === 'i2')) throw new GroqLimitError(3_600)
+      return { results: [quotingFirst(input, input.items[0].id === 'i1' ? {} : { suggestedResult: null, evidenceSufficient: false })], missingItemIds: [], tokensUsed: 10 }
     }
     const first = await kit.run({ checkedItemIds: ['i1', 'i2', 'i3'] })
     expect(first.uncheckedItemIds).toEqual(['i2', 'i3'])
@@ -770,14 +777,15 @@ describe('executeAppRun with help pages', () => {
     await kit.repo.updateRun(run.id, { status: 'completed' })
   }
   const helpSent = (j: (typeof kit.judged)[number]) =>
-    [...(j.passageSources?.values() ?? [])].some((s) => 'helpPage' in s && s.helpPage === HELP)
+    [...(j.passageSources?.values() ?? [])].some((s) => 'helpPage' in s && new URL(s.helpPage).pathname === new URL(HELP).pathname)
 
   it('a check run sends the matching help passage to the judge', async () => {
     await seedHelpPages()
     kit.scripts.i1 = [OPEN_TEEN]
     const run = await kit.run({ checkedItemIds: ['i1'] })
     expect(run.status).toBe('completed')
-    expect(kit.judged.map(helpSent)).toEqual([true])
+    // Asked from the help page alone, then again once it was looked for in the app.
+    expect(kit.judged.map(helpSent)).toEqual([true, true])
     expect(kit.judged[0].passages.some((p) => p.text === 'New teen accounts are private by default.')).toBe(true)
   })
 
@@ -837,9 +845,10 @@ describe('executeAppRun with help pages the app links to', () => {
     kit.scripts.i1 = signIn('Teen 15')
     const first = await kit.run({ checkedItemIds: ['i1'] })
     const requests = help.requests().length
+    kit.judged.length = 0
     await kit.run({ checkedItemIds: ['i1'], capturedInRunId: first.id })
     expect(help.requests().length).toBe(requests)
-    expect(helpAddresses(kit.judged[1])).toContain('/teen-accounts')
+    expect(helpAddresses(kit.judged[0])).toContain('/teen-accounts')
   })
 
   it('found and typed-in help pages are both used', async () => {
@@ -852,6 +861,6 @@ describe('executeAppRun with help pages the app links to', () => {
     await kit.repo.updateRun(listed.id, { status: 'completed' })
     kit.scripts.i1 = signIn('Teen 15')
     await kit.run({ checkedItemIds: ['i1'] })
-    expect(helpAddresses(kit.judged[0])).toEqual(expect.arrayContaining(['/teen-accounts', '/teens']))
+    expect(helpAddresses(askedAbout('i1').at(-1) as AssessInput)).toEqual(expect.arrayContaining(['/teen-accounts', '/teens']))
   })
 })

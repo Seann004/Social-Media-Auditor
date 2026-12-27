@@ -1,11 +1,19 @@
 import type { AiJsonOptions, AiJsonResult, AiPart } from '../../src/features/evidence/aiCall.js'
+import type { AssessedItem, AssessInput, AssessItem, AssessOutput } from '../../src/features/evidence/assess.js'
 
 /** What the stand-in AI is asked when it answers from every saved page. */
 export interface MapQuestion {
   /** The first block: every page, the same for each item. */
   book: string
-  pages: { page: string; kind: string; title: string; account: string | null; passages: { passageId: string; text: string }[] }[]
+  platform: string
+  /** One line per test account. */
+  accounts: string[]
+  /** That every settings section of an account was opened. */
+  records: { account: string | null; passageId: string; text: string }[]
+  pages: { page: string; kind: string; title: string; address: string; account: string | null; passages: { passageId: string; text: string }[] }[]
   item: { text: string; name: string | null }
+  /** What was just done in the app for the item. */
+  stepsTaken: string[]
   pictures: Extract<AiPart, { type: 'image' }>[]
   system: string
 }
@@ -18,8 +26,12 @@ export function questionOf({ user, system }: AiJsonOptions): MapQuestion {
   const dataOf = (text: string): Record<string, never> => JSON.parse(text.slice(text.indexOf('{'))) as Record<string, never>
   return {
     book: texts[0] as string,
+    platform: dataOf(texts[0] as string).platform,
+    accounts: dataOf(texts[0] as string).testAccounts,
+    records: dataOf(texts[0] as string).records,
     pages: dataOf(texts[0] as string).pages,
     item: dataOf(texts[1] as string).item,
+    stepsTaken: dataOf(texts[1] as string).stepsTaken ?? [],
     pictures: parts.flatMap((p) => (p.type === 'image' ? [p] : [])),
     system,
   }
@@ -59,5 +71,47 @@ export function mapAi(answer: (question: MapQuestion, before: number) => MapRepl
       asked.push(question)
       return { content: answer(question, asked.length - 1), tokens: 1_000, costTokens: 100 }
     },
+  }
+}
+
+/** An account's line, taken apart again (accountLine). */
+function accountOf(line: string): NonNullable<AssessInput['accounts']>[number] {
+  const [, label, group, age, state] = /^(.*): (under 18|adult), (?:age (\d+)|age not given), (.*)$/.exec(line) ?? []
+  return { label, ageGroup: group === 'adult' ? 'adult' : 'under_18', age: age === undefined ? null : Number(age), untouched: state.startsWith('untouched') }
+}
+
+type Assess = (input: AssessInput) => Promise<AssessOutput>
+
+/** The finding that leads to this answer. */
+function findingFor({ suggestedResult, notFoundAfterSearch }: AssessedItem): Record<string, unknown> {
+  if (suggestedResult === null) return { finding: 'unclear' }
+  if (notFoundAfterSearch) return { finding: 'not_found', absenceMeans: suggestedResult }
+  if (suggestedResult === 'not_applicable') return { finding: 'feature_absent', absenceMeans: 'not_applicable' }
+  return { finding: { yes: 'shown', partially: 'partly_shown', no: 'opposite_shown' }[suggestedResult] }
+}
+
+/**
+ * Lets a stand-in judge that answers items (assessBatch) answer from the saved pages. It is given each page's passages under the
+ * labels the AI sees, with the account or the public page each is from.
+ */
+export function askingJudge(items: () => readonly AssessItem[], assess: Assess): (opts: AiJsonOptions) => Promise<AiJsonResult> {
+  return async (opts) => {
+    const question = questionOf(opts)
+    const item = items().find((i) => i.text === question.item.text)
+    if (item === undefined) throw new Error(`asked about an unknown item: ${question.item.text}`)
+    const sent = question.pages.flatMap((p) => p.passages.map((passage) => ({ ...passage, page: p })))
+    const output = await assess({
+      items: [item],
+      platform: question.platform,
+      apiKey: opts.apiKey,
+      model: opts.model,
+      evidenceKind: 'app',
+      accounts: question.accounts.map(accountOf),
+      passages: [...sent, ...question.records].map(({ passageId, text }, i) => ({ id: passageId, pageId: '', position: i, kind: 'text' as const, text })),
+      passageSources: new Map(sent.map(({ passageId, page }) => [passageId, page.account === null ? { helpPage: `https://public.example.test${page.address}` } : { account: page.account, step: 1 }])),
+    } as AssessInput)
+    const [answer] = output.results
+    const content = answer === undefined ? null : replying({ ...findingFor(answer), reason: answer.reason, quotes: answer.quotes.map((q) => ({ passageId: q.passageId ?? 'none', text: q.text })), conflicting: answer.conflicting, confidence: answer.confidence })
+    return { content, tokens: output.tokensUsed }
   }
 }

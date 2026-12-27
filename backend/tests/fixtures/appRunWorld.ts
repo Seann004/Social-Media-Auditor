@@ -9,6 +9,7 @@ import type { RunnerDeps } from '../../src/features/evidence/runnerShared.js'
 import type { EvidenceRun, RunScope, Suggestion } from '../../src/features/evidence/types.js'
 import { PROJECT_ID, type AppWorld } from './appWorld.js'
 import type { ScriptEntry } from './fakeAgent.js'
+import { askingJudge } from './mapAi.js'
 import { fakeAudit, item, type FakeAudit } from './runnerWorld.js'
 
 /** Shared setup for the app-run tests: the social app, memory repositories, a per-item scripted agent and a fake judge. */
@@ -79,7 +80,13 @@ export async function createAppRunKit(world: AppWorld, items: AssessItem[] = APP
   const scripts: Record<string, ScriptEntry[]> = {}
   const stepTokens = { current: 100 }
   const judgeTokens = { current: 100 }
-  const judge: AppRunKit['judge'] = { current: (input) => ({ results: input.items.map((i) => judged(i.id)), missingItemIds: [], tokensUsed: judgeTokens.current }) }
+  // The pages answer an item once it was looked for in the app, with whatever they say first.
+  const answered = (input: AssessInput, id: string): AssessedItem => {
+    const [shown] = input.passages.filter((p) => p.text.split(/\s+/).length >= 3)
+    const isLookedFor = prompts.some((p) => p.item.id === id)
+    return isLookedFor && shown !== undefined ? judged(id, { quotes: [{ passageId: shown.id, text: shown.text }] }) : judged(id, { suggestedResult: null, evidenceSufficient: false })
+  }
+  const judge: AppRunKit['judge'] = { current: (input) => ({ results: input.items.map((i) => answered(input, i.id)), missingItemIds: [], tokensUsed: judgeTokens.current }) }
   let nextOf = new Map<string, number>()
 
   const decideStep: DecideStep = async ({ prompt }) => {
@@ -94,6 +101,11 @@ export async function createAppRunKit(world: AppWorld, items: AssessItem[] = APP
     return { action, note: '', tokensUsed: stepTokens.current }
   }
 
+  const assessBatch: RunnerDeps['assessBatch'] = async (input) => {
+    judgedCalls.push(input)
+    aiCalls.push({ kind: 'judge', itemId: input.items[0]?.id ?? '', tokens: judgeTokens.current })
+    return judge.current(input)
+  }
   const browserProvider = vi.fn(async () => world.browser)
   const deps: RunnerDeps = {
     repo,
@@ -108,14 +120,10 @@ export async function createAppRunKit(world: AppWorld, items: AssessItem[] = APP
       throw new Error('an app run must never capture pages')
     },
     highlights: async () => new Map(),
-    assessBatch: async (input) => {
-      judgedCalls.push(input)
-      aiCalls.push({ kind: 'judge', itemId: input.items[0]?.id ?? '', tokens: judgeTokens.current })
-      return judge.current(input)
-    },
+    assessBatch,
     // The scripted AI signs in by hand; the runner signs in by itself in production (see the auto sign-in tests).
     // A short wait at a bot check: nobody is there to clear one in a test run.
-    app: { appRepo, secretKey: world.secretKey, decideStep, autoSignIn: false, autoOpenSettings: false, signInWaitMs: 0, blockWait: { maxMs: 400, pollMs: 100, where: 'live_view' } },
+    app: { appRepo, secretKey: world.secretKey, decideStep, askMap: askingJudge(() => items, assessBatch), autoSignIn: false, autoOpenSettings: false, signInWaitMs: 0, blockWait: { maxMs: 400, pollMs: 100, where: 'live_view' } },
   }
 
   return {

@@ -349,12 +349,13 @@ describe('the turns of an audit', () => {
   it('goes on in the next one when its time is cut short', async () => {
     const { kit } = await begin({ items: [POSTS, WORDS] })
     const deps = w.deps()
-    const slowly: typeof deps.assessBatch = async (input) => {
+    const askMap = deps.app!.askMap!
+    const slowly: typeof askMap = async (question) => {
       await new Promise((resolve) => setTimeout(resolve, 1_500))
-      return deps.assessBatch!(input)
+      return askMap(question)
     }
     const run = await w.newAudit()
-    const cut = await w.turn(run, { deps: { assessBatch: slowly, runTimeoutMs: 700 } })
+    const cut = await w.turn(run, { deps: { app: { ...deps.app!, askMap: slowly }, runTimeoutMs: 700 } })
     expect(cut).toMatchObject({ status: 'queued', categoriesDone: 0 })
     expect(await kit.repo.listSuggestions(run.id)).toEqual([])
     expect(await w.finish(run)).toMatchObject({ status: 'completed', uncheckedItemIds: [] })
@@ -426,7 +427,7 @@ describe('an audit whose server is gone for good', () => {
   /** An audit of another server, which has answered one of its items. */
   async function elsewhere(silentFor: number): Promise<EvidenceRun> {
     const run = await w.newAudit({ server: 'local:switched-off' })
-    await w.turn(run, { diesAt: (call) => call.name === 'assessBatch' && w.judgedItems().length === 1 })
+    await w.turn(run, { diesAt: (call) => call.name === 'askMap' && w.judgedItems().length === 1 })
     return w.kit.repo.updateRun(run.id, { server: 'local:switched-off', lastSeenAt: new Date(Date.now() - silentFor).toISOString() })
   }
   const openTheProject = (): Promise<EvidenceRun | null> =>

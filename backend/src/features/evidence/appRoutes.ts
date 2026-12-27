@@ -59,6 +59,8 @@ export interface AppRouterDeps {
   acquire: (projectId: string) => (() => void) | null
   /** False when neither CLAUDE_API_KEY nor GROQ_API_KEY is set: app runs cannot start. */
   aiConfigured: boolean
+  /** Whether that AI is Claude (RunStartDeps). */
+  hasClaude?: boolean
   /** Null when EVIDENCE_SECRET_KEY is not set: no password can be saved and app runs cannot start. Removing an account still works. */
   secretKey: Buffer | null
   requestsPerMinute?: number
@@ -174,7 +176,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   const common = [requireSession(deps.sessions), userLimiter(deps.requestsPerMinute ?? API_REQUESTS_PER_MINUTE), validParams]
   const json = express.json({ limit: MAX_BODY_SIZE })
   const { authorise, onProject } = projectGate(deps.audit)
-  const runDeps: RunStartDeps & SharedSetupDeps = { repo, audit: deps.audit, queue: deps.queue, acquire: deps.acquire, server: deps.server, endLostAudit: deps.endLostAudit, appRepo }
+  const runDeps: RunStartDeps & SharedSetupDeps = { repo, audit: deps.audit, queue: deps.queue, acquire: deps.acquire, server: deps.server, endLostAudit: deps.endLostAudit, appRepo, hasClaude: deps.hasClaude }
   // Account writes of a project one at a time, so the 6-account and label checks hold. Separate from
   // the run lock: a write waits its turn instead of being refused while a run starts.
   const oneAtATime = createProjectQueue()

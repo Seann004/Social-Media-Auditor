@@ -4,10 +4,10 @@
  */
 import {
   APP_JUDGE_TOKENS,
-  APP_MAX_TOKENS_PER_RUN,
+  APP_RUN_ITEM_USD,
+  APP_RUN_MAX_USD,
   APP_STEP_INPUT_TOKENS,
   APP_STEP_OUTPUT_TOKENS,
-  APP_TOKENS_PER_ITEM,
   AUDIT_ITEMS_PER_VISIT,
   AUDIT_MAX_USD,
   AUDIT_READ_USD,
@@ -19,10 +19,15 @@ import {
 /** A check ends at its share before asking the AI, so it can pass it by one step: that much is kept back for the judge. */
 export const ONE_STEP_TOKENS = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
 
-/** The most an app run checking this many items may use: APP_TOKENS_PER_ITEM each, never over APP_MAX_TOKENS_PER_RUN. */
-export function runTokenCap(itemCount: number): number {
-  return Math.min(APP_MAX_TOKENS_PER_RUN, Math.max(1, itemCount) * APP_TOKENS_PER_ITEM)
+/** The most an app run checking this many items may cost, in US dollars. */
+export function runCostCap(itemCount: number): number {
+  return Math.min(APP_RUN_MAX_USD, Math.max(1, itemCount) * APP_RUN_ITEM_USD)
 }
+
+const tokensFor = (usd: number): number => Math.floor((usd * 1_000) / USD_PER_1000_TOKENS)
+
+/** The tokens such a run may use. */
+export const runTokenCap = (itemCount: number): number => tokensFor(runCostCap(itemCount))
 
 export interface ShareInput {
   /** Tokens the run has used so far. */
@@ -57,7 +62,7 @@ export function auditMaxUsd(env: Record<string, string | undefined> = process.en
 
 /** The tokens such an audit may use. */
 export function auditTokenCap(env: Record<string, string | undefined> = process.env): number {
-  return Math.floor((auditMaxUsd(env) * 1_000) / USD_PER_1000_TOKENS)
+  return tokensFor(auditMaxUsd(env))
 }
 
 export type AiProvider = 'claude' | 'groq'

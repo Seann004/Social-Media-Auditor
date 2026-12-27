@@ -17,7 +17,7 @@ The first data block holds the pages. Each has a "page" label, a "kind", and pas
 - "screen": a page of the app as the test account named in "account" saw it. It shows what the app does for that account. Rules below that name a "step page" mean these.
 - "help" and "policy": the platform's own statements. They say what the platform says it does.
 - "records" are SafetyAudit's own notes of which settings sections it opened. The section names in them are the app's.
-The second data block holds the item. "testAccounts" gives each account's age and whether its settings are untouched.
+The second data block holds the item, and in "stepsTaken" what SafetyAudit just did in the app to check it: a setting it changed there no longer shows the default. "testAccounts" gives each account's age and whether its settings are untouched.
 
 Read ALL pages before you decide: the answer is often on one page, under other words than the item uses.
 
@@ -110,8 +110,9 @@ export interface PagePicture {
   jpeg: Buffer
 }
 
-export function questionParts(book: MapBook, item: AssessItem, pictures: readonly PagePicture[] = []): AiPart[] {
-  const asked = { item: { name: item.name, text: item.text, helpText: item.helpText } }
+/** `stepsTaken`: what was done in the app for this item. */
+export function questionParts(book: MapBook, item: AssessItem, stepsTaken: readonly string[], pictures: readonly PagePicture[] = []): AiPart[] {
+  const asked = { item: { name: item.name, text: item.text, helpText: item.helpText }, ...(stepsTaken.length === 0 ? {} : { stepsTaken }) }
   return [
     { type: 'text', text: book.text, cache: true },
     { type: 'text', text: `Say what the pages show about this item.\n${JSON.stringify(asked)}` },

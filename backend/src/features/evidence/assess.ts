@@ -1,3 +1,4 @@
+import type { ItemPlace } from './itemPlaceTypes.js'
 import { z } from 'zod'
 import { PROOF_MODEL } from './proofModel.js'
 import { callAiJson } from './aiCall.js'
@@ -19,6 +20,8 @@ export interface AssessItem {
   helpText: string | null
   /** Where the guideline says the item's evidence is: in the product, or in the provider's own documents. Missing when it doesn't say. */
   evidenceSource?: 'product' | 'documents'
+  /** Where the item can be checked. Null or missing: not sorted yet. */
+  place?: ItemPlace | null
 }
 
 export interface AssessedItem {

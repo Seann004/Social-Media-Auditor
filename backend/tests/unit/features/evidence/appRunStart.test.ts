@@ -146,6 +146,10 @@ describe('startAppRun', () => {
     expect(queued).toEqual([])
   })
 
+  it('is refused on a server without a Claude key', async () => {
+    expect(await startAppRun({ ...deps, hasClaude: false }, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error: 'App checks need Claude. Add a Claude key first.' })
+  })
+
   it('refuses while another run is in progress', async () => {
     const active = await repo.createRun({ projectId: PROJECT, startedBy: 'u1', scope: 'all' })
     await repo.updateRun(active.id, { status: 'capturing', startedAt: new Date().toISOString() })
@@ -257,6 +261,11 @@ describe('startReassess of an app run', () => {
       scope: 'all',
       promptVersion: APP_PROMPT_VERSION,
     })
+  })
+
+  it('is refused on a server without a Claude key', async () => {
+    const from = await finishedAppRun(['i1'], ['i1'])
+    expect(await startReassess({ ...deps, hasClaude: false }, PROJECT, 'u1', from.id, 'all')).toEqual({ ok: false, status: 409, error: 'App checks need Claude. Add a Claude key first.' })
   })
 
   it('refuses an unfinished app re-assess with 409 when the server has no app repository', async () => {

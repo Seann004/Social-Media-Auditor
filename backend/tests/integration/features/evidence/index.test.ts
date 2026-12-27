@@ -36,6 +36,8 @@ const CONFIGURED = {
   GROQ_API_KEY: 'gsk_x',
   EVIDENCE_SECRET_KEY: SECRET_KEY.toString('base64'),
 }
+/** App checks need Claude. */
+const WITH_CLAUDE = { ...CONFIGURED, CLAUDE_API_KEY: 'sk-ant-test' }
 const KEY_MISSING_LINE = '[evidence] EVIDENCE_SECRET_KEY is not set: test accounts and app runs are unavailable.'
 const admin = () => ({}) as SupabaseClient
 
@@ -350,7 +352,7 @@ describe('how the module is wired', () => {
   })
 
   it('every kind of run belongs to the server that was asked to start it, and no answer names that server', async () => {
-    const { app, repo, appRepo, repoRepo } = build({ ...CONFIGURED, RAILWAY_SERVICE_ID: 'svc-1' })
+    const { app, repo, appRepo, repoRepo } = build({ ...WITH_CLAUDE, RAILWAY_SERVICE_ID: 'svc-1' })
     await repo.saveSource('p-1', ['https://example.com/'], 'u-aud')
     await readyForAppRun(appRepo)
     await repoRepo.saveRepoSource('p-1', { repoUrl: 'https://github.com/acme/social', owner: 'acme', name: 'social', branch: null }, null)
@@ -364,7 +366,7 @@ describe('how the module is wired', () => {
   })
 
   it('starts an app run with the app repository and the secret key in the runner deps', async () => {
-    const { app, appRepo, runJob } = build(CONFIGURED)
+    const { app, appRepo, runJob } = build(WITH_CLAUDE)
     await readyForAppRun(appRepo)
     const res = await request(app).post('/api/projects/p-1/app-runs').set(head).send({ itemIds: ['item-1'] })
     expect(res.status).toBe(202)
@@ -377,7 +379,7 @@ describe('how the module is wired', () => {
   it("gives an app run a way to tell the project's head auditor that an account needs reconnecting", async () => {
     resetTables({ User: [{ userId: 'u-head', userName: 'Hana', userEmail: 'hana@example.test' }], Notification: [] })
     const runJob = vi.fn(async () => undefined)
-    const { app, appRepo } = build(CONFIGURED, runJob, makeAudit(), () => supabase as unknown as SupabaseClient)
+    const { app, appRepo } = build(WITH_CLAUDE, runJob, makeAudit(), () => supabase as unknown as SupabaseClient)
     await readyForAppRun(appRepo)
     await request(app).post('/api/projects/p-1/app-runs').set(head).send({ itemIds: ['item-1'] })
     await vi.waitFor(() => expect(runJob).toHaveBeenCalledTimes(1))
@@ -393,7 +395,7 @@ describe('how the module is wired', () => {
     ['audits', {}],
   ])('ends an audit whose server is gone with the answers it has, when %s meets it', async (path, body) => {
     ended.calls = []
-    const { app, repo, appRepo, repoRepo, runJob } = build({ ...CONFIGURED, RAILWAY_SERVICE_ID: 'svc-1' })
+    const { app, repo, appRepo, repoRepo, runJob } = build({ ...WITH_CLAUDE, RAILWAY_SERVICE_ID: 'svc-1' })
     await repo.saveSource('p-1', ['https://example.com/'], 'u-aud')
     await readyForAppRun(appRepo)
     await appRepo.updateTestAccount('a-1', { connection: 'connected' })

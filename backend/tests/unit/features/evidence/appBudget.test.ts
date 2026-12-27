@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { auditEstimate, auditMaxUsd, auditTokenCap, itemTokenLimit, ONE_STEP_TOKENS, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
-import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM, AUDIT_VISIT_TOKENS } from '../../../../src/features/evidence/config.js'
+import { auditEstimate, auditMaxUsd, auditTokenCap, itemTokenLimit, ONE_STEP_TOKENS, runCostCap, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
+import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, AUDIT_VISIT_TOKENS } from '../../../../src/features/evidence/config.js'
 
-describe('runTokenCap', () => {
-  it('gives each checked item its own allowance', () => {
-    expect(runTokenCap(1)).toBe(APP_TOKENS_PER_ITEM)
-    expect(runTokenCap(6)).toBe(6 * APP_TOKENS_PER_ITEM)
+describe('what a run of picked items may cost', () => {
+  it.each([[0, 0.4], [1, 0.4], [3, 1.2], [5, 2], [1000, 2]])('for %i items it is $%d', (items, usd) => {
+    expect(runCostCap(items)).toBeCloseTo(usd, 10)
   })
 
-  it('never goes over the run ceiling, and is at least one item’s allowance', () => {
-    expect(runTokenCap(1000)).toBe(APP_MAX_TOKENS_PER_RUN)
-    expect(runTokenCap(0)).toBe(APP_TOKENS_PER_ITEM)
+  it('is turned into tokens', () => {
+    expect(runTokenCap(1)).toBe(111_111)
+    expect(runTokenCap(5)).toBe(APP_MAX_TOKENS_PER_RUN)
+    expect(APP_MAX_TOKENS_PER_RUN).toBe(555_555)
   })
 })
 

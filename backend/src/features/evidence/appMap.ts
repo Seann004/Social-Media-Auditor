@@ -90,14 +90,26 @@ function sweepsOf(memory: AuditMemory): Sweep[] {
     .flatMap((s) => (memory.passages.get(s.pageId as string) ?? []).filter((p) => p.position === STEP_LINE_POSITION).map((passage) => ({ account: s.accountLabel, passage })))
 }
 
-export async function appMapOf(ctx: RunCtx, memory: AuditMemory): Promise<AppMap> {
+async function gather(ctx: RunCtx, memory: AuditMemory): Promise<AppMap> {
   const [screens, others] = await Promise.all([screenPages(ctx, memory), publicPages(ctx, memory.help)])
   return { pages: withoutRepeats([...screens, ...others]), sweeps: sweepsOf(memory) }
 }
 
+/** The map of each memory that is still in use: items that know the same are answered from the same map. */
+const mapOf = new WeakMap<AuditMemory, Promise<AppMap>>()
+
+export function appMapOf(ctx: RunCtx, memory: AuditMemory): Promise<AppMap> {
+  const known = mapOf.get(memory)
+  if (known !== undefined) return known
+  const map = gather(ctx, memory)
+  mapOf.set(memory, map)
+  map.catch(() => mapOf.delete(memory))
+  return map
+}
+
 /** The text without what a test account is called in the app. */
-function withoutNames(text: string, accounts: readonly Pick<TestAccount, 'label' | 'loginName' | 'handles'>[]): string {
-  const names = accounts.flatMap((a) => [a.loginName, ...a.handles].filter((n) => n.trim() !== '').map((name) => ({ name, label: a.label })))
+export function withoutNames(text: string, accounts: readonly (Pick<TestAccount, 'label' | 'handles'> & Partial<Pick<TestAccount, 'loginName'>>)[]): string {
+  const names = accounts.flatMap((a) => [a.loginName ?? '', ...a.handles].filter((n) => n.trim() !== '').map((name) => ({ name, label: a.label })))
   return names.sort((a, b) => b.name.length - a.name.length).reduce((done, { name, label }) => done.split(name).join(label), text)
 }
 

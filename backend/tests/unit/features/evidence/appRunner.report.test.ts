@@ -7,6 +7,7 @@ import type { StepPrompt } from '../../../../src/features/evidence/appAgent.js'
 import { createAppRunKit, type AppRunKit } from '../../../fixtures/appRunWorld.js'
 import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { nthRef, openPath, signIn } from '../../../fixtures/checkWorld.js'
+import { questionOf, type MapQuestion } from '../../../fixtures/mapAi.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS * 3 })
@@ -49,8 +50,11 @@ describe('B2: a report flow on another test account', () => {
   it('gives the judge the labelled report steps', async () => {
     world.social.setMode({ reportFlow: 'dialog' })
     kit.scripts.i1 = [...ON_TEEN_PROFILE, press('Report', 'Teen 15'), press('Harassment'), press('Next'), press('Submit')]
+    const asked: MapQuestion[] = []
+    const askMap = kit.deps.app!.askMap!
+    kit.deps.app = { ...kit.deps.app!, askMap: async (opts) => (asked.push(questionOf(opts)), askMap(opts)) }
     await kit.run({ checkedItemIds: ['i1'] })
-    expect(kit.judged[0].passages.some((p) => p.text.includes(REPORT_NOTE))).toBe(true)
+    expect(asked.at(-1)?.stepsTaken.some((line) => line.includes(REPORT_NOTE))).toBe(true)
   })
 
   it('stops the run at once when one click sends a report', async () => {

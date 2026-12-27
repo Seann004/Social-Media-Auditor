@@ -44,7 +44,10 @@ export const PROOF: Record<string, { at: string; text: string }> = {
   family: { at: '/family', text: 'Pair a parent account with a teen account.' },
   limit: { at: '/settings/screen-time', text: 'Daily limit: set a time limit for this account.' },
 }
-export const NOT_SHOWN = 'None of these screens shows it.'
+/** What the AI says of an item that it finds on no page. */
+const UNSEEN = 'None of these screens shows it.'
+/** How the answer to such an item begins. */
+export const NOT_SHOWN = `The saved pages don't settle this. ${UNSEEN}`
 
 export const SERVER = 'local:test-kit'
 export const STARTER = 'u2'
@@ -95,7 +98,7 @@ export function judgedByProof({ items: [{ id }], passages }: AssessInput): Asses
   return {
     results: [
       shown === undefined || text === undefined
-        ? { ...answer, suggestedResult: null, reason: NOT_SHOWN, quotes: [], evidenceSufficient: false, confidence: 'medium' }
+        ? { ...answer, suggestedResult: null, reason: UNSEEN, quotes: [], evidenceSufficient: false, confidence: 'medium' }
         : { ...answer, suggestedResult: 'yes', reason: `The app says so for ${id}.`, quotes: [{ passageId: shown.id, text }], evidenceSufficient: true, confidence: 'high' },
     ],
     missingItemIds: [],
@@ -214,18 +217,17 @@ export async function createAuditWorld({ items = SIX_ITEMS, connected = ['teen']
     const appStore = seenBy(meets, 'appRepo', appRepo)
     const auditData = seenBy(meets, 'audit', audit)
     const notified = seenBy(meets, 'people', people.repo)
-    const ai = seenBy(meets, 'ai', { assessBatch: kit.deps.assessBatch!, decideStep: kit.deps.app!.decideStep!, verifyClaim, sortItems })
+    const ai = seenBy(meets, 'ai', { askMap: kit.deps.app!.askMap!, decideStep: kit.deps.app!.decideStep!, verifyClaim, sortItems })
     const notices = createEvidenceNotices({ notifier: createNotifier({ repo: notified, mailer: null, appUrl: 'https://audits.example.test' }), people: notified, audit: auditData, appRepo: appStore })
     return {
       ...kit.deps,
       repo: store,
       screenshots: store,
       audit: auditData,
-      assessBatch: ai.assessBatch,
       server: SERVER,
       now,
       queue: { enqueue: (id) => void queue.lined.push(id), waitingCount: () => queue.waiting },
-      app: { ...kit.deps.app!, appRepo: appStore, decideStep: ai.decideStep, verifyClaim: ai.verifyClaim, sortItems: ai.sortItems, autoSignIn: true, secondLookMs: 0, notices },
+      app: { ...kit.deps.app!, appRepo: appStore, askMap: ai.askMap, decideStep: ai.decideStep, verifyClaim: ai.verifyClaim, sortItems: ai.sortItems, autoSignIn: true, secondLookMs: 0, notices },
     }
   }
 
