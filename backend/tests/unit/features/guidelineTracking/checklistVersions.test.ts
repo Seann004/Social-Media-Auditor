@@ -49,21 +49,14 @@ describe('numbering', () => {
     expect(await numbers()).toEqual(['1.2', '1.1', '1.0'])
   })
 
-  it('saves v2.0, made from the newer PDF, once Version 2 has arrived', async () => {
+  it('saves a hand edit as v1.1 even while Version 2 waits, still made from Version 1', async () => {
     pdfs = [{ id: 'p1', versionNo: 1, label: 'Edition 1.0' }]
     await versions.list(G)
     pdfs.push({ id: 'p2', versionNo: 2, label: 'Edition 2.0' })
     await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
-    expect((await versions.list(G)).next).toBe('2.0')
-    const saved = await versions.save(G, ADMIN)
-    expect(saved.number).toBe('2.0')
-    expect((await versions.list(G)).versions[0].basedOn).toEqual({ versionNo: 2, label: 'Edition 2.0', deleted: false })
-  })
-
-  it('keeps to v1.x with "minor only", even while Version 2 waits', async () => {
-    pdfs = [{ id: 'p1', versionNo: 1, label: null }, { id: 'p2', versionNo: 2, label: null }]
-    await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
-    expect((await versions.save(G, ADMIN, { minorOnly: true })).number).toBe('1.1')
+    expect((await versions.list(G)).next).toBe('1.1')
+    expect((await versions.save(G, ADMIN)).number).toBe('1.1')
+    expect((await versions.list(G)).versions[0].basedOn).toEqual({ versionNo: 1, label: 'Edition 1.0', deleted: false })
   })
 
   it('makes the first save v1.0 when nothing was saved and there is no PDF', async () => {
@@ -352,5 +345,61 @@ describe('accepted suggestions go into the draft', () => {
     await repo.saveCategories(G, ['Data', 'Age', 'Safety'])
     expect((await versions.draft(G)).categories).toEqual(['Data', 'Age', 'Safety'])
     expect(memory.liveCategories.get(G)).toEqual(['Age', 'Data'])
+  })
+})
+
+describe('a new PDF version number', () => {
+  function wrapped() {
+    return withChecklistDraft(createMemoryReview([item('x', 'Old live question?')]).repo, versions)
+  }
+
+  beforeEach(async () => {
+    pdfs = [{ id: 'p1', versionNo: 1, label: 'Edition 1.0' }]
+    await versions.list(G)
+  })
+
+  it('an accepted change from Version 2 makes the next save v2.0, made from Version 2', async () => {
+    pdfs.push({ id: 'p2', versionNo: 2, label: 'Edition 2.0' })
+    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    expect((await versions.list(G)).next).toBe('2.0')
+    expect((await versions.save(G, ADMIN)).number).toBe('2.0')
+    expect((await versions.list(G)).versions[0].basedOn).toEqual({ versionNo: 2, label: 'Edition 2.0', deleted: false })
+  })
+
+  it('keeps v2.0 when the admin also edits by hand before saving', async () => {
+    pdfs.push({ id: 'p2', versionNo: 2, label: null })
+    await versions.editItem(G, 'b', { itemDescription: 'Is data kept short?' }, ADMIN)
+    await wrapped().deleteItem(G, 'a')
+    await versions.editItem(G, 'b', { itemDescription: 'Is data kept shorter?' }, ADMIN)
+    expect((await versions.save(G, ADMIN)).number).toBe('2.0')
+  })
+
+  it('counts hand edits after v2.0 as v2.1, still made from Version 2', async () => {
+    pdfs.push({ id: 'p2', versionNo: 2, label: 'Edition 2.0' })
+    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    await versions.save(G, ADMIN)
+    await versions.editItem(G, 'b', { itemDescription: 'Is data kept short?' }, ADMIN)
+    expect((await versions.save(G, ADMIN)).number).toBe('2.1')
+    expect((await versions.list(G)).versions[0].basedOn).toEqual({ versionNo: 2, label: 'Edition 2.0', deleted: false })
+  })
+
+  it('an accepted change with no newer PDF stays a minor', async () => {
+    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    expect((await versions.save(G, ADMIN)).number).toBe('1.1')
+  })
+
+  it('restoring an old version while Version 2 waits gives a minor', async () => {
+    await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
+    await versions.save(G, ADMIN)
+    pdfs.push({ id: 'p2', versionNo: 2, label: null })
+    const v10 = (await versions.list(G)).versions.find((v) => v.number === '1.0')!
+    expect((await versions.restore(G, v10.id, ADMIN)).number).toBe('1.2')
+  })
+
+  it('freezing a draft holding Version 2 changes saves it as v2.0 before Version 3 is read', async () => {
+    pdfs.push({ id: 'p2', versionNo: 2, label: null })
+    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    pdfs.push({ id: 'p3', versionNo: 3, label: null })
+    expect((await versions.freezeBeforeNewPdf(G))?.number).toBe('2.0')
   })
 })
