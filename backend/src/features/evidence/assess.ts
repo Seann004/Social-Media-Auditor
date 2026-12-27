@@ -35,6 +35,8 @@ export interface AssessedItem {
   notFoundAfterSearch: boolean
   /** App checks only: a second check did not confirm the answer from its quotes; the answer is kept, flagged. */
   secondCheckUnconfirmed?: boolean
+  /** App checks only: why a person must decide this one, whatever the answer rests on. */
+  needsPerson?: string
   /** App checks only: a second check ran and agreed with the answer. */
   secondCheckAgreed?: boolean
 }

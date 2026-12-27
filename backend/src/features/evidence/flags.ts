@@ -23,6 +23,8 @@ export interface FlagInput {
   notFoundAfterSearch?: boolean
   /** An app check's answer a second check did not confirm from its quotes (see `unconfirmedClaim`). */
   secondCheckUnconfirmed?: boolean
+  /** Why a person must decide this one: it rests on a picture, or asks for an opinion. */
+  needsPerson?: string
 }
 
 const MAX_URLS_NAMED = 3
@@ -81,7 +83,7 @@ export function computeFlags(input: FlagInput): ReviewFlag[] {
       type: 'missing_evidence',
       reason: reasonFromAi(input.aiReason, 'No captured page clearly covers this item.'),
     })
-  } else if (noQuotedClaim) {
+  } else if (noQuotedClaim && input.needsPerson === undefined) {
     flags.push({ type: 'missing_evidence', reason: NO_QUOTE_REASON })
   }
 
@@ -136,6 +138,10 @@ export function computeFlags(input: FlagInput): ReviewFlag[] {
 
   if (input.secondCheckUnconfirmed === true) {
     flags.push({ type: 'second_check_unconfirmed', reason: SECOND_CHECK_REASON })
+  }
+
+  if (input.needsPerson !== undefined) {
+    flags.push({ type: 'needs_person', reason: input.needsPerson })
   }
 
   // For app and repo checks, a null result with too little evidence is already missing_evidence: the AI

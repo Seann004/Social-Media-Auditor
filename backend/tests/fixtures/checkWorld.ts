@@ -75,6 +75,7 @@ export function createCheckKit(world: AppWorld, accounts: TestAccount[] = [world
       await repo.upload(path, jpeg)
     },
     signedUrl: (path, seconds) => repo.signedUrl(path, seconds),
+    download: (path) => repo.download(path),
     removeProject: (projectId) => repo.removeProject(projectId),
   }
   const pool = createSessionPool({

@@ -25,6 +25,7 @@ export type FlagType =
   | 'default_unverified'
   | 'not_found_after_search'
   | 'second_check_unconfirmed'
+  | 'needs_person'
 
 export interface ReviewFlag {
   type: FlagType
@@ -358,6 +359,7 @@ export const FLAG_LABEL: Partial<Record<FlagType, string>> = {
   comments_only: 'Comments only',
   default_unverified: 'Check the default',
   not_found_after_search: 'Not found after search',
+  needs_person: 'Your decision',
   second_check_unconfirmed: 'Second check not sure',
 }
 

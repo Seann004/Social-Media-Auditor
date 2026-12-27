@@ -159,6 +159,12 @@ export const APP_TOKENS_PER_ITEM = 50_000
  * 11 000 to 13 000 (2026-12-21). Without it, earlier judges used up the last item's share and its check was never judged.
  */
 export const APP_JUDGE_TOKENS = 15_000
+
+// Answering an item from every saved page of the app at once
+/** How much page text one question may hold. Every item of a run sends the same text, so it is paid in full only once. */
+export const MAP_MAX_INPUT_TOKENS = 150_000
+/** How many pages' pictures the AI may ask for, for one item. */
+export const MAP_MAX_PICTURES = 4
 /** The most any one app run may use, however many items it checks. */
 export const APP_MAX_TOKENS_PER_RUN = 400_000
 export const APP_MAX_ITEMS_PER_RUN = 10

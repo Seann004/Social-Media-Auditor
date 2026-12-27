@@ -24,6 +24,7 @@ export type FlagType =
   | 'default_unverified'
   | 'not_found_after_search'
   | 'second_check_unconfirmed'
+  | 'needs_person'
 
 export interface ReviewFlag {
   type: FlagType

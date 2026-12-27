@@ -185,7 +185,7 @@ function withoutTypedText(passage: Passage, steps: AppStep[]): Passage {
  *   or error, not the app's doing.
  * A one-word typed text (a search for "private") is covered by containment only.
  */
-function unprovenRule(steps: AppStep[]): (quote: string, passage: Passage) => boolean {
+export function unprovenRule(steps: AppStep[]): (quote: string, passage: Passage) => boolean {
   const typed = typedTexts(steps)
   const written = [...typed, ...namedOptions(steps)].map(comparable)
   const typedWords = typed.map(wordsOf)
@@ -263,7 +263,7 @@ function honestNotFound(results: AssessedItem[], check: { swept: boolean; stoppe
  * do not show becomes "no answer". Errors of the second call never lose the first answer, except an abort
  * and a Groq limit, which end the check as they would anywhere else.
  */
-async function confirmClaims(
+export async function confirmClaims(
   ctx: RunCtx,
   item: AssessItem,
   results: AssessedItem[],

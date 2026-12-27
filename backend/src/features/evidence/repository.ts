@@ -162,6 +162,8 @@ export interface EvidenceRepository {
 export interface ScreenshotStore {
   upload(path: string, jpeg: Buffer): Promise<void>
   signedUrl(path: string, seconds: number): Promise<string>
+  /** The stored picture. Rejects when there is none. */
+  download(path: string): Promise<Buffer>
   /** Removes every object under `<projectId>/`. */
   removeProject(projectId: string): Promise<void>
 }

@@ -1,0 +1,216 @@
+/**
+ * Answers one item from every saved page of the app: the AI says what the pages show, its quotes are looked up in them, and a
+ * fixed rule turns that into the result (resultRule.ts). The app isn't opened.
+ */
+import { callAiJson, type AiPart } from './aiCall.js'
+import type { AuditMemory } from './appAuditItem.js'
+import { APP_NO_STEPS_REASON, confirmClaims, unprovenRule, type Judgement } from './appJudge.js'
+import { readMapPages, type AppMap, type MapPage } from './appMap.js'
+import { SETTINGS_SWEEP_DONE } from './appSteps.js'
+import type { StoppedBy } from './appTypes.js'
+import type { AssessedItem, AssessItem } from './assess.js'
+import type { QuoteAccount } from './claimCheck.js'
+import { APP_JUDGE_TOKENS, MAP_MAX_INPUT_TOKENS, MAP_MAX_PICTURES, MAX_OUTPUT_TOKENS_PER_CALL } from './config.js'
+import { isAboutDefault } from './flags.js'
+import type { ItemPlace } from './itemPlaceTypes.js'
+import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture } from './mapPrompt.js'
+import { decideResult, placeIsComplete, type Decision } from './resultRule.js'
+import { draftQuotes, hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, storeRound, storeSuggestion, withAddition, withoutEvidence, type BatchContext, type Round, type TokenMeter } from './runnerAssess.js'
+import { abortable, logRunProblem, type RunCtx } from './runnerShared.js'
+import type { Passage } from './types.js'
+
+const UNREADABLE = "The AI's reply could not be read twice, so this item has no answer."
+const NEEDS_PERSON = {
+  picture: 'This rests on a picture, which no quote can prove. Look at it before you accept the answer.',
+  opinion: 'This item asks for an opinion. The answer is a proposal: decide it yourself.',
+}
+
+export interface MapAnswerInput {
+  item: AssessItem
+  map: AppMap
+  memory: AuditMemory
+  /** Where the item can be checked. Null: not sorted yet. */
+  place: ItemPlace | null
+  stoppedBy: StoppedBy | null
+  meter: TokenMeter
+  /** The run's token cap. The first question is always asked; a further one only if it still fits. */
+  cap: number
+}
+
+interface Reply {
+  reply: MapReply
+  /** The labels of the pages whose picture the AI was shown before it gave this reply. */
+  seen: ReadonlySet<string>
+}
+
+async function ask(ctx: RunCtx, meter: TokenMeter, user: AiPart[]): Promise<MapReply | null> {
+  const call = ctx.deps.app?.askMap ?? callAiJson
+  const { content, tokens, costTokens } = await abortable(
+    call({ apiKey: ctx.deps.apiKey, model: ctx.deps.model, system: MAP_SYSTEM_PROMPT, user, maxTokens: MAX_OUTPUT_TOKENS_PER_CALL, signal: ctx.signal }),
+    ctx.signal,
+  )
+  meter.add(costTokens ?? tokens)
+  return readReply(content)
+}
+
+/** The pictures the AI asked for, as far as they can be read. */
+async function picturesOf(ctx: RunCtx, book: MapBook, labels: readonly string[]): Promise<PagePicture[]> {
+  const wanted = [...new Set(labels)]
+    .flatMap((label) => {
+      const path = book.pageOf.get(label)?.screenshotPath ?? null
+      return path === null ? [] : [{ label, path }]
+    })
+    .slice(0, MAP_MAX_PICTURES)
+  const read = await Promise.all(
+    wanted.map(async ({ label, path }): Promise<PagePicture[]> => {
+      try {
+        return [{ label, jpeg: await ctx.deps.screenshots.download(path) }]
+      } catch (err) {
+        logRunProblem(ctx, "Could not read a page's picture, so the item is answered without it", err)
+        return []
+      }
+    }),
+  )
+  return read.flat()
+}
+
+async function askOfPages(ctx: RunCtx, { item, meter, cap }: MapAnswerInput, book: MapBook): Promise<Reply | null> {
+  const hasRoom = (): boolean => meter.used() + APP_JUDGE_TOKENS <= cap
+  const question = questionParts(book, item)
+  const first = (await ask(ctx, meter, question)) ?? (hasRoom() ? await ask(ctx, meter, question) : null)
+  if (first === null) return null
+  const fromText: Reply = { reply: first, seen: new Set() }
+  if (first.wantPictures.length === 0 || !hasRoom()) return fromText
+  const pictures = await picturesOf(ctx, book, first.wantPictures)
+  if (pictures.length === 0) return fromText
+  const second = await ask(ctx, meter, questionParts(book, item, pictures))
+  return second === null ? fromText : { reply: second, seen: new Set(pictures.map((p) => p.label)) }
+}
+
+/** The account whose screen, or whose record of opened settings, a passage is from. */
+function accountsOf({ map, memory }: MapAnswerInput): (passageId: string | null) => QuoteAccount | undefined {
+  const labelOf = new Map([
+    ...map.pages.flatMap((page) => page.passages.map((p) => [p.id, page.account] as const)),
+    ...map.sweeps.map(({ account, passage }) => [passage.id, account] as const),
+  ])
+  const byLabel = new Map(memory.accounts.map(({ label, ageGroup, age, untouched }) => [label, { label, ageGroup, age, untouched: untouched === true }]))
+  return (passageId) => {
+    const label = passageId === null ? undefined : labelOf.get(passageId)
+    return label === undefined || label === null ? undefined : byLabel.get(label)
+  }
+}
+
+const isMeasured = (place: ItemPlace | null, quoted: readonly MapPage[]): boolean => place?.measure === 'plain' && quoted.length > 0 && quoted.every((p) => readingAgeOf(p) !== null)
+
+/** Whether the item asks for an opinion: as it was sorted, or as the AI says of one that isn't sorted yet. */
+const asksOpinion = (place: ItemPlace | null, reply: MapReply): boolean => (place === null ? reply.isOpinion : place.measure !== 'none')
+
+interface Found {
+  decision: Decision
+  /** Why a person must decide, whatever the answer rests on. */
+  needsPerson: string | null
+  pictures: readonly MapPage[]
+}
+
+const notHigh = (confidence: AssessedItem['confidence']): AssessedItem['confidence'] => (confidence === 'high' ? 'medium' : confidence)
+
+/** The answer as every judge gives it, with its quotes still to be stored. */
+function assessedOf({ item, map }: MapAnswerInput, reply: MapReply, quotes: AssessedItem['quotes'], { decision, needsPerson, pictures }: Found): AssessedItem {
+  const { result, basis, reason } = decision
+  const isByAbsence = basis === 'absence'
+  const seenIn = pictures.length === 0 ? undefined : `Seen in the picture of ${pictures.map((p) => `"${p.title}"`).join(', ')}.`
+  return {
+    itemId: item.id,
+    suggestedResult: result,
+    reason: result === null ? withAddition(reason, reply.reason) : withAddition(reply.reason, seenIn),
+    // What isn't there can't be quoted: the record that everything was opened stands in for it.
+    quotes: isByAbsence ? map.sweeps.map(({ passage }) => ({ passageId: passage.id, text: passage.text })) : quotes,
+    evidenceSufficient: result !== null,
+    conflicting: reply.conflicting,
+    webAssessable: true,
+    confidence: result === null ? 'low' : isByAbsence || needsPerson !== null ? notHigh(reply.confidence) : reply.confidence,
+    notFoundAfterSearch: isByAbsence,
+    ...(needsPerson === null ? {} : { needsPerson }),
+  }
+}
+
+/** What the reply comes to: its quotes looked up, its pictures checked against those it was shown, and the rule applied. */
+function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply, quotes: AssessedItem['quotes'], round: Round, leftOut: readonly MapPage[]): Found {
+  const { map, memory, place, stoppedBy } = input
+  const sent = new Map(round.selected.map((p) => [p.id, p]))
+  const verified = draftQuotes({ quotes } as AssessedItem, sent, round).filter((d) => d.verified && !d.text.includes(SETTINGS_SWEEP_DONE))
+  const pictures = reply.pictureProof.flatMap((label) => (seen.has(label) ? (book.pageOf.get(label) ?? []) : []))
+  const state = placeIsComplete({ map, place, accounts: memory.accounts, leftOut, isStopped: stoppedBy !== null })
+  const decision = decideResult({
+    finding: reply.finding,
+    hasProof: verified.length > 0 || pictures.length > 0,
+    absenceMeans: reply.absenceMeans,
+    place: state,
+    isPlatformWord: place?.group === 'word',
+  })
+  if (decision.result === null) return { decision, needsPerson: null, pictures: [] }
+  const isByPicture = verified.length === 0 && pictures.length > 0 && decision.basis !== 'absence'
+  const quotedPages = map.pages.filter((page) => verified.some((d) => d.passage?.pageId === page.pageId))
+  const isOpinion = asksOpinion(place, reply) && !isMeasured(place, quotedPages)
+  return { decision, needsPerson: isByPicture ? NEEDS_PERSON.picture : isOpinion ? NEEDS_PERSON.opinion : null, pictures: isByPicture ? pictures : [] }
+}
+
+const unanswered = (ctx: RunCtx, item: AssessItem, batch: BatchContext, reason: string): Judgement => {
+  const judgement: Judgement = {
+    result: null,
+    verifiedAnswer: false,
+    backed: false,
+    proven: false,
+    store: (addition) => storeSuggestion(ctx, { ...withoutEvidence(ctx, item, batch, reason), reason: withAddition(reason, addition) }),
+    hold: async () => judgement,
+  }
+  return judgement
+}
+
+export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise<Judgement> {
+  const { item, map, memory, stoppedBy, meter } = input
+  const batch: BatchContext = {
+    platform: memory.platform,
+    pages: new Map(),
+    failedPages: [],
+    source: 'app',
+    stoppedBy: stoppedBy === null ? undefined : new Map([[item.id, stoppedBy]]),
+  }
+  const reading = readMapPages(map, item, MAP_MAX_INPUT_TOKENS)
+  if (reading.passages.length === 0) return unanswered(ctx, item, batch, APP_NO_STEPS_REASON)
+
+  const book = bookOf(map, reading.passages, memory.platform, memory.accounts)
+  const answer = await askOfPages(ctx, input, book)
+  if (answer === null) {
+    logRunProblem(ctx, "The AI's reply about an item could not be read", item.id)
+    return unanswered(ctx, item, batch, UNREADABLE)
+  }
+
+  const selected: Passage[] = [...book.passageOf.values()]
+  const walked = memory.screens.walks.flatMap((w) => w.steps)
+  const asked: Round = {
+    selected,
+    found: new Map([[item.id, selected.length]]),
+    results: [],
+    isUnproven: unprovenRule([...walked, ...memory.visited, ...memory.typed]),
+    defaultItem: (itemId) => itemId === item.id && isAboutDefault(`${item.name ?? ''} ${item.text}`),
+  }
+  const quotes = answer.reply.quotes.map((q) => ({ passageId: book.passageOf.get(q.passageId)?.id ?? null, text: q.text }))
+  const found = findingOf(input, book, answer, quotes, asked, reading.leftOut)
+  const results = await confirmClaims(ctx, item, [assessedOf(input, answer.reply, quotes, found)], meter, accountsOf(input))
+
+  const round: Round = { ...asked, results }
+  const isDoubted = results[0]?.secondCheckUnconfirmed === true
+  const isByPicture = found.pictures.length > 0
+  const result = results[0]?.suggestedResult ?? null
+  const judgement: Judgement = {
+    result,
+    // What a picture shows can't be quoted, and looking in the app again would show the same picture.
+    verifiedAnswer: !isDoubted && (hasVerifiedAnswer(round, item.id) || (isByPicture && (result === 'yes' || result === 'no'))),
+    backed: !isDoubted && (hasBackedAnswer(round, item.id) || isByPicture),
+    proven: isProvenAnswer(round, batch, item.id),
+    store: async (addition) => (await storeRound(ctx, round, batch, null, addition))[0] ?? null,
+    hold: async () => judgement,
+  }
+  return judgement
+}

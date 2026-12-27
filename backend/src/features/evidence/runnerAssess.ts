@@ -212,6 +212,7 @@ function flagsOf(round: Round, batch: BatchContext, result: AssessedItem, drafts
     aboutDefault: round.defaultItem?.(result.itemId) ?? false,
     notFoundAfterSearch: result.notFoundAfterSearch,
     secondCheckUnconfirmed: result.secondCheckUnconfirmed === true,
+    ...(result.needsPerson === undefined ? {} : { needsPerson: result.needsPerson }),
   })
 }
 

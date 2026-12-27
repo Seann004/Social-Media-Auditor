@@ -533,6 +533,11 @@ export function createSupabaseScreenshotStore(admin: SupabaseClient): Screenshot
       if (error || !data) throw new Error(`signedUrl ${path}: ${error?.message ?? 'no url returned'}`)
       return data.signedUrl
     },
+    async download(path) {
+      const { data, error } = await dbCall(`download ${path}`, () => admin.storage.from(BUCKET).download(path))
+      if (error || !data) throw new Error(`download ${path}: ${error?.message ?? 'no file returned'}`)
+      return Buffer.from(await data.arrayBuffer())
+    },
     async removeProject(projectId) {
       const paths = await collectFiles(projectId)
       for (let i = 0; i < paths.length; i += REMOVE_CHUNK) {

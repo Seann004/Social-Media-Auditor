@@ -319,6 +319,11 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
       if (!files.has(path)) throw new Error(`signedUrl: no object at ${path}`)
       return `memory://evidence-screenshots/${path}?expires=${seconds}`
     },
+    async download(path) {
+      const file = files.get(path)
+      if (file === undefined) throw new Error(`download: no object at ${path}`)
+      return Buffer.from(file)
+    },
     async removeProject(projectId) {
       for (const path of [...files.keys()]) {
         if (path.startsWith(`${projectId}/`)) files.delete(path)

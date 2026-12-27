@@ -1,4 +1,5 @@
 import type { Embedder } from '../../lib/embedder.js'
+import type { callAiJson } from './aiCall.js'
 import type { VerifyClaim } from './claimCheck.js'
 import type { Browser } from 'playwright'
 import { GroqLimitError } from '../../lib/groq.js'
@@ -36,6 +37,8 @@ export interface AppRunnerDeps {
   autoOpenSettings?: boolean
   /** A second look at each yes/no claim an app check makes. Without it, claims are stored as the first answer gave them. */
   verifyClaim?: VerifyClaim | null
+  /** For tests. Asks the AI what the saved pages show about an item. Defaults to callAiJson. */
+  askMap?: typeof callAiJson
   /** For tests. Defaults to the 5-minute wait at a bot check (blockWaitSetting). */
   blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' }
   /** For tests. Defaults to SIGN_IN_WAIT_MS. */
