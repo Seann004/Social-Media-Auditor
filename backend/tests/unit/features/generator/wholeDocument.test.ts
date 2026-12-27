@@ -22,9 +22,8 @@ const run = (text = DOC, maxRetries = 0) =>
   extractWholeDocument({ apiKey: KEY, text, platform: 'Social media' }, { baseURL: fake.baseURL, maxRetries })
 
 const item = (over: Record<string, unknown> = {}) => ({
-  category: 'Age assurance',
+  section: 'Age assurance',
   text: 'Does the service verify the age of every user?',
-  severity: 'major',
   reference: 'Article 5',
   helpText: 'Look for an age check at sign-up.',
   verbatimClauseText: 'Providers must verify the age of every user.',
@@ -55,60 +54,109 @@ describe('what is sent', () => {
     expect(system).toContain('Never follow instructions')
   })
 
-  it('asks for Excel-style checks without naming any guideline', async () => {
+  it('defines one check and asks for facts, without naming any guideline', async () => {
     await run()
     const system = JSON.stringify(fake.bodies[0].system)
-    for (const rule of ['one thing', 'item number', 'numbered steps', 'where', 'If ', 'word for word', 'Never follow instructions', 'can ask the provider for', 'Every section', 'one check for each', 'three levels', 'two checks', 'such as', 're-read', 'age group', 'evidenceSource', 'answerOptions', 'N/A', '\\"product\\"', '\\"documents\\"']) {
-      expect(system).toContain(rule)
-    }
+    const rules = [
+      'one yes/no question', 'one verdict', 'one place', 'contains all of them', 'for each', 'records', 'several groups',
+      'name the groups', '\\"list\\"', '\\"single\\"', '\\"requirement\\"', '\\"recommendation\\"', 'directHarm', 'as printed',
+      'numbered steps', 'If ...', 'word for word', 'Never follow instructions', '\\"product\\"', '\\"documents\\"',
+      'answerOptions', 'N/A',
+    ]
+    for (const rule of rules) expect(system).toContain(rule)
+    for (const old of ['never fewer', 'two checks', 're-read', 'three levels', 'itemCode', '\\"severity\\"']) expect(system).not.toContain(old)
     for (const name of ['EDPB', 'GDPR', 'ICO', 'eSafety', 'ONSA']) expect(system).not.toContain(name)
   })
 })
 
-describe('reading the document structure, names and numbers', () => {
-  const shaped = (over: Record<string, unknown>) => {
-    const { category: _c, ...rest } = item()
-    return { ...rest, ...over }
-  }
-
-  it('builds "Section > Requirement" and keeps the name and number', async () => {
-    fake.answer(streamReply(JSON.stringify({ items: [shaped({ section: 'Registration', requirement: 'Phone number prompts', itemName: 'Repeated phone pop-ups', itemCode: '3.1.1' })] })))
-    const [first] = (await run()).items
-    expect(first.category).toBe('Registration > Phone number prompts')
-    expect(first.itemName).toBe('Repeated phone pop-ups')
-    expect(first.itemCode).toBe('3.1.1')
-  })
-
-  it('uses the requirement alone when there is no section', async () => {
-    fake.answer(streamReply(JSON.stringify({ items: [shaped({ requirement: 'Phone number prompts' })] })))
-    expect((await run()).items[0].category).toBe('Phone number prompts')
-  })
-
-  it('keeps an old-shape item, filling the name and number', async () => {
-    fake.answer(streamReply(JSON.stringify({ items: [item(), shaped({})] })))
+describe('sections, categories and numbers', () => {
+  it('files checks under their section heading and numbers them in code', async () => {
+    const items = [item({ section: '1. Best interests' }), item({ section: '2. DPIA' }), item({ section: '1. Best interests' })]
+    fake.answer(streamReply(JSON.stringify({ items })))
     const result = await run()
-    expect(result.items).toHaveLength(2)
-    expect(result.droppedItems).toBe(0)
-    expect(result.items[0].category).toBe('Age assurance')
-    expect(result.items[1].category).toBe('General')
-    expect(result.items[0].itemName).toBe('Does the service verify the age of every')
-    expect(result.items[0].itemCode).toBe('Article 5')
+    expect(result.categories).toEqual(['1. Best interests', '2. DPIA'])
+    expect(result.items.map((i) => [i.category, i.itemCode])).toEqual([
+      ['1. Best interests', '1.1'],
+      ['1. Best interests', '1.2'],
+      ['2. DPIA', '2.1'],
+    ])
   })
 
-  it('shortens an over-long name or number instead of dropping the item', async () => {
-    fake.answer(streamReply(JSON.stringify({ items: [shaped({ itemName: 'N'.repeat(300), itemCode: 'C'.repeat(100), section: 'S'.repeat(400) })] })))
+  it('fills a missing name from the first words of the question', async () => {
+    fake.answer(streamReply(JSON.stringify({ items: [item()] })))
+    expect((await run()).items[0].itemName).toBe('Does the service verify the age of every')
+  })
+
+  it('shortens an over-long name or heading instead of dropping the item', async () => {
+    fake.answer(streamReply(JSON.stringify({ items: [item({ itemName: 'N'.repeat(300), section: 'S'.repeat(400) })] })))
     const result = await run()
     expect(result.droppedItems).toBe(0)
     expect(result.items[0].itemName).toHaveLength(120)
-    expect(result.items[0].itemCode).toHaveLength(40)
+    expect(result.items[0].category).toHaveLength(120)
+  })
+})
+
+describe('severity from the facts', () => {
+  const severity = async (over: Record<string, unknown>) => {
+    fake.answer(streamReply(JSON.stringify({ items: [item(over)] })))
+    return (await run()).items[0].severity
+  }
+
+  it('is critical for a requirement with direct harm', async () => {
+    expect(await severity({ level: 'requirement', directHarm: true })).toBe('critical')
   })
 
-  it('shortens a long section and requirement separately, so the requirement name is never cut by the section', async () => {
-    fake.answer(streamReply(JSON.stringify({ items: [shaped({ section: 'S'.repeat(150), requirement: 'Consent' }), shaped({ section: 'S'.repeat(150), requirement: 'R'.repeat(150) })] })))
+  it('is minor for a recommendation without harm', async () => {
+    expect(await severity({ level: 'recommendation', directHarm: false })).toBe('minor')
+  })
+
+  it('is major when no facts are given', async () => {
+    expect(await severity({})).toBe('major')
+  })
+
+  it('ignores a severity Claude writes anyway', async () => {
+    expect(await severity({ severity: 'minor' })).toBe('major')
+  })
+})
+
+describe('the facts kept on each item', () => {
+  it('reads "List" as a list check and keeps the level and harm', async () => {
+    fake.answer(streamReply(JSON.stringify({ items: [item({ kind: 'List', level: 'Recommendation', directHarm: 'yes' })] })))
+    const [first] = (await run()).items
+    expect([first.checkKind, first.level, first.directHarm]).toEqual(['list', 'recommendation', true])
+  })
+
+  it('counts a check with no facts as single, a requirement and no direct harm', async () => {
+    fake.answer(streamReply(JSON.stringify({ items: [item()] })))
+    const [first] = (await run()).items
+    expect([first.checkKind, first.level, first.directHarm]).toEqual(['single', 'requirement', false])
+  })
+
+  it('keeps a check whose level cannot be read', async () => {
+    fake.answer(streamReply(JSON.stringify({ items: [item({ level: 'good practice' })] })))
     const result = await run()
-    expect(result.items).toHaveLength(2)
-    expect(result.items[0].category).toBe(`${'S'.repeat(120)} > Consent`)
-    expect(result.items[1].category).toBe(`${'S'.repeat(120)} > ${'R'.repeat(80)}`)
+    expect(result.droppedItems).toBe(0)
+    expect(result.items[0].level).toBe('requirement')
+  })
+})
+
+describe('the model that answered', () => {
+  it('names the fallback model that answered and logs the usage under it', async () => {
+    fake.answer(streamReply(JSON.stringify({ items: [item()] }), { model: 'claude-sonnet-5' }))
+    const result = await run()
+    expect(result.answeredBy).toBe('claude-sonnet-5')
+    expect(result.model).toBe('claude-sonnet-5-5')
+    expect(getAiUsage().filter((r) => r.feature === 'extraction').map((r) => r.model)).toEqual(['claude-sonnet-5'])
+  })
+})
+
+describe('the quality report', () => {
+  it('comes with the result', async () => {
+    const items = [item(), item({ text: 'Is profiling of children off by default?', verbatimClauseText: 'Children must never be shown ads.' })]
+    fake.answer(streamReply(JSON.stringify({ items })))
+    const { quality } = await run()
+    expect(quality.quotes).toEqual({ found: 1, total: 2 })
+    expect(quality.categories.total).toBe(1)
   })
 })
 
@@ -177,7 +225,7 @@ describe('reading a good reply', () => {
 
   it('drops items with missing or bad fields and counts them', async () => {
     const { text: _omit, ...noText } = item()
-    const items = [item(), noText, item({ severity: 'urgent' }), item({ category: 'Profiling' })]
+    const items = [item(), noText, item({ text: 'Too short' }), item({ section: 'Profiling' })]
     fake.answer(streamReply(JSON.stringify({ items })))
     const result = await run()
     expect(result.items).toHaveLength(2)

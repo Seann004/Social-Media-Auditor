@@ -21,6 +21,15 @@ const RESULT: WholeDocumentResult = {
   inputTokens: 10,
   outputTokens: 5,
   costUsd: 0.0001,
+  answeredBy: 'claude-sonnet-5-5',
+  quality: {
+    quotes: { found: 0, total: 0 },
+    severalThings: [],
+    repeats: [],
+    splitLists: [],
+    categories: { total: 0, oneItem: [] },
+    severity: { critical: 0, major: 0, minor: 0 },
+  },
 }
 const STARTED = '2026-12-21T10:00:00.000Z'
 const running = { jobId: 'job-1', status: 'running' as const, startedAt: STARTED }

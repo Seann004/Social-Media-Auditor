@@ -2,6 +2,7 @@
 import { request } from '../../lib/db'
 
 export type Severity = 'critical' | 'major' | 'minor'
+export type Level = 'requirement' | 'recommendation'
 
 export interface GeneratedItem {
   id: string
@@ -16,6 +17,25 @@ export interface GeneratedItem {
   evidenceSource: 'product' | 'documents' | null
   answerOptions: string
   quoteFound: boolean
+  /** A list check names the parts one thing must contain; a single check asks one thing. */
+  checkKind: 'list' | 'single'
+  level: Level
+  /** Whether failing this check could directly harm a child. */
+  directHarm: boolean
+}
+
+/** Flags worked out by the server on every run, to look at before saving (not verdicts). Ids are result item ids. */
+export interface QualityReport {
+  quotes: { found: number; total: number }
+  /** Single checks whose question may ask about several things. */
+  severalThings: string[]
+  /** Pairs of questions that are nearly the same. */
+  repeats: { first: string; second: string }[]
+  /** Groups of 3 or more checks that each quote one bullet of the same list. */
+  splitLists: string[][]
+  /** How many categories there are, and the names of those with only one item. */
+  categories: { total: number; oneItem: string[] }
+  severity: Record<Severity, number>
 }
 
 export interface WholeDocumentResult {
@@ -27,6 +47,10 @@ export interface WholeDocumentResult {
   inputTokens: number
   outputTokens: number
   costUsd: number
+  /** The model that wrote the reply; differs from `model` when a fallback answered. Missing from older servers. */
+  answeredBy?: string
+  /** Missing from older servers. */
+  quality?: QualityReport
 }
 
 export type FailureReason = 'credit' | 'rate' | 'declined' | 'cut_short' | 'unreadable' | 'failed'

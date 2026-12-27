@@ -9,6 +9,8 @@ export interface StreamReply {
   kind: 'stream'
   text: string
   stopReason?: string
+  /** The model the reply says answered; the request's model when left out (a fallback answers as another). */
+  model?: string
   inputTokens?: number
   outputTokens?: number
 }
@@ -50,7 +52,7 @@ function writeStream(res: ServerResponse, reply: StreamReply, model: string): vo
         id: 'msg_test',
         type: 'message',
         role: 'assistant',
-        model,
+        model: reply.model ?? model,
         content: [],
         stop_reason: null,
         stop_sequence: null,
