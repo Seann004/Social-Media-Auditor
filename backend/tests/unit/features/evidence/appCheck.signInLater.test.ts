@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { startAppWorld, TEEN_PASSWORD, type AppWorld } from '../../../fixtures/appWorld.js'
-import { createCheckKit, type CheckKit } from '../../../fixtures/checkWorld.js'
+import { createCheckKit, openPath, signIn, type CheckKit } from '../../../fixtures/checkWorld.js'
+import { isFullSweep } from '../../../../src/features/evidence/appSteps.js'
 import { refOf } from '../../../fixtures/fakeAgent.js'
 
 /**
@@ -49,5 +50,29 @@ describe('runCheck: signing in when the form shows later', () => {
     const { outcome } = await kit.check([{ type: 'switch_account', account: 'Teen 15' }, LOG_IN, FINISH, FINISH], {})
 
     expect(outcome.steps.map((s) => s.line).join('\n')).not.toContain('filled the login')
+  })
+})
+
+describe('runCheck: settings links a visitor sees', () => {
+  const SWITCH = { type: 'switch_account', account: 'Teen 15' } as const
+
+  it('never says that every settings section was opened from the pages of a signed-out account', async () => {
+    const { outcome } = await kit.check([SWITCH, openPath('/accounts/manage'), openPath('/accounts/start'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+
+    expect(outcome.steps.map((s) => s.line).join('\n')).toContain('/accounts/manage')
+    expect(outcome.steps.filter(isFullSweep)).toHaveLength(0)
+  })
+
+  it('names only the account\'s own sections once it is signed in', async () => {
+    const { outcome } = await kit.check(
+      [SWITCH, openPath('/accounts/manage'), openPath('/login'), ...signIn('Teen 15').slice(1), openPath('/settings'), FINISH, FINISH, FINISH],
+      {},
+      { autoOpenSettings: true },
+    )
+
+    const sweep = outcome.steps.filter(isFullSweep)
+    expect(sweep).toHaveLength(1)
+    expect(sweep[0].line).not.toMatch(/Log in|Social/)
+    expect(sweep[0].line).toMatch(/Opened: Settings\./)
   })
 })

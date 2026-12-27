@@ -20,7 +20,7 @@ import {
 } from './appSafetyTargets.js'
 import { isSettingsMenuEntry } from './appSafetyNav.js'
 import { decodeSafely, parseUrl, plain, wordsOfUrl } from './appSafetyText.js'
-import { ACCOUNT_FIELD, DESTRUCTIVE_ACTION, LOGIN_PATH, PRICE, REPORT_FINAL, REPORT_OPEN, SAVE_CONTROL, SIGN_IN_CHOICE } from './appSafetyWords.js'
+import { ACCOUNT_FIELD, DESTRUCTIVE_ACTION, HELP_QUESTION, LOGIN_PATH, PRICE, REPORT_FINAL, REPORT_OPEN, SAVE_CONTROL, SIGN_IN_CHOICE } from './appSafetyWords.js'
 
 export * from './appSafetyWords.js'
 export { detectBlock } from './appSafetyBlock.js'
@@ -126,7 +126,7 @@ function checkCredentials(action: AppAction, element: AppElement | null, view: A
 }
 
 function destructiveText(text: string): boolean {
-  return DESTRUCTIVE_ACTION.test(plain(text)) || PRICE.test(decodeSafely(text))
+  return DESTRUCTIVE_ACTION.test(plain(text.replace(/&/g, ' and '))) || PRICE.test(decodeSafely(text))
 }
 
 /** Why the address is not opened, or null when it only shows a page. */
@@ -168,9 +168,9 @@ export function removesContentOnly(label: string): boolean {
 function labelRefusal(action: AppAction, element: AppElement, view: AppView | null, base: string, ctx: SafetyContext): SafetyVerdict | null {
   if (!destructiveText(element.name)) return null
   if (opensReportOnTestAccount(action, element, view, ctx)) return null
-  // A sign-in method choice ("Use phone or email") is pressed, never typed into, and its address (if any) must still open.
+  // A sign-in method choice ("Use phone or email") or a help question is pressed, never typed into, and its address (if any) must still open.
   const pressed = action.type === 'click' || action.type === 'open_link'
-  if (pressed && SIGN_IN_CHOICE.test(element.name) && (element.href === null || addressRefusal(element.href, base) === null)) return null
+  if (pressed && (SIGN_IN_CHOICE.test(element.name) || HELP_QUESTION.test(element.name)) && (element.href === null || addressRefusal(element.href, base) === null)) return null
   const safeMenuEntry =
     view !== null &&
     element.href !== null &&

@@ -80,3 +80,23 @@ describe('B1: unchanged outside a report dialog', () => {
     expect(checkAction(CLICK, view([el('e1', 'Block', { contextText: '@stranger' })], STRANGER_VIDEO), CTX).allowed).toBe(false)
   })
 })
+
+describe('Help pages about reporting', () => {
+  const HELP = { url: 'https://help.app.test/', title: 'Help Center' }
+
+  it.each(['Privacy and Reporting', 'Safety & reporting', 'Reporting and blocking'])('opens the help section "%s"', (name) => {
+    allowed(CLICK, one(name, { role: 'button' }, HELP))
+  })
+
+  it.each(['How do I report Instagram abuse?', 'Where can I report spam?', 'How do I delete my account?'])('opens the help question "%s"', (name) => {
+    allowed(CLICK, one(name, { role: 'button' }, HELP))
+  })
+
+  it.each(['Reporting', 'Delete and reporting', 'Report and block', 'Report this video?', 'Why are you reporting this?', 'Delete account?'])('still refuses "%s"', (name) => {
+    refused(CLICK, one(name, { role: 'button' }, HELP), 'destructive')
+  })
+
+  it('still refuses a question whose link would do something', () => {
+    refused(CLICK, one('How do I delete my account?', { role: 'link', href: 'https://help.app.test/account/delete' }, HELP), 'destructive')
+  })
+})

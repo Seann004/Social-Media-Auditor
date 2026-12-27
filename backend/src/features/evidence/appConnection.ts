@@ -72,6 +72,9 @@ const connectedUnlessBare = (account: AppView): SignInCheck => (showsTooLittle(a
 /** The app's log-in: its form, or any page on its log-in address, such as one that asks for the name first. */
 export const isLogInPage = (view: AppView): boolean => showsSignInForm(view) || isOnLogInAddress(view)
 
+/** The app's log-in, or a page with a plain "Log in": its links are a visitor's, and say nothing about the account's own settings. */
+export const looksLikeVisitorsPage = (view: AppView): boolean => isLogInPage(view) || signInOffers(view).some((offer) => PLAIN_OFFER.test(offer))
+
 /** What an account's page says without a visitor's beside it, or null. */
 function saysByItself(account: AppView): SignInCheck | null {
   if (showsSignInForm(account)) return SIGNED_OUT

@@ -47,13 +47,17 @@ export const DESTRUCTIVE_ACTION = new RegExp(
       // Tipping money, not advice ("Tips for Parents", "Safety tips").
       '(?<!(?:safety|privacy|security|parenting|parent|parents|wellbeing|helpful)\\s)tips?(?!\\s(?:for|on|about)\\b)', 'tipping', 'top ?ups?', 'recharg\\w*', 'orders?', 'ordering', 'unlock\\w*', 'membership\\w*',
       // Sending a report, not the published reports a transparency page lists (sending is also refused by its own rule).
-      'report(?!s\\b)\\w*', 'confirm\\w*', 'unsend\\w*', 'unfollow\\w*', 'leav(?:e|es|ing)', 'clear\\w*', 'permanent\\w*',
+      // "Privacy and Reporting" names a topic of a help page; "Reporting" alone may be a control.
+      'report(?!s\\b|ing\\b)\\w*', '(?<!\\b(?:and|or)\\s)reporting(?!\\s(?:and|or)\\s)', 'confirm\\w*', 'unsend\\w*', 'unfollow\\w*', 'leav(?:e|es|ing)', 'clear\\w*', 'permanent\\w*',
       'log ?out', 'log ?off', 'sign ?out', 'end session', 'other sessions', 'supprim\\w*', 'elimin\\w*', 'borrar', 'l[öo]e?schen',
       'entfern\\w*', 'pagar', 'comprar', 'acheter', 'kaufen', 'bezahlen', 'cerrar sesi[oó]n', 'd[ée]connexion', 'abmelden',
     ].join('|') +
     ')\\b',
   'i',
 )
+
+/** The whole label of a help question ("How do I report abuse?", "Where can I delete a post?"): pressing it shows the answer. */
+export const HELP_QUESTION = /^\s*(?:how|where) (?:do i|can i|do you|can you|to)\b[^?]*\?\s*$/i
 
 /**
  * The whole label of a sign-in method choice ("Use phone or email", "Log in with phone"): it only opens the sign-in form for

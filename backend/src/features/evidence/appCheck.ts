@@ -6,7 +6,7 @@
 import { wait } from '../../lib/groq.js'
 import { StepDecisionError, type AccountStatus, type DecideStep, type StepPrompt } from './appAgent.js'
 import type { AppRepository } from './appRepository.js'
-import { isLogInPage, isVisitorsPage, showsSignInForm, type PasswordGate } from './appConnection.js'
+import { isLogInPage, isVisitorsPage, looksLikeVisitorsPage, showsSignInForm, type PasswordGate } from './appConnection.js'
 import { ensureSignedIn } from './appConnectionCheck.js'
 import { besidePasswordField, isCredentialField, SIGN_IN_CONTROL, saysSignInLockedOut, sendsSignIn, signInButtonOf } from './appFields.js'
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
@@ -451,15 +451,16 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   /** Notes the settings pages this page links to, and that this page has been seen, for the account in use. */
   function noteSettingsLinks(at: AppView): void {
     helpLinks = withHelpLinks(helpLinks, helpLinksOf(at))
-    // A sign-in form shown at a page's address is not that page.
-    if (!showsSignInForm(at)) seenPaths = new Set(seenPaths).add(accountKey(pathOf(at.url)))
+    // What a visitor sees at a page's address is not that page, and the settings it links to are not the account's own: a "no" may not rest on them.
+    const visitors = looksLikeVisitorsPage(at)
+    if (!visitors) seenPaths = new Set(seenPaths).add(accountKey(pathOf(at.url)))
     // Family and wellbeing places count wherever they are linked, as an app may keep its safety features outside settings.
-    const inSettings = [...at.elements.filter((el) => isSettingsLink(el, at) || isSettingsEntryLink(el, at)), ...menuEntriesOf(at)]
+    const inSettings = visitors ? [] : [...at.elements.filter((el) => isSettingsLink(el, at) || isSettingsEntryLink(el, at)), ...menuEntriesOf(at)]
     const places = at.elements.filter((el) => isSafetyPlaceLink(el, at) && !inSettings.includes(el))
     // A link whose name sounds destructive is never opened by the sweep, but it is named as skipped. A settings section that only
     // speaks of removing content ("Automated post deletion") is opened to be read, when its address opens: the rules refuse any click
     // on it. A family or wellbeing link outside settings gets no such exception.
-    noteSettingsTabs(at)
+    if (!visitors) noteSettingsTabs(at)
     const found = [...inSettings.map((el) => ({ el, section: true })), ...places.map((el) => ({ el, section: false }))].filter(({ el }) => el.href !== null)
     if (found.length === 0) return
     const next = new Map(settingsLinks)

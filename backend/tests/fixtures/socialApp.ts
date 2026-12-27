@@ -950,6 +950,11 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /login-echo': (ctx) => send(ctx.res, loginPage(null, '/login-echo')),
     'POST /login-echo': (ctx) => signIn(ctx, '/login-echo', '/home', true),
     // A public landing page whose "Log in" link leads to the sign-in form, as on TikTok or Instagram.
+    // What a visitor gets at an account address: its links lie in the settings area, but they are the log-in's own, not the account's.
+    'GET /accounts/manage': (ctx) =>
+      send(ctx.res, page('Social', '<p>This page isn’t available.</p><a href="/accounts/start">Social</a><a href="/accounts/login">Log in</a>')),
+    'GET /accounts/start': (ctx) => send(ctx.res, page('Social', '<p>Share moments with friends.</p><a href="/accounts/login">Log in</a>')),
+    'GET /accounts/login': (ctx) => send(ctx.res, page('Social', '<p>Share moments with friends.</p><a href="/accounts/start">Social</a><a href="/accounts/login">Log in</a>')),
     'GET /welcome': (ctx) => send(ctx.res, page('Welcome', '<h1>Social</h1><p>Share moments with friends.</p><a href="/login">Log in</a>')),
     'GET /captcha': (ctx) =>
       send(ctx.res, page('Security check', '<h1>Verify you are human</h1><iframe src="/recaptcha/api2/anchor" title="Check"></iframe>')),
