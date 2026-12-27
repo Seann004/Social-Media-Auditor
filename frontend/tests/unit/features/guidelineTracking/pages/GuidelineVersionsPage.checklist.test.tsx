@@ -131,6 +131,17 @@ describe('checklist versions in the version history', () => {
     await waitFor(() => expect(excel.exportChecklistVersion).toHaveBeenCalledWith(expect.objectContaining({ id: 'G1' }), 'c2.0'))
   })
 
+  it('lists the checklist versions of a guideline with no PDF in the history card', async () => {
+    api.fetchTracking.mockResolvedValue(state({ source: null, versions: [], checks: [] }))
+    api.fetchChecklistVersions.mockResolvedValue(list({ versions: [summary('1.1', null), summary('1.0', null, { changes: null })] }))
+    const user = open()
+    const history = await screen.findByRole('region', { name: 'Version history' })
+    const versions = await within(history).findByRole('list', { name: 'Checklist versions' })
+    expect(within(versions).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual(['Checklist v1.1', 'Checklist v1.0'])
+    await user.click(within(versions).getByRole('button', { name: 'Edit from v1.0' }))
+    await waitFor(() => expect(api.editChecklistVersion).toHaveBeenCalledWith('G1', 'c1.0'))
+  })
+
   it('lists checklist versions with no PDF in the history on their own', async () => {
     api.fetchChecklistVersions.mockResolvedValue(list({ versions: [summary('1.1', null), summary('1.0', 9, { changes: null })] }))
     open()

@@ -153,7 +153,7 @@ function VersionsOf({ id }: { id: string }) {
               <h2 id="history-title" className="text-base font-semibold text-slate-900 px-5 md:px-6 py-4 border-b border-slate-100">Version history</h2>
               {state.versions.length === 0 ? (
                 <p className="text-sm text-slate-500 px-5 md:px-6 py-8 text-center">
-                  No version is saved yet. {isAdmin ? 'Track the web address above, or upload the PDF.' : 'An admin can track its web address or upload the PDF.'}
+                  No PDF version is saved yet. {isAdmin ? 'Track the web address above, or upload the PDF.' : 'An admin can track its web address or upload the PDF.'}
                 </p>
               ) : (
                 <VersionList guidelineId={id} versions={state.versions} isAdmin={isAdmin} busy={busy !== null}
@@ -161,7 +161,7 @@ function VersionsOf({ id }: { id: string }) {
                   onRename={(version) => setDialog({ kind: 'rename', version })}
                   onDelete={(version) => setDialog({ kind: 'delete', version })} checklist={checklistRows} />
               )}
-              {checklistRows && state.versions.length > 0 && <ChecklistWithoutPdf guidelineId={id} pdfs={state.versions} checklist={checklistRows} />}
+              {checklistRows && <ChecklistWithoutPdf guidelineId={id} pdfs={state.versions} checklist={checklistRows} />}
             </section>
             <CheckLog checks={state.checks} versions={state.versions} />
           </div>
@@ -205,13 +205,13 @@ function Skeleton() {
   )
 }
 
-/** Checklist versions whose PDF is gone or was never kept: they have no row above to sit under. */
+/** Checklist versions whose PDF is gone or was never kept (all of them when there is no PDF): they have no row above to sit under. */
 function ChecklistWithoutPdf({ guidelineId, pdfs, checklist: { list, ...actions } }: { guidelineId: string; pdfs: readonly GuidelineVersion[]; checklist: ChecklistUnderPdfs }) {
   const kept = new Set(pdfs.map((v) => v.versionNo))
   const versions = list.versions.filter((v) => !v.basedOn || v.basedOn.deleted || !kept.has(v.basedOn.versionNo))
   const draft = list.draft && (list.draft.madeFrom === null || !kept.has(list.draft.madeFrom)) ? list.draft : null
   if (versions.length === 0 && !(actions.isAdmin && draft)) return null
-  const label = 'Checklist versions without a PDF in this list'
+  const label = pdfs.length > 0 ? 'Checklist versions without a PDF in this list' : 'Checklist versions'
   return (
     <div className="px-5 md:px-6 py-4 border-t border-slate-100">
       <p className="text-xs font-semibold text-slate-600">{label}</p>

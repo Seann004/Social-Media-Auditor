@@ -7,7 +7,7 @@ import type { Guideline } from '../../../types'
 import { versionParts } from '../../guidelines/versionParts'
 import { fetchChecklistVersions, fetchTracking, fetchVersionFile } from '../api'
 import { fileSize, shownDate, versionTitle } from '../format'
-import { checklistPath } from '../paths'
+import { versionsPath } from '../paths'
 import type { ChecklistVersionSummary, GuidelineVersion } from '../types'
 import { exportChecklistVersion } from '../versionExcel'
 import { FIELD, FOCUS, LABEL } from './styles'
@@ -196,7 +196,7 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
           </div>
           {error && <p role="alert" className="text-xs text-rose-600">{error}</p>}
           <div className="flex items-center justify-between gap-3 pt-1">
-            <Link to={checklistPath(guideline.id)} onClick={() => setOpen(false)} className={`text-xs font-semibold text-blue-600 hover:text-blue-700 rounded-md ${FOCUS}`}>
+            <Link to={versionsPath(guideline.id)} onClick={() => setOpen(false)} className={`text-xs font-semibold text-blue-600 hover:text-blue-700 rounded-md ${FOCUS}`}>
               All checklist versions
             </Link>
             <Button size="sm" onClick={() => void download()} disabled={!picked || downloading}>

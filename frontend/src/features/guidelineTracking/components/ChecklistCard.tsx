@@ -8,7 +8,7 @@ import { checklistPath } from '../paths'
 import type { ChecklistVersionList } from '../types'
 import { CARD } from './styles'
 
-/** The checklist version the library uses, and the way to its versions. Left out when there is none. */
+/** The checklist version the library uses, and for admins the way to the editor. Left out when there is none. */
 export default function ChecklistCard({ guidelineId, isAdmin }: { guidelineId: string; isAdmin: boolean }) {
   const [list, setList] = useState<ChecklistVersionList | null>(null)
 
@@ -30,7 +30,7 @@ export default function ChecklistCard({ guidelineId, isAdmin }: { guidelineId: s
         <p><strong className="font-semibold text-slate-900">Checklist v{current.number}</strong> · {current.itemCount} {current.itemCount === 1 ? 'question' : 'questions'}</p>
         {isAdmin && list.draft && <p className="text-xs text-amber-800 mt-0.5">Unsaved changes: {questionChanges(list.draft.changes)}</p>}
       </div>
-      <Link to={checklistPath(guidelineId)} className={buttonClasses('secondary', 'xs')}>Checklist versions</Link>
+      {isAdmin && <Link to={checklistPath(guidelineId)} className={buttonClasses('secondary', 'xs')}>Edit checklist</Link>}
     </section>
   )
 }

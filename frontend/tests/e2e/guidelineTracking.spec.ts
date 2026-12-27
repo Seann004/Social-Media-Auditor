@@ -361,8 +361,8 @@ test('an admin edits a checklist question and saves it as checklist v1.1', async
   await installTrackingStub(page)
   await seedCoreSession(page, ADMIN)
   await page.goto(`/guidelines/${ID}/versions`)
-  await page.getByRole('region', { name: 'Checklist' }).getByRole('link', { name: 'Checklist versions' }).click()
-  await expect(page.getByRole('heading', { name: 'Checklist versions' })).toBeVisible()
+  await page.getByRole('region', { name: 'Checklist' }).getByRole('link', { name: 'Edit checklist' }).click()
+  await expect(page.getByRole('heading', { name: 'Edit checklist' })).toBeVisible()
   await page.getByRole('listitem', { name: 'Are accounts of children reviewed?' }).getByRole('button', { name: 'Edit' }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit question' })
   await dialog.getByLabel('Question').fill('Are accounts of children private?')
@@ -372,9 +372,7 @@ test('an admin edits a checklist question and saves it as checklist v1.1', async
   await bar.getByRole('button', { name: 'Save as v1.1' }).click()
   await page.getByRole('dialog', { name: 'Save checklist v1.1?' }).getByRole('button', { name: 'Save v1.1' }).click()
   await expect(page.getByRole('status')).toHaveText('Saved checklist v1.1.')
-  const first = page.getByRole('list', { name: 'Checklist versions' }).getByRole('listitem').first()
-  await expect(first).toContainText('v1.1')
-  await expect(first).toContainText('Current')
+  await expect(page.getByText(/the library uses v1\.1/)).toBeVisible()
 })
 
 for (const width of [390, 820, 1440]) {

@@ -74,7 +74,7 @@ describe('ChecklistUpdatesPage', () => {
     expect(screen.getAllByRole('article').map((a) => /item\s*(\d+\.\d+)/.exec(a.textContent ?? '')?.[1] ?? null)).toEqual(['2.4', '2.10', '3.1', '10.1', null])
   })
 
-  it('saves only what the admin changed in it into the draft, and links to the checklist versions', async () => {
+  it('saves only what the admin changed in it into the draft, and links to the checklist editor', async () => {
     api.acceptUpdate.mockResolvedValue({ suggestions: [decided('accepted'), added, removed] })
     const user = open()
     const shown = await card(/Change item 2\.1/)
@@ -89,7 +89,7 @@ describe('ChecklistUpdatesPage', () => {
     expect(reload).not.toHaveBeenCalled()
     const status = screen.getByRole('status')
     expect(status).toHaveTextContent('Added to your draft. Save it as a new checklist version when you are ready.')
-    expect(within(status).getByRole('link', { name: 'Checklist versions' })).toHaveAttribute('href', '/guidelines/G1/checklist')
+    expect(within(status).getByRole('link', { name: 'Edit checklist' })).toHaveAttribute('href', '/guidelines/G1/checklist')
     expect(screen.getByRole('heading', { name: /2 updates wait/i })).toBeInTheDocument()
   })
 

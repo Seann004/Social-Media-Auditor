@@ -66,7 +66,7 @@ export default function ChecklistUpdatesPage() {
           <p role="status" className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5">
             {done === 'kept' ? 'The checklist stays as it is.' : (
               <>Added to your draft. Save it as a new checklist version when you are ready.{' '}
-                <Link to={checklistPath(id)} className={`font-semibold underline rounded ${FOCUS}`}>Checklist versions</Link></>
+                <Link to={checklistPath(id)} className={`font-semibold underline rounded ${FOCUS}`}>Edit checklist</Link></>
             )}
           </p>
         )}
