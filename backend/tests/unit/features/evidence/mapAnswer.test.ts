@@ -198,3 +198,54 @@ describe('an item that asks for an opinion', () => {
     expect(ai.asked[0]?.pages[0]).toHaveProperty('readingAge', expect.any(Number))
   })
 })
+
+describe('the second check', () => {
+  const asked: Parameters<NonNullable<JudgeKit['secondCheck']['current']>>[0][] = []
+  const saying = (verdict: { supported: boolean; isUnread?: true }) => {
+    asked.length = 0
+    kit.secondCheck.current = async (input) => (asked.push(input), { ...verdict, tokensUsed: 10 })
+  }
+  const searched = async () => {
+    await savePages(kit, saving.id, TEEN, [{ at: '/alerts', title: 'Alerts', texts: ['Quiet hours are on.'] }])
+    await saveSweep(kit, saving.id, TEEN, ['Alerts'])
+    await saveOfficial()
+  }
+
+  it('is told that a quoted answer rests on a quote', async () => {
+    saying({ supported: true })
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    await answer(mapAi(quoting(PRIVATE_TEXT)))
+    expect(asked[0]).toMatchObject({ claim: 'yes', rests: { on: 'quote', finding: 'shown' } })
+  })
+
+  it('gets the picture that an answer rests on, and can doubt it', async () => {
+    saying({ supported: false })
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const judgement = await answer(mapAi((q, before) => (before === 0 ? replying({ finding: 'unclear', wantPictures: ['S1'] }) : replying({ pictureProof: [q.pages[0]?.page] }))))
+    expect(asked[0]).toMatchObject({ rests: { on: 'picture' }, pictures: [Buffer.from('a picture')] })
+    expect(judgement).toMatchObject({ result: 'yes', verifiedAnswer: false })
+  })
+
+  it.each(['no', 'not_applicable'])('takes a "%s" back that rests on a search, when it does not agree', async (absenceMeans) => {
+    saying({ supported: false })
+    await searched()
+    const judgement = await answer(mapAi(() => replying({ finding: 'not_found', absenceMeans, reason: 'No page offers it.' })))
+    expect(asked[0]).toMatchObject({ claim: absenceMeans, rests: { on: 'search', searched: expect.arrayContaining(['screen: Alerts', 'help: Help a']) } })
+    expect(judgement).toMatchObject({ result: null, verifiedAnswer: false })
+    expect((await judgement.store())?.reason).toContain('a second check')
+  })
+
+  it('leaves a quoted answer it does not agree with, marked as doubtful', async () => {
+    saying({ supported: false })
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const stored = await (await answer(mapAi(quoting(PRIVATE_TEXT)))).store()
+    expect(stored?.suggestedResult).toBe('yes')
+    expect(stored?.flags.map((f) => f.type)).toContain('second_check_unconfirmed')
+  })
+
+  it('never counts as agreement when it cannot be read', async () => {
+    saying({ supported: true, isUnread: true })
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    expect(await answer(mapAi(quoting(PRIVATE_TEXT)))).toMatchObject({ result: 'yes', proven: false })
+  })
+})

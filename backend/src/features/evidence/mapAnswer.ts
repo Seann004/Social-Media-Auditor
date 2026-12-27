@@ -9,7 +9,7 @@ import { readMapPages, type AppMap, type MapPage } from './appMap.js'
 import { SETTINGS_SWEEP_DONE } from './appSteps.js'
 import type { StoppedBy } from './appTypes.js'
 import type { AssessedItem, AssessItem } from './assess.js'
-import type { QuoteAccount } from './claimCheck.js'
+import type { ClaimRests, QuoteAccount } from './claimCheck.js'
 import { APP_JUDGE_TOKENS, MAP_MAX_INPUT_TOKENS, MAP_MAX_PICTURES, MAX_OUTPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
 import type { ItemPlace } from './itemPlaceTypes.js'
@@ -39,8 +39,8 @@ export interface MapAnswerInput {
 
 interface Reply {
   reply: MapReply
-  /** The labels of the pages whose picture the AI was shown before it gave this reply. */
-  seen: ReadonlySet<string>
+  /** The pictures the AI was shown before it gave this reply, by page label. */
+  seen: ReadonlyMap<string, Buffer>
 }
 
 async function ask(ctx: RunCtx, meter: TokenMeter, user: AiPart[]): Promise<MapReply | null> {
@@ -79,12 +79,12 @@ async function askOfPages(ctx: RunCtx, { item, meter, cap }: MapAnswerInput, boo
   const question = questionParts(book, item)
   const first = (await ask(ctx, meter, question)) ?? (hasRoom() ? await ask(ctx, meter, question) : null)
   if (first === null) return null
-  const fromText: Reply = { reply: first, seen: new Set() }
+  const fromText: Reply = { reply: first, seen: new Map() }
   if (first.wantPictures.length === 0 || !hasRoom()) return fromText
   const pictures = await picturesOf(ctx, book, first.wantPictures)
   if (pictures.length === 0) return fromText
   const second = await ask(ctx, meter, questionParts(book, item, pictures))
-  return second === null ? fromText : { reply: second, seen: new Set(pictures.map((p) => p.label)) }
+  return second === null ? fromText : { reply: second, seen: new Map(pictures.map((p) => [p.label, p.jpeg])) }
 }
 
 /** The account whose screen, or whose record of opened settings, a passage is from. */
@@ -109,13 +109,16 @@ interface Found {
   decision: Decision
   /** Why a person must decide, whatever the answer rests on. */
   needsPerson: string | null
+  /** The pages whose picture is the only proof. */
   pictures: readonly MapPage[]
+  jpegs: readonly Buffer[]
+  rests: ClaimRests
 }
 
 const notHigh = (confidence: AssessedItem['confidence']): AssessedItem['confidence'] => (confidence === 'high' ? 'medium' : confidence)
 
 /** The answer as every judge gives it, with its quotes still to be stored. */
-function assessedOf({ item, map }: MapAnswerInput, reply: MapReply, quotes: AssessedItem['quotes'], { decision, needsPerson, pictures }: Found): AssessedItem {
+function assessedOf({ item, map }: MapAnswerInput, reply: MapReply, quotes: AssessedItem['quotes'], { decision, needsPerson, pictures }: Pick<Found, 'decision' | 'needsPerson' | 'pictures'>): AssessedItem {
   const { result, basis, reason } = decision
   const isByAbsence = basis === 'absence'
   const seenIn = pictures.length === 0 ? undefined : `Seen in the picture of ${pictures.map((p) => `"${p.title}"`).join(', ')}.`
@@ -139,20 +142,34 @@ function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply,
   const { map, memory, place, stoppedBy } = input
   const sent = new Map(round.selected.map((p) => [p.id, p]))
   const verified = draftQuotes({ quotes } as AssessedItem, sent, round).filter((d) => d.verified && !d.text.includes(SETTINGS_SWEEP_DONE))
-  const pictures = reply.pictureProof.flatMap((label) => (seen.has(label) ? (book.pageOf.get(label) ?? []) : []))
+  const shown = [...new Set(reply.pictureProof)].flatMap((label) => {
+    const [page, jpeg] = [book.pageOf.get(label), seen.get(label)]
+    return page === undefined || jpeg === undefined ? [] : [{ page, jpeg }]
+  })
   const state = placeIsComplete({ map, place, accounts: memory.accounts, leftOut, isStopped: stoppedBy !== null })
   const decision = decideResult({
     finding: reply.finding,
-    hasProof: verified.length > 0 || pictures.length > 0,
+    hasProof: verified.length > 0 || shown.length > 0,
     absenceMeans: reply.absenceMeans,
     place: state,
     isPlatformWord: place?.group === 'word',
   })
-  if (decision.result === null) return { decision, needsPerson: null, pictures: [] }
-  const isByPicture = verified.length === 0 && pictures.length > 0 && decision.basis !== 'absence'
+  const { finding } = reply
+  if (decision.result === null) return { decision, needsPerson: null, pictures: [], jpegs: [], rests: { on: 'quote', finding } }
+  const isBySearch = decision.basis === 'absence'
+  const isByPicture = verified.length === 0 && !isBySearch
   const quotedPages = map.pages.filter((page) => verified.some((d) => d.passage?.pageId === page.pageId))
   const isOpinion = asksOpinion(place, reply) && !isMeasured(place, quotedPages)
-  return { decision, needsPerson: isByPicture ? NEEDS_PERSON.picture : isOpinion ? NEEDS_PERSON.opinion : null, pictures: isByPicture ? pictures : [] }
+  const readingAges = place?.measure === 'plain' ? quotedPages.flatMap((p) => readingAgeOf(p) ?? []) : []
+  return {
+    decision,
+    needsPerson: isByPicture ? NEEDS_PERSON.picture : isOpinion ? NEEDS_PERSON.opinion : null,
+    pictures: isByPicture ? shown.map((s) => s.page) : [],
+    jpegs: isByPicture ? shown.map((s) => s.jpeg) : [],
+    rests: isBySearch
+      ? { on: 'search', finding, searched: map.pages.map((p) => `${p.kind}: ${p.title}`) }
+      : { on: isByPicture ? 'picture' : 'quote', finding, ...(readingAges.length === 0 ? {} : { readingAge: Math.max(...readingAges) }) },
+  }
 }
 
 const unanswered = (ctx: RunCtx, item: AssessItem, batch: BatchContext, reason: string): Judgement => {
@@ -197,7 +214,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
   }
   const quotes = answer.reply.quotes.map((q) => ({ passageId: book.passageOf.get(q.passageId)?.id ?? null, text: q.text }))
   const found = findingOf(input, book, answer, quotes, asked, reading.leftOut)
-  const results = await confirmClaims(ctx, item, [assessedOf(input, answer.reply, quotes, found)], meter, accountsOf(input))
+  const results = await confirmClaims(ctx, item, [assessedOf(input, answer.reply, quotes, found)], meter, accountsOf(input), { rests: found.rests, ...(found.jpegs.length === 0 ? {} : { pictures: found.jpegs }) })
 
   const round: Round = { ...asked, results }
   const isDoubted = results[0]?.secondCheckUnconfirmed === true

@@ -132,3 +132,29 @@ describe('verifyClaim: the test account a quote came from', () => {
     expect(system).toMatch(/not marked untouched never shows a default/)
   })
 })
+
+describe('verifyClaim: what the answer rests on', () => {
+  const askedWith = async (input: Partial<Parameters<typeof verifyClaim>[0]>) => {
+    fetchMock.mockResolvedValueOnce(reply({ verdict: 'supports' }))
+    await verifyClaim({ item: ITEM, claim: 'no', quotes: ['A quote.'], apiKey: 'k', model: 'openai/gpt-oss-120b', ...input })
+    return JSON.parse(JSON.parse(fetchMock.mock.calls[0][1].body).messages[1].content)
+  }
+
+  it('is told the finding, and the measured reading age', async () => {
+    expect(await askedWith({ rests: { on: 'quote', finding: 'opposite_shown', readingAge: 17 } })).toMatchObject({ rests: { on: 'quote', finding: 'opposite_shown', readingAge: 17 } })
+  })
+
+  it('is told every page that was searched, and the whole record of opened settings', async () => {
+    const record = `Every settings section found was opened. ${'Privacy, '.repeat(120)}Blocked accounts`
+    const sent = await askedWith({ quotes: [record], notFound: true, rests: { on: 'search', finding: 'not_found', searched: ['screen: Privacy', 'help: Teens'] } })
+    expect(sent).toMatchObject({ quotes: [record], rests: { on: 'search', searched: ['screen: Privacy', 'help: Teens'] } })
+  })
+
+  it('gets the picture an answer rests on', async () => {
+    const seen: unknown[] = []
+    const ask = async (opts: { user: unknown }) => (seen.push(opts.user), { content: { verdict: 'supports' }, tokens: 9, costTokens: 4 })
+    const result = await verifyClaim({ item: ITEM, claim: 'yes', quotes: [], apiKey: 'k', model: 'claude-test', rests: { on: 'picture', finding: 'shown' }, pictures: [Buffer.from('jpg')] }, ask)
+    expect(result).toEqual({ supported: true, tokensUsed: 4 })
+    expect(seen[0]).toEqual([expect.objectContaining({ type: 'text' }), { type: 'image', mediaType: 'image/jpeg', data: Buffer.from('jpg').toString('base64') }])
+  })
+})

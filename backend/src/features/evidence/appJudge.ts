@@ -16,7 +16,7 @@ import { normaliseForMatch } from './quotes.js'
 import { hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, queryOf, storeRound, takeCloseUps, storeSuggestion, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
 import { isFullSweep } from './appSteps.js'
-import { unconfirmedClaim, type AccountQuote, type QuoteAccount } from './claimCheck.js'
+import { unconfirmedClaim, withdrawnClaim, type AccountQuote, type ClaimCheckInput, type QuoteAccount } from './claimCheck.js'
 import { abortable, isGroqLimit, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { PageSummary, Passage, SuggestedResult, Suggestion } from './types.js'
 
@@ -261,7 +261,8 @@ function honestNotFound(results: AssessedItem[], check: { swept: boolean; stoppe
 /**
  * A yes or no that has quotes gets a second look when the server is set up for it. A claim the quotes
  * do not show becomes "no answer". Errors of the second call never lose the first answer, except an abort
- * and a Groq limit, which end the check as they would anywhere else.
+ * and a Groq limit, which end the check as they would anywhere else. `rests`: what an answer from the saved pages rests on; one
+ * that rests on a search or a picture is checked without a quote too, and one on a search is taken back when it isn't agreed with.
  */
 export async function confirmClaims(
   ctx: RunCtx,
@@ -269,7 +270,9 @@ export async function confirmClaims(
   results: AssessedItem[],
   meter: TokenMeter,
   accountOf: (passageId: string | null) => QuoteAccount | undefined,
+  { rests, pictures }: Pick<ClaimCheckInput, 'rests' | 'pictures'> = {},
 ): Promise<AssessedItem[]> {
+  const isSearch = rests?.on === 'search'
   const verify = ctx.deps.app?.verifyClaim
   if (!verify) return results
   const checked: AssessedItem[] = []
@@ -281,17 +284,18 @@ export async function confirmClaims(
         const account = accountOf(q.passageId)
         return account === undefined ? q.text : { text: q.text, account }
       })
-    if ((claim !== 'yes' && claim !== 'no') || quotes.length === 0) {
+    const isClaim = claim === 'yes' || claim === 'no' || (claim === 'not_applicable' && isSearch)
+    if (!isClaim || (quotes.length === 0 && !isSearch && rests?.on !== 'picture')) {
       checked.push(r)
       continue
     }
     try {
       const verdict = await abortable(
-        verify({ item, claim, quotes, apiKey: ctx.deps.apiKey, model: ctx.deps.model, signal: ctx.signal, ...(r.notFoundAfterSearch ? { notFound: true } : {}) }),
+        verify({ item, claim, quotes, apiKey: ctx.deps.apiKey, model: ctx.deps.model, signal: ctx.signal, ...(r.notFoundAfterSearch ? { notFound: true } : {}), ...(rests === undefined ? {} : { rests }), ...(pictures === undefined ? {} : { pictures }) }),
         ctx.signal,
       )
       meter.add(verdict.tokensUsed)
-      if (!verdict.supported) checked.push(unconfirmedClaim(r))
+      if (!verdict.supported) checked.push(isSearch ? withdrawnClaim(r) : unconfirmedClaim(r))
       else checked.push(verdict.isUnread === true ? r : { ...r, secondCheckAgreed: true })
     } catch (err) {
       if (ctx.signal.aborted || isGroqLimit(err)) throw err
