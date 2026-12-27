@@ -499,6 +499,10 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
     if (method === 'GET' && path === '/guideline-tracking') return json(route, [])
     if (method === 'GET' && path === '/guideline-tracking/known-sources') return json(route, [])
     if (method === 'GET' && path === '/notifications') return json(route, { notifications: [], unread: 0 })
+    // The Generator page asks once whether Claude is set up: this server has no Claude key (the real route's other values).
+    if (method === 'GET' && path === '/generator/whole-document/info') {
+      return json(route, { available: false, model: 'claude-sonnet-5-5', inputPerMTok: 2, outputPerMTok: 10, maxChars: 1_500_000 })
+    }
     if (method === 'GET' && path === '/guidelines') return json(route, [{ ...GUIDELINE, itemCount: CORE_ITEMS.length }])
     if (method === 'GET' && (path === '/guidelines/items' || path === `/guidelines/${GUIDELINE.guidelineId}/items`)) {
       return json(route, CORE_ITEMS.map((it, i) => itemRow(GUIDELINE.guidelineId, it.key, it.text, i)))
