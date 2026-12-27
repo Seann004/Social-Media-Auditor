@@ -42,17 +42,25 @@ export function placeOf(change: Change, side: Side): number | null {
   return first ? first.page - 1 + first.y : text.page - 1
 }
 
-/** The boxes coloured on the page: the changed words, or all of a text that moved, since none of its words changed. */
+/** Where a change is on a side, by its text or its gap mark: the page it starts on (from 1), and its first and last place. */
+export function spotIn(marks: PageMarks, changeId: number): { page: number; from: number; to: number } | null {
+  const boxes = [...marks.values()].flat().filter((m) => m.changeId === changeId).flatMap((m) => [...m.rects, ...m.carets])
+  if (boxes.length === 0) return null
+  const [from, to] = [Math.min(...boxes.map((b) => b.page - 1 + b.y)), Math.max(...boxes.map((b) => b.page - 1 + b.y + b.h))]
+  return { page: Math.floor(from) + 1, from, to }
+}
+
+/** The boxes coloured on the page: the changed words, or all of a text that moved. */
 export const wordBoxes = ({ type, rects }: Pick<Mark, 'type' | 'rects'>): readonly HighlightRect[] =>
   type === 'moved' ? rects : rects.filter((r) => r.strong)
 
-/** The rest of the sentence around the changed words: outlined only while the change is picked. */
+/** The rest of the sentence around the changed words: outlined only while the change is active. */
 export const sentenceBoxes = ({ type, rects }: Pick<Mark, 'type' | 'rects'>): readonly HighlightRect[] =>
   type === 'moved' ? [] : rects.filter((r) => !r.strong)
 
-/** Red for words that went, green for words that came, violet for text that moved. Unchanged words get no colour. */
-export function markColour({ type, side }: Pick<Mark, 'type' | 'side'>): string {
-  if (type === 'moved') return 'bg-violet-300/60'
+/** Red for words that went, green for words that came, violet for unchanged words of a text that moved. Other unchanged words get no colour. */
+export function markColour({ type, side }: Pick<Mark, 'type' | 'side'>, isChanged: boolean): string {
+  if (type === 'moved' && !isChanged) return 'bg-violet-300/60'
   return side === 'before' ? 'bg-rose-300/70' : 'bg-emerald-300/70'
 }
 

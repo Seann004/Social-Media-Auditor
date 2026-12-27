@@ -28,7 +28,7 @@ function documentOfOnePage(): PDFDocumentProxy {
 }
 
 const show = () => {
-  const view = render(<PdfPage document={documentOfOnePage()} index={0} width={300} height={400} marks={[]} selectedId={null} />)
+  const view = render(<PdfPage document={documentOfOnePage()} index={0} width={300} height={400} marks={[]} activeId={null} />)
   return { ...view, page: () => view.container.querySelector('[data-page]') }
 }
 
@@ -61,27 +61,28 @@ describe('marks on a page', () => {
   const word: HighlightRect = { page: 1, x: 0.2, y: 0.3, w: 0.2, h: 0.02, strong: true }
   const rest: HighlightRect = { ...word, x: 0.45, w: 0.3, strong: false }
   const mark = (rects: HighlightRect[]): Mark => ({ changeId: 5, type: 'modified', side: 'after', rects, carets: [] })
-  const showMarks = (marks: Mark[], selectedId: number | null = null) => {
+  const showMarks = (marks: Mark[], activeId: number | null = null) => {
     const onSelect = vi.fn()
-    const { container } = render(<PdfPage document={documentOfOnePage()} index={0} width={300} height={400} marks={marks} selectedId={selectedId} onSelect={onSelect} />)
+    const { container } = render(<PdfPage document={documentOfOnePage()} index={0} width={300} height={400} marks={marks} activeId={activeId} onSelect={onSelect} />)
     return { container, onSelect }
   }
 
   it('colours only the changed words of a change that is not picked', () => {
     const { container } = showMarks([mark([word, rest])])
     expect(container.querySelectorAll('[data-change="5"] span')).toHaveLength(1)
-    expect(container.querySelector('[data-sentence]')).toBeNull()
+    expect(container.querySelector('[data-sentence]')?.className).not.toContain('ring')
   })
 
   it('outlines the whole sentence of the picked change', () => {
     const { container } = showMarks([mark([word, rest])], 5)
     expect(container.querySelectorAll('[data-change="5"] span')).toHaveLength(1)
     expect(container.querySelectorAll('[data-change="5"] [data-sentence]')).toHaveLength(1)
+    expect(container.querySelector('[data-sentence]')?.className).toContain('ring')
   })
 
   it('shows a change without changed words only once it is picked', () => {
-    expect(showMarks([mark([rest])]).container.querySelector('[data-change="5"] span, [data-sentence]')).toBeNull()
-    expect(showMarks([mark([rest])], 5).container.querySelector('[data-sentence]')).not.toBeNull()
+    expect(showMarks([mark([rest])]).container.querySelector('[data-change="5"] span, [data-sentence].ring-1')).toBeNull()
+    expect(showMarks([mark([rest])], 5).container.querySelector('[data-sentence].ring-1')).not.toBeNull()
   })
 
   it('puts a bar in the margin beside each changed line, which picks the change', () => {

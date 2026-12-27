@@ -26,7 +26,7 @@ const mark: Mark = { changeId: 4, type: 'modified', side: 'after', rects: [word]
 /** The middle half of page 2. */
 function show(images: PageImages, marks: Mark[] = [], width = 300) {
   const onSelect = vi.fn()
-  const view = render(<PageSlice images={images} index={1} from={0.25} to={0.75} width={width} pageHeight={400} marks={marks} selectedId={null} onSelect={onSelect} />)
+  const view = render(<PageSlice images={images} index={1} from={0.25} to={0.75} width={width} pageHeight={400} marks={marks} activeId={null} onSelect={onSelect} />)
   return { container: view.container, slice: () => view.container.querySelector<HTMLElement>('[data-slice]'), onSelect }
 }
 

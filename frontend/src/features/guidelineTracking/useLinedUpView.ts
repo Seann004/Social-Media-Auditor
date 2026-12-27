@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { GAP, READING_LINE } from './pageLayout'
-import { drawingWindow, pageAt, rowAt, rowOfChange, rowsInView, type RowLayout } from './rowLayout'
+import { drawingWindow, pageAt, rowAt, rowOfChange, rowsInView, yOfPlace, type RowLayout } from './rowLayout'
 import type { Change, Side } from './types'
 
-/** What stays at the reading line when the rows are laid out again: a change asked for, or a point in a row. */
-type Target = { changeId: number } | { row: number; offset: number }
+/** What stays at the reading line when the rows are laid out again: a change or a place asked for, or a point in a row. */
+type Target = { changeId: number; side?: Side } | { side: Side; place: number } | { row: number; offset: number }
 
 /** What the lined-up view draws, and where the reader is. */
 export interface LinedUpView {
@@ -57,9 +57,9 @@ export function useLinedUpView(box: RefObject<HTMLDivElement>, layout: RowLayout
     if (!element || pageWidth === 0 || layout.rows.length === 0) return
     let y: number
     const wanted = target.current
-    if ('changeId' in wanted) {
-      const change = changes.find((c) => c.id === wanted.changeId)
-      const found = change ? rowOfChange(layout, change) : null
+    if (!('row' in wanted)) {
+      const change = 'changeId' in wanted ? changes.find((c) => c.id === wanted.changeId) : undefined
+      const found = 'place' in wanted ? yOfPlace(layout, wanted.side, wanted.place) : change ? rowOfChange(layout, change, wanted.side) : null
       if (!found) return
       y = found.y
       target.current = targetAt(layout, y)
@@ -72,9 +72,13 @@ export function useLinedUpView(box: RefObject<HTMLDivElement>, layout: RowLayout
     look()
   }, [box, changes, layout, pageWidth, look])
 
-  /** Brings a change to the reading line. */
-  const show = useCallback((changeId: number) => {
-    target.current = { changeId }
+  /** Brings a change to the reading line, where one side has it when that is given. */
+  const show = useCallback((changeId: number, side?: Side) => {
+    target.current = { changeId, side }
+    apply()
+  }, [apply])
+  const showPlace = useCallback((side: Side, place: number) => {
+    target.current = { side, place }
     apply()
   }, [apply])
 
@@ -92,5 +96,5 @@ export function useLinedUpView(box: RefObject<HTMLDivElement>, layout: RowLayout
     target.current = targetAt(layout, element.scrollTop - GAP + element.clientHeight * READING_LINE)
   }, [box, layout, pageWidth, look])
 
-  return { view, show, scrolled }
+  return { view, show, showPlace, scrolled }
 }

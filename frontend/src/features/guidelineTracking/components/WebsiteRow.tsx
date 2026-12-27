@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowsClockwiseIcon, ArrowSquareOutIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { checkTone, FREQUENCY_LABEL, shownTime, versionTitle } from '../format'
-import { updatesPath, versionsPath } from '../paths'
+import { versionsPath } from '../paths'
 import type { GuidelineOverview } from '../types'
 import PossibleVersion from './PossibleVersion'
 import { BADGE, FOCUS } from './styles'
@@ -53,11 +53,6 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
       </div>
       <Fact name="Latest version">
         {latest ?? <span className="text-slate-500">No version yet</span>}
-        {overview && overview.pendingUpdates > 0 && (
-          <Link to={updatesPath(guideline.id)} className={`block w-fit text-xs font-semibold text-blue-600 hover:text-blue-700 rounded-sm ${FOCUS}`}>
-            {overview.pendingUpdates} checklist {overview.pendingUpdates === 1 ? 'update' : 'updates'}
-          </Link>
-        )}
       </Fact>
       <Fact name={overview?.frequency ? FREQUENCY_LABEL[overview.frequency] : 'Checks'}>
         {overview?.tracked

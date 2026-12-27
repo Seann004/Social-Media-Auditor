@@ -4,8 +4,6 @@ export type TrackingMode = 'file' | 'link' | 'page'
 export type Frequency = 'daily' | 'weekly' | 'monthly' | 'manual'
 export type CheckStatus = 'first_version' | 'new_version' | 'unchanged' | 'failed'
 export type ChangeType = 'added' | 'removed' | 'modified' | 'moved'
-/** What a change does to the rule. 'different': it asks for something else, neither more nor less. */
-export type Direction = 'stricter' | 'looser' | 'same' | 'different'
 export type ChangeCounts = Record<ChangeType, number>
 
 export interface GuidelineSource {
@@ -38,8 +36,6 @@ export interface GuidelineVersion {
   changeCounts: ChangeCounts | null
   /** Null on a version found on the website that no admin has looked at yet. */
   reviewedAt: string | null
-  /** While the server works out what it means for the checklist. */
-  preparing: boolean
   createdBy: string | null
   createdAt: string
 }
@@ -74,8 +70,6 @@ export interface GuidelineOverview {
   lastDetail: string | null
   lastCheckedAt: string | null
   unreviewed: boolean
-  /** Checklist updates that wait for an admin. */
-  pendingUpdates: number
   /** A PDF a check found that may be the next edition, waiting for an admin. */
   possible: PossibleVersion | null
 }
@@ -170,12 +164,6 @@ export interface Caret {
   h: number
 }
 
-export interface Meaning {
-  direction: Direction
-  reason: string
-  by: 'rules' | 'ai'
-}
-
 export interface Change {
   id: number
   type: ChangeType
@@ -183,10 +171,6 @@ export interface Change {
   parts: ChangePart[]
   before: ChangeSide | null
   after: ChangeSide | null
-  /** Null when neither the rules nor AI have judged it. */
-  meaning: Meaning | null
-  /** Shared by the same edit made elsewhere in the document, such as a renamed term. Null when its place decides what it does. */
-  editKey: string | null
   /** Where words only one document has belong in the other. Missing from an older server's answer. */
   carets?: Caret[]
 }
@@ -225,10 +209,8 @@ export interface VersionComparison {
   changes: Change[]
   counts: ChangeCounts
   anchors: Anchor[]
-  /** How many changes have no meaning yet. */
-  unjudged: number
-  /** False when AI is not set up on the server. */
-  canAsk: boolean
+  /** How much of the older text still stands in the same order, from 0 to 1. Missing from an older server's answer. */
+  inPlace?: number
   /** Both documents cut into rows between their lines, in reading order. Missing from an older server's answer. */
   rows?: AlignedRow[]
   /** Per document, where each page's text starts and ends. Missing from an older server's answer. */
@@ -236,43 +218,6 @@ export interface VersionComparison {
 }
 
 export type Severity = 'critical' | 'major' | 'minor'
-
-export interface ChecklistUpdateChange {
-  clause: string | null
-  before: string | null
-  after: string | null
-  parts: ChangePart[]
-  direction: Direction | null
-  reason: string | null
-}
-
-/** A change to the library's checklist that a new version of the guideline leads to. An admin decides. */
-export interface ChecklistUpdate {
-  id: string
-  versionId: string
-  kind: 'edit' | 'remove' | 'add'
-  itemId: string | null
-  reference: string | null
-  category: string
-  severity: Severity
-  changes: ChecklistUpdateChange[]
-  oldQuestion: string | null
-  question: string | null
-  oldClauseText: string | null
-  clauseText: string | null
-  writtenBy: 'rules' | 'ai'
-  status: 'pending' | 'accepted' | 'rejected'
-  decidedAt: string | null
-  createdAt: string
-}
-
-/** What the admin wrote in place of the suggestion. */
-export interface AcceptUpdate {
-  question?: string
-  clauseText?: string | null
-  category?: string
-  severity?: Severity
-}
 
 export type Side = 'before' | 'after'
 

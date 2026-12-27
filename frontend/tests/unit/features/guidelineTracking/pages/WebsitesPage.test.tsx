@@ -26,7 +26,7 @@ const api = vi.mocked(trackingApi)
 const guideline = (id: string, name: string, over = {}) => ({ id, name, shortName: id, version: '1', description: '', source: '', categories: [], itemCount: 3, lastUpdated: '', ...over })
 const overview = (guidelineId: string, over: Partial<GuidelineOverview> = {}): GuidelineOverview => ({
   guidelineId, versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: `https://www.${guidelineId.toLowerCase()}.test/code`, frequency: 'weekly',
-  nextCheckAt: '2030-03-08T09:00:00Z', lastStatus: 'unchanged', lastDetail: 'No change since the last version.', lastCheckedAt: '2026-03-01T09:00:00Z', unreviewed: false, pendingUpdates: 0, possible: null, ...over,
+  nextCheckAt: '2030-03-08T09:00:00Z', lastStatus: 'unchanged', lastDetail: 'No change since the last version.', lastCheckedAt: '2026-03-01T09:00:00Z', unreviewed: false, waitingPdfs: 0, possible: null, ...over,
 })
 const known = { guidelineId: 'G3', title: 'The Risk Code', publisher: 'The Commission', url: 'https://commission.test/risk.pdf', words: ['risk mitigation code'], note: null }
 
@@ -58,7 +58,7 @@ beforeEach(() => {
   reloadLibrary.mockResolvedValue(undefined)
   // G3 has a saved version, but nobody added its website.
   api.fetchOverview.mockResolvedValue([
-    overview('G1', { unreviewed: true, pendingUpdates: 2 }), overview('G2', { lastStatus: 'failed', lastDetail: REFUSED }),
+    overview('G1', { unreviewed: true }), overview('G2', { lastStatus: 'failed', lastDetail: REFUSED }),
     overview('G3', { tracked: false, url: null, frequency: null, nextCheckAt: null, lastStatus: null, lastDetail: null, lastCheckedAt: null, versionCount: 1, latestVersionNo: 1 }),
   ])
   api.fetchKnownSources.mockResolvedValue([known])
@@ -72,7 +72,6 @@ describe('WebsitesPage', () => {
     expect(first).toHaveTextContent('New version')
     expect(first).toHaveTextContent('Version 2')
     expect(first).toHaveTextContent('Every week')
-    expect(within(first).getByRole('link', { name: '2 checklist updates' })).toHaveAttribute('href', '/guidelines/G1/updates')
     const blocked = await row('Privacy Code')
     expect(blocked).toHaveTextContent('Could not check')
     expect(blocked).toHaveTextContent(REFUSED)

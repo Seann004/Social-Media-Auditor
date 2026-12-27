@@ -16,7 +16,6 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   editVersion: vi.fn(),
   deleteVersion: vi.fn(),
   fetchVersionFile: vi.fn(),
-  fetchUpdates: vi.fn(),
   fetchKnownSources: vi.fn(),
   fetchChecklistVersions: vi.fn(),
 }))
@@ -24,7 +23,7 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
 import GuidelineVersionsPage from '../../../../../src/features/guidelineTracking/pages/GuidelineVersionsPage'
 import { useStore } from '../../../../../src/store/useStore'
-import { check, EMPTY, source, state, update, version } from '../sample'
+import { check, EMPTY, source, state, version } from '../sample'
 
 const api = vi.mocked(trackingApi)
 
@@ -58,7 +57,6 @@ const row = async (name: RegExp) => screen.findByRole('listitem', { name })
 beforeEach(() => {
   vi.clearAllMocks()
   api.fetchTracking.mockResolvedValue(state())
-  api.fetchUpdates.mockResolvedValue({ suggestions: [] })
   api.fetchKnownSources.mockResolvedValue([])
   api.fetchChecklistVersions.mockResolvedValue({ versions: [], draft: null, next: '1.0' })
 })
@@ -424,36 +422,5 @@ describe('GuidelineVersionsPage', () => {
     expect(screen.getByLabelText('Web address')).toHaveValue('https://r.test/code.pdf')
     expect(within(screen.getByRole('dialog')).getByText(/The Children Code.*The Regulator/)).toBeInTheDocument()
     expect(within(screen.getByRole('dialog')).getByText(/Choose the newest one\./)).toBeInTheDocument()
-  })
-
-  describe('checklist updates', () => {
-    it('shows how many wait, and leads to them', async () => {
-      api.fetchUpdates.mockResolvedValue({ suggestions: [update(), update({ id: 's2' }), update({ id: 's3', status: 'accepted' })] })
-      const user = open()
-      const card = await screen.findByRole('region', { name: 'Checklist updates' })
-      expect(card).toHaveTextContent('2 checklist updates wait for a decision')
-      await user.click(within(card).getByRole('link', { name: 'Review updates' }))
-      expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/G1/updates')
-    })
-
-    it('says that they are being worked out, then shows them', async () => {
-      const made = new Date().toISOString()
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
-      api.fetchTracking.mockResolvedValueOnce(state({ versions: [version(2, { preparing: true, createdAt: made }), version(1)] }))
-      open()
-      expect(await screen.findByText(/working out what the new version means/i)).toBeInTheDocument()
-      api.fetchTracking.mockResolvedValue(state())
-      api.fetchUpdates.mockResolvedValue({ suggestions: [update()] })
-      await vi.advanceTimersByTimeAsync(5000)
-      expect(await screen.findByText(/1 checklist update waits for a decision/)).toBeInTheDocument()
-      vi.useRealTimers()
-    })
-
-    it('does not wait for work that was cut off', async () => {
-      api.fetchTracking.mockResolvedValue(state({ versions: [version(2, { preparing: true }), version(1)] }))
-      open()
-      expect(await row(/Version 2/)).toBeInTheDocument()
-      expect(screen.queryByText(/working out/i)).not.toBeInTheDocument()
-    })
   })
 })

@@ -213,17 +213,24 @@ function yInSide(content: RowSide, place: number, heights: readonly number[]): n
   return below ? below.top : content.height
 }
 
-/**
- * Where to look for a change: the row it starts. A change without a row of its own (a footnote, text that moved,
- * a second change on the same line) is in the row holding its place in the newer version, or the older if only that has it.
- */
-export function rowOfChange(layout: RowLayout, change: Change): { row: number; y: number } | null {
-  const own = layout.rows.findIndex((r) => r.changeId === change.id)
-  if (own >= 0) return { row: own, y: layout.rows[own].top }
-  const side: Side = change.after ? 'after' : 'before'
-  const place = placeOf(change, side)
-  if (place === null || layout.rows.length === 0) return null
+/** The height of a place of one side. Null when there are no rows. */
+export function yOfPlace(layout: RowLayout, side: Side, place: number): { row: number; y: number } | null {
+  if (layout.rows.length === 0) return null
   const index = rowHolding(layout, side, place)
   const row = layout.rows[index]
   return { row: index, y: row.top + yInSide(row[side], place, layout.pageHeights[side]) }
+}
+
+/**
+ * Where to look for a change: the row it starts. A change without a row of its own (a footnote, text that moved,
+ * a second change on the same line) is in the row holding its place in the newer version, or the older if only that has it.
+ * With `side`, where that version has it: text that moved is in two places.
+ */
+export function rowOfChange(layout: RowLayout, change: Change, side?: Side): { row: number; y: number } | null {
+  const wanted: Side = side && change[side] ? side : change.after ? 'after' : 'before'
+  const place = placeOf(change, wanted)
+  const own = layout.rows.findIndex((r) => r.changeId === change.id)
+  const holds = (span: Span) => place !== null && span.from <= place && place <= span.to
+  if (own >= 0 && (!side || !change[side] || holds(layout.rows[own][side].span))) return { row: own, y: layout.rows[own].top }
+  return place === null ? null : yOfPlace(layout, wanted, place)
 }

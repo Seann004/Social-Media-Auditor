@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
-import CompareView from '../components/CompareView'
+import CompareView, { type StartAt } from '../components/CompareView'
 import { ErrorNote } from '../components/Dialog'
 import { BackLink } from '../components/PageHeader'
 import { versionsPath } from '../paths'
@@ -17,6 +17,9 @@ export default function ComparePage() {
   // Without versions in the address, the newest two.
   const from = params.get('from') ?? versions[1]?.id
   const to = params.get('to') ?? versions[0]?.id
+
+  const [change, page] = [params.get('change'), Number(params.get('page'))]
+  const startAt = useMemo((): StartAt | null => (change ? { key: change, page: Number.isInteger(page) && page > 0 ? page : null } : null), [change, page])
 
   // A notice can lead to a version that was saved after this page read the list. Looked for once.
   const wanted = [from, to].filter((v) => v !== undefined && !versions.some((known) => known.id === v)).join(' ')
@@ -42,7 +45,7 @@ export default function ComparePage() {
       </div>
       {!state && !error && <p className="text-sm text-slate-500 text-center py-16 animate-pulse">Loading the versions…</p>}
       {state && (from && to ? (
-        <CompareView key={`${from} ${to}`} guidelineId={id} versions={versions} from={from} to={to} onPick={pick} />
+        <CompareView key={`${from} ${to}`} guidelineId={id} versions={versions} from={from} to={to} startAt={startAt} onPick={pick} />
       ) : (
         <p className="text-sm text-slate-500 text-center px-6 py-16">A comparison needs two versions. Upload an earlier edition, or wait until the website publishes a new one.</p>
       ))}

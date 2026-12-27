@@ -53,13 +53,13 @@ afterEach(() => {
 })
 
 function show(over: { side?: 'before' | 'after'; compared?: typeof COMPARED | null } = {}) {
-  const onSelect = vi.fn()
+  const [onSelect, onHover, onGo] = [vi.fn(), vi.fn(), vi.fn()]
   const ref = createRef<LinedUpHandle>()
-  const props = { guidelineId: 'G1', versionIds: { before: 'v1', after: 'v2' }, zoom: 1, marks: MARKS, selectedId: null, onSelect, side: over.side ?? 'after' as const }
+  const props = { guidelineId: 'G1', versionIds: { before: 'v1', after: 'v2' }, zoom: 1, marks: MARKS, activeId: null as number | null, onSelect, onHover, onGo, side: over.side ?? 'after' as const }
   const view = render(<LinedUpPane ref={ref} {...props} comparison={over.compared === undefined ? COMPARED : over.compared} />)
   const pane = () => screen.getByRole('region', { name: 'Both versions, lined up' })
   const side = (index: number, name: 'before' | 'after') => view.container.querySelector<HTMLElement>(`[data-row="${index}"] [data-side="${name}"]`)
-  return { ...view, ref, pane, side, onSelect, props }
+  return { ...view, ref, pane, side, onSelect, onHover, onGo, props }
 }
 
 describe('LinedUpPane', () => {
@@ -178,5 +178,42 @@ describe('LinedUpPane', () => {
     expect(pages()).toEqual(['before: Page 1 of 2', 'after: Page 1 of 2'])
     act(() => ref.current?.show(3))
     expect(pages()).toEqual(['before: Page 2 of 2', 'after: Page 2 of 2'])
+  })
+
+  it('reports the change of a gap pointed at, and lights the gap of the active change', () => {
+    const { side, onHover, rerender, props } = show()
+    const gap = () => side(3, 'before')!.querySelector('[data-gap]')!
+    fireEvent.mouseEnter(gap())
+    expect(onHover).toHaveBeenLastCalledWith(2)
+    fireEvent.mouseLeave(gap())
+    expect(onHover).toHaveBeenLastCalledWith(null)
+    expect(gap()).not.toHaveAttribute('data-active')
+    rerender(<LinedUpPane {...props} comparison={COMPARED} activeId={2} />)
+    expect(gap()).toHaveAttribute('data-active')
+  })
+
+  describe('text that moved', () => {
+    const rect = (page: number, y: number) => ({ page, x: 0.1, y, w: 0.3, h: 0.02, strong: false })
+    const moved = { id: 5, type: 'moved' as const, clause: null, parts: [], before: { page: 1, text: 'm', rects: [rect(1, 0.1)] }, after: { page: 2, text: 'm', rects: [rect(2, 0.9)] } }
+    const compared = comparison({ rows: ROWS, textBoxes: { before: [], after: [] }, changes: [...COMPARED.changes, moved] })
+    const marks = { before: marksOf(compared.changes, 'before'), after: marksOf(compared.changes, 'after') }
+
+    it('says on which page the other side has it while it is off screen, and goes there', () => {
+      height = 200
+      const { rerender, props, onGo } = show({ compared })
+      expect(screen.queryByRole('button', { name: /On page/ })).toBeNull()
+      rerender(<LinedUpPane {...props} marks={marks} comparison={compared} activeId={5} hoveredId={5} />)
+      fireEvent.click(screen.getByRole('button', { name: 'On page 2. Click to go there' }))
+      expect(onGo).toHaveBeenCalledWith(5, 'after')
+    })
+
+    it('can be brought to the reading line on either side', () => {
+      height = 200
+      const { ref, pane } = show({ compared })
+      act(() => ref.current?.show(5, 'before'))
+      expect(pane().scrollTop).toBe(16) // 12 around the page, 24 for its line, 40 down it, less 60 to the reading line
+      act(() => ref.current?.show(5, 'after'))
+      expect(pane().scrollTop).toBeGreaterThan(700)
+    })
   })
 })

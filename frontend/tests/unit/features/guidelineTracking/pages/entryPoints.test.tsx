@@ -14,7 +14,7 @@ import { useStore } from '../../../../../src/store/useStore'
 
 const overview = vi.mocked(fetchOverview)
 const guideline = (id: string, name: string) => ({ id, name, shortName: id, version: '1.0', description: 'About', source: 'Regulator', categories: [], itemCount: 0, lastUpdated: '' })
-const tracked = { versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: null, frequency: null, nextCheckAt: null, lastStatus: 'unchanged' as const, lastDetail: null, lastCheckedAt: null, unreviewed: false, pendingUpdates: 0 }
+const tracked = { versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: null, frequency: null, nextCheckAt: null, lastStatus: 'unchanged' as const, lastDetail: null, lastCheckedAt: null, unreviewed: false, waitingPdfs: 0 }
 
 function Address() {
   const { pathname, state } = useLocation()
@@ -55,11 +55,11 @@ describe('version history from the Guidelines page', () => {
     expect(within(screen.getByRole('link', { name: 'Versions of Safety Act' })).getByText('2')).toBeInTheDocument()
   })
 
-  it('marks the guidelines whose checklist has updates to decide on', async () => {
-    overview.mockResolvedValue([{ guidelineId: 'G1', ...tracked, pendingUpdates: 3 }, { guidelineId: 'G2', ...tracked, unreviewed: true, pendingUpdates: 1 }])
+  it('says nothing about the old waiting suggestions, which an older server still counts', async () => {
+    overview.mockResolvedValue([{ guidelineId: 'G1', ...tracked, pendingUpdates: 3 } as never])
     open('admin')
-    expect(await screen.findByRole('link', { name: 'Versions of Children Code: 3 updates' })).toHaveTextContent('3 updates')
-    expect(screen.getByRole('link', { name: 'Versions of Safety Act: New version' })).toBeInTheDocument()
+    expect(await within(await screen.findByRole('link', { name: 'Versions of Children Code' })).findByText('2')).toBeInTheDocument()
+    expect(screen.queryByText(/updates/)).not.toBeInTheDocument()
   })
 
   it.each(['admin', 'head_auditor'] as const)('opens the list of all websites (%s)', async (role) => {

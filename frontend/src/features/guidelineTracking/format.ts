@@ -1,4 +1,4 @@
-import type { ChangeCounts, ChangePart, ChangeType, CheckStatus, Direction, Frequency, GuidelineVersion } from './types'
+import type { ChangeCounts, ChangeType, CheckStatus, Frequency, GuidelineVersion } from './types'
 
 export const CHANGE_ORDER: readonly ChangeType[] = ['added', 'removed', 'modified', 'moved']
 
@@ -8,16 +8,6 @@ export const CHANGE_STYLE: Readonly<Record<ChangeType, { label: string; badge: s
   removed: { label: 'Removed', badge: 'bg-rose-50 text-rose-700 ring-rose-200', dot: 'bg-rose-500' },
   modified: { label: 'Reworded', badge: 'bg-amber-50 text-amber-700 ring-amber-200', dot: 'bg-amber-500' },
   moved: { label: 'Moved', badge: 'bg-violet-50 text-violet-700 ring-violet-200', dot: 'bg-violet-500' },
-}
-
-export const DIRECTION_ORDER: readonly Direction[] = ['stricter', 'looser', 'different', 'same']
-
-/** What a change does to the rule. */
-export const DIRECTION_STYLE: Readonly<Record<Direction, { label: string; badge: string; dot: string }>> = {
-  stricter: { label: 'Stricter', badge: 'bg-orange-50 text-orange-800 ring-orange-200', dot: 'bg-orange-500' },
-  looser: { label: 'Looser', badge: 'bg-sky-50 text-sky-800 ring-sky-200', dot: 'bg-sky-500' },
-  different: { label: 'Different', badge: 'bg-slate-100 text-slate-700 ring-slate-300', dot: 'bg-slate-500' },
-  same: { label: 'Same meaning', badge: 'bg-white text-slate-600 ring-slate-200', dot: 'bg-slate-300' },
 }
 
 const CHECK_TONE: Readonly<Record<CheckStatus, { label: string; badge: string }>> = {
@@ -60,22 +50,6 @@ export const shownDate = (iso: string): string =>
 
 export const shownTime = (iso: string): string =>
   `${shownDate(iso)}, ${new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
-
-/** Unchanged words kept on each side of a change. */
-const KEPT_WORDS = 10
-
-/** Shortens long unchanged text, so that a change of two words in a long sentence is easy to find. */
-export function shortParts(parts: readonly ChangePart[]): ChangePart[] {
-  return parts.map((part, i) => {
-    const words = part.text.split(' ')
-    const [isFirst, isLast] = [i === 0, i === parts.length - 1]
-    const limit = isFirst || isLast ? KEPT_WORDS : KEPT_WORDS * 2
-    if (part.op !== 'same' || parts.length === 1 || words.length <= limit + 2) return part
-    const start = isFirst ? '' : `${words.slice(0, KEPT_WORDS).join(' ')} `
-    const end = isLast ? '' : ` ${words.slice(-KEPT_WORDS).join(' ')}`
-    return { op: 'same', text: `${start}…${end}` }
-  })
-}
 
 /** "1 added, 2 edited": the counts that are not zero. */
 export function questionChanges({ added, edited, removed }: { added: number; edited: number; removed: number }): string {

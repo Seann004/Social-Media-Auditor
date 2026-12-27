@@ -1,8 +1,8 @@
 import { BASE_URL } from '../../lib/db'
 import { useStore } from '../../store/useStore'
 import type {
-  AcceptUpdate, ChecklistDraft, ChecklistVersionList, DraftQuestionEdit, NewDraftQuestion, SavedChecklistVersion, VersionQuestion,
-  ChecklistUpdate, GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
+  ChecklistDraft, ChecklistVersionList, DraftQuestionEdit, NewDraftQuestion, SavedChecklistVersion, VersionQuestion,
+  GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
 } from './types'
 
 /** Every failure of the guideline tracking API. `status` is 0 when the server could not be reached. */
@@ -103,20 +103,6 @@ export const deleteVersion = (guidelineId: string, versionId: string) => call<Ch
 
 export const compareVersions = (guidelineId: string, from: string, to: string, signal?: AbortSignal) =>
   call<VersionComparison>(`${of(guidelineId)}/compare?${new URLSearchParams({ from, to })}`, { signal })
-
-/** Asks AI what the changes mean that the fixed rules cannot judge. `problem` says why some are still open; without one, ask again for the rest. */
-export const explainChanges = (guidelineId: string, from: string, to: string) =>
-  call<VersionComparison & { problem: string | null }>(`${of(guidelineId)}/compare/explain`, { method: 'POST', json: { from, to } })
-
-type Updates = { suggestions: ChecklistUpdate[] }
-const updatesPath = (guidelineId: string) => `${of(guidelineId)}/checklist-updates`
-export const fetchUpdates = (guidelineId: string, signal?: AbortSignal) => call<Updates>(updatesPath(guidelineId), { signal })
-export const suggestUpdates = (guidelineId: string, from: string, to: string) =>
-  call<Updates & { found: number; problem: string | null }>(updatesPath(guidelineId), { method: 'POST', json: { from, to } })
-export const acceptUpdate = (guidelineId: string, updateId: string, edit: AcceptUpdate) =>
-  call<Updates>(`${updatesPath(guidelineId)}/${encodeURIComponent(updateId)}/accept`, { method: 'POST', json: edit })
-export const rejectUpdate = (guidelineId: string, updateId: string) =>
-  call<Updates>(`${updatesPath(guidelineId)}/${encodeURIComponent(updateId)}/reject`, { method: 'POST' })
 
 export async function fetchVersionFile(guidelineId: string, versionId: string, signal?: AbortSignal): Promise<Uint8Array> {
   const res = await ask(`${versionPath(guidelineId, versionId)}/file`, { signal })

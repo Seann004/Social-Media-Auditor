@@ -16,7 +16,7 @@ import { useWebsites } from '../useWebsites'
 type Show = 'all' | 'look'
 type Named = { id: string; name: string }
 
-const needsLook = (o: GuidelineOverview | undefined): boolean => o !== undefined && (o.unreviewed || o.lastStatus === 'failed' || o.pendingUpdates > 0 || o.possible !== null)
+const needsLook = (o: GuidelineOverview | undefined): boolean => o !== undefined && (o.unreviewed || o.lastStatus === 'failed' || o.possible !== null)
 const PASSES: Readonly<Record<Show, (o: GuidelineOverview | undefined) => boolean>> = { all: () => true, look: needsLook }
 const SHOW_LABEL: readonly [Show, string][] = [['all', 'All'], ['look', 'Needs a look']]
 

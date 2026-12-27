@@ -11,7 +11,6 @@ import AuditPage from './features/audits/pages/AuditPage'
 import GuidelinesPage from './features/guidelines/pages/GuidelinesPage'
 import GuidelineVersionsPage from './features/guidelineTracking/pages/GuidelineVersionsPage'
 import ComparePage from './features/guidelineTracking/pages/ComparePage'
-import ChecklistUpdatesPage from './features/guidelineTracking/pages/ChecklistUpdatesPage'
 import ChecklistVersionsPage from './features/guidelineTracking/pages/ChecklistVersionsPage'
 import WebsitesPage from './features/guidelineTracking/pages/WebsitesPage'
 import ReportsPage from './features/reports/pages/ReportsPage'
@@ -47,7 +46,7 @@ export default function App() {
               <Route path="/guidelines/websites" element={<WebsitesPage />} />
               <Route path="/guidelines/:id/versions" element={<GuidelineVersionsPage />} />
               <Route path="/guidelines/:id/compare" element={<ComparePage />} />
-              <Route path="/guidelines/:id/updates" element={<ChecklistUpdatesPage />} />
+              <Route path="/guidelines/:id/updates" element={<Navigate to="../checklist" relative="path" replace />} />
               <Route path="/guidelines/:id/checklist" element={<ChecklistVersionsPage />} />
             </Route>
           </Route>

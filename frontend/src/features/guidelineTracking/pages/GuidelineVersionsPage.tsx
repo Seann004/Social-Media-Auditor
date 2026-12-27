@@ -13,7 +13,6 @@ import NewVersionNotice from '../components/NewVersionNotice'
 import { BackLink } from '../components/PageHeader'
 import SourceCard from '../components/SourceCard'
 import { CARD } from '../components/styles'
-import UpdatesCard from '../components/UpdatesCard'
 import VersionDialogs, { type OpenDialog } from '../components/VersionDialogs'
 import VersionList, { type ChecklistUnderPdfs } from '../components/VersionList'
 import { checklistPath } from '../paths'
@@ -39,7 +38,7 @@ export default function GuidelineVersionsPage() {
 function VersionsOf({ id }: { id: string }) {
   const guideline = useStore((s) => s.guidelines.find((g) => g.id === id))
   const isAdmin = useStore((s) => s.users.find((u) => u.id === s.currentUserId)?.role === 'admin')
-  const { state, setState, error, retry, preparing } = useTracking(id)
+  const { state, setState, error, retry } = useTracking(id)
   const [params, setParams] = useSearchParams()
   const suggested = useKnownSources(isAdmin).get(id)
   const [dialog, setDialog] = useState<OpenDialog | null>(null)
@@ -144,7 +143,6 @@ function VersionsOf({ id }: { id: string }) {
           ))}
           <Notice state={state} isAdmin={isAdmin} busy={busy !== null}
             onReviewed={(v) => run('review', async () => (await editVersion(id, v.id, { reviewed: true })).state)} />
-          <UpdatesCard key={`${preparing} ${state.versions[0]?.id}`} guidelineId={id} preparing={preparing} />
           <ChecklistCard guidelineId={id} isAdmin={isAdmin} />
           <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} onCheck={check}
             onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })} />
