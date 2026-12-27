@@ -16,6 +16,9 @@ import { createAuditData, type AuditData } from './auditData.js'
 import { DEFAULT_CLAUDE_MODEL, MAX_ROUTE_PARAM_LENGTH, ROUTE_ID_PATTERN } from './config.js'
 import { createEvidenceNotices, type EvidenceNotices } from './evidenceNotices.js'
 import { createItemKindRouter } from './itemKindRoutes.js'
+import { createItemPlaces, withPlaces } from './itemPlace.js'
+import { createMemoryItemPlaces, createSupabaseItemPlaces, type ItemPlaceRepository } from './itemPlaceRepository.js'
+import { sortAfterSaving } from './itemPlaceTrigger.js'
 import { createRunQueue, type RunQueue } from './queue.js'
 import { createRunKeeper, serverName } from './runResume.js'
 import { createRepoRouter } from './repoRoutes.js'
@@ -34,6 +37,8 @@ import { createUrlGuard } from './urlGuard.js'
 
 export interface EvidenceModule {
   routers: Router[]
+  /** Mounted before the routes that save checklist items: sorts what was saved, in the background, by where it can be checked. */
+  sortSavedItems: RequestHandler
   /** From now on this server keeps its runs alive, and takes up again those it was working on before it restarted. */
   start(): Promise<void>
   stop(): void
@@ -49,6 +54,7 @@ export interface EvidenceModuleOptions {
   audit?: AuditData
   appRepo?: AppRepository
   repoRepo?: RepoRepository
+  itemPlaces?: ItemPlaceRepository
   requestsPerMinute?: number
   /** For tests. Defaults to runEvidenceJob. */
   runJob?: (runId: string, deps: RunnerDeps) => Promise<void>
@@ -145,6 +151,7 @@ function noticesFor(env: Env, client: SupabaseClient, deps: { audit: AuditData; 
 
 const disabled = (): EvidenceModule => ({
   routers: [unconfiguredRouter()],
+  sortSavedItems: (_req, _res, next) => next(),
   start: async () => undefined,
   stop: () => undefined,
   removeProjectScreenshots: async () => undefined,
@@ -170,7 +177,8 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
 
   const repo = options.repo ?? createSupabaseRepository(admin as SupabaseClient)
   const screenshots = options.screenshots ?? createSupabaseScreenshotStore(admin as SupabaseClient)
-  const audit = options.audit ?? createAuditData({ client: () => admin })
+  const itemPlaces = options.itemPlaces ?? (admin === null ? createMemoryItemPlaces() : createSupabaseItemPlaces(admin))
+  const audit = withPlaces(options.audit ?? createAuditData({ client: () => admin }), itemPlaces)
   const appRepo = options.appRepo ?? createSupabaseAppRepository(admin as SupabaseClient)
   const repoRepo = options.repoRepo ?? createSupabaseRepoRepository(admin as SupabaseClient)
   const hosts = allowedPrivateHosts(env)
@@ -209,6 +217,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
   const requestsPerMinute = options.requestsPerMinute
 
   return {
+    sortSavedItems: sortAfterSaving(itemPlaces, createItemPlaces({ repo: itemPlaces, apiKey, model })),
     routers: [
       createEvidenceRouter({
         repo,

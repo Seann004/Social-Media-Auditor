@@ -58,6 +58,8 @@ app.use('/api', ...evidence.routers)
 
 app.use(express.json({ limit: '20mb' }))
 app.use(express.urlencoded({ limit: '20mb', extended: true }))
+// Needs the parsed body, and must come before every route that saves checklist items.
+app.use(evidence.sortSavedItems)
 
 // Versions of the guidelines' official documents, and the checks of the websites they come from.
 /** A guideline made from its website: an empty checklist, made like the Generator's, until items are added. */

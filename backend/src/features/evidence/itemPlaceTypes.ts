@@ -9,6 +9,29 @@ export type Need = (typeof NEEDS)[number]
 export const MEASURES = ['none', 'plain', 'steps', 'visual', 'other'] as const
 export type Measure = (typeof MEASURES)[number]
 
+/** The parts of an app and of its public pages, with what each holds. */
+export const PLACE_PARTS: Readonly<Record<string, string>> = {
+  privacy: 'privacy and safety settings: who can see, contact, tag or comment',
+  data: 'data, consent, cookie and ad settings',
+  rights: 'deleting the account, downloading data, other data rights',
+  signup: 'the sign-up screens',
+  time: 'screen time, breaks and notifications',
+  parent: 'parental controls',
+  location: 'location settings and sharing',
+  feed: 'the feed, recommendations and search',
+  report: 'reporting and blocking',
+  help: 'help and safety information inside the app',
+  signedout: 'pages and banners seen signed out',
+  post: 'making a post or upload',
+  chat: 'messages and groups',
+  notice: 'the published privacy notice and privacy pages',
+  rules: 'the published terms, community rules and safety policies',
+  family: 'published pages for parents',
+  helpcentre: 'the published help or safety centre',
+  transparency: 'published transparency reports',
+  product: 'product pages of a toy or device',
+}
+
 export interface ItemPlace {
   group: PlaceGroup
   /** The part of the app or the public page where it shows. */
