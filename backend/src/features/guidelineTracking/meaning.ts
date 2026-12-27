@@ -145,7 +145,7 @@ function weighPassage(text: string, isNew: boolean): Verdict | null {
   return isNew ? verdict('stricter', `A new ${what} was added.`) : verdict('looser', `A ${what} was deleted.`)
 }
 
-/** What a change means, when fixed rules can tell. Null when it takes reading: see meaningAi.ts. */
+/** What a change means, when fixed rules can tell. Null when it takes reading. */
 export function meaningByRules({ type, before, after }: Judged): Meaning | null {
   const found =
     type === 'moved' ? verdict('same', 'The text moved. Its words did not change.')

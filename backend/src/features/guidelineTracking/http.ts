@@ -12,9 +12,9 @@ export function parse<T extends z.ZodType>(schema: T, value: unknown): z.output<
   return result.data
 }
 
-/** A version as the website sees it: where the file is stored stays on the server. `preparing` while its checklist updates are being worked out. */
-export function shownVersion({ storagePath: _path, textHash: _hash, followedUpAt, ...version }: GuidelineVersion) {
-  return { ...version, preparing: followedUpAt === null }
+/** A version as the website sees it: where the file is stored stays on the server. */
+export function shownVersion({ storagePath: _path, textHash: _hash, followedUpAt: _told, ...version }: GuidelineVersion) {
+  return version
 }
 
 export function answerError(err: unknown, res: Response): void {

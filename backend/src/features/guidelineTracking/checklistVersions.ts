@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { VersionConflict, type ChecklistVersion, type ChecklistVersionRepository, type VersionItem } from './checklistVersionRepository.js'
-import type { LibraryItem } from './itemMatch.js'
 import type { TrackingRepository } from './repository.js'
-import type { ReviewRepository } from './reviewRepository.js'
 import { TrackingError } from './trackingError.js'
 
 export interface ChangeCount { added: number; edited: number; removed: number }
@@ -57,14 +55,11 @@ export interface ChecklistVersions {
   restore(guidelineId: string, versionId: string, userId: string): Promise<{ id: string; number: string }>
   /** Puts an older version's questions in the draft, unsaved, to be edited and saved as the next version. */
   draftFrom(guidelineId: string, versionId: string, userId: string): Promise<DraftView>
-  /** Saves unsaved changes as v1.x before a new PDF's suggestions arrive. Null when there were none. */
-  freezeBeforeNewPdf(guidelineId: string): Promise<{ id: string; number: string } | null>
   items(guidelineId: string, versionId: string): Promise<{ number: string; items: VersionItem[] }>
-  /** The draft's questions, or the newest version's. What suggestions are matched against. */
+  /** The draft's questions, or the newest version's. */
   currentItems(guidelineId: string): Promise<VersionItem[]>
   currentCategories(guidelineId: string): Promise<string[]>
-  /** Changes the draft as given, starting it if needed. Nothing is tidied up. */
-  /** fromNewPdf: the change comes from a newer PDF's suggestions, so the next save takes that PDF's number (v2.0). */
+  /** Changes the draft as given, starting it if needed. Nothing is tidied up. `fromNewPdf`: the next save takes the newest PDF's number (v2.0). */
   changeDraft(guidelineId: string, change: (draft: Draft) => Draft, userId: string | null, options?: { fromNewPdf?: boolean }): Promise<void>
 }
 
@@ -319,12 +314,6 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
       return view(guidelineId)
     },
 
-    async freezeBeforeNewPdf(guidelineId) {
-      const draft = await repo.getDraft(guidelineId)
-      if (!draft || !differs(draft, contentOf((await ensureFirst(guidelineId))[0]))) return null
-      return save(guidelineId, draft.createdBy)
-    },
-
     async items(guidelineId, versionId) {
       const found = await savedVersion(guidelineId, versionId)
       return { number: numberOf(found), items: found.items }
@@ -339,23 +328,5 @@ export function createChecklistVersions({ repo, tracking, now = () => new Date()
     },
 
     changeDraft,
-  }
-}
-
-const asVersionItem = (item: LibraryItem): VersionItem => ({ itemCode: null, rowType: null, evidenceSource: null, ...item })
-
-/** The review storage, with its questions and categories in the draft: accepted suggestions wait there for a save. */
-const FROM_NEW_PDF = { fromNewPdf: true }
-
-export function withChecklistDraft(review: ReviewRepository, versions: ChecklistVersions): ReviewRepository {
-  return {
-    ...review,
-    listItems: (guidelineId) => versions.currentItems(guidelineId),
-    addItem: (guidelineId, item) => versions.changeDraft(guidelineId, (d) => ({ ...d, items: [...d.items, asVersionItem(item)] }), null, FROM_NEW_PDF),
-    patchItem: (guidelineId, itemId, patch) =>
-      versions.changeDraft(guidelineId, (d) => ({ ...d, items: d.items.map((i) => (i.itemId === itemId ? { ...i, ...patch } : i)) }), null, FROM_NEW_PDF),
-    deleteItem: (guidelineId, itemId) => versions.changeDraft(guidelineId, (d) => ({ ...d, items: d.items.filter((i) => i.itemId !== itemId) }), null, FROM_NEW_PDF),
-    listCategories: (guidelineId) => versions.currentCategories(guidelineId),
-    saveCategories: (guidelineId, categories) => versions.changeDraft(guidelineId, (d) => ({ ...d, categories: [...categories] }), null, FROM_NEW_PDF),
   }
 }

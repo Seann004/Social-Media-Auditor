@@ -1,14 +1,12 @@
 import express from 'express'
 import request from 'supertest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createMemoryReview, type MemoryReview } from '../../../helpers/memoryReview.js'
 import { createMemoryTracking, type MemoryTracking } from '../../../helpers/memoryTracking.js'
 import { buildPdf, textPage } from '../../../fixtures/simplePdf.js'
 
 vi.hoisted(() => { process.env.JWT_SECRET = 'test-secret-that-is-long-enough-123456' })
 const { signToken } = await import('../../../../src/middleware/auth.js')
 const { createTracker } = await import('../../../../src/features/guidelineTracking/tracker.js')
-const { createReview } = await import('../../../../src/features/guidelineTracking/review.js')
 const { createTrackingRouter } = await import('../../../../src/features/guidelineTracking/routes.js')
 const { WebsiteError } = await import('../../../../src/features/guidelineTracking/webDocument.js')
 const { TrackingTablesMissingError } = await import('../../../../src/features/guidelineTracking/supabaseRepository.js')
@@ -20,7 +18,6 @@ const V1 = buildPdf([textPage(['1.1 Services should verify the age of each user.
 const V2 = buildPdf([textPage(['1.1 Services must verify the age of each user.'])])
 
 let memory: MemoryTracking
-let library: MemoryReview
 let app: express.Express
 let online: Buffer | null
 
@@ -37,12 +34,8 @@ beforeEach(() => {
   }
   app = express()
   app.use(express.json())
-  library = createMemoryReview([{
-    itemId: 'i-1', itemDescription: 'Is age verified?', category: 'Age', severity: 'major', reference: '1.1', itemName: null, helpText: null, answerOptions: null,
-    verbatimClauseText: 'Services should verify the age of each user.',
-  }])
   const tracker = createTracker({ repo: memory.repo, files: memory.files, web })
-  app.use('/api', createTrackingRouter(tracker, createReview({ repo: library.repo, compare: tracker.compare, ask: null })))
+  app.use('/api', createTrackingRouter(tracker))
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -73,7 +66,8 @@ describe('tracking over HTTP', () => {
     expect(checked.body.check.status).toBe('new_version')
     const [newer, older] = checked.body.state.versions
     expect(newer.storagePath).toBeUndefined()
-    expect([typeof newer.preparing, older.preparing]).toEqual(['boolean', false])
+    expect(newer).not.toHaveProperty('preparing')
+    expect(newer).not.toHaveProperty('followedUpAt')
 
     const diff = await request(app).get(`${base}/compare?from=${older.id}&to=${newer.id}`).set('Authorization', bearer('head_auditor'))
     expect(diff.status).toBe(200)
@@ -92,6 +86,7 @@ describe('tracking over HTTP', () => {
     expect(reviewed.body.state.versions[0].reviewedAt).not.toBeNull()
     const overview = await request(app).get('/api/guideline-tracking').set('Authorization', bearer('admin'))
     expect(overview.body).toEqual([expect.objectContaining({ guidelineId: G, versionCount: 2, unreviewed: false })])
+    expect(overview.body[0]).not.toHaveProperty('pendingUpdates')
   })
 
   it('uploads a version, keeps its name readable, and deletes it', async () => {
@@ -136,45 +131,39 @@ describe('tracking over HTTP', () => {
   })
 })
 
-describe('checklist updates over HTTP', () => {
-  const send = (method: 'get' | 'post', path: string, role: 'admin' | 'head_auditor' | 'auditor' = 'admin', body?: object) =>
-    request(app)[method](`${base}${path}`).set('Authorization', bearer(role)).send(body)
+describe('comparing over HTTP', () => {
+  const compare = (query: string, role: 'admin' | 'head_auditor' | 'auditor' = 'admin') =>
+    request(app).get(`${base}/compare?${query}`).set('Authorization', bearer(role))
   const twoVersions = async () => {
     const [a, b] = [await upload(V1), await upload(V2)]
-    return { from: a.body.version.id as string, to: b.body.version.id as string }
+    return `from=${a.body.version.id}&to=${b.body.version.id}`
   }
 
-  it('says what each change means, and suggests, accepts and lists an update', async () => {
-    const ids = await twoVersions()
-    const diff = await send('get', `/compare?from=${ids.from}&to=${ids.to}`, 'head_auditor')
-    expect(diff.body).toMatchObject({ unjudged: 0, canAsk: false, changes: [{ meaning: { direction: 'stricter', by: 'rules' } }] })
-    // A duty word decides what the edit does, so it is not the same edit as anywhere else.
-    expect(diff.body.changes[0]).toHaveProperty('editKey', null)
-    expect((await send('post', '/compare/explain', 'head_auditor', ids)).body).toMatchObject({ problem: null, unjudged: 0 })
-
-    const made = await send('post', '/checklist-updates', 'admin', ids)
-    expect(made.body).toMatchObject({ found: 1, suggestions: [{ kind: 'edit', itemId: 'i-1', status: 'pending' }] })
-    expect((await request(app).get('/api/guideline-tracking').set('Authorization', bearer('admin'))).body[0].pendingUpdates).toBe(1)
-    const { id } = made.body.suggestions[0]
-    const done = await send('post', `/checklist-updates/${id}/accept`, 'admin', { question: 'Is the age of every user verified?' })
-    expect(done.body.suggestions[0]).toMatchObject({ status: 'accepted' })
-    expect(done.body.suggestions[0].decidedBy).toBeUndefined()
-    expect(library.items.get('i-1')).toMatchObject({ itemDescription: 'Is the age of every user verified?', verbatimClauseText: 'Services must verify the age of each user.' })
-    expect((await send('post', `/checklist-updates/${id}/reject`)).status).toBe(409)
+  it.each(['admin', 'head_auditor'] as const)('gives an %s both versions, the changes and how much is still in place', async (role) => {
+    const { status, body } = await compare(await twoVersions(), role)
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ before: { versionNo: 1 }, after: { versionNo: 2 }, counts: { modified: 1 }, inPlace: expect.any(Number) })
+    expect(body.before).not.toHaveProperty('storagePath')
   })
-
-  it('lets only an admin decide, and checks what is sent', async () => {
-    const ids = await twoVersions()
-    expect((await send('get', '/checklist-updates', 'head_auditor')).status).toBe(200)
-    expect((await send('get', '/checklist-updates', 'auditor')).status).toBe(403)
-    expect((await send('post', '/checklist-updates', 'head_auditor', ids)).status).toBe(403)
-    expect((await send('post', '/checklist-updates', 'admin', { from: 'x' })).status).toBe(400)
-    const { id } = (await send('post', '/checklist-updates', 'admin', ids)).body.suggestions[0]
-    expect((await send('post', `/checklist-updates/${id}/accept`, 'head_auditor')).status).toBe(403)
-    expect((await send('post', `/checklist-updates/${id}/accept`, 'admin', { question: ' ' })).status).toBe(400)
-    expect((await send('post', `/checklist-updates/${id}/accept`, 'admin', { severity: 'huge' })).status).toBe(400)
-    expect((await send('post', `/checklist-updates/${id}/reject`)).body.suggestions[0].status).toBe('rejected')
-    expect((await send('post', '/checklist-updates/nope/reject')).status).toBe(404)
+  it('refuses an auditor', async () => {
+    expect((await compare(await twoVersions(), 'auditor')).status).toBe(403)
+  })
+  it('holds no judgement of the changes', async () => {
+    const { body } = await compare(await twoVersions())
+    for (const field of ['unjudged', 'canAsk', 'problem']) expect(body).not.toHaveProperty(field)
+    for (const field of ['meaning', 'editKey']) expect(body.changes[0]).not.toHaveProperty(field)
+  })
+  it('asks for two versions, and says when one does not exist', async () => {
+    const missing = await compare('from=x')
+    expect([missing.status, missing.body.error]).toEqual([400, 'Choose two versions to compare.'])
+    const unknown = await compare((await twoVersions()).replace(/to=.*/, 'to=33333333-3333-4333-8333-333333333333'))
+    expect(unknown.status).toBe(404)
+    expect(unknown.body.error).toMatch(/does not exist/)
+  })
+  it('no longer answers the addresses of the old suggestions', async () => {
+    const query = await twoVersions()
+    expect((await request(app).get(`${base}/checklist-updates`).set('Authorization', bearer('admin'))).status).toBe(404)
+    expect((await request(app).post(`${base}/compare/explain`).set('Authorization', bearer('admin')).send(Object.fromEntries(new URLSearchParams(query)))).status).toBe(404)
   })
 })
 
@@ -213,7 +202,7 @@ describe('adding a website for a new guideline', () => {
     const tracker = createTracker({ repo: own.repo, files: own.files, web, library })
     app = express()
     app.use(express.json())
-    app.use('/api', createTrackingRouter(tracker, createReview({ repo: createMemoryReview([]).repo, compare: tracker.compare, ask: null })))
+    app.use('/api', createTrackingRouter(tracker))
   })
 
   const NEW = { name: 'New Code', url: FILE, mode: 'file', frequency: 'weekly' }

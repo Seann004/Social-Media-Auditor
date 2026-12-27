@@ -45,17 +45,3 @@ export function withSameEdits<C extends Change & { meaning: Meaning | null }>(ch
     return reason === undefined ? change : { ...change, meaning: { direction: 'same', reason: `${REPEATED} ${reason}`, by: 'ai' } }
   })
 }
-
-/** What to ask about: one of each repeated edit, and all of them once one was found to matter. */
-export function toAskAbout<C extends Change & { meaning: Meaning | null }>(changes: readonly C[]): C[] {
-  const known = new Set(changes.flatMap((c) => (c.meaning === null ? [] : (editKey(c) ?? []))))
-  const asked = new Set<string>()
-  return changes.filter((change) => {
-    if (change.meaning !== null) return false
-    const key = editKey(change)
-    if (key === null || known.has(key)) return true
-    if (asked.has(key)) return false
-    asked.add(key)
-    return true
-  })
-}

@@ -3,11 +3,10 @@ import { z } from 'zod'
 import { requireAuth, requireRole } from '../../middleware/auth.js'
 import { addChecklistVersionRoutes } from './checklistVersionRoutes.js'
 import type { ChecklistVersions } from './checklistVersions.js'
+import { addCompareRoutes } from './compareRoutes.js'
 import { MAX_DOCUMENT_BYTES } from './config.js'
 import { answerError, handle, parse, shownVersion } from './http.js'
 import { knownSourceFor } from './knownSources.js'
-import type { Review } from './review.js'
-import { addReviewRoutes } from './reviewRoutes.js'
 import { TrackingError, type Tracker, type TrackingState } from './tracker.js'
 
 const MAX_URL_CHARS = 2000
@@ -44,7 +43,7 @@ const shownState = ({ source, versions, checks }: TrackingState) => {
 }
 
 /** Admins set tracking up and change versions. Head auditors read the history and compare. */
-export function createTrackingRouter(tracker: Tracker, review: Review, versions?: ChecklistVersions): Router {
+export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersions): Router {
   const router = Router()
   const reader = [requireAuth, requireRole('admin', 'head_auditor')]
   const admin = [requireAuth, requireRole('admin')]
@@ -52,8 +51,7 @@ export function createTrackingRouter(tracker: Tracker, review: Review, versions?
   const stateOf = async (guidelineId: string) => shownState(await tracker.state(guidelineId))
 
   router.get('/guideline-tracking', reader, handle(async (_req, res) => {
-    const [overview, pending] = await Promise.all([tracker.overview(), review.countPending()])
-    res.json(overview.map((g) => ({ ...g, pendingUpdates: pending.get(g.guidelineId) ?? 0 })))
+    res.json(await tracker.overview())
   }))
 
   // Where the regulators publish the guidelines this app knows, for the ones that have no version yet.
@@ -135,7 +133,7 @@ export function createTrackingRouter(tracker: Tracker, review: Review, versions?
     res.end(bytes)
   }))
 
-  addReviewRoutes(router, review, { reader, admin })
+  addCompareRoutes(router, tracker.compare, reader)
   if (versions) addChecklistVersionRoutes(router, versions, { reader, admin })
 
   // The body parser refuses an oversized upload before the handler runs.

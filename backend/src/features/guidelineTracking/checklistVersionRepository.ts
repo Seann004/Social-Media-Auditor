@@ -1,7 +1,14 @@
-import type { LibraryItem } from './itemMatch.js'
-
 /** A checklist question with every field a project copies, as kept in a version. */
-export interface VersionItem extends LibraryItem {
+export interface VersionItem {
+  itemId: string
+  itemDescription: string
+  category: string
+  severity: string
+  reference: string | null
+  itemName: string | null
+  helpText: string | null
+  answerOptions: string | null
+  verbatimClauseText: string | null
   itemCode: string | null
   rowType: string | null
   evidenceSource: string | null

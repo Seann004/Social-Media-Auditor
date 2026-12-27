@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createChecklistVersions, withChecklistDraft, type ChecklistVersions } from '../../../../src/features/guidelineTracking/checklistVersions.js'
+import { createChecklistVersions, type ChecklistVersions } from '../../../../src/features/guidelineTracking/checklistVersions.js'
 import type { VersionItem } from '../../../../src/features/guidelineTracking/checklistVersionRepository.js'
 import { createMemoryChecklistVersions, type MemoryChecklistVersions } from '../../../helpers/memoryChecklistVersions.js'
-import { createMemoryReview } from '../../../helpers/memoryReview.js'
 
 const G = 'g1'
 const ADMIN = 'u-admin'
@@ -37,6 +36,10 @@ function setup(items: VersionItem[] = [item('a', 'Is age checked?'), item('b', '
 
 const numbers = async () => (await versions.list(G)).versions.map((v) => v.number)
 const draftIds = async () => (await versions.draft(G)).items.map((i) => i.itemId)
+
+/** A change that comes from the newest PDF. */
+const fromNewPdf = (itemId: string, itemDescription: string) =>
+  versions.changeDraft(G, (d) => ({ ...d, items: d.items.map((i) => (i.itemId === itemId ? { ...i, itemDescription } : i)) }), null, { fromNewPdf: true })
 
 beforeEach(() => setup())
 
@@ -279,24 +282,6 @@ describe('restoring', () => {
   })
 })
 
-describe('freezing before a new PDF', () => {
-  it('saves an unsaved draft as v1.x under the admin who made it', async () => {
-    pdfs = [{ id: 'p1', versionNo: 1, label: null }]
-    await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
-    pdfs.push({ id: 'p2', versionNo: 2, label: null })
-    const frozen = await versions.freezeBeforeNewPdf(G)
-    expect(frozen?.number).toBe('1.1')
-    expect(memory.saved.find((v) => v.minor === 1)!.createdBy).toBe(ADMIN)
-    expect(memory.drafts.size).toBe(0)
-  })
-
-  it('saves nothing without a draft', async () => {
-    await versions.list(G)
-    expect(await versions.freezeBeforeNewPdf(G)).toBeNull()
-    expect(memory.saved).toHaveLength(1)
-  })
-})
-
 describe("one version's questions", () => {
   it('gives its number and questions in their saved order', async () => {
     const [v10] = (await versions.list(G)).versions
@@ -310,49 +295,7 @@ describe("one version's questions", () => {
   })
 })
 
-describe('accepted suggestions go into the draft', () => {
-  function wrapped() {
-    const review = createMemoryReview([item('x', 'Old live question?')])
-    return { review, repo: withChecklistDraft(review.repo, versions) }
-  }
-
-  it('adds a new question to the draft, not the library', async () => {
-    const { repo } = wrapped()
-    await repo.addItem(G, { itemId: 'n1', itemDescription: 'New?', category: 'Age', severity: 'major', reference: null, itemName: null, helpText: null, answerOptions: null, verbatimClauseText: 'clause' })
-    expect(await draftIds()).toEqual(['a', 'b', 'n1'])
-    expect(memory.live.get(G)!.map((i) => i.itemId)).toEqual(['a', 'b'])
-  })
-
-  it('edits and removes in the draft', async () => {
-    const { repo } = wrapped()
-    await repo.patchItem(G, 'a', { itemDescription: 'Is age verified?', verbatimClauseText: 'new clause' })
-    await repo.deleteItem(G, 'b')
-    const view = await versions.draft(G)
-    expect(view.items.map((i) => [i.itemId, i.itemDescription, i.verbatimClauseText])).toEqual([['a', 'Is age verified?', 'new clause']])
-    expect(view.removed.map((i) => i.itemId)).toEqual(['b'])
-  })
-
-  it('matches against the draft when there is one, and the newest version when there is not', async () => {
-    const { repo } = wrapped()
-    expect((await repo.listItems(G)).map((i) => i.itemId)).toEqual(['a', 'b'])
-    await versions.removeItem(G, 'b', ADMIN)
-    expect((await repo.listItems(G)).map((i) => i.itemId)).toEqual(['a'])
-  })
-
-  it('keeps the category order in the draft', async () => {
-    const { repo } = wrapped()
-    expect(await repo.listCategories(G)).toEqual(['Age', 'Data'])
-    await repo.saveCategories(G, ['Data', 'Age', 'Safety'])
-    expect((await versions.draft(G)).categories).toEqual(['Data', 'Age', 'Safety'])
-    expect(memory.liveCategories.get(G)).toEqual(['Age', 'Data'])
-  })
-})
-
 describe('a new PDF version number', () => {
-  function wrapped() {
-    return withChecklistDraft(createMemoryReview([item('x', 'Old live question?')]).repo, versions)
-  }
-
   beforeEach(async () => {
     pdfs = [{ id: 'p1', versionNo: 1, label: 'Edition 1.0' }]
     await versions.list(G)
@@ -360,7 +303,7 @@ describe('a new PDF version number', () => {
 
   it('an accepted change from Version 2 makes the next save v2.0, made from Version 2', async () => {
     pdfs.push({ id: 'p2', versionNo: 2, label: 'Edition 2.0' })
-    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    await fromNewPdf('a', 'Is age verified?')
     expect((await versions.list(G)).next).toBe('2.0')
     expect((await versions.save(G, ADMIN)).number).toBe('2.0')
     expect((await versions.list(G)).versions[0].basedOn).toEqual({ versionNo: 2, label: 'Edition 2.0', deleted: false })
@@ -369,14 +312,14 @@ describe('a new PDF version number', () => {
   it('keeps v2.0 when the admin also edits by hand before saving', async () => {
     pdfs.push({ id: 'p2', versionNo: 2, label: null })
     await versions.editItem(G, 'b', { itemDescription: 'Is data kept short?' }, ADMIN)
-    await wrapped().deleteItem(G, 'a')
+    await versions.changeDraft(G, (d) => ({ ...d, items: d.items.filter((i) => i.itemId !== 'a') }), null, { fromNewPdf: true })
     await versions.editItem(G, 'b', { itemDescription: 'Is data kept shorter?' }, ADMIN)
     expect((await versions.save(G, ADMIN)).number).toBe('2.0')
   })
 
   it('counts hand edits after v2.0 as v2.1, still made from Version 2', async () => {
     pdfs.push({ id: 'p2', versionNo: 2, label: 'Edition 2.0' })
-    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    await fromNewPdf('a', 'Is age verified?')
     await versions.save(G, ADMIN)
     await versions.editItem(G, 'b', { itemDescription: 'Is data kept short?' }, ADMIN)
     expect((await versions.save(G, ADMIN)).number).toBe('2.1')
@@ -384,7 +327,7 @@ describe('a new PDF version number', () => {
   })
 
   it('an accepted change with no newer PDF stays a minor', async () => {
-    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    await fromNewPdf('a', 'Is age verified?')
     expect((await versions.save(G, ADMIN)).number).toBe('1.1')
   })
 
@@ -394,13 +337,6 @@ describe('a new PDF version number', () => {
     pdfs.push({ id: 'p2', versionNo: 2, label: null })
     const v10 = (await versions.list(G)).versions.find((v) => v.number === '1.0')!
     expect((await versions.restore(G, v10.id, ADMIN)).number).toBe('1.2')
-  })
-
-  it('freezing a draft holding Version 2 changes saves it as v2.0 before Version 3 is read', async () => {
-    pdfs.push({ id: 'p2', versionNo: 2, label: null })
-    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
-    pdfs.push({ id: 'p3', versionNo: 3, label: null })
-    expect((await versions.freezeBeforeNewPdf(G))?.number).toBe('2.0')
   })
 })
 
@@ -445,15 +381,11 @@ describe('editing from an older version', () => {
 })
 
 describe('made from the PDF its questions come from', () => {
-  function wrapped() {
-    return withChecklistDraft(createMemoryReview([item('x', 'Old live question?')]).repo, versions)
-  }
-
   async function toV20() {
     pdfs = [{ id: 'p1', versionNo: 1, label: 'Edition 1.0' }]
     await versions.list(G)
     pdfs.push({ id: 'p2', versionNo: 2, label: 'Edition 2.0' })
-    await wrapped().patchItem(G, 'a', { itemDescription: 'Is age verified?' })
+    await fromNewPdf('a', 'Is age verified?')
     await versions.save(G, ADMIN)
     return (await versions.list(G)).versions
   }
@@ -475,7 +407,7 @@ describe('made from the PDF its questions come from', () => {
   it('accepting a Version 2 change into a draft started from v1.0 makes it made from Version 2 again', async () => {
     const [, v10] = await toV20()
     await versions.draftFrom(G, v10.id, ADMIN)
-    await wrapped().patchItem(G, 'b', { itemDescription: 'Is data kept short?' })
+    await fromNewPdf('b', 'Is data kept short?')
     expect((await versions.save(G, ADMIN)).number).toBe('2.1')
     expect((await versions.list(G)).versions[0].basedOn?.versionNo).toBe(2)
   })
@@ -485,7 +417,7 @@ describe('made from the PDF its questions come from', () => {
     await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
     expect((await versions.list(G)).draft?.madeFrom).toBe(1)
     pdfs.push({ id: 'p2', versionNo: 2, label: null })
-    await wrapped().patchItem(G, 'b', { itemDescription: 'Is data kept short?' })
+    await fromNewPdf('b', 'Is data kept short?')
     expect((await versions.list(G)).draft?.madeFrom).toBe(2)
   })
 })
