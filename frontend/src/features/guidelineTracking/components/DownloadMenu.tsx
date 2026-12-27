@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { DownloadSimpleIcon, FilePdfIcon, FileXlsIcon } from '@phosphor-icons/react'
 import { fetchTracking, fetchVersionFile } from '../api'
 import { fileSize, shownDate, versionTitle } from '../format'
@@ -14,6 +15,20 @@ interface DownloadMenuProps {
 }
 
 type Versions = { status: 'loading' } | { status: 'ready'; versions: GuidelineVersion[] } | { status: 'failed' }
+
+const MENU_WIDTH = 288
+/** Room the menu needs below the button before it opens upwards instead. */
+const MENU_ROOM = 340
+
+/** Fixed to the screen under the button (or above it near the bottom), so no card around the button can cut it off. */
+function placeUnder(button: HTMLElement): CSSProperties {
+  const rect = button.getBoundingClientRect()
+  const right = Math.max(8, window.innerWidth - rect.right)
+  const opensUp = rect.bottom + MENU_ROOM > window.innerHeight && rect.top > MENU_ROOM
+  return opensUp
+    ? { position: 'fixed', right, bottom: window.innerHeight - rect.top + 4, width: MENU_WIDTH }
+    : { position: 'fixed', right, top: rect.bottom + 4, width: MENU_WIDTH }
+}
 
 const ITEM = `w-full flex items-start gap-2.5 px-3 py-2 text-left hover:bg-slate-50 disabled:opacity-50 disabled:cursor-wait ${FOCUS}`
 
@@ -36,6 +51,9 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
   const [downloading, setDownloading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const [place, setPlace] = useState<CSSProperties>({ position: 'fixed' })
 
   useEffect(() => {
     if (!open) return
@@ -45,20 +63,31 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
     fetchTracking(guideline.id, controller.signal)
       .then((state) => setVersions({ status: 'ready', versions: state.versions }))
       .catch(() => { if (!controller.signal.aborted) setVersions({ status: 'failed' }) })
-    const closeOutside = (event: MouseEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false) }
+    const inside = (target: EventTarget | null) =>
+      target instanceof Node && Boolean(box.current?.contains(target) || menu.current?.contains(target))
+    const closeOutside = (event: MouseEvent) => { if (!inside(event.target)) setOpen(false) }
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    // A fixed menu would stay put while its button moves away, so scrolling the page or resizing closes it.
+    const closeOnMove = (event: Event) => { if (!inside(event.target)) setOpen(false) }
     document.addEventListener('mousedown', closeOutside)
     document.addEventListener('keydown', closeOnEscape)
+    window.addEventListener('scroll', closeOnMove, true)
+    window.addEventListener('resize', closeOnMove)
     return () => {
       controller.abort()
       document.removeEventListener('mousedown', closeOutside)
       document.removeEventListener('keydown', closeOnEscape)
+      window.removeEventListener('scroll', closeOnMove, true)
+      window.removeEventListener('resize', closeOnMove)
     }
   }, [open, guideline.id])
 
   function press() {
     if (versionCount === 0) onExport()
-    else setOpen((was) => !was)
+    else {
+      if (!open && button.current) setPlace(placeUnder(button.current))
+      setOpen((was) => !was)
+    }
   }
 
   async function downloadVersion(version: GuidelineVersion) {
@@ -77,6 +106,7 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
   return (
     <div ref={box} className="relative">
       <button
+        ref={button}
         type="button"
         onClick={press}
         disabled={exporting}
@@ -89,11 +119,13 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
         <DownloadSimpleIcon size={15} />
       </button>
 
-      {open && (
+      {open && createPortal(
         <div
+          ref={menu}
           role="menu"
           aria-label={`Download ${guideline.name}`}
-          className="absolute right-0 top-full mt-1 z-30 w-72 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl shadow-lg py-1"
+          style={place}
+          className="z-50 max-w-[calc(100vw-1rem)] bg-white border border-slate-200 rounded-xl shadow-lg py-1"
         >
           <button type="button" role="menuitem" className={ITEM} onClick={() => { setOpen(false); onExport() }}>
             <FileXlsIcon size={18} className="text-emerald-600 shrink-0 mt-0.5" aria-hidden />
@@ -130,7 +162,8 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
             </div>
           )}
           {error && <p role="alert" className="px-3 py-2 text-xs text-rose-600 border-t border-slate-100">{error}</p>}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

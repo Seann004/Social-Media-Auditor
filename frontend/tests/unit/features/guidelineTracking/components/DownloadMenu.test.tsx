@@ -87,6 +87,24 @@ describe('DownloadMenu', () => {
     expect(await screen.findByText("Couldn't download that version. Try again.")).toBeTruthy()
   })
 
+  it('draws the menu on top of the page, so the card it sits in cannot cut it off', async () => {
+    trackingMock.mockResolvedValue({ source: null, checks: [], versions: [] })
+    const { user } = setup(1)
+    await user.click(screen.getByRole('button', { name: 'Download Children Code' }))
+    const menu = await screen.findByRole('menu')
+    expect(menu.parentElement).toBe(document.body)
+    expect(menu.style.position).toBe('fixed')
+  })
+
+  it('closes when the page scrolls', async () => {
+    trackingMock.mockResolvedValue({ source: null, checks: [], versions: [] })
+    const { user } = setup(1)
+    await user.click(screen.getByRole('button', { name: 'Download Children Code' }))
+    await screen.findByRole('menu')
+    window.dispatchEvent(new Event('scroll'))
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  })
+
   it('closes on Escape', async () => {
     trackingMock.mockResolvedValue({ source: null, checks: [], versions: [] })
     const { user } = setup(1)
