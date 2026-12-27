@@ -24,7 +24,7 @@ export default function VersionsLink({ guideline, overview }: VersionsLinkProps)
       <ClockCounterClockwiseIcon size={16} aria-hidden />
       <span className="hidden xl:inline">Versions</span>
       {overview && overview.versionCount > 0 && !news && (
-        <span className="hidden xl:inline text-2xs text-slate-500 tabular-nums">{overview.versionCount}</span>
+        <span className="text-2xs text-slate-500 tabular-nums">{overview.versionCount}</span>
       )}
       {news && (
         <span className={`${BADGE} bg-amber-50 text-amber-700 ring-amber-200`}>

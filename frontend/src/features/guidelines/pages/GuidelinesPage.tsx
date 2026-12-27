@@ -313,14 +313,14 @@ export default function GuidelinesPage() {
                 variants={cardVar}
                 className="bg-white border border-slate-200 rounded-xl overflow-hidden"
               >
-                <div className="flex items-center">
+                <div className="flex flex-col sm:flex-row sm:items-center">
                   <button
                     type="button"
                     onClick={() => toggleGuideline(guideline.id)}
                     aria-expanded={isOpen}
-                    className="flex-1 min-w-0 flex items-center gap-4 px-4 sm:px-6 py-5 hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 text-left"
+                    className="sm:flex-1 min-w-0 flex items-center gap-3 xl:gap-4 px-3 sm:px-4 xl:px-6 py-4 sm:py-5 hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 text-left"
                   >
-                    <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-100 hidden sm:flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-100 hidden xl:flex items-center justify-center shrink-0">
                       <BookOpen size={16} className="text-blue-600" />
                     </div>
 
@@ -337,7 +337,7 @@ export default function GuidelinesPage() {
                       </p>
                     </div>
 
-                    <div className="hidden sm:grid grid-cols-[3.5rem_3.5rem] xl:grid-cols-[3.5rem_3.5rem_8.5rem] gap-4 items-center shrink-0">
+                    <div className="hidden sm:grid grid-cols-[3.5rem_3.5rem] 2xl:grid-cols-[3.5rem_3.5rem_8.5rem] gap-4 items-center shrink-0">
                       <div className="text-right">
                         <p className="font-mono text-sm font-semibold text-slate-700 tabular-nums">{items.length}</p>
                         <p className="text-2xs text-slate-400">items</p>
@@ -346,7 +346,7 @@ export default function GuidelinesPage() {
                         <p className="font-mono text-sm font-semibold text-rose-600 tabular-nums">{criticalCount}</p>
                         <p className="text-2xs text-slate-400">critical</p>
                       </div>
-                      <div className="hidden xl:block min-w-0">
+                      <div className="hidden 2xl:block min-w-0">
                         <p className="text-2xs text-slate-500 truncate">
                           {guideline.categories.length} {guideline.categories.length === 1 ? 'category' : 'categories'}
                         </p>
@@ -363,7 +363,7 @@ export default function GuidelinesPage() {
                     </motion.div>
                   </button>
 
-                  <div className="flex items-center gap-1 px-2 md:px-4 border-l border-slate-100 shrink-0">
+                  <div className="flex items-center justify-end gap-1 px-2 py-1 sm:py-0 md:px-3 border-t sm:border-t-0 sm:border-l border-slate-100 shrink-0">
                     <DownloadMenu
                       guideline={guideline}
                       versionCount={overview.get(guideline.id)?.versionCount ?? 0}
