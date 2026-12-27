@@ -2,10 +2,10 @@ import { groqFetchWithRetry } from '../../lib/groq.js'
 import { recordAiUsage } from '../../lib/aiUsage.js'
 import { AI_REASONING_EFFORT, AI_TEMPERATURE, GROQ_MAX_WAIT_MS, GROQ_NETWORK_RETRY_DELAYS_MS } from './config.js'
 import { retryOnNetworkFailure } from './networkRetry.js'
-import type { AiJsonOptions, AiJsonResult } from './aiTypes.js'
+import type { AiJsonOptions, AiJsonResult, AiPart } from './aiTypes.js'
 import { callClaudeJson } from './claudeCall.js'
 
-export type { AiJsonOptions, AiJsonResult } from './aiTypes.js'
+export type { AiJsonOptions, AiJsonResult, AiPart } from './aiTypes.js'
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
 const REASONING_MODEL_PREFIX = 'openai/gpt-oss'
@@ -28,7 +28,8 @@ export function callAiJson(opts: AiJsonOptions): Promise<AiJsonResult> {
  * apart from the 429 waits inside groqFetchWithRetry.
  */
 async function callGroqJson(opts: AiJsonOptions): Promise<AiJsonResult> {
-  const body = await retryOnNetworkFailure(() => requestOnce(opts), {
+  const user = plainText(opts.user)
+  const body = await retryOnNetworkFailure(() => requestOnce({ ...opts, user }), {
     label: `Groq call (model ${opts.model})`,
     delaysMs: GROQ_NETWORK_RETRY_DELAYS_MS,
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
@@ -42,6 +43,17 @@ async function callGroqJson(opts: AiJsonOptions): Promise<AiJsonResult> {
   } catch {
     return { content: null, tokens }
   }
+}
+
+/** The pieces as one text. */
+function plainText(user: string | readonly AiPart[]): string {
+  if (typeof user === 'string') return user
+  return user
+    .map((part) => {
+      if (part.type === 'image') throw new Error('This AI cannot read pictures')
+      return part.text
+    })
+    .join('\n\n')
 }
 
 /** One request and its body. Reading the body is inside, so a connection that breaks mid-reply is retried too. */

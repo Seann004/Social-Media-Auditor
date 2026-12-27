@@ -1,11 +1,15 @@
 import type { AiFeature } from '../../lib/aiUsage.js'
 
+/** One piece of a message. `cache`: text that later calls send again word for word, which then costs a tenth. */
+export type AiPart = { type: 'text'; text: string; cache?: true } | { type: 'image'; mediaType: 'image/png' | 'image/jpeg'; data: string }
+
 /** The one JSON call every audit AI step makes, whichever AI answers it (Claude or Groq). */
 export interface AiJsonOptions {
   apiKey: string
   model: string
   system: string
-  user: string
+  /** Pieces are sent in their order. Only Claude reads pictures. */
+  user: string | readonly AiPart[]
   maxTokens: number
   /** Ends the call, and any wait for a retry, when it aborts. */
   signal?: AbortSignal
@@ -17,4 +21,6 @@ export interface AiJsonResult {
   /** The parsed JSON reply, or null when the reply was not JSON. */
   content: unknown | null
   tokens: number
+  /** The tokens at what they cost: reused text at a tenth, text stored for reuse at one and a quarter. Missing when all cost the same. */
+  costTokens?: number
 }

@@ -116,7 +116,36 @@ describe('what is sent', () => {
   })
 })
 
+describe('sending text and pictures', () => {
+  it('sends them as blocks in the order given, and marks only the text to reuse', async () => {
+    await call({
+      user: [
+        { type: 'text', text: 'Every page', cache: true },
+        { type: 'image', mediaType: 'image/png', data: 'aGVsbG8=' },
+        { type: 'text', text: 'The question' },
+      ],
+    })
+    expect((seen[0] as Seen).body.messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Every page', cache_control: { type: 'ephemeral' } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+          { type: 'text', text: 'The question' },
+        ],
+      },
+    ])
+  })
+})
+
 describe('counting cost', () => {
+  it('counts reused text at a tenth and text stored for reuse at one and a quarter', async () => {
+    answer = () => reply('{"ok":true}', { usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 1_000, cache_creation_input_tokens: 400 } })
+    const result = await call()
+    expect(result.costTokens).toBe(10 + 20 + 100 + 500)
+    expect(result.tokens).toBe(1_430)
+  })
+
   it('adds fresh, cached and output tokens, and logs input and output', async () => {
     const record = vi.spyOn(aiUsage, 'recordAiUsage')
     const result = await call()

@@ -47,6 +47,19 @@ describe('callAiJson with a Groq model', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply({ a: 1 }, 9)))
     expect(await call()).toEqual({ content: { a: 1 }, tokens: 9 })
   })
+  it('joins several texts into one message', async () => {
+    const f = vi.fn().mockResolvedValue(reply({ a: 1 }))
+    vi.stubGlobal('fetch', f)
+    await callAiJson({ apiKey: 'KEY', model: 'openai/gpt-oss-120b', system: 'sys', user: [{ type: 'text', text: 'one', cache: true }, { type: 'text', text: 'two' }], maxTokens: 10 })
+    expect(bodyOf(f).messages[1]).toEqual({ role: 'user', content: 'one\n\ntwo' })
+  })
+  it('refuses a picture without asking the AI', async () => {
+    const f = vi.fn()
+    vi.stubGlobal('fetch', f)
+    const asked = callAiJson({ apiKey: 'KEY', model: 'openai/gpt-oss-120b', system: 'sys', user: [{ type: 'image', mediaType: 'image/png', data: 'AA==' }], maxTokens: 10 })
+    await expect(asked).rejects.toThrow('This AI cannot read pictures')
+    expect(f).not.toHaveBeenCalled()
+  })
   it('throws GroqLimitError on retry-after 3600', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 429, headers: { 'retry-after': '3600' } })))
