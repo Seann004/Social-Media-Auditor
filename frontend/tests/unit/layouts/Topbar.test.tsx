@@ -84,7 +84,7 @@ describe('Topbar', () => {
     expect(screen.queryByRole('link')).toBeNull()
   })
 
-  it.each([['admin', 1], ['head_auditor', 1], ['auditor', 0]] as const)('shows the notices of the guidelines to those who get them (%s: %i)', (role, count) => {
+  it.each([['admin', 1], ['head_auditor', 1], ['auditor', 1], [null, 0]] as const)('shows the bell to everyone who is signed in (%s: %i)', (role, count) => {
     setup(role)
     mount()
     expect(screen.queryAllByRole('button', { name: /^Notifications/ })).toHaveLength(count)

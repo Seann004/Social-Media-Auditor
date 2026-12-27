@@ -1,10 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { AUDITOR, answeredCount, ITEMS, PROJECT_ID, installStub, seedSession, type Stub } from './stubApi'
+import { APP_URL, CANNOT_TELL, type StubAccount } from './appSetupStub'
+import { AUDITOR, answeredCount, ITEMS, PROJECT_ID, installStub, seedSession, type Stub, type StubOptions } from './stubApi'
 
 const SHOTS = process.env.E2E_SHOTS ?? ''
 const PASSWORD = 'Sup3r-secret-pw-9431'
 
-async function openAudit(page: Page, options: { evidenceDown?: boolean; appDown?: boolean } = {}): Promise<Stub> {
+async function openAudit(page: Page, options: Omit<StubOptions, 'withRun'> = {}): Promise<Stub> {
   const stub = await installStub(page, { withRun: false, ...options })
   await seedSession(page, AUDITOR)
   await page.goto(`/projects/${PROJECT_ID}`)
@@ -46,11 +47,52 @@ async function addAccount(panel: Locator, fields: { name: string; group: string;
   await expect(panel.getByText(fields.name, { exact: true })).toBeVisible()
 }
 
+/** Signs one account in through its window: a click in the picture is all the made-up app needs. */
+async function connect(panel: Locator, label: string): Promise<void> {
+  await panel.getByRole('button', { name: `Connect ${label}` }).click()
+  const window = panel.getByRole('region', { name: `Sign in to the app as ${label}` })
+  await window.getByRole('img', { name: 'Live view of the app page' }).click()
+  await expect(window.getByText('Sending…')).toBeHidden()
+  await window.getByRole('button', { name: 'Done' }).click()
+  await expect(window).toBeHidden()
+}
+
+/** The texts that can't be read in full: cut short by their own box, or outside the drawer. */
+const cutOff = (panel: Locator): Promise<string[]> =>
+  panel.evaluate((drawer) => {
+    const frame = drawer.getBoundingClientRect()
+    return [...drawer.querySelectorAll<HTMLElement>('*')]
+      .filter((el) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim()))
+      .filter((el) => !el.closest('.sr-only') && getComputedStyle(el).visibility === 'visible')
+      .filter((el) => {
+        const box = el.getBoundingClientRect()
+        const isClipped = getComputedStyle(el).overflowX !== 'visible' && el.scrollWidth > el.clientWidth
+        return isClipped || box.left < frame.left || box.right > frame.right
+      })
+      .map((el) => el.textContent ?? '')
+  })
+
+/** Whether an element can be seen from top to bottom where the page stands now: not scrolled away, not under the footer. */
+const isUncovered = (target: Locator): Promise<boolean> =>
+  target.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    return [box.top + 2, box.bottom - 2].every((y) => el.contains(document.elementFromPoint(box.left + box.width / 2, y)))
+  })
+
+/** Nothing of the drawer is cut off, and neither the page nor the drawer scrolls sideways. */
+async function expectAllReadable(page: Page, panel: Locator): Promise<void> {
+  expect(await cutOff(panel)).toEqual([])
+  const sideways = await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll('[role=dialog] .overflow-y-auto')].filter((el) => el.scrollWidth > el.clientWidth).length,
+  )
+  expect(sideways).toBe(0)
+}
+
 async function setUpApp(page: Page): Promise<Locator> {
   const panel = await panelOf(page)
   await panel.getByLabel('App (test accounts)').check()
   await expect(barOf(page).getByText('Needs setup')).toBeVisible()
-  await panel.getByLabel('App address').fill('https://social.example.test')
+  await panel.getByLabel('App address').fill(APP_URL)
   await panel.getByRole('button', { name: 'Save app address' }).click()
   await addAccount(panel, { name: 'Teen 15', group: 'Under 18', age: '15', login: 'teen15' })
   await addAccount(panel, { name: 'Adult 30', group: 'Adult', age: '30', login: 'adult30' })
@@ -58,16 +100,23 @@ async function setUpApp(page: Page): Promise<Locator> {
 }
 
 test.describe('AI evidence from inside the app', () => {
-  test('auditor adds the app and two accounts, picks items, runs, replays a step and accepts one suggestion', async ({ page }) => {
+  test('auditor adds the app, connects two accounts, picks items, runs, replays a step and accepts one suggestion', async ({ page }) => {
     const stub = await openAudit(page)
     const panel = await setUpApp(page)
     expect(stub.accountBodies.map((a) => a.label)).toEqual(['Teen 15', 'Adult 30'])
+    await expect(panel.getByText('Not connected', { exact: true })).toHaveCount(2)
+
+    // Saved accounts are not enough: one has to be signed in once.
+    await expect(barOf(page).getByText('Needs setup')).toBeVisible()
+    await connect(panel, 'Teen 15')
+    await expect(barOf(page).getByText('Ready')).toBeVisible()
+    await connect(panel, 'Adult 30')
+    await expect(panel.getByText('Connected · checked 26 Dec')).toHaveCount(2)
 
     await panel.getByLabel(ITEMS[0].text).check()
     await panel.getByLabel(ITEMS[1].text).check()
     await expect(panel.getByText('2 of 10 picked')).toBeVisible()
-    await expect(panel.getByRole('group', { name: 'Run' }).getByText('2 items · 2 accounts ready')).toBeVisible()
-    await expect(barOf(page).getByText('Ready')).toBeVisible()
+    await expect(panel.getByRole('group', { name: 'Run' }).getByText('2 items · 2 accounts connected')).toBeVisible()
     await snap(panel, 'app-panel')
 
     await panel.getByRole('button', { name: 'Run app check' }).click()
@@ -118,7 +167,7 @@ test.describe('AI evidence from inside the app', () => {
     const panel = await setUpApp(page)
 
     expect(stub.accountBodies[0].password).toBe(PASSWORD) // it was sent once, to the server
-    await expect(panel.getByText('Password saved')).toHaveCount(2)
+    await expect(panel.getByText('Not connected', { exact: true })).toHaveCount(2)
     expect(await page.content()).not.toContain(PASSWORD)
     const kept = await page.evaluate(
       (secret) => ({
@@ -149,3 +198,86 @@ test.describe('AI evidence from inside the app', () => {
     expect(stub.violations).toEqual([])
   })
 })
+
+/** One account in each of the three states; the app never lets Done tell for the second. */
+const THREE_STATES: StubAccount[] = [
+  { id: 'a1', label: 'Teen 15', ageGroup: 'under_18', age: 15, loginName: 'teen.fifteen@example.test', connection: 'connected' },
+  {
+    id: 'a2',
+    label: 'Adult 30',
+    ageGroup: 'adult',
+    age: 30,
+    loginName: 'adult.thirty@example.test',
+    connection: 'needs_reconnect',
+    connectionNote: 'The app asks this account to log in.',
+    cannotTell: true,
+  },
+  { id: 'a3', label: 'Teen 13', ageGroup: 'under_18', age: 13, loginName: 'teen.thirteen@example.test', connection: 'not_connected' },
+]
+
+for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
+  test.describe(`Test accounts at ${device} width`, () => {
+    test.use({ viewport: { width, height: 812 } })
+
+    test('nothing is cut off with every state, an open window and the question before keeping a sign-in', async ({ page }) => {
+      const stub = await openAudit(page, { appSetup: { accounts: THREE_STATES } })
+      const panel = await panelOf(page)
+      await panel.getByLabel('App (test accounts)').check()
+      const footer = panel.getByRole('group', { name: 'Run' })
+      await expect(footer.getByText('1 account connected · 1 needs reconnecting · 1 not connected')).toBeVisible()
+      await expectAllReadable(page, panel)
+
+      await panel.getByRole('button', { name: 'Edit set-up' }).click()
+      await expect(panel.getByText('Connected · checked 26 Dec')).toBeVisible()
+      await expect(panel.getByText('Needs reconnect', { exact: true })).toBeVisible()
+      await expect(panel.getByText('Not connected', { exact: true })).toBeVisible()
+      await panel.getByRole('button', { name: 'Check again Teen 15' }).click()
+      await expect(panel.getByRole('status').filter({ hasText: 'Still signed in.' })).toBeVisible()
+      await expectAllReadable(page, panel)
+      await snap(page, `accounts-${width}`)
+
+      await panel.getByRole('button', { name: 'Reconnect Adult 30' }).click()
+      const window = panel.getByRole('region', { name: 'Sign in to the app as Adult 30' })
+      await window.getByRole('img', { name: 'Live view of the app page' }).click()
+      await expect(window.getByText('Sending…')).toBeHidden()
+      await window.getByRole('button', { name: 'Done' }).click()
+      await expect(window.getByRole('alert')).toHaveText(CANNOT_TELL)
+      await expectAllReadable(page, panel)
+      await snap(page, `sign-in-window-${width}`)
+
+      await window.getByRole('button', { name: 'Keep it anyway' }).click()
+      await expect(window.getByText('Is Adult 30 signed in on the picture? Checks will start with this sign-in.')).toBeVisible()
+      await expect(window.getByRole('button', { name: 'No, go back' })).toBeFocused()
+      expect(await isUncovered(window.getByRole('button', { name: 'Yes, keep it' }))).toBe(true)
+      await expectAllReadable(page, panel)
+      await snap(page, `keep-it-anyway-${width}`)
+      await window.getByRole('button', { name: 'Yes, keep it' }).click()
+      await expect(window).toBeHidden()
+      await expect(panel.getByText("Confirmed by a person. SafetyAudit couldn't check it itself.")).toBeVisible()
+      await expect(footer.getByText('2 accounts connected · 1 not connected')).toBeVisible()
+      expect(stub.violations).toEqual([])
+    })
+
+    test("nothing is cut off with another project's accounts", async ({ page }) => {
+      const accounts = THREE_STATES.map((a) => ({ ...a, loginName: null }))
+      const sharedFrom = { projectId: 'p0', title: 'Instagram audit, second half of the year' }
+      const stub = await openAudit(page, { appSetup: { accounts, sharedFrom } })
+      const panel = await panelOf(page)
+      await panel.getByLabel('App (test accounts)').check()
+      await expect(panel.getByText('(from "Instagram audit, second half of the year")')).toBeVisible()
+      await expectAllReadable(page, panel)
+
+      await panel.getByRole('button', { name: 'Edit set-up' }).click()
+      await expect(panel.getByRole('link', { name: 'Instagram audit, second half of the year' })).toHaveAttribute('href', '/projects/p0')
+      await expect(panel.getByRole('button', { name: /^(Connect|Reconnect|Check again|Edit|Remove) / })).toHaveCount(0)
+      await expectAllReadable(page, panel)
+      await snap(page, `shared-accounts-${width}`)
+
+      await panel.getByRole('button', { name: 'Use other accounts for this project' }).click()
+      await expect(panel.getByText('The first account you add here replaces the shared ones.')).toBeVisible()
+      await expectAllReadable(page, panel)
+      await snap(page, `own-accounts-${width}`)
+      expect(stub.violations).toEqual([])
+    })
+  })
+}

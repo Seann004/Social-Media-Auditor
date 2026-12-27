@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { EvidenceApiError } from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import { makeRun, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
+import { makeAccount, makeAppSetup, makeRun, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
 import type { AppChangeView, AppSetupResponse, TestAccountView } from '../../../../../src/features/evidence/types'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import { forgetItemKinds } from '../../../../../src/features/evidence/useItemKinds'
@@ -66,23 +66,13 @@ function Harness({ role = 'auditor', locked = false, items = manyItems }: { role
   return <EvidencePanel projectId="p1" role={role} evidence={evidence} locked={locked} checklistItems={items} publicPagesEnabled />
 }
 
-const account = (over: Partial<TestAccountView> = {}): TestAccountView => ({
-  id: 'a1',
-  label: 'Teen 15',
-  ageGroup: 'under_18',
-  age: 15,
-  loginName: 'teen15@test.example',
-  handles: ['teen15'],
-  hasPassword: true,
-  updatedAt: '2026-11-04T09:00:00.000Z',
-  ...over,
-})
-const setup = (over: Partial<AppSetupResponse> = {}): AppSetupResponse => ({
-  app: { appUrl: 'https://app.example', loginDomains: ['login.example'], updatedAt: '2026-11-04T09:00:00.000Z' },
-  accounts: [account()],
-  secretKeyConfigured: true,
-  ...over,
-})
+const account = (over: Partial<TestAccountView> = {}): TestAccountView => makeAccount({ handles: ['teen15'], ...over })
+const setup = (over: Partial<AppSetupResponse> = {}): AppSetupResponse =>
+  makeAppSetup({
+    app: { appUrl: 'https://app.example', loginDomains: ['login.example'], updatedAt: '2026-11-04T09:00:00.000Z' },
+    accounts: [account()],
+    ...over,
+  })
 const change = (over: Partial<AppChangeView> = {}): AppChangeView => ({
   id: 'c1',
   itemId: 'i1',
@@ -246,14 +236,27 @@ describe('App source in the evidence panel', () => {
     vi.unstubAllGlobals()
   })
 
-  it('lists accounts with label, age group and "Password saved", never a password', async () => {
+  it('lists accounts with label, age group and whether they are connected, never a password', async () => {
     const user = userEvent.setup()
     await renderOpen(<Harness />)
     await openApp(user)
     const row = (await screen.findByText('Teen 15')).closest('li')!
     expect(within(row).getByText(/under 18/i)).toBeInTheDocument()
-    expect(within(row).getByText('Password saved')).toBeInTheDocument()
+    expect(within(row).getByText('Connected · checked 26 Dec')).toBeInTheDocument()
     expect(row.querySelector('input')).toBeNull()
+  })
+
+  it.each([
+    ['a check signs the accounts in', { source: 'app' as const }, false],
+    ['saved steps are judged again', { source: 'app' as const, capturedInRunId: 'an-earlier-run' }, true],
+    ['the code is checked', { source: 'repo' as const }, true],
+  ])('can check a connection while %s: %j -> %s', async (_what, over, isAllowed) => {
+    const user = userEvent.setup()
+    m.getLatestRun.mockResolvedValue({ run: makeRun({ status: 'assessing', finishedAt: null, ...over }), pages: [] })
+    render(<Harness />)
+    await openApp(user)
+    const check = screen.getByRole<HTMLButtonElement>('button', { name: 'Check again Teen 15' })
+    await waitFor(() => expect(!check.disabled).toBe(isAllowed))
   })
 
   it('the item picker groups by category, caps at 10 and shows the cap note', async () => {

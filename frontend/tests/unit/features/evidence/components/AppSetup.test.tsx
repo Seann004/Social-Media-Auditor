@@ -2,35 +2,28 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
-import type { AppSetupResponse } from '../../../../../src/features/evidence/types'
 import AppSetup from '../../../../../src/features/evidence/components/AppSetup'
+import { makeAccount, makeAppSetup } from '../../../../../src/features/evidence/testFixtures'
 
 vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../../../../src/features/evidence/api')>()), saveAppSource: vi.fn() }))
 const saveAppSource = vi.mocked(api.saveAppSource)
 
-const setup: AppSetupResponse = {
-  app: { appUrl: 'https://app.example', loginDomains: [], updatedAt: '2026-11-04T09:00:00.000Z' },
-  accounts: [],
-  secretKeyConfigured: true,
-}
+const setup = makeAppSetup({ accounts: [] })
 
 beforeEach(() => {
   saveAppSource.mockReset().mockResolvedValue({ app: { appUrl: 'https://app.example', loginDomains: [], updatedAt: '2026-11-11T09:00:00.000Z' } })
 })
 
 describe('AppSetup: test account rows', () => {
-  const accounts: AppSetupResponse['accounts'] = [
-    { id: 'a1', label: 'Teen 15', ageGroup: 'under_18', age: 15, loginName: 'teen.login@example.test', handles: [], hasPassword: true, updatedAt: '' },
-    { id: 'a2', label: 'Grown-up', ageGroup: 'adult', age: null, loginName: 'adult.login@example.test', handles: [], hasPassword: true, updatedAt: '' },
-  ]
+  const accounts = [makeAccount(), makeAccount({ id: 'a2', label: 'Grown-up', ageGroup: 'adult', age: null, loginName: 'adult.login@example.test' })]
 
-  it('shows an initial badge, the name, an age pill, the muted login and a "Password saved" chip', () => {
+  it('shows an initial badge, the name, an age pill, the muted login and the connection chip', () => {
     render(<AppSetup projectId="p1" setup={{ ...setup, accounts }} onSaved={vi.fn()} />)
     const teen = screen.getByText('Teen 15').closest('li')!
     expect(within(teen).getByText('T')).toHaveAttribute('aria-hidden', 'true')
     expect(within(teen).getByText('Under 18 (15)').className).toMatch(/\brounded-full\b/)
     expect(within(teen).getByText('teen.login@example.test').className).toMatch(/\btext-slate-500\b/)
-    expect(within(teen).getByText('Password saved').className).toMatch(/\brounded-full\b/)
+    expect(within(teen).getByText('Connected · checked 26 Dec').className).toMatch(/\brounded-full\b/)
     expect(within(teen).getByRole('button', { name: 'Edit Teen 15' })).toBeInTheDocument()
     expect(within(teen).getByRole('button', { name: 'Remove Teen 15' })).toBeInTheDocument()
     // Without an age, the pill gives the group alone.

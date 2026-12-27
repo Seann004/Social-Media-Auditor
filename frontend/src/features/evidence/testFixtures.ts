@@ -1,5 +1,5 @@
 // Builders for evidence tests. Not imported by app code.
-import type { DecisionView, PageView, RunView, SuggestionView } from './types'
+import type { AppSetupResponse, DecisionView, PageView, RunView, SuggestionView, TestAccountView } from './types'
 
 export function makeRun(overrides: Partial<RunView> = {}): RunView {
   return {
@@ -59,6 +59,35 @@ export function makeSuggestion(overrides: Partial<SuggestionView> = {}): Suggest
     quotes: [],
     commitSha: null,
     hasCode: false,
+    ...overrides,
+  }
+}
+
+export function makeAccount(overrides: Partial<TestAccountView> = {}): TestAccountView {
+  return {
+    id: 'a1',
+    label: 'Teen 15',
+    ageGroup: 'under_18',
+    age: 15,
+    loginName: 'teen.login@example.test',
+    handles: [],
+    untouched: false,
+    hasPassword: true,
+    connection: 'connected',
+    connectionNote: null,
+    connectionCheckedAt: '2026-12-26T09:00:00.000Z',
+    updatedAt: '2026-11-04T09:00:00.000Z',
+    ...overrides,
+  }
+}
+
+/** A project's own set-up with one connected account. */
+export function makeAppSetup(overrides: Partial<AppSetupResponse> = {}): AppSetupResponse {
+  return {
+    app: { appUrl: 'https://app.example', loginDomains: [], updatedAt: '2026-11-04T09:00:00.000Z' },
+    accounts: [makeAccount()],
+    sharedFrom: null,
+    secretKeyConfigured: true,
     ...overrides,
   }
 }

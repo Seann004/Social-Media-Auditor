@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useStore } from '../../../store/useStore'
 import { EvidenceApiError, getSources, reassess, saveSources, setPermission, startRun } from '../api'
-import { isAppSetupComplete, toPickItems } from '../appState'
+import { isAppSetupComplete, needsReconnecting, toPickItems } from '../appState'
 import { SOURCE_LABEL, barStatus } from '../barStatus'
 import type { SetupState } from '../barStatus'
 import { PUBLIC_PAGES_ENABLED_IN_BUILD } from '../config'
@@ -56,8 +56,9 @@ function setupStateOf(
   pages: { state: 'loading' | 'ok' | 'error'; links: string[] },
 ): SetupState {
   if (source === 'app') {
-    if (app.setup) return isAppSetupComplete(app.setup) ? 'ready' : 'needed'
-    return app.error ? 'needed' : 'loading'
+    if (app.setup === null) return app.error ? 'needed' : 'loading'
+    if (isAppSetupComplete(app.setup)) return 'ready'
+    return needsReconnecting(app.setup) ? 'reconnect' : 'needed'
   }
   if (source === 'repo') return repo.state === 'loading' ? 'loading' : repo.repo ? 'ready' : 'needed'
   return pages.state === 'loading' ? 'loading' : pages.links.length > 0 ? 'ready' : 'needed'

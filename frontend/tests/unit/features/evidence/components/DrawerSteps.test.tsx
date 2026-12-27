@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import type { AppSetupResponse, TestAccountView } from '../../../../../src/features/evidence/types'
+import { makeAccount, makeAppSetup } from '../../../../../src/features/evidence/testFixtures'
+import type { AppSetupResponse } from '../../../../../src/features/evidence/types'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import type { ChecklistItem } from '../../../../../src/types'
 import AppSetup from '../../../../../src/features/evidence/components/AppSetup'
@@ -32,23 +33,12 @@ const m = {
 }
 
 const items: ChecklistItem[] = [{ id: 'i1', guidelineId: 'g1', category: 'Privacy', text: 'Text 1', itemName: 'Item 1', severity: 'major' }]
-const account = (over: Partial<TestAccountView> = {}): TestAccountView => ({
-  id: 'a1',
-  label: 'Teen 15',
-  ageGroup: 'under_18',
-  age: 15,
-  loginName: 'teen15@test.example',
-  handles: [],
-  hasPassword: true,
-  updatedAt: '2026-11-04T09:00:00.000Z',
-  ...over,
-})
-const setup = (over: Partial<AppSetupResponse> = {}): AppSetupResponse => ({
-  app: { appUrl: 'http://127.0.0.1:53198', loginDomains: [], updatedAt: '2026-11-04T09:00:00.000Z' },
-  accounts: [account(), account({ id: 'a2', label: 'Adult 30', ageGroup: 'adult', age: 30 })],
-  secretKeyConfigured: true,
-  ...over,
-})
+const setup = (over: Partial<AppSetupResponse> = {}): AppSetupResponse =>
+  makeAppSetup({
+    app: { appUrl: 'http://127.0.0.1:53198', loginDomains: [], updatedAt: '2026-11-04T09:00:00.000Z' },
+    accounts: [makeAccount(), makeAccount({ id: 'a2', label: 'Adult 30', ageGroup: 'adult', age: 30 })],
+    ...over,
+  })
 
 function Harness() {
   const evidence = useEvidence('p1', { enabled: true })
@@ -98,7 +88,7 @@ describe('the set-up step', () => {
     const user = userEvent.setup()
     const dialog = await renderOpen()
     const line = await summaryLine(dialog, 'http://127.0.0.1:53198')
-    expect(line).toHaveTextContent('App · http://127.0.0.1:53198 · 2 test accounts ready')
+    expect(line).toHaveTextContent('App · http://127.0.0.1:53198 · 2 accounts connected')
     expect(within(dialog).queryByLabelText('App address')).not.toBeInTheDocument()
     const edit = within(dialog).getByRole('button', { name: 'Edit set-up' })
     expect(edit).toHaveAttribute('aria-expanded', 'false')
@@ -113,6 +103,22 @@ describe('the set-up step', () => {
     expect(within(dialog).queryByLabelText('App address')).not.toBeInTheDocument()
   })
 
+  it.each([
+    [{ projectId: 'p-holder', title: 'Instagram audit' }, 'App · http://127.0.0.1:53198 · 1 account connected (from "Instagram audit")'],
+    [{ projectId: null, title: null }, 'App · http://127.0.0.1:53198 · 1 account connected (from another project)'],
+  ])('says in the folded line where shared accounts are from (%j)', async (sharedFrom, line) => {
+    m.getAppSetup.mockResolvedValue(setup({ accounts: [makeAccount({ loginName: null })], sharedFrom }))
+    const dialog = await renderOpen()
+    expect(await summaryLine(dialog, 'http://127.0.0.1:53198')).toHaveTextContent(line)
+  })
+
+  it('is open while no account is connected, so that Connect is the next thing to see', async () => {
+    m.getAppSetup.mockResolvedValue(setup({ accounts: [makeAccount({ connection: 'not_connected' })] }))
+    const dialog = await renderOpen()
+    expect(await within(dialog).findByRole('button', { name: 'Connect Teen 15' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Edit set-up' })).not.toBeInTheDocument()
+  })
+
   it('is open, with no Edit button, while the set-up is incomplete', async () => {
     m.getAppSetup.mockResolvedValue(setup({ accounts: [] }))
     const dialog = await renderOpen()
@@ -123,13 +129,13 @@ describe('the set-up step', () => {
   it('stays open after the set-up becomes complete, so a second account can be added', async () => {
     const user = userEvent.setup()
     m.getAppSetup.mockResolvedValue(setup({ accounts: [] }))
-    m.addTestAccount.mockResolvedValue({ account: account() })
+    m.addTestAccount.mockResolvedValue({ account: makeAccount() })
     const dialog = await renderOpen()
     await user.click(await within(dialog).findByRole('button', { name: 'Add test account' }))
     await user.type(within(dialog).getByLabelText('Account name'), 'Teen 15')
     await user.type(within(dialog).getByLabelText('Login name'), 'teen15')
     await user.type(within(dialog).getByLabelText(/^password/i), 'pw')
-    m.getAppSetup.mockResolvedValue(setup({ accounts: [account()] }))
+    m.getAppSetup.mockResolvedValue(setup({ accounts: [makeAccount()] }))
     await user.click(within(dialog).getByRole('button', { name: 'Save account' }))
     await waitFor(() => expect(within(dialog).getByText('Teen 15')).toBeInTheDocument())
     expect(within(dialog).getByLabelText('App address')).toBeInTheDocument()

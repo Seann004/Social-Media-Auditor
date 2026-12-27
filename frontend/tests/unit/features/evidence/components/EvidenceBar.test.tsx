@@ -3,8 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import { makeRun, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
-import type { AppSetupResponse } from '../../../../../src/features/evidence/types'
+import { makeAccount, makeAppSetup, makeRun, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import type { ChecklistItem } from '../../../../../src/types'
 import EvidencePanel from '../../../../../src/features/evidence/components/EvidencePanel'
@@ -34,11 +33,7 @@ const m = {
 const item = (n: number): ChecklistItem => ({ id: `i${n}`, guidelineId: 'g1', category: 'Privacy', text: `Text ${n}`, itemName: `Item ${n}`, severity: 'major' })
 const items = [item(1), item(2), item(3)]
 
-const ready: AppSetupResponse = {
-  app: { appUrl: 'https://app.example', loginDomains: [], updatedAt: '2026-11-04T09:00:00.000Z' },
-  accounts: [{ id: 'a1', label: 'Teen 15', ageGroup: 'under_18', age: 15, loginName: 'teen15', handles: [], hasPassword: true, updatedAt: '2026-11-04T09:00:00.000Z' }],
-  secretKeyConfigured: true,
-}
+const ready = makeAppSetup()
 
 function Harness({ locked = false }: { locked?: boolean }) {
   const evidence = useEvidence('p1', { enabled: true })
@@ -68,9 +63,24 @@ describe('EvidenceBar', () => {
     expect(within(bar()).getByText('AI evidence')).toBeInTheDocument()
   })
 
-  it('says "Ready" once the app and an account are saved', async () => {
+  it('says "Ready" once the app is saved and an account is connected', async () => {
     render(<Harness />)
     expect(await within(bar()).findByText('Ready')).toBeInTheDocument()
+  })
+
+  it('says "Needs setup" while no account is connected yet', async () => {
+    m.getAppSetup.mockResolvedValue(makeAppSetup({ accounts: [makeAccount({ connection: 'not_connected' })] }))
+    render(<Harness />)
+    expect(await within(bar()).findByText('Needs setup')).toBeInTheDocument()
+  })
+
+  it('says "Needs reconnect" when the app signed out the last connected account, also after an earlier result', async () => {
+    const run = makeRun({ source: 'app' })
+    m.getLatestRun.mockResolvedValue({ run, pages: [] })
+    m.getSuggestions.mockResolvedValue({ run, suggestions: [makeSuggestion({ itemId: 'i1' })], decisions: [] })
+    m.getAppSetup.mockResolvedValue(makeAppSetup({ accounts: [makeAccount({ connection: 'needs_reconnect' })] }))
+    render(<Harness />)
+    expect(await within(bar()).findByText('Needs reconnect')).toBeInTheDocument()
   })
 
   it('gives the last result', async () => {

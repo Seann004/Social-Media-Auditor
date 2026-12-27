@@ -82,7 +82,7 @@ export default function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
         </Link>
       )}
 
-      {(user?.role === 'admin' || user?.role === 'head_auditor') && <NotificationBell />}
+      {user && <NotificationBell />}
 
       <div className="relative shrink-0" ref={menuRef}>
         <button

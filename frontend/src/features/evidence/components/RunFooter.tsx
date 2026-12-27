@@ -3,7 +3,7 @@ import { motion } from 'framer-motion'
 import { PlayIcon as Play } from '@phosphor-icons/react'
 
 interface Props {
-  /** What the run would use, for example "2 items · 2 accounts ready". */
+  /** What the run would use, for example "2 items · 2 accounts connected". */
   summary: string
   /** Why the run cannot start, shown beside the button and linked to it; null when it can. */
   reason: string | null

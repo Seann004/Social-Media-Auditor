@@ -179,20 +179,32 @@ export interface DecisionResponse {
 }
 export type ScreenshotKind = 'page' | 'quote'
 
+// Mirrors AccountConnection in backend/src/features/evidence/appTypes.ts
+export type AccountConnection = 'not_connected' | 'connected' | 'needs_reconnect'
+
 // Mirrors backend/src/features/evidence/appViews.ts. A password is write-only: no view carries it.
 export interface TestAccountView {
   id: string
   label: string
   ageGroup: AgeGroup
   age: number | null
-  loginName: string
+  /** Null for an account of another project: only that project shows it. */
+  loginName: string | null
   handles: string[]
   /** SafetyAudit never changes this account's settings, so they show the app's defaults. */
   untouched: boolean
   hasPassword: true
-  /** A sign-in saved through SafetyAudit's own browser: runs start signed in. Never the sign-in itself. */
-  hasSavedSignIn: boolean
+  connection: AccountConnection
+  /** Why the account needs a person, or that a person confirmed its sign-in. */
+  connectionNote: string | null
+  /** When the account was last seen signed in. */
+  connectionCheckedAt: string | null
   updatedAt: string
+}
+/** The project holding the test accounts in use. Both null for someone who can't open that project. */
+export interface SharedFromView {
+  projectId: string | null
+  title: string | null
 }
 export interface AppSourceView {
   appUrl: string
@@ -227,6 +239,8 @@ export interface AppChangeView {
 export interface AppSetupResponse {
   app: AppSourceView | null
   accounts: TestAccountView[]
+  /** Set when the address and the accounts are another project's: this project only uses them. */
+  sharedFrom: SharedFromView | null
   secretKeyConfigured: boolean
 }
 /** `password` is required to add an account; on an update, leave it out or empty to keep the saved one. */
@@ -238,6 +252,20 @@ export interface TestAccountInput {
   password?: string
   handles: string[]
   untouched: boolean
+}
+
+// Response bodies of backend/src/features/evidence/appConnectRoutes.ts
+export interface ConnectionCheckResponse {
+  account: TestAccountView
+  /** Null when the account is signed in; otherwise why it isn't, or why nobody can tell. */
+  note: string | null
+}
+export interface SignInDoneResponse {
+  /** The sign-in is kept, and the window has closed. */
+  connected: boolean
+  /** SafetyAudit can't tell, so a person may say that the account is signed in. */
+  canKeep: boolean
+  note: string | null
 }
 export interface StepsResponse {
   steps: AppStepView[]

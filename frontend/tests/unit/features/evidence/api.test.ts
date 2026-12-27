@@ -3,6 +3,7 @@ import { useStore } from '../../../../src/store/useStore'
 import {
   EvidenceApiError,
   addTestAccount,
+  checkConnection,
   deleteTestAccount,
   getAppSetup,
   getCode,
@@ -22,6 +23,7 @@ import {
   reassess,
   saveSources,
   setPermission,
+  signInDone,
   startRun,
 } from '../../../../src/features/evidence/api'
 
@@ -203,6 +205,25 @@ describe('app evidence api client', () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
     await expect(deleteTestAccount('p1', 'a1')).resolves.toBeUndefined()
     expect(fetchMock.mock.calls[0][1].method).toBe('DELETE')
+  })
+
+  it('checkConnection asks about one account and gives back what was found', async () => {
+    const found = { account: { id: 'a 1', connection: 'connected' }, note: null }
+    fetchMock.mockResolvedValueOnce(reply(200, JSON.stringify(found)))
+    await expect(checkConnection('p1', 'a 1')).resolves.toEqual(found)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toMatch(/\/projects\/p1\/test-accounts\/a%201\/check$/)
+    expect(init.method).toBe('POST')
+  })
+
+  it('signInDone gives back what was found, and says to keep the sign-in only when told to', async () => {
+    const found = { connected: false, canKeep: true, note: "SafetyAudit can't tell." }
+    fetchMock.mockImplementation(async () => reply(200, JSON.stringify(found)))
+    await expect(signInDone('p1', 'w1')).resolves.toEqual(found)
+    await signInDone('p1', 'w1', true)
+    const sent = fetchMock.mock.calls.map(([url, init]) => ({ url: String(url), method: init.method, body: JSON.parse(init.body) }))
+    expect(sent[0]).toEqual({ url: expect.stringMatching(/\/projects\/p1\/sign-in-windows\/w1\/done$/), method: 'POST', body: {} })
+    expect(sent[1].body).toEqual({ keep: true })
   })
 
   it('startAppRun posts itemIds and turns a 400 sentence into EvidenceApiError', async () => {

@@ -6,6 +6,7 @@ import {
   sendSignInClick,
   sendSignInDrag,
   sendSignInKeys,
+  sentenceOf,
   signInCancel,
   signInDone,
 } from './api'
@@ -13,9 +14,7 @@ import type { LiveDragPoint, LiveKey, LivePicture } from './types'
 
 /** How often the window asks for a new picture of the sign-in page. */
 const PICTURE_EVERY_MS = 700
-const FAILED = 'Something went wrong. Try again.'
 
-const sentence = (err: unknown): string => (err instanceof EvidenceApiError ? err.message : FAILED)
 const isGone = (err: unknown): boolean => err instanceof EvidenceApiError && err.status === 404
 /** Closes a window without waiting; the server also closes a window left idle, so a failure here is harmless. */
 const cancelQuietly = (projectId: string, windowId: string): void => {
@@ -30,12 +29,19 @@ export interface UseSignInWindowResult {
   /** Null while it opens, and after a refusal. */
   windowId: string | null
   picture: LivePicture | null
-  /** An input, Done or Cancel is on its way. */
+  /** An input or Done is on its way. */
   busy: boolean
+  /** Done is looking whether the account is signed in. */
+  checking: boolean
+  /** The last Done couldn't tell, so a person may say that the account is signed in. */
+  canKeep: boolean
   error: string | null
   start(accountId: string): Promise<void>
-  /** Saves the sign-in for later runs; true once saved and closed. */
-  done(): Promise<boolean>
+  /**
+   * Keeps the sign-in for later runs and closes the window, once the account is seen signed in; true then. Otherwise the
+   * window stays, and `error` says why. `keep`: also keeps a sign-in that SafetyAudit can't tell about.
+   */
+  done(keep?: boolean): Promise<boolean>
   /** Closes the window and saves nothing. */
   close(): void
   click(x: number, y: number): Promise<void>
@@ -53,20 +59,26 @@ export function useSignInWindow(projectId: string): UseSignInWindowResult {
   const [windowId, setWindowId] = useState<string | null>(null)
   const [picture, setPicture] = useState<LivePicture | null>(null)
   const [inFlight, setInFlight] = useState(0)
+  const [checking, setChecking] = useState(false)
+  const [canKeep, setCanKeep] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const queue = useRef<Promise<void>>(Promise.resolve())
   const openId = useRef<string | null>(null)
-  /** Counts opens and closes, so a window that opens after it was already closed is cancelled at once. */
+  /** The window whose sign-in Done is checking: the server closes that one itself. */
+  const checkedId = useRef<string | null>(null)
+  /** Counts opens and closes, so that a late answer never touches another window, and one that opens too late is cancelled. */
   const turn = useRef(0)
 
   useEffect(() => {
     openId.current = windowId
   }, [windowId])
 
-  // Leaving the page with a window open cancels it, so no browser stays open for nothing.
+  // Leaving the page with a window open cancels it, so no browser stays open for nothing. Not while Done checks it: a sign-in
+  // that works is still kept then.
   useEffect(
     () => () => {
-      if (openId.current !== null) cancelQuietly(projectId, openId.current)
+      turn.current += 1
+      if (openId.current !== null && openId.current !== checkedId.current) cancelQuietly(projectId, openId.current)
     },
     [projectId],
   )
@@ -90,9 +102,10 @@ export function useSignInWindow(projectId: string): UseSignInWindowResult {
         }
       } catch (err) {
         if (stopped) return
-        if (isGone(err)) {
+        // While Done checks the window, only its answer says whether the window closed because the sign-in was kept.
+        if (isGone(err) && checkedId.current !== windowId) {
           // Closed on the server (left idle): say so and stop asking.
-          setError(sentence(err))
+          setError(sentenceOf(err))
           setWindowId(null)
           return
         }
@@ -109,20 +122,39 @@ export function useSignInWindow(projectId: string): UseSignInWindowResult {
   }, [projectId, windowId])
 
   const send = useCallback((work: () => Promise<void>): Promise<void> => {
+    const mine = turn.current
+    const whileOpen = (update: () => void): void => {
+      if (turn.current === mine) update()
+    }
     setInFlight((n) => n + 1)
     setError(null)
-    const turn = queue.current.then(work).catch((err: unknown) => setError(sentence(err))).finally(() => setInFlight((n) => n - 1))
-    queue.current = turn
-    return turn
+    setCanKeep(false)
+    const sent = queue.current
+      .then(work)
+      .catch((err: unknown) => whileOpen(() => setError(sentenceOf(err))))
+      .finally(() => whileOpen(() => setInFlight((n) => n - 1)))
+    queue.current = sent
+    return sent
+  }, [])
+
+  /** Turns to the next account's window, or to none. What the last window still answers is for nobody, and holds up nothing. */
+  const turnTo = useCallback((next: string | null): void => {
+    turn.current += 1
+    queue.current = Promise.resolve()
+    openId.current = null
+    checkedId.current = null
+    setAccountId(next)
+    setWindowId(null)
+    setInFlight(0)
+    setChecking(false)
+    setCanKeep(false)
+    setError(null)
   }, [])
 
   const start = useCallback(
     async (next: string): Promise<void> => {
-      turn.current += 1
+      turnTo(next)
       const mine = turn.current
-      setAccountId(next)
-      setWindowId(null)
-      setError(null)
       try {
         const { windowId: opened } = await openSignInWindow(projectId, next)
         if (turn.current !== mine) {
@@ -131,35 +163,43 @@ export function useSignInWindow(projectId: string): UseSignInWindowResult {
         }
         setWindowId(opened)
       } catch (err) {
-        if (turn.current === mine) setError(sentence(err))
+        if (turn.current === mine) setError(sentenceOf(err))
       }
     },
-    [projectId],
+    [projectId, turnTo],
   )
 
-  const reset = (): void => {
-    turn.current += 1
-    openId.current = null
-    setAccountId(null)
-    setWindowId(null)
-    setError(null)
-  }
-
-  const done = useCallback(async (): Promise<boolean> => {
-    if (windowId === null) return false
-    let saved = false
-    await send(async () => {
-      await signInDone(projectId, windowId)
-      saved = true
-    })
-    if (saved) reset()
-    return saved
-  }, [projectId, windowId, send])
+  const done = useCallback(
+    async (keep = false): Promise<boolean> => {
+      if (windowId === null) return false
+      const mine = turn.current
+      let connected = false
+      checkedId.current = windowId
+      setChecking(true)
+      await send(async () => {
+        const answer = await signInDone(projectId, windowId, keep)
+        connected = answer.connected
+        if (connected || turn.current !== mine) return
+        setError(answer.note)
+        setCanKeep(answer.canKeep)
+      })
+      if (turn.current === mine) {
+        checkedId.current = null
+        setChecking(false)
+        if (connected) turnTo(null)
+      } else if (!connected) {
+        // The page was left meanwhile: nobody goes on with this window.
+        cancelQuietly(projectId, windowId)
+      }
+      return connected
+    },
+    [projectId, windowId, send, turnTo],
+  )
 
   const close = useCallback((): void => {
     if (windowId !== null) cancelQuietly(projectId, windowId)
-    reset()
-  }, [projectId, windowId])
+    turnTo(null)
+  }, [projectId, windowId, turnTo])
 
   const click = useCallback(
     (x: number, y: number) => (windowId === null ? Promise.resolve() : send(() => sendSignInClick(projectId, windowId, Math.round(x), Math.round(y)))),
@@ -175,5 +215,5 @@ export function useSignInWindow(projectId: string): UseSignInWindowResult {
     [projectId, windowId, send],
   )
 
-  return { accountId, windowId, picture, busy: inFlight > 0, error, start, done, close, click, keys, drag }
+  return { accountId, windowId, picture, busy: inFlight > 0, checking, canKeep, error, start, done, close, click, keys, drag }
 }

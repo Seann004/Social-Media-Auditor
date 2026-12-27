@@ -1,7 +1,7 @@
 // Pure rules for the "check inside the app" panel. No store access, no mutation.
 import type { ChecklistItem, Severity } from '../../types'
 import { categoryKey } from './state'
-import type { AppSetupResponse, AppStepOutcome, RunView } from './types'
+import type { AppSetupResponse, AppStepOutcome, RunView, TestAccountView } from './types'
 
 /** Mirrors APP_MAX_STEPS_PER_CHECK in backend/src/features/evidence/config.ts. */
 export const APP_STEPS_PER_CHECK = 15
@@ -10,9 +10,34 @@ export const MAX_APP_ITEMS = 10
 /** Shown above the item picker: each item costs AI tokens. */
 export const PICK_TIP = "About 3 items works best on Groq's free plan"
 
-/** Everything an app run needs from set-up: an address, an account and the server's key. */
+type Connected = Pick<TestAccountView, 'connection'>
+
+/** Nothing is left to set up: an address, an account that was signed in once, and the server's key. */
 export const isAppSetupComplete = (setup: AppSetupResponse): boolean =>
-  setup.app !== null && setup.accounts.length > 0 && setup.secretKeyConfigured
+  setup.app !== null && setup.accounts.some((a) => a.connection === 'connected') && setup.secretKeyConfigured
+
+/** The app signed out the accounts that were connected: only a person can sign them in again. */
+export const needsReconnecting = ({ accounts }: Pick<AppSetupResponse, 'accounts'>): boolean =>
+  accounts.some((a) => a.connection === 'needs_reconnect') && !accounts.some((a) => a.connection === 'connected')
+
+/** Whether the run signs the test accounts in. Judging saved steps again doesn't. Mirrors the backend's appConnection.ts. */
+export const usesAccounts = (run: RunView): boolean => run.source === 'app' && run.capturedInRunId === run.id
+
+/** "2 accounts connected", or "1 account connected · 1 needs reconnecting". */
+export function accountsLine(accounts: readonly Connected[]): string {
+  if (accounts.length === 0) return '0 accounts connected'
+  const connected = accounts.filter((a) => a.connection === 'connected').length
+  const signedOut = accounts.filter((a) => a.connection === 'needs_reconnect').length
+  const counts: [number, string][] = [
+    [connected, 'connected'],
+    [signedOut, signedOut === 1 ? 'needs reconnecting' : 'need reconnecting'],
+    [accounts.length - connected - signedOut, 'not connected'],
+  ]
+  return counts
+    .filter(([n]) => n > 0)
+    .map(([n, words], i) => (i === 0 ? `${n} account${n === 1 ? '' : 's'} ${words}` : `${n} ${words}`))
+    .join(' · ')
+}
 
 export const OUTCOME_LABEL: Record<AppStepOutcome, string> = {
   done: 'Done',
@@ -102,7 +127,7 @@ export function guidelineTitle(guideline: GuidelineLabel): string {
 
 export interface AppRunBlockerInput {
   hasApp: boolean
-  accountCount: number
+  accounts: readonly Connected[]
   picked: number
   secretKeyConfigured: boolean
   locked: boolean
@@ -115,7 +140,8 @@ export function appRunBlocker(input: AppRunBlockerInput): string | null {
   if (input.running) return 'A run is already in progress.'
   if (!input.secretKeyConfigured) return "Checking inside the app isn't set up on the server yet."
   if (!input.hasApp) return 'Save the app address first.'
-  if (input.accountCount === 0) return 'Add at least one test account.'
+  if (input.accounts.length === 0) return 'Add at least one test account.'
+  if (input.accounts.every((a) => a.connection === 'needs_reconnect')) return 'Reconnect a test account first.'
   if (input.picked === 0) return 'Pick at least one item.'
   if (input.picked > MAX_APP_ITEMS) return `Pick at most ${MAX_APP_ITEMS} items.`
   return null

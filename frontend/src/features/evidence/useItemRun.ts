@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { EvidenceApiError } from './api'
+import { useEffect, useMemo, useState } from 'react'
+import { sentenceOf } from './api'
 import type { PickItem } from './appState'
 import type { RunStatus, RunView } from './types'
 
@@ -34,6 +34,12 @@ export function useItemRun({ items, run, startRun, onStarted }: Options): UseIte
   const picked = useMemo(() => new Set(pickedIds), [pickedIds])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const running = isRunActive(run)
+
+  // Refused because a run was going already: the page shows that run, so there is nothing left to say.
+  useEffect(() => {
+    if (running) setMessage(null)
+  }, [running])
 
   async function start(): Promise<void> {
     setBusy(true)
@@ -41,10 +47,7 @@ export function useItemRun({ items, run, startRun, onStarted }: Options): UseIte
     try {
       await startRun(pickedIds)
     } catch (err) {
-      // A 409 means a run is already going; the reload shows it.
-      if (!(err instanceof EvidenceApiError) || err.status !== 409) {
-        setMessage(err instanceof EvidenceApiError ? err.message : 'Something went wrong. Try again.')
-      }
+      setMessage(sentenceOf(err))
     }
     try {
       await onStarted()
@@ -53,5 +56,5 @@ export function useItemRun({ items, run, startRun, onStarted }: Options): UseIte
     }
   }
 
-  return { setChosen, pickedIds, picked, busy, message, running: isRunActive(run), start }
+  return { setChosen, pickedIds, picked, busy, message, running, start }
 }

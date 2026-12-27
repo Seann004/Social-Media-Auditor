@@ -3,11 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import AccountRow from '../../../../../src/features/evidence/components/AccountRow'
 import TestAccountForm from '../../../../../src/features/evidence/components/TestAccountForm'
+import { makeAccount } from '../../../../../src/features/evidence/testFixtures'
 import type { TestAccountView } from '../../../../../src/features/evidence/types'
 
-const VIEW: TestAccountView = {
-  id: 'a1', label: 'Teen 14', ageGroup: 'under_18', age: 14, loginName: 'teen14@example.test', handles: [], untouched: true, hasPassword: true, updatedAt: '',
-}
+const VIEW = makeAccount({ label: 'Teen 14', age: 14, loginName: 'teen14@example.test', untouched: true })
 const REFUSED = "SafetyAudit has changed this account's settings before (even if it put them back), so it can't be marked untouched. Add a new account instead."
 
 async function fillNew(user: ReturnType<typeof userEvent.setup>): Promise<void> {
@@ -62,7 +61,7 @@ describe('C5: the untouched checkbox', () => {
 
 describe('C5: the Untouched tag on the account row', () => {
   const row = (account: TestAccountView) =>
-    render(<ul><AccountRow account={account} disabled={false} canEdit onEdit={vi.fn()} onRemove={vi.fn()} /></ul>)
+    render(<ul><AccountRow account={account} /></ul>)
 
   it('shows the tag on an untouched account', () => {
     row(VIEW)

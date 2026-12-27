@@ -5,8 +5,8 @@ import type { RunSource, RunView } from './types'
 import { isRunActive } from './useItemRun'
 
 export type BarTone = 'neutral' | 'amber' | 'blue' | 'emerald' | 'rose'
-/** Whether the chosen source has what a run needs. */
-export type SetupState = 'loading' | 'needed' | 'ready'
+/** Whether the chosen source has what a run needs. `reconnect`: the app signed the test accounts out. */
+export type SetupState = 'loading' | 'needed' | 'reconnect' | 'ready'
 
 export interface BarStatus {
   tone: BarTone
@@ -51,12 +51,16 @@ export function runningText(run: RunView, items: readonly PickItem[]): string {
   return label ? `Checking ${label} · ${position} of ${total}` : `Checking item ${position} of ${total}`
 }
 
-/** What the bar says. A running run wins, then the lock, a failure, the last result and the set-up. */
+/**
+ * What the bar says. A running run wins, then the lock, accounts that only a person can reconnect, a failure, the last result
+ * and the set-up.
+ */
 export function barStatus(input: BarInput): BarStatus {
   const { run, resultRun } = input
   if (run && isRunActive(run)) return { tone: 'blue', text: runningText(run, input.items), running: true }
   const last = resultRun ? `Last run: ${plural(input.suggestionCount, 'suggestion')} · ${input.flaggedCount} flagged` : null
   if (input.locked) return { tone: 'neutral', text: last ? `Audit locked · ${last}` : 'Audit locked · no new runs', running: false }
+  if (input.setup === 'reconnect') return { tone: 'amber', text: 'Needs reconnect', running: false }
   if (run?.status === 'failed' && run.id !== resultRun?.id) return { tone: 'rose', text: 'Last run failed', running: false }
   if (last) return { tone: 'neutral', text: last, running: false }
   if (input.setup === 'loading') return { tone: 'neutral', text: 'Loading…', running: false }

@@ -1,6 +1,7 @@
 // A stand-in for the whole backend, driven by `page.route`. Nothing here talks to a real server.
 // Shapes follow backend/src/features/evidence/views.ts through src/features/evidence/types.ts.
 import type { Locator, Page, Route } from '@playwright/test'
+import { createAppSetupStub, type AppSetupSeed, type SavedAccount } from './appSetupStub'
 
 // Same port as playwright.config.ts, so the stubs let the app's own files through on any E2E_PORT.
 export const APP_ORIGIN = `http://127.0.0.1:${process.env.E2E_PORT ?? 5199}`
@@ -43,13 +44,8 @@ export interface StubOptions {
   evidenceDown?: boolean
   /** Only the app endpoints answer 503; the page-based ones work. */
   appDown?: boolean
-}
-
-export interface SavedAccount {
-  label: string
-  ageGroup: string
-  loginName: string
-  password?: string
+  /** Start with an app address and these test accounts. */
+  appSetup?: AppSetupSeed
 }
 
 export interface Stub {
@@ -256,8 +252,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
   let appRunItems: string[] = []
   let repoRunItems: string[] = []
   let repoSource: { repoUrl: string; branch: string | null; updatedAt: string } | null = null
-  let appSource: { appUrl: string; loginDomains: string[]; updatedAt: string } | null = null
-  const accounts: Json[] = []
+  const appSetup = createAppSetupStub(options.appSetup, (body) => stub.accountBodies.push(body))
   const runItems = (): string[] => (runSource === 'repo' ? repoRunItems : appRunItems)
   const currentSuggestions = (): Json[] =>
     runSource === 'app' ? appSuggestions(appRunItems) : runSource === 'repo' ? repoSuggestions(repoRunItems) : SUGGESTIONS
@@ -402,7 +397,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
   }
 
   const evidence = (route: Route, method: string, path: string): Promise<void> | null => {
-    if (!/^\/(projects\/[^/]+\/(evidence-|ai-suggestions|app-|repo-|test-accounts|item-kinds)|suggestions\/|evidence\/)/.test(path)) return null
+    if (!/^\/(projects\/[^/]+\/(evidence-|ai-suggestions|app-|repo-|test-accounts|sign-in-windows|item-kinds)|suggestions\/|evidence\/)/.test(path)) return null
     if (options.evidenceDown) {
       return json(route, { error: 'AI evidence assessment is not set up on this server.' }, 503)
     }
@@ -412,21 +407,8 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     // The AI's item kinds: none is sure here, so the picker and the cards show no hint.
     if (path.endsWith('/item-kinds') && method === 'POST') return json(route, { kinds: {} })
     if (path.endsWith('/evidence-sources')) return sources(route, method)
-    if (path.endsWith('/app-setup')) return json(route, { app: appSource, accounts, secretKeyConfigured: true })
-    if (path.endsWith('/app-source') && method === 'PUT') {
-      const body = route.request().postDataJSON() as { appUrl: string; loginDomains: string[] }
-      appSource = { ...body, updatedAt: '2026-11-04T08:30:00.000Z' }
-      return json(route, { app: appSource })
-    }
-    if (path.endsWith('/test-accounts') && method === 'POST') {
-      const body = route.request().postDataJSON() as SavedAccount
-      stub.accountBodies.push(body)
-      // A password is write-only: the view says only that one is saved.
-      const { password: _password, ...rest } = body
-      const account = { ...rest, id: `acct-${accounts.length + 1}`, hasPassword: true, updatedAt: '2026-11-04T08:31:00.000Z' }
-      accounts.push(account)
-      return json(route, { account }, 201)
-    }
+    const answered = appSetup.handle(route, method, path)
+    if (answered) return answered
     if (path.endsWith('/app-runs') && method === 'POST') {
       appRunItems = (route.request().postDataJSON() as { itemIds: string[] }).itemIds
       stub.appRunItems.push(appRunItems)
@@ -435,6 +417,9 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
       latestReads = 0
       return json(route, { run: run('capturing', 0, 'app', appRunItems) }, 202)
     }
+    // The run's live page: nothing to show, and no check waiting for a person.
+    if (path.endsWith('/live')) return json(route, { waiting: null })
+    if (path.endsWith('/live/picture')) return route.fulfill({ status: 204 })
     if (path.endsWith('/repo-source')) {
       if (method === 'PUT') {
         const body = route.request().postDataJSON() as { repoUrl: string; branch: string | null }

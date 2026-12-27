@@ -92,7 +92,7 @@ export default function EvidenceDrawer({ id, open, onClose, panelRef, children }
             <X size={16} weight="bold" aria-hidden="true" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="min-h-0 flex-1 scroll-pb-36 overflow-y-auto overscroll-contain">
           <div className="space-y-6 px-5 pb-5 pt-5">{children}</div>
         </div>
       </motion.div>

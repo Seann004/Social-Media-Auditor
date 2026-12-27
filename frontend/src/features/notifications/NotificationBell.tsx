@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { BellIcon, FileMagnifyingGlassIcon, FilePlusIcon, HandPalmIcon, WarningCircleIcon } from '@phosphor-icons/react'
+import { BellIcon, FileMagnifyingGlassIcon, FilePlusIcon, HandPalmIcon, PlugsIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { shownTime } from '../guidelineTracking/format'
 import type { Notice, NoticeList } from './types'
 import { useNotifications } from './useNotifications'
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600'
-const ICONS = { new_version: FilePlusIcon, blocked: HandPalmIcon, check_failed: WarningCircleIcon, possible_version: FileMagnifyingGlassIcon } as const
+const ICONS = {
+  new_version: FilePlusIcon,
+  blocked: HandPalmIcon,
+  check_failed: WarningCircleIcon,
+  possible_version: FileMagnifyingGlassIcon,
+  account_reconnect: PlugsIcon,
+} as const
 const MOST_SHOWN = 9
 
-/** News about the guidelines: new versions, and websites an admin has to look at by hand. */
+/** News for the person signed in: new versions of guidelines, websites to look at by hand, test accounts to reconnect. */
 export default function NotificationBell() {
   const { list, error, refresh, read } = useNotifications()
   const [isOpen, setIsOpen] = useState(false)
@@ -90,7 +96,7 @@ export default function NotificationBell() {
 function Notices({ list, hasFailed, onFollow }: { list: NoticeList | null; hasFailed: boolean; onFollow: (notice: Notice) => void }) {
   if (!list) return hasFailed ? null : <p className="px-4 py-8 text-sm text-slate-500 text-center animate-pulse">Loading…</p>
   if (list.notifications.length === 0) {
-    return <p className="px-6 py-8 text-sm text-slate-500 text-center">Nothing yet. A new version of a tracked guideline shows here.</p>
+    return <p className="px-6 py-8 text-sm text-slate-500 text-center">Nothing yet. News about guidelines, test accounts and audits shows here.</p>
   }
   return (
     <ul className="divide-y divide-slate-100 overflow-y-auto">

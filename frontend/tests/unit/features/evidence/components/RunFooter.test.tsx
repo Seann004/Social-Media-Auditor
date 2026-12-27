@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import type { AppSetupResponse, TestAccountView } from '../../../../../src/features/evidence/types'
+import { makeAccount, makeAppSetup } from '../../../../../src/features/evidence/testFixtures'
+import type { AppSetupResponse } from '../../../../../src/features/evidence/types'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import type { ChecklistItem } from '../../../../../src/types'
 import EvidencePanel from '../../../../../src/features/evidence/components/EvidencePanel'
@@ -31,13 +32,8 @@ const m = {
 }
 
 const items: ChecklistItem[] = [1, 2, 3].map((n) => ({ id: `i${n}`, guidelineId: 'g1', category: 'Privacy', text: `Text ${n}`, itemName: `Item ${n}`, severity: 'major' }))
-const account = (id: string, label: string): TestAccountView => ({ id, label, ageGroup: 'adult', age: 30, loginName: id, handles: [], hasPassword: true, updatedAt: '' })
-const setup = (over: Partial<AppSetupResponse> = {}): AppSetupResponse => ({
-  app: { appUrl: 'https://app.example', loginDomains: [], updatedAt: '' },
-  accounts: [account('a1', 'One'), account('a2', 'Two')],
-  secretKeyConfigured: true,
-  ...over,
-})
+const setup = (over: Partial<AppSetupResponse> = {}): AppSetupResponse =>
+  makeAppSetup({ accounts: [makeAccount({ id: 'a1', label: 'One' }), makeAccount({ id: 'a2', label: 'Two' })], ...over })
 
 function Harness({ locked = false }: { locked?: boolean }) {
   const evidence = useEvidence('p1', { enabled: true })
@@ -71,14 +67,14 @@ describe('the sticky action bar', () => {
     expect(bar.parentElement!.lastElementChild).toBe(bar)
   })
 
-  it('sums up the picked items and the ready accounts beside "Run app check"', async () => {
+  it('sums up the picked items and the connected accounts beside "Run app check"', async () => {
     const user = userEvent.setup()
     const dialog = await renderOpen()
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
-    expect(within(bar).getByText('0 items · 2 accounts ready')).toBeInTheDocument()
+    expect(within(bar).getByText('0 items · 2 accounts connected')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('checkbox', { name: 'Item 1' }))
     await user.click(within(dialog).getByRole('checkbox', { name: 'Item 3' }))
-    expect(within(bar).getByText('2 items · 2 accounts ready')).toBeInTheDocument()
+    expect(within(bar).getByText('2 items · 2 accounts connected')).toBeInTheDocument()
     const run = within(bar).getByRole('button', { name: 'Run app check' })
     expect(run).toBeEnabled()
     expect(run).not.toHaveAttribute('aria-describedby')

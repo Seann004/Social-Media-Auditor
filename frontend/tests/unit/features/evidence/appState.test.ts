@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { ChecklistItem } from '../../../../src/types'
-import { APP_STEPS_PER_CHECK, MAX_APP_ITEMS, OUTCOME_LABEL, appRunBlocker, currentItemLabel, groupPickItems, isAppSetupComplete, toPickItems } from '../../../../src/features/evidence/appState'
-import { makeRun } from '../../../../src/features/evidence/testFixtures'
+import {
+  APP_STEPS_PER_CHECK,
+  MAX_APP_ITEMS,
+  OUTCOME_LABEL,
+  accountsLine,
+  appRunBlocker,
+  currentItemLabel,
+  groupPickItems,
+  isAppSetupComplete,
+  needsReconnecting,
+  toPickItems,
+  usesAccounts,
+} from '../../../../src/features/evidence/appState'
+import { makeAccount, makeAppSetup, makeRun } from '../../../../src/features/evidence/testFixtures'
 
 const item = (over: Partial<ChecklistItem>): ChecklistItem => ({
   id: 'i1',
@@ -12,7 +24,11 @@ const item = (over: Partial<ChecklistItem>): ChecklistItem => ({
   ...over,
 })
 
-const ready = { hasApp: true, accountCount: 1, picked: 1, secretKeyConfigured: true, locked: false, running: false }
+const connected = makeAccount()
+const notConnected = makeAccount({ id: 'a2', connection: 'not_connected', connectionCheckedAt: null })
+const signedOut = makeAccount({ id: 'a3', connection: 'needs_reconnect' })
+
+const ready = { hasApp: true, accounts: [connected], picked: 1, secretKeyConfigured: true, locked: false, running: false }
 
 describe('pick items', () => {
   it('toPickItems uses itemName, falling back to text', () => {
@@ -48,7 +64,11 @@ describe('appRunBlocker', () => {
     [{ running: true }, 'A run is already in progress.'],
     [{ secretKeyConfigured: false }, "Checking inside the app isn't set up on the server yet."],
     [{ hasApp: false }, 'Save the app address first.'],
-    [{ accountCount: 0 }, 'Add at least one test account.'],
+    [{ accounts: [] }, 'Add at least one test account.'],
+    [{ accounts: [signedOut] }, 'Reconnect a test account first.'],
+    [{ accounts: [signedOut, connected] }, null],
+    // A check signs an account in with its password by itself.
+    [{ accounts: [signedOut, notConnected] }, null],
     [{ picked: 0 }, 'Pick at least one item.'],
     [{ picked: 11 }, 'Pick at most 10 items.'],
     [{}, null],
@@ -58,7 +78,7 @@ describe('appRunBlocker', () => {
   })
 
   it('gives the earliest sentence when several apply (locked before running before the rest)', () => {
-    const all = { hasApp: false, accountCount: 0, picked: 0, secretKeyConfigured: false, locked: true, running: true }
+    const all = { hasApp: false, accounts: [], picked: 0, secretKeyConfigured: false, locked: true, running: true }
     expect(appRunBlocker(all)).toBe('This audit is locked, so no runs can start.')
     expect(appRunBlocker({ ...all, locked: false })).toBe('A run is already in progress.')
     expect(appRunBlocker({ ...all, locked: false, running: false })).toBe("Checking inside the app isn't set up on the server yet.")
@@ -67,13 +87,47 @@ describe('appRunBlocker', () => {
 })
 
 describe('isAppSetupComplete', () => {
-  const app = { appUrl: 'https://app.example', loginDomains: [], updatedAt: '2026-11-04T09:00:00.000Z' }
-  const account = { id: 'a1', label: 'Teen', ageGroup: 'under_18' as const, age: 15, loginName: 't', handles: [], hasPassword: true as const, updatedAt: '' }
-  it('needs an address, an account and the server key', () => {
-    expect(isAppSetupComplete({ app, accounts: [account], secretKeyConfigured: true })).toBe(true)
-    expect(isAppSetupComplete({ app: null, accounts: [account], secretKeyConfigured: true })).toBe(false)
-    expect(isAppSetupComplete({ app, accounts: [], secretKeyConfigured: true })).toBe(false)
-    expect(isAppSetupComplete({ app, accounts: [account], secretKeyConfigured: false })).toBe(false)
+  it('needs an address, a connected account and the server key', () => {
+    expect(isAppSetupComplete(makeAppSetup())).toBe(true)
+    expect(isAppSetupComplete(makeAppSetup({ accounts: [signedOut, connected] }))).toBe(true)
+    expect(isAppSetupComplete(makeAppSetup({ app: null }))).toBe(false)
+    expect(isAppSetupComplete(makeAppSetup({ accounts: [] }))).toBe(false)
+    expect(isAppSetupComplete(makeAppSetup({ accounts: [notConnected, signedOut] }))).toBe(false)
+    expect(isAppSetupComplete(makeAppSetup({ secretKeyConfigured: false }))).toBe(false)
+  })
+})
+
+describe('needsReconnecting', () => {
+  it('is only so when no account is connected and one was signed out', () => {
+    expect(needsReconnecting(makeAppSetup({ accounts: [signedOut] }))).toBe(true)
+    expect(needsReconnecting(makeAppSetup({ accounts: [signedOut, notConnected] }))).toBe(true)
+    expect(needsReconnecting(makeAppSetup({ accounts: [signedOut, connected] }))).toBe(false)
+    expect(needsReconnecting(makeAppSetup({ accounts: [notConnected] }))).toBe(false)
+    expect(needsReconnecting(makeAppSetup({ accounts: [] }))).toBe(false)
+  })
+})
+
+describe('accountsLine', () => {
+  it.each([
+    ['1 account connected', [connected]],
+    ['2 accounts connected', [connected, connected]],
+    ['1 account connected · 1 needs reconnecting', [connected, signedOut]],
+    ['1 account connected · 2 need reconnecting', [signedOut, signedOut, connected]],
+    ['1 account needs reconnecting', [signedOut]],
+    ['2 accounts not connected', [notConnected, notConnected]],
+    ['1 account connected · 1 needs reconnecting · 1 not connected', [notConnected, connected, signedOut]],
+    ['0 accounts connected', []],
+  ])('says "%s"', (line, accounts) => {
+    expect(accountsLine(accounts)).toBe(line)
+  })
+})
+
+describe('usesAccounts', () => {
+  it('is so for a check in the app, and not for saved steps judged again or a check of code or pages', () => {
+    expect(usesAccounts(makeRun({ source: 'app' }))).toBe(true)
+    expect(usesAccounts(makeRun({ source: 'app', capturedInRunId: 'an-earlier-run' }))).toBe(false)
+    expect(usesAccounts(makeRun({ source: 'repo' }))).toBe(false)
+    expect(usesAccounts(makeRun({ source: 'pages' }))).toBe(false)
   })
 })
 

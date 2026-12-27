@@ -5,6 +5,7 @@ import type {
   AppSourceView,
   AppChangeView,
   CodeEvidence,
+  ConnectionCheckResponse,
   RepoSourceView,
   DecisionRequest,
   DecisionResponse,
@@ -18,6 +19,7 @@ import type {
   RunScope,
   RunStartResponse,
   ScreenshotKind,
+  SignInDoneResponse,
   SourcesResponse,
   EvidenceSource,
   StepsResponse,
@@ -36,6 +38,9 @@ export class EvidenceApiError extends Error {
     this.status = status
   }
 }
+
+/** What to show for a failure: the server's own sentence, or a plain one. */
+export const sentenceOf = (err: unknown): string => (err instanceof EvidenceApiError ? err.message : 'Something went wrong. Try again.')
 
 const NO_SESSION_MESSAGE = 'You are not signed in. Sign out and sign in again.'
 const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
@@ -209,9 +214,12 @@ export function sendSignInDrag(projectId: string, windowId: string, path: LiveDr
   return call(`${signInWindow(projectId, windowId)}/drag`, 'POST', { path })
 }
 
-/** Saves the window's sign-in for later runs and closes it. */
-export function signInDone(projectId: string, windowId: string): Promise<void> {
-  return call(`${signInWindow(projectId, windowId)}/done`, 'POST')
+/**
+ * Looks whether the account is signed in; only then its sign-in is kept for later runs, and the window closes. That can take
+ * some seconds. `keep`: also keeps a sign-in that SafetyAudit can't tell about.
+ */
+export function signInDone(projectId: string, windowId: string, keep = false): Promise<SignInDoneResponse> {
+  return call(`${signInWindow(projectId, windowId)}/done`, 'POST', keep ? { keep } : {})
 }
 
 /** Closes the window and saves nothing. */
@@ -246,6 +254,11 @@ export function updateTestAccount(projectId: string, accountId: string, input: T
 
 export function deleteTestAccount(projectId: string, accountId: string): Promise<void> {
   return call(`${project(projectId)}/test-accounts/${encodeURIComponent(accountId)}`, 'DELETE')
+}
+
+/** Looks whether the account's kept sign-in still works. That can take some seconds. */
+export function checkConnection(projectId: string, accountId: string): Promise<ConnectionCheckResponse> {
+  return call(`${project(projectId)}/test-accounts/${encodeURIComponent(accountId)}/check`, 'POST')
 }
 
 export function startAppRun(projectId: string, itemIds: string[]): Promise<RunStartResponse> {

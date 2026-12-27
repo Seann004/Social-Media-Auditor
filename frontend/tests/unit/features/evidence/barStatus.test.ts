@@ -51,6 +51,19 @@ describe('barStatus', () => {
     expect(barStatus({ ...base, locked: true, resultRun: makeRun(), suggestionCount: 3 }).text).toBe('Audit locked · Last run: 3 suggestions · 0 flagged')
   })
 
+  it('says "Needs reconnect" before the last result, whether that run failed or not: only a person can do it', () => {
+    const wanted = { tone: 'amber', text: 'Needs reconnect', running: false }
+    const failed = makeRun({ id: 'run-2', status: 'failed', error: 'Boom' })
+    expect(barStatus({ ...base, setup: 'reconnect' })).toEqual(wanted)
+    expect(barStatus({ ...base, setup: 'reconnect', resultRun: makeRun(), suggestionCount: 2 })).toEqual(wanted)
+    expect(barStatus({ ...base, setup: 'reconnect', run: failed, resultRun: makeRun() })).toEqual(wanted)
+  })
+
+  it('shows a running run and the lock before "Needs reconnect"', () => {
+    expect(barStatus({ ...base, setup: 'reconnect', run: active() }).text).toBe('Checking Item 2 · 2 of 3')
+    expect(barStatus({ ...base, setup: 'reconnect', locked: true }).text).toBe('Audit locked · no new runs')
+  })
+
   it('says the last run failed when the latest run failed after the result run', () => {
     const failed = makeRun({ id: 'run-2', status: 'failed', error: 'Boom' })
     expect(barStatus({ ...base, run: failed, resultRun: makeRun() })).toEqual({ tone: 'rose', text: 'Last run failed', running: false })

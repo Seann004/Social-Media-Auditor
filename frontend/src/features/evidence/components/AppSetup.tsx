@@ -1,9 +1,11 @@
 import { Fragment, useId, useState } from 'react'
 import { CaretRightIcon as CaretRight, PlusIcon as Plus } from '@phosphor-icons/react'
-import { EvidenceApiError, addTestAccount, deleteTestAccount, saveAppSource, updateTestAccount } from '../api'
-import type { AppSetupResponse, TestAccountInput, TestAccountView } from '../types'
+import { addTestAccount, deleteTestAccount, saveAppSource, sentenceOf, updateTestAccount } from '../api'
+import type { AppSetupResponse, SharedFromView, TestAccountInput, TestAccountView } from '../types'
+import { useConnectionCheck } from '../useConnectionCheck'
 import { useSignInWindow } from '../useSignInWindow'
 import AccountRow from './AccountRow'
+import SharedSetupNote from './SharedSetupNote'
 import SignInWindow from './SignInWindow'
 import TestAccountForm from './TestAccountForm'
 
@@ -11,22 +13,76 @@ interface Props {
   projectId: string
   setup: AppSetupResponse
   onSaved(): void | Promise<void>
+  /** The audit is locked. Its accounts can still be connected and checked, because other projects may use them. */
   disabled?: boolean
-  /** False when the server has no key: accounts can be listed and removed, not added or edited. */
+  /** False when the server has no key: accounts can be listed and removed, not added, edited or connected. */
   canWriteAccounts?: boolean
-  /** An app run is going: no sign-in window can be opened. */
-  runActive?: boolean
+  /** A run is signing the accounts in: until it ends, only one that needs reconnecting can be connected. */
+  accountsInUse?: boolean
 }
 
 const FIELD = 'w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50'
 
 const lines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '')
-const sentence = (err: unknown): string => (err instanceof EvidenceApiError ? err.message : 'Something went wrong. Try again.')
+const IN_USE = "A check is using the test accounts. You can connect or check them once it's finished."
+const REPLACES_SHARED = 'The first account you add here replaces the shared ones.'
+const LIST = 'divide-y divide-slate-100 rounded-lg border border-slate-200'
+const TEXT_BUTTON = 'rounded text-xs font-medium text-blue-600 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500'
 
 type Editing = { kind: 'new' } | { kind: 'edit'; account: TestAccountView } | null
 
-/** The app address, login domains and test accounts of a project. */
-export default function AppSetup({ projectId, setup, onSaved, disabled = false, canWriteAccounts = true, runActive = false }: Props) {
+/** The app address and test accounts a project uses: its own, or those of another project of the same head auditor. */
+export default function AppSetup(props: Props) {
+  const { setup, disabled = false, canWriteAccounts = true } = props
+  const [wantsOwn, setWantsOwn] = useState(false)
+  if (setup.sharedFrom && !wantsOwn) {
+    return <SharedSetup setup={setup} from={setup.sharedFrom} onUseOthers={canWriteAccounts ? () => setWantsOwn(true) : undefined} disabled={disabled} />
+  }
+  return <OwnSetup {...props} onKeepShared={setup.sharedFrom ? () => setWantsOwn(false) : undefined} />
+}
+
+interface SharedProps {
+  setup: AppSetupResponse
+  from: SharedFromView
+  /** Left out when no account can be added. */
+  onUseOthers?: () => void
+  disabled: boolean
+}
+
+/** Another project's address and accounts: only to look at, because they are connected and changed there. */
+function SharedSetup({ setup, from, onUseOthers, disabled }: SharedProps) {
+  return (
+    <div className="space-y-4">
+      <SharedSetupNote from={from} />
+      <div>
+        <h4 className="mb-1 text-xs font-medium text-slate-700">App address</h4>
+        <p className="break-all text-sm text-slate-900">{setup.app?.appUrl}</p>
+      </div>
+      <div className="space-y-2">
+        <h4 className="text-xs font-medium text-slate-700">Test accounts</h4>
+        <ul className={LIST}>
+          {setup.accounts.map((a) => (
+            <AccountRow key={a.id} account={a} />
+          ))}
+        </ul>
+        {onUseOthers ? (
+          <button type="button" disabled={disabled} onClick={onUseOthers} className={`${TEXT_BUTTON} disabled:opacity-50`}>
+            Use other accounts for this project
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+interface OwnProps extends Props {
+  /** Goes back to the accounts of another project. Left out once the project has its own. */
+  onKeepShared?: () => void
+}
+
+/** The project's own app address, login domains and test accounts. */
+function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccounts = true, accountsInUse = false, onKeepShared }: OwnProps) {
+  const accounts = setup.sharedFrom ? [] : setup.accounts
   const [appUrl, setAppUrl] = useState(setup.app?.appUrl ?? '')
   const [domains, setDomains] = useState((setup.app?.loginDomains ?? []).join('\n'))
   const [sourceError, setSourceError] = useState<string | null>(null)
@@ -38,6 +94,10 @@ export default function AppSetup({ projectId, setup, onSaved, disabled = false, 
   const [advanced, setAdvanced] = useState(() => (setup.app?.loginDomains ?? []).length > 0)
   const advancedId = useId()
   const signIn = useSignInWindow(projectId)
+  const connection = useConnectionCheck(projectId, onSaved)
+  const inUseId = useId()
+  // The run has stopped using an account that needs reconnecting.
+  const isInUse = (account: TestAccountView): boolean => accountsInUse && account.connection !== 'needs_reconnect'
 
   /** Any edit to the address or the domains clears the "Saved" note: it no longer describes the form. */
   function edit(set: (value: string) => void, value: string): void {
@@ -55,16 +115,17 @@ export default function AppSetup({ projectId, setup, onSaved, disabled = false, 
       // Only once all went well, so that "Saved" and an error never show together.
       setSavedUrl(app.appUrl)
     } catch (err) {
-      setSourceError(sentence(err))
+      setSourceError(sentenceOf(err))
     }
   }
 
   async function saveAccount(input: TestAccountInput): Promise<string | null> {
+    connection.clear()
     try {
       if (editing?.kind === 'edit') await updateTestAccount(projectId, editing.account.id, input)
       else await addTestAccount(projectId, input)
     } catch (err) {
-      return sentence(err)
+      return sentenceOf(err)
     }
     setEditing(null)
     await onSaved()
@@ -73,12 +134,18 @@ export default function AppSetup({ projectId, setup, onSaved, disabled = false, 
 
   async function remove(account: TestAccountView): Promise<void> {
     setListError(null)
+    connection.clear()
     try {
       await deleteTestAccount(projectId, account.id)
       await onSaved()
     } catch (err) {
-      setListError(sentence(err))
+      setListError(sentenceOf(err))
     }
+  }
+
+  function connect(account: TestAccountView): void {
+    connection.clear()
+    void signIn.start(account.id)
   }
 
   return (
@@ -135,23 +202,36 @@ export default function AppSetup({ projectId, setup, onSaved, disabled = false, 
 
       <div className="space-y-2">
         <h4 className="text-xs font-medium text-slate-700">Test accounts</h4>
-        {setup.accounts.length > 0 ? (
-          <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-            {setup.accounts.map((a) => (
+        {canWriteAccounts && accounts.some(isInUse) ? <p id={inUseId} className="text-xs text-slate-500">{IN_USE}</p> : null}
+        {accounts.length > 0 ? (
+          <ul className={LIST}>
+            {accounts.map((a) => (
               <Fragment key={a.id}>
                 <AccountRow
                   account={a}
-                  disabled={disabled}
-                  canEdit={canWriteAccounts}
-                  onEdit={() => setEditing({ kind: 'edit', account: a })}
-                  onRemove={() => void remove(a)}
-                  onSignIn={() => void signIn.start(a.id)}
-                  signInDisabled={runActive || signIn.accountId !== null}
+                  answer={connection.answer?.accountId === a.id ? connection.answer : null}
+                  actions={{
+                    disabled,
+                    canEdit: canWriteAccounts,
+                    connectDisabled: isInUse(a) || signIn.accountId !== null || connection.checking,
+                    connectReasonId: isInUse(a) ? inUseId : undefined,
+                    onConnect: () => connect(a),
+                    onCheck: () => void connection.check(a.id),
+                    onEdit: () => setEditing({ kind: 'edit', account: a }),
+                    onRemove: () => void remove(a),
+                  }}
                 />
                 {signIn.accountId === a.id ? <SignInWindow label={a.label} signIn={signIn} onSaved={onSaved} /> : null}
               </Fragment>
             ))}
           </ul>
+        ) : onKeepShared ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="text-xs text-slate-500">{REPLACES_SHARED}</p>
+            <button type="button" onClick={onKeepShared} className={TEXT_BUTTON}>
+              Keep using the shared accounts
+            </button>
+          </div>
         ) : (
           <p className="text-xs text-slate-500">No test accounts yet.</p>
         )}

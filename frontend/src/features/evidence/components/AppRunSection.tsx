@@ -1,5 +1,5 @@
 import { startAppRun } from '../api'
-import { MAX_APP_ITEMS, appRunBlocker, isAppSetupComplete } from '../appState'
+import { MAX_APP_ITEMS, accountsLine, appRunBlocker, isAppSetupComplete, usesAccounts } from '../appState'
 import type { PickItem } from '../appState'
 import type { AppSetupResponse, ItemKindView } from '../types'
 import type { UseEvidenceResult } from '../useEvidence'
@@ -26,11 +26,13 @@ interface Props {
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** The folded line of a complete app set-up: "App · <address> · 2 test accounts ready". */
+/** The folded line of a complete app set-up: `App · <address> · 1 account connected (from "Instagram audit")`. */
 function AppSummary({ setup }: { setup: AppSetupResponse }) {
+  const { sharedFrom } = setup
   return (
     <>
-      App · <span className="break-all font-medium">{setup.app?.appUrl}</span> · {plural(setup.accounts.length, 'test account')} ready
+      App · <span className="break-all font-medium">{setup.app?.appUrl}</span> · {accountsLine(setup.accounts)}
+      {sharedFrom ? ` (from ${sharedFrom.title === null ? 'another project' : `"${sharedFrom.title}"`})` : null}
     </>
   )
 }
@@ -45,7 +47,7 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
   })
   const blocker = appRunBlocker({
     hasApp: setup.app !== null,
-    accountCount: setup.accounts.length,
+    accounts: setup.accounts,
     picked: picked.size,
     secretKeyConfigured: setup.secretKeyConfigured,
     locked,
@@ -56,7 +58,14 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
   return (
     <>
       <SetupStep complete={complete} summary={<AppSummary setup={setup} />}>
-        <AppSetup projectId={projectId} setup={setup} onSaved={onSetupSaved} disabled={locked} canWriteAccounts={setup.secretKeyConfigured} runActive={running} />
+        <AppSetup
+          projectId={projectId}
+          setup={setup}
+          onSaved={onSetupSaved}
+          disabled={locked}
+          canWriteAccounts={setup.secretKeyConfigured}
+          accountsInUse={running && evidence.run !== null && usesAccounts(evidence.run)}
+        />
       </SetupStep>
       <DrawerStep n={3} title="Items and run" state={complete ? 'current' : 'todo'}>
         {setup.secretKeyConfigured ? (
@@ -67,7 +76,7 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
       </DrawerStep>
       <LiveRunView projectId={projectId} run={evidence.run} />
       <RunFooter
-        summary={`${plural(picked.size, 'item')} · ${plural(setup.accounts.length, 'account')} ready`}
+        summary={`${plural(picked.size, 'item')} · ${accountsLine(setup.accounts)}`}
         reason={blocker}
         message={message}
         showButton={!locked}

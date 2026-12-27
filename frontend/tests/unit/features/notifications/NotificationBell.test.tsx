@@ -58,6 +58,19 @@ describe('NotificationBell', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it('gives a test account that needs reconnecting its own picture, and leads to its project', async () => {
+    const news = { title: 'Teen 15 needs reconnecting', body: 'The app asks this account to log in.', link: '/projects/p1' }
+    const known = [notice('a', { kind: 'new_version' }), notice('b', { kind: 'blocked' }), notice('c', { kind: 'check_failed' }), notice('d', { kind: 'possible_version' }), notice('e', { kind: 'a_kind_of_tomorrow' as never })]
+    api.fetchNotifications.mockResolvedValue({ notifications: [notice('n3', { kind: 'account_reconnect', ...news }), ...known], unread: 6 })
+    const user = open()
+    await user.click(bell())
+    const [mine, ...others] = within(await panel()).getAllByRole('listitem').map((row) => row.querySelector('svg')!.innerHTML)
+    expect(others).not.toContain(mine)
+    api.markRead.mockResolvedValue({ notifications: [], unread: 0 })
+    await user.click(within(await panel()).getByRole('link', { name: /Teen 15 needs reconnecting/ }))
+    expect(screen.getByTestId('address')).toHaveTextContent('/projects/p1')
+  })
+
   it('does not mark a read one again', async () => {
     const user = open()
     await user.click(bell())
@@ -78,7 +91,7 @@ describe('NotificationBell', () => {
     api.fetchNotifications.mockResolvedValue({ notifications: [], unread: 0 })
     const user = open()
     await user.click(bell())
-    expect(await panel()).toHaveTextContent(/nothing yet/i)
+    expect(await panel()).toHaveTextContent('Nothing yet. News about guidelines, test accounts and audits shows here.')
   })
 
   it('says why they cannot be shown, without losing the ones it has', async () => {
