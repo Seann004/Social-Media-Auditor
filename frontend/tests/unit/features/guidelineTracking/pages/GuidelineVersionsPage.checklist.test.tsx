@@ -9,9 +9,12 @@ vi.mock('../../../../../src/features/guidelineTracking/versionExcel', () => ({ e
 vi.mock('../../../../../src/features/guidelineTracking/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../src/features/guidelineTracking/api')>()),
   fetchTracking: vi.fn(),
-  fetchUpdates: vi.fn(),
   fetchKnownSources: vi.fn(),
   fetchFoundPdfs: vi.fn(),
+  deleteVersion: vi.fn(),
+  fetchChecklistUpdate: vi.fn(),
+  startChecklistUpdate: vi.fn(),
+  compareVersions: vi.fn(),
   fetchChecklistVersions: vi.fn(),
   fetchChecklistVersionItems: vi.fn(),
   editChecklistVersion: vi.fn(),
@@ -22,7 +25,7 @@ import GuidelineVersionsPage from '../../../../../src/features/guidelineTracking
 import type { ChecklistVersionList, ChecklistVersionSummary, VersionQuestion } from '../../../../../src/features/guidelineTracking/types'
 import * as excel from '../../../../../src/features/guidelineTracking/versionExcel'
 import { useStore } from '../../../../../src/store/useStore'
-import { state, version } from '../sample'
+import { comparison, state, updateJob, version } from '../sample'
 
 const api = vi.mocked(trackingApi)
 
@@ -80,16 +83,16 @@ const group = (pdf: number) => screen.findByRole('list', { name: `Checklist vers
 beforeEach(() => {
   vi.clearAllMocks()
   api.fetchTracking.mockResolvedValue(state({ versions: [version(3), version(2), version(1)] }))
-  api.fetchUpdates.mockResolvedValue({ suggestions: [] })
   api.fetchKnownSources.mockResolvedValue([])
   api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [] })
+  api.fetchChecklistUpdate.mockResolvedValue({ update: null })
   api.fetchChecklistVersions.mockResolvedValue(list())
 })
 
 describe('checklist versions in the version history', () => {
   it('offers a dropdown only on a PDF with checklist versions made from it, with their count', async () => {
     open()
-    expect(within(await pdfRow(/^Version 2/)).getByRole('button', { name: 'Checklist versions (1)' })).toBeInTheDocument()
+    expect(await within(await pdfRow(/^Version 2/)).findByRole('button', { name: 'Checklist versions (1)' })).toBeInTheDocument()
     expect(within(await pdfRow(/^Version 1/)).getByRole('button', { name: 'Checklist versions (2)' })).toBeInTheDocument()
     expect(within(await pdfRow(/^Version 3/)).queryByRole('button', { name: /Checklist versions/ })).toBeNull()
   })
@@ -204,5 +207,37 @@ describe('editing from a checklist version', () => {
     await user.click(within(await group(1)).getByRole('button', { name: 'Edit from v1.1' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Save or discard your changes first.')
     expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/G1/versions')
+  })
+})
+
+describe('an AI update of the checklist', () => {
+  it('reads the checklist versions again when the PDFs change, because their numbers move', async () => {
+    api.deleteVersion.mockResolvedValue({ state: state({ versions: [version(2), version(1)] }) })
+    const user = open()
+    await user.click(within(await pdfRow(/^Version 3/)).getByRole('button', { name: 'Delete version 3' }))
+    expect(api.fetchChecklistVersions).toHaveBeenCalledTimes(1)
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete version' }))
+    await waitFor(() => expect(api.fetchChecklistVersions).toHaveBeenCalledTimes(2))
+  })
+
+  it('is offered on the newest PDF only, and shows on the page once it runs', async () => {
+    api.compareVersions.mockResolvedValue(comparison())
+    const job = updateJob({ from: { id: 'v2', versionNo: 2, label: null }, to: { id: 'v3', versionNo: 3, label: null } })
+    api.startChecklistUpdate.mockResolvedValue({ update: job })
+    const user = open()
+    await user.click(await within(await pdfRow(/^Version 3/)).findByRole('button', { name: 'Update checklist with AI' }))
+    expect(screen.getAllByRole('button', { name: 'Update checklist with AI' })).toHaveLength(1)
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByLabelText('The checklist was made from')).toHaveDisplayValue('Version 2')
+    await user.click(dialog.getByRole('button', { name: 'Start update' }))
+    expect(api.startChecklistUpdate).toHaveBeenCalledWith('G1', { kind: 'update', fromVersionId: 'v2', toVersionId: 'v3' })
+    expect(await within(await pdfRow(/^Version 3/)).findByText(/Update running/)).toBeInTheDocument()
+    expect(api.fetchChecklistVersions).toHaveBeenCalledTimes(2)
+  })
+
+  it('leads to the review when it is finished', async () => {
+    api.fetchChecklistUpdate.mockResolvedValue({ update: updateJob({ status: 'review' }) })
+    open()
+    expect(await screen.findByRole('link', { name: 'Review changes' })).toHaveAttribute('href', '/guidelines/G1/checklist')
   })
 })

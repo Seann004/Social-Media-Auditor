@@ -1,26 +1,13 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ListBulletsIcon } from '@phosphor-icons/react'
 import { buttonClasses } from '../../../components/ui/Button'
-import { fetchChecklistVersions } from '../api'
 import { questionChanges } from '../format'
 import { checklistPath } from '../paths'
 import type { ChecklistVersionList } from '../types'
 import { CARD } from './styles'
 
 /** The checklist version the library uses, and for admins the way to the editor. Left out when there is none. */
-export default function ChecklistCard({ guidelineId, isAdmin }: { guidelineId: string; isAdmin: boolean }) {
-  const [list, setList] = useState<ChecklistVersionList | null>(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    fetchChecklistVersions(guidelineId, controller.signal)
-      .then((found) => !controller.signal.aborted && setList(found))
-      // Not worth a message here: the page itself still works.
-      .catch(() => {})
-    return () => controller.abort()
-  }, [guidelineId])
-
+export default function ChecklistCard({ guidelineId, list, isAdmin }: { guidelineId: string; list: ChecklistVersionList | null; isAdmin: boolean }) {
   const current = list?.versions[0]
   if (!current) return null
   return (

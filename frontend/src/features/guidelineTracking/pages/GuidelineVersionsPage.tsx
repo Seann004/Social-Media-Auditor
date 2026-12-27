@@ -5,6 +5,8 @@ import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
 import { checkNow, editChecklistVersion, editVersion, fetchChecklistVersions, messageOf, setFrequency } from '../api'
 import ChecklistCard from '../components/ChecklistCard'
+import ChecklistUpdateAction from '../components/ChecklistUpdateAction'
+import ChecklistUpdateDialog from '../components/ChecklistUpdateDialog'
 import ChecklistVersionDialog from '../components/ChecklistVersionDialog'
 import ChecklistVersionGroup from '../components/ChecklistVersionGroup'
 import CheckLog from '../components/CheckLog'
@@ -17,8 +19,9 @@ import { CARD } from '../components/styles'
 import VersionDialogs, { type OpenDialog } from '../components/VersionDialogs'
 import VersionList, { type ChecklistUnderPdfs } from '../components/VersionList'
 import { checklistPath, UPLOAD_PARAM } from '../paths'
-import type { ChecklistVersionList, ChecklistVersionSummary, GuidelineCheck, GuidelineVersion, TrackingState } from '../types'
+import type { ChecklistVersionList, ChecklistVersionSummary, GuidelineCheck, GuidelineVersion, TrackingState, UpdateKind } from '../types'
 import { exportChecklistVersion } from '../versionExcel'
+import { useChecklistUpdate } from '../useChecklistUpdate'
 import { useKnownSources } from '../useKnownSources'
 import { useTracking } from '../useTracking'
 
@@ -43,18 +46,23 @@ function VersionsOf({ id }: { id: string }) {
   const [busy, setBusy] = useState<'check' | 'review' | 'found' | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [checklist, setChecklist] = useState<ChecklistVersionList | null>(null)
+  const update = useChecklistUpdate(id)
+  const [asking, setAsking] = useState<UpdateKind | null>(null)
   const [viewing, setViewing] = useState<ChecklistVersionSummary | null>(null)
   const [checklistBusy, setChecklistBusy] = useState<string | null>(null)
   const navigate = useNavigate()
 
+  const pdfIds = state?.versions.map((v) => v.id).join() ?? null
   useEffect(() => {
+    if (pdfIds === null) return
     const controller = new AbortController()
     fetchChecklistVersions(id, controller.signal)
       .then((found) => !controller.signal.aborted && setChecklist(found))
       // Not worth a message: the PDF history works without it.
       .catch(() => {})
     return () => controller.abort()
-  }, [id])
+    // A finished update leaves a draft, and other PDFs may change the numbers.
+  }, [id, pdfIds, update.job?.status])
 
   /** A checklist action's failure shows on the page, like the others. */
   async function onChecklist(version: ChecklistVersionSummary, work: () => Promise<void>) {
@@ -138,7 +146,7 @@ function VersionsOf({ id }: { id: string }) {
           ))}
           <Notice state={state} isAdmin={isAdmin} busy={busy !== null}
             onReviewed={(v) => run('review', async () => (await editVersion(id, v.id, { reviewed: true })).state)} />
-          <ChecklistCard guidelineId={id} isAdmin={isAdmin} />
+          <ChecklistCard guidelineId={id} list={checklist} isAdmin={isAdmin} />
           <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} onCheck={check}
             onFrequency={async (frequency) => setState((await setFrequency(id, frequency)).state)}
             onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })}>
@@ -163,7 +171,10 @@ function VersionsOf({ id }: { id: string }) {
                 <VersionList guidelineId={id} versions={state.versions} isAdmin={isAdmin} busy={busy !== null}
                   onView={(version) => setDialog({ kind: 'view', version })}
                   onRename={(version) => setDialog({ kind: 'rename', version })}
-                  onDelete={(version) => setDialog({ kind: 'delete', version })} checklist={checklistRows} />
+                  onDelete={(version) => setDialog({ kind: 'delete', version })} checklist={checklistRows}
+                  latestAction={checklist && update.isLoaded && (
+                    <ChecklistUpdateAction guidelineId={id} pdfs={state.versions} list={checklist} job={update.job} isAdmin={isAdmin} onOpen={setAsking} />
+                  )} />
               )}
               {checklistRows && <ChecklistWithoutPdf guidelineId={id} pdfs={state.versions} checklist={checklistRows} />}
             </section>
@@ -172,6 +183,10 @@ function VersionsOf({ id }: { id: string }) {
         </div>
       )}
 
+      {asking && state && state.versions.length > 0 && (
+        <ChecklistUpdateDialog guidelineId={id} kind={asking} pdfs={state.versions} madeFromId={madeFromId(checklist, state.versions)}
+          onStarted={update.setJob} onClose={() => setAsking(null)} />
+      )}
       {viewing && checklist && (
         <ChecklistVersionDialog guidelineId={id} versionId={viewing.id} number={viewing.number}
           previousId={checklist.versions[checklist.versions.findIndex((v) => v.id === viewing.id) + 1]?.id ?? null}
@@ -184,6 +199,12 @@ function VersionsOf({ id }: { id: string }) {
       )}
     </div>
   )
+}
+
+/** The PDF the current checklist was made from, when it is still here. */
+function madeFromId(list: ChecklistVersionList | null, pdfs: readonly GuidelineVersion[]): string | null {
+  const basedOn = list?.versions[0]?.basedOn
+  return basedOn && !basedOn.deleted ? pdfs.find((v) => v.versionNo === basedOn.versionNo)?.id ?? null : null
 }
 
 interface NoticeProps {

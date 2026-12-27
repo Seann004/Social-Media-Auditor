@@ -143,6 +143,8 @@ export interface UploadRequest {
   placement: 'newest' | 'oldest'
   /** Saves it also when it seems to be another document. */
   anyway?: boolean
+  /** The current checklist was made from this PDF. */
+  madeChecklist?: boolean
 }
 
 export interface ChangePart {
@@ -279,6 +281,67 @@ export interface VersionQuestion {
   rowType: string | null
   evidenceSource: string | null
 }
+
+/** What changed in the guideline, as shown for a reason. */
+export interface EvidenceChange {
+  id: number
+  before: string | null
+  after: string | null
+  pageBefore: number | null
+  pageAfter: number | null
+}
+
+/** clause_updated: the same clause under another number or on another page. */
+export type QuestionKind = 'same' | 'clause_updated' | 'changed' | 'new' | 'remove'
+
+/** What an AI update did with one question, and why. */
+export interface QuestionDecision {
+  itemId: string
+  kind: QuestionKind
+  /** The question before. Null for a new one. */
+  was: VersionQuestion | null
+  /** The question as the update left it. Null for a suggested removal. */
+  now: VersionQuestion | null
+  reason: string | null
+  changes: EvidenceChange[]
+  /** waiting, removed and kept: a suggested removal before and after an admin decided. */
+  decision: 'applied' | 'undone' | 'waiting' | 'removed' | 'kept'
+}
+
+/** What became of a guideline change. */
+export interface ChangeOutcome {
+  change: EvidenceChange
+  outcome: 'wording' | 'not_a_rule' | 'covered' | 'changes_question' | 'new_requirement' | 'not_judged'
+  reason: string | null
+  /** The questions it is about. */
+  itemIds: string[]
+}
+
+export type UpdateKind = 'update' | 'create'
+
+/** A PDF as it was when the update ran. The id is null once it is deleted. */
+export interface UpdatePdf { id: string | null; versionNo: number; label: string | null }
+
+/** An AI update of the checklist. */
+export interface ChecklistUpdateJob {
+  id: string
+  kind: UpdateKind
+  status: 'running' | 'review' | 'saved' | 'discarded' | 'nothing_changed' | 'failed' | 'stopped'
+  /** Why it failed or stopped. */
+  reason: string | null
+  startedAt: string
+  finishedAt: string | null
+  costUsd: number | null
+  /** Only for admins, once it is finished. */
+  result: { questions: QuestionDecision[]; outcomes: ChangeOutcome[] } | null
+  /** Null when the checklist was created, not updated. */
+  from: UpdatePdf | null
+  to: UpdatePdf
+  /** What hangs on each question that is suggested for removal. */
+  usage: Record<string, { links: number; audits: number }>
+}
+
+export interface StartUpdateRequest { kind: UpdateKind; fromVersionId?: string; toVersionId: string }
 
 export type DraftStatus = 'same' | 'edited' | 'added'
 

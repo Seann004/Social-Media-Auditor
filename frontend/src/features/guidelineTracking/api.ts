@@ -1,7 +1,7 @@
 import { BASE_URL } from '../../lib/db'
 import { useStore } from '../../store/useStore'
 import type {
-  BlockedBy, FoundPdf, Frequency,
+  ChecklistUpdateJob, StartUpdateRequest, BlockedBy, FoundPdf, Frequency,
   ChecklistDraft, ChecklistVersionList, DraftQuestionEdit, NewDraftQuestion, SavedChecklistVersion, VersionQuestion,
   GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
 } from './types'
@@ -123,8 +123,8 @@ export const acceptFoundPdf = (guidelineId: string, foundId: string, as: UploadR
 export const dismissFoundPdf = (guidelineId: string, foundId: string) => call<Found>(`${foundPath(guidelineId, foundId)}/dismiss`, { method: 'POST' })
 export const bringBackFoundPdf = (guidelineId: string, foundId: string) => call<Found>(`${foundPath(guidelineId, foundId)}/back`, { method: 'POST' })
 
-export function uploadVersion(guidelineId: string, { file, label, placement, anyway }: UploadRequest) {
-  const query = new URLSearchParams({ fileName: file.name, label, placement, ...(anyway ? { anyway: 'true' } : {}) })
+export function uploadVersion(guidelineId: string, { file, label, placement, anyway, madeChecklist }: UploadRequest) {
+  const query = new URLSearchParams({ fileName: file.name, label, placement, ...(anyway ? { anyway: 'true' } : {}), ...(madeChecklist ? { madeChecklist: 'true' } : {}) })
   return call<Changed & { version: GuidelineVersion }>(`${of(guidelineId)}/versions?${query}`, { method: 'POST', pdf: file })
 }
 
@@ -160,6 +160,14 @@ export const saveDraft = (guidelineId: string) => call<SavedChecklistVersion>(`$
 /** Puts an older version's questions in the draft, unsaved. */
 export const editChecklistVersion = (guidelineId: string, versionId: string) =>
   call<ChecklistDraft>(`${checklistVersionPath(guidelineId, versionId)}/edit`, { method: 'POST' })
+
+const updatePath = (guidelineId: string) => `${of(guidelineId)}/checklist-update`
+/** The newest AI update of the checklist. Null when there never was one. */
+export const fetchChecklistUpdate = (guidelineId: string, signal?: AbortSignal) =>
+  call<{ update: ChecklistUpdateJob | null }>(updatePath(guidelineId), { signal })
+/** Starts it in the background. When one runs already, that one is the answer. */
+export const startChecklistUpdate = (guidelineId: string, request: StartUpdateRequest) =>
+  call<{ update: ChecklistUpdateJob }>(updatePath(guidelineId), { method: 'POST', json: request })
 
 /** What to show the user for any failure. */
 export const messageOf = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong. Try again.')

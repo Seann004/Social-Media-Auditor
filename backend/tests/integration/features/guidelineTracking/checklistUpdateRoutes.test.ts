@@ -95,6 +95,22 @@ const toReview = async (outcome: 'full' | 'removal' = 'full') => { await start()
 const texts = async () => (await versions.draft(G)).items.map((i) => i.itemDescription)
 const saved = async () => (await versions.list(G)).versions.map((v) => v.number)
 
+describe('a checklist made in the Generator', () => {
+  const uploadThird = (query = '') => request(app).post(`${base}/versions?fileName=code.pdf&anyway=true${query}`)
+    .set('Authorization', bearer('admin')).set('Content-Type', 'application/pdf').send(pdf(...LINES, '1.4 Services must name a contact person.'))
+
+  it('is tied to the PDF it was made from', async () => {
+    const res = await uploadThird('&madeChecklist=true')
+    expect(res.status).toBe(201)
+    expect(await versions.madeFromOf(G)).toMatchObject({ id: res.body.version.id, versionNo: 3 })
+  })
+
+  it('keeps its PDF when another one is uploaded', async () => {
+    await uploadThird()
+    expect(await versions.madeFromOf(G)).toMatchObject({ id: pdfIds[0] })
+  })
+})
+
 describe('starting an update', () => {
   it('runs in the background from the PDF the checklist was made from, and then waits for a review', async () => {
     expect(await latest()).toBeNull()

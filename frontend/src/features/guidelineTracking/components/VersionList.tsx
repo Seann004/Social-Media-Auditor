@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArchiveIcon, EyeIcon, GitDiffIcon, GlobeIcon, PencilSimpleIcon, TrashIcon, UploadSimpleIcon } from '@phosphor-icons/react'
 import { buttonClasses } from '../../../components/ui/Button'
@@ -28,6 +29,8 @@ interface VersionListProps {
   onRename: (version: GuidelineVersion) => void
   onDelete: (version: GuidelineVersion) => void
   checklist?: ChecklistUnderPdfs
+  /** What the newest version still needs for its checklist. */
+  latestAction?: ReactNode
 }
 
 export default function VersionList({ guidelineId, versions, ...row }: VersionListProps) {
@@ -46,7 +49,7 @@ interface VersionRowProps extends Omit<VersionListProps, 'versions'> {
   isLatest: boolean
 }
 
-function VersionRow({ guidelineId, version, previous, isLatest, isAdmin, busy, onView, onRename, onDelete, checklist }: VersionRowProps) {
+function VersionRow({ guidelineId, version, previous, isLatest, isAdmin, busy, onView, onRename, onDelete, checklist, latestAction }: VersionRowProps) {
   const Origin = ORIGIN_ICON[version.origin]
   return (
     <li aria-label={versionTitle(version)} className="px-5 md:px-6 py-4">
@@ -88,6 +91,7 @@ function VersionRow({ guidelineId, version, previous, isLatest, isAdmin, busy, o
           )}
         </div>
       </div>
+      {isLatest && latestAction && <div className="mt-3 empty:hidden">{latestAction}</div>}
       {checklist && <ChecklistOfPdf guidelineId={guidelineId} versionNo={version.versionNo} checklist={checklist} />}
     </li>
   )

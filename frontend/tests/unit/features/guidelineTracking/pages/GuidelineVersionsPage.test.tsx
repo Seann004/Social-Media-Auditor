@@ -19,6 +19,9 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   fetchVersionFile: vi.fn(),
   fetchKnownSources: vi.fn(),
   fetchFoundPdfs: vi.fn(),
+  fetchChecklistUpdate: vi.fn(),
+  startChecklistUpdate: vi.fn(),
+  compareVersions: vi.fn(),
   fetchChecklistVersions: vi.fn(),
 }))
 
@@ -61,6 +64,7 @@ beforeEach(() => {
   api.fetchTracking.mockResolvedValue(state())
   api.fetchKnownSources.mockResolvedValue([])
   api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [] })
+  api.fetchChecklistUpdate.mockResolvedValue({ update: null })
   api.fetchChecklistVersions.mockResolvedValue({ versions: [], draft: null, next: '1.0' })
 })
 

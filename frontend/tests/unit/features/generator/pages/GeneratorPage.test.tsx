@@ -692,7 +692,7 @@ describe('GeneratorPage and version history', () => {
     vi.mocked(uploadVersion).mockReset().mockResolvedValue({} as never)
     await savePdf('Kids Code 2024.pdf')
     const saved = useStore.getState().guidelines[0]
-    expect(uploadVersion).toHaveBeenCalledWith(saved.id, { file: expect.objectContaining({ name: 'Kids Code 2024.pdf' }), label: '', placement: 'newest' })
+    expect(uploadVersion).toHaveBeenCalledWith(saved.id, { file: expect.objectContaining({ name: 'Kids Code 2024.pdf' }), label: '', placement: 'newest', madeChecklist: true })
   })
 
   it('does not pull the admin back who went elsewhere while the PDF was being saved', async () => {
