@@ -70,7 +70,7 @@ beforeEach(() => {
   tracker = createTracker({
     repo: tracking.repo, files: tracking.files, now: clock,
     web: createWebReader({ guard: () => createUrlGuard({ allowedPrivateHosts: [site.host] }) }),
-    events: { newVersion: (version) => void followUps.push(followUp.newVersion(version)), trouble: (trouble) => void followUps.push(followUp.trouble(trouble)) },
+    events: { newVersion: (version) => void followUps.push(followUp.newVersion(version)), trouble: (trouble) => void followUps.push(followUp.trouble(trouble)), foundPdfs: (news) => void followUps.push(followUp.foundPdfs(news)) },
   })
   const followUp = createFollowUp({ repo: tracking.repo, people: notices.repo, notifier, now: clock })
   const search = createNewsSearch({ CLAUDE_API_KEY: 'sk-test' }, { baseURL: claudeUrl, maxRetries: 0 })
@@ -89,6 +89,7 @@ async function nextWeek(): Promise<void> {
   expect(await tracker.runDue()).toBe(1)
   await Promise.all(followUps)
 }
+const waiting = async () => (await tracker.foundPdfs(G)).filter((row) => row.status === 'waiting')
 const versions = () => tracking.repo.listVersions(G)
 
 describe('a new edition under a new file name', () => {
@@ -102,17 +103,26 @@ describe('a new edition under a new file name', () => {
   it.each([
     ['in place of the old one', false, 'Child Protection Code (PDF)'],
     ['next to the old one', true, 'Child Protection Code 2026, second edition (PDF)'],
-  ])('is found %s, compared, told and emailed', async (_where, isOldListed, label) => {
+  ])('is found %s and waits; an admin uses it, and it is compared, told and emailed', async (_where, isOldListed, label) => {
     site.set('/uploads/2026/CPC_Child_Protection_Code_v2_final.pdf', pdfReply(NEW))
     listing(...(isOldListed ? [['/files/Child-Protection-Code-2025.pdf', 'Child Protection Code (PDF)'] as [string, string]] : []), OTHER, ['/uploads/2026/CPC_Child_Protection_Code_v2_final.pdf', label])
     await nextWeek()
+    expect(await versions()).toHaveLength(1)
+    expect(emails.map((e) => [e.to.email, e.subject])).toEqual([['admin@company.com', 'New PDF found for Child Protection Code']])
+    const [row] = await waiting()
+    expect(row).toMatchObject({ flag: 'likely', label })
+    emails.length = 0
+    notices.rows.clear()
+    await tracker.useFound(G, row.id, 'newest', 'admin')
+    await Promise.all(followUps)
     const [v2, v1] = await versions()
+    // The admin who saved it knows already.
     expect([v2.versionNo, v1.versionNo]).toEqual([2, 1])
     expect(tracking.documents.get(v2.storagePath)?.equals(NEW)).toBe(true)
     const result = await tracker.compare(G, v1.id, v2.id)
     expect(result.changes.map((c) => c.type)).toEqual(['modified', 'added'])
-    expect([...notices.rows.values()].map((n) => [n.userId, n.title])).toEqual([['admin', 'New version of Child Protection Code'], ['head', 'New version of Child Protection Code']])
-    expect(emails.map((e) => e.to.email)).toEqual(['admin@company.com', 'head@company.com'])
+    expect([...notices.rows.values()].map((n) => [n.userId, n.title])).toEqual([['head', 'New version of Child Protection Code']])
+    expect(emails.map((e) => e.to.email)).toEqual(['head@company.com'])
     expect(emails[0].html).toContain('Version 2 was saved: 2 changes.')
   })
 
@@ -121,28 +131,31 @@ describe('a new edition under a new file name', () => {
     listing(OTHER, ['/files/Child-Protection-Code-2025.pdf', 'Child Protection Code (PDF)'], ['/files/Online-Advertising-Rules.pdf', 'Online Advertising Rules'])
     await nextWeek()
     expect(await versions()).toHaveLength(1)
+    expect(await tracker.foundPdfs(G)).toContainEqual(expect.objectContaining({ label: 'Online Advertising Rules', flag: 'different' }))
     expect(emails).toEqual([])
   })
 
-  it('is followed on: the next check finds nothing new', async () => {
+  it('is followed on once an admin uses it: the next check finds nothing new', async () => {
     site.set('/files/Child-Protection-Code-2026.pdf', pdfReply(NEW))
     listing(OTHER, ['/files/Child-Protection-Code-2026.pdf', 'Child Protection Code (PDF)'])
     await nextWeek()
+    await tracker.useFound(G, (await waiting())[0].id, 'newest', 'admin')
     await nextWeek()
+    expect((await tracker.state(G)).checks[0]).toMatchObject({ status: 'unchanged' })
     expect(await versions()).toHaveLength(2)
-    expect(emails).toHaveLength(2)
   })
 })
 
 describe('a page where the names say nothing', () => {
-  it('takes the only PDF that is new when the old one is gone', async () => {
+  it('offers the only PDF that is new when the old one is gone', async () => {
     site.set('/media/a81f.pdf', pdfReply(OLD))
     listing(['/media/a81f.pdf', 'Download PDF'])
     await follow(`${site.origin}/media/a81f.pdf`)
     site.set('/media/77c0.pdf', pdfReply(NEW))
     listing(['/media/77c0.pdf', 'Download PDF'])
     await nextWeek()
-    expect(await versions()).toHaveLength(2)
+    expect(await versions()).toHaveLength(1)
+    expect(await waiting()).toEqual([expect.objectContaining({ url: `${site.origin}/media/77c0.pdf`, flag: 'likely' })])
   })
 
   it('does not guess between two new ones: the check fails, for a person to look', async () => {

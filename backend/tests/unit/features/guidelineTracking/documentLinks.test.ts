@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { findDocuments, rankDocuments, suggestDocument, type PageLink } from '../../../../src/features/guidelineTracking/documentLinks.js'
 
-const firstChoice = (...args: Parameters<typeof rankDocuments>) => { const { current, candidates } = rankDocuments(...args); return candidates[0] ?? current }
-
 const PAGE = 'https://regulator.test/codes/child-safety'
 const V1 = 'https://regulator.test/files/2022-03/guidelines_on_dark_patterns_in_social_media_en.pdf'
 const V2 = 'https://regulator.test/files/2023-02/guidelines_on_deceptive_design_patterns_in_social_media_v2_en_0.pdf'
@@ -26,58 +24,45 @@ describe('findDocuments', () => {
   })
 })
 
-describe('rankDocuments, first choice', () => {
+describe('rankDocuments', () => {
   const tracked = { url: V1, label: 'Guidelines on dark patterns in social media' }
+  const own = (label: string) => ({ url: 'https://regulator.test/a.pdf', label })
 
-  it('stays with the tracked document while the page lists nothing new', () => {
-    const docs = [{ url: V1, label: tracked.label }, { url: 'https://regulator.test/other.pdf', label: 'Annual report' }]
-    expect(firstChoice(docs, tracked, docs.map((d) => d.url))?.url).toBe(V1)
+  it('keeps following the tracked document, and puts a new edition first among the others', () => {
+    const report = { url: 'https://regulator.test/other.pdf', label: 'Annual report' }
+    const next = { url: V2, label: 'Guidelines on deceptive design patterns in social media, version 2' }
+    const listed = { url: V1, label: tracked.label }
+    expect(rankDocuments([report, listed, next], tracked)).toEqual({ current: listed, others: [next, report], replacement: null })
   })
 
-  it('moves to a new edition, also when the old one is still listed', () => {
-    const docs = [{ url: V1, label: tracked.label }, { url: V2, label: 'Guidelines on deceptive design patterns in social media, version 2' }]
-    expect(firstChoice(docs, tracked, [V1])?.url).toBe(V2)
-  })
-
-  it('does not move to a new document about something else', () => {
-    const docs = [{ url: V1, label: tracked.label }, { url: 'https://regulator.test/press.pdf', label: 'Press release on fines' }]
-    expect(firstChoice(docs, tracked, [V1])?.url).toBe(V1)
-  })
-
-  it('does not move back to another document that was there from the start', () => {
-    const docs = [{ url: V2, label: 'Guidelines on patterns in social media' }, { url: V1, label: tracked.label }]
-    expect(firstChoice(docs, tracked, [V1, V2])?.url).toBe(V1)
-  })
-
-  it('finds the document again when its address and date changed', () => {
-    const docs = [{ url: 'https://regulator.test/files/2025/guidelines_on_dark_patterns_in_social_media_en.pdf', label: 'Read the guidelines' }]
-    expect(firstChoice(docs, tracked, [V1])?.url).toBe(docs[0].url)
+  it('names the one most like it when the tracked address is gone', () => {
+    const moved = { url: 'https://regulator.test/files/2025/guidelines_on_dark_patterns_in_social_media_en.pdf', label: 'Read the guidelines' }
+    expect(rankDocuments([{ url: 'https://regulator.test/press.pdf', label: 'Press release' }, moved], tracked)).toMatchObject({ current: null, replacement: moved })
   })
 
   it.each([
     ['Guidelines 05/2020 on consent under Regulation 2016/679', 'Guidelines 04/2026 on profiling under Regulation 2016/679'],
     ['Guidelines 05/2020 on children and consent', 'Guidelines 04/2026 on children and consent'],
     ['Code of practice on illegal harms', 'Code of practice on pornography services'],
-  ])('stays with "%s" when the page adds "%s"', (label, other) => {
-    const own = { url: 'https://regulator.test/a.pdf', label }
-    const docs = [own, { url: 'https://regulator.test/b.pdf', label: other }]
-    expect(firstChoice(docs, own, [own.url])?.url).toBe(own.url)
+  ])('does not take "%s" to be replaced by "%s"', (label, other) => {
+    const docs = [{ url: 'https://regulator.test/b.pdf', label: other }]
+    expect(rankDocuments(docs, own(label))).toEqual({ current: null, others: docs, replacement: null })
   })
 
-  it('knows a new edition by the number of the document', () => {
-    const own = { url: 'https://regulator.test/a.pdf', label: 'Guidelines 05/2020 on consent under Regulation 2016/679' }
-    const next = { url: 'https://regulator.test/b.pdf', label: 'Guidelines 05/2020 on consent under Regulation 2016/679, version 2.0, 4/05/2026' }
-    expect(firstChoice([own, next], own, [own.url])?.url).toBe(next.url)
+  it.each([
+    ['Guidelines 05/2020 on consent under Regulation 2016/679', 'Guidelines 05/2020 on consent under Regulation 2016/679, version 2.0, 4/05/2026'],
+    ['Code of practice', 'Code of practice 2027'],
+  ])('knows that "%s" can be replaced by "%s"', (label, next) => {
+    expect(rankDocuments([{ url: 'https://regulator.test/b.pdf', label: next }], own(label)).replacement?.label).toBe(next)
   })
 
-  it('finds a new edition of a document with a name that says little', () => {
-    const own = { url: 'https://regulator.test/1.pdf', label: 'Code of practice' }
-    const next = { url: 'https://regulator.test/2.pdf', label: 'Code of practice 2027' }
-    expect(firstChoice([own, next], own, [own.url])?.url).toBe(next.url)
+  it('puts a document with another number last', () => {
+    const [apart, plain] = [{ url: 'https://regulator.test/b.pdf', label: 'Guidelines 04/2026 on children and consent' }, { url: 'https://regulator.test/c.pdf', label: 'Annual report' }]
+    expect(rankDocuments([apart, plain], own('Guidelines 05/2020 on children and consent')).others).toEqual([plain, apart])
   })
 
-  it('gives nothing when the page no longer lists a document like it', () => {
-    expect(firstChoice([{ url: 'https://regulator.test/press.pdf', label: 'Press release' }], tracked, [V1])).toBeNull()
+  it('has no replacement when the page lists nothing like it', () => {
+    expect(rankDocuments([{ url: 'https://regulator.test/press.pdf', label: 'Press release' }], tracked).replacement).toBeNull()
   })
 })
 

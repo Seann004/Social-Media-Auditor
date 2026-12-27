@@ -1,0 +1,200 @@
+import { randomUUID } from 'node:crypto'
+import { stableAddress, type DocumentLink } from './documentLinks.js'
+import { WebsiteError } from './download.js'
+import type { FoundPdf, FoundPdfPatch, FoundPdfRepository } from './foundPdfRepository.js'
+import type { GuidelineSource, GuidelineVersion } from './repository.js'
+import { isOlderEdition, judgeDocument, type Likeness, type Shares } from './sameDocument.js'
+import { TrackingError } from './trackingError.js'
+import type { Measure, ReadDocument, VersionShelf } from './versionShelf.js'
+
+/** The most PDFs one check opens, and for how long it goes on: each takes a download. The rest is read next time. */
+const MAX_READ = 10
+const READ_FOR_MS = 60_000
+/** A PDF that did not open in this many checks is left alone. */
+export const MAX_TRIES = 3
+
+/** What a check found that an admin has not heard of. `best` is the most alike of them. */
+export interface News {
+  count: number
+  best: Pick<FoundPdf, 'label' | 'share' | 'flag'> | null
+}
+
+type Link = Pick<DocumentLink, 'url' | 'label'>
+type Followed = Pick<GuidelineSource, 'guidelineId' | 'documentUrl' | 'documentLabel' | 'knownUrls' | 'possible'>
+
+export interface Seen {
+  source: Followed
+  /** The page's PDFs besides the tracked one, the most alike name first. */
+  documents: readonly Link[]
+  /** The one that seems to have taken the place of the tracked link. */
+  replacement: Link | null
+}
+
+export interface FoundPdfs {
+  list(guidelineId: string): Promise<FoundPdf[]>
+  /** Lists what a page links to when its tracking starts. The admin has just chosen from that list. */
+  start(guidelineId: string, documents: readonly Link[]): Promise<void>
+  /** Lists what a check found, and reads the likely ones. */
+  note(seen: Seen): Promise<News>
+  /** Keeps the changed file at the tracked address for an admin. `isNew` the first time this text is seen. */
+  hold(source: Followed, link: Link, document: ReadDocument, shares: Shares): Promise<{ isNew: boolean; row: Pick<FoundPdf, 'label' | 'share' | 'flag'> }>
+  /** Whether an admin turned this text down, or deleted its version. */
+  isTurnedDown(guidelineId: string, textHash: string): Promise<boolean>
+  /** A text became a version: it waits no more. */
+  saved(guidelineId: string, textHash: string): Promise<void>
+  /** The version of this text goes: the next check must not bring it back. */
+  turnDown(version: GuidelineVersion): Promise<void>
+  get(guidelineId: string, id: string): Promise<FoundPdf>
+  dismiss(guidelineId: string, id: string): Promise<void>
+  bringBack(guidelineId: string, id: string): Promise<void>
+}
+
+const FLAG_ORDER: readonly (Likeness | null)[] = ['likely', 'older', 'part', 'unsure', 'different', null]
+const sharedMost = ({ share, backShare }: { share: number | null; backShare: number | null }): number => Math.max(share ?? 0, backShare ?? 0)
+
+/** Waits for an admin: it was read and may be this guideline, or it never opened. */
+export const needsAdmin = ({ status, flag, readAt, tries }: FoundPdf): boolean =>
+  status === 'waiting' && (readAt === null ? tries >= MAX_TRIES : flag !== 'different')
+
+export function mostAlikeFirst<T extends Pick<FoundPdf, 'flag' | 'share'> & { backShare?: number | null }>(rows: readonly T[]): T[] {
+  const most = (row: T) => sharedMost({ share: row.share, backShare: row.backShare ?? null })
+  return [...rows].sort((a, b) => FLAG_ORDER.indexOf(a.flag) - FLAG_ORDER.indexOf(b.flag) || most(b) - most(a))
+}
+
+export interface FoundPdfsDeps {
+  repo: FoundPdfRepository & { listVersions(guidelineId: string): Promise<GuidelineVersion[]> }
+  shelf: Pick<VersionShelf, 'measure'>
+  /** Opens an address that must give a PDF, and reads it. */
+  open(url: string): Promise<ReadDocument>
+  now: () => Date
+}
+
+export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): FoundPdfs {
+  const stamp = () => now().toISOString()
+
+  const newRow = (guidelineId: string, { url, label }: Link, over: Partial<FoundPdf> = {}): FoundPdf => ({
+    id: randomUUID(), guidelineId, url, label, share: null, backShare: null, flag: null, textHash: null, problem: null, tries: 0,
+    status: 'waiting', foundAt: stamp(), readAt: null, decidedAt: null, ...over,
+  })
+
+  const rowAt = (rows: readonly FoundPdf[], url: string) => rows.find((row) => stableAddress(row.url) === stableAddress(url))
+
+  async function put(guidelineId: string, link: Link, patch: FoundPdfPatch): Promise<void> {
+    const row = rowAt(await repo.listFound(guidelineId), link.url)
+    if (row) await repo.patchFound(row.id, patch)
+    else await repo.addFound([newRow(guidelineId, link, patch)])
+  }
+
+  /** What becomes of a PDF once its text is known: a text is offered once, and not when it is saved or turned down. */
+  function statusFor(textHash: string, id: string, versions: readonly GuidelineVersion[], rows: readonly FoundPdf[]): FoundPdf['status'] {
+    if (versions.some((v) => v.textHash === textHash)) return 'used'
+    const twins = rows.filter((row) => row.id !== id && row.textHash === textHash)
+    if (twins.some((row) => row.status === 'dismissed')) return 'dismissed'
+    return twins.some((row) => row.status === 'waiting') ? 'seen_before' : 'waiting'
+  }
+
+  async function readOne(row: FoundPdf, { source, versions, measure, rows }: { source: Followed; versions: readonly GuidelineVersion[]; measure: Measure; rows: readonly FoundPdf[] }): Promise<FoundPdf> {
+    try {
+      const document = await open(row.url)
+      const shares = measure(document)
+      const isCopy = shares.share === 1 && shares.backShare === 1
+      const isOlder = source.documentUrl !== null && isOlderEdition(row, { url: source.documentUrl, label: source.documentLabel ?? '' })
+      return {
+        ...row, ...shares, textHash: document.textHash, flag: judgeDocument({ ...shares, isOlder }), problem: null, readAt: stamp(),
+        status: isCopy ? 'used' : statusFor(document.textHash, row.id, versions, rows),
+      }
+    } catch (err) {
+      const isKnown = err instanceof WebsiteError || err instanceof TrackingError
+      if (!isKnown) console.error(`[guideline-tracking] The found PDF ${row.url} could not be read:`, err instanceof Error ? err.message : err)
+      return { ...row, tries: row.tries + 1, problem: isKnown ? err.message : 'It could not be read.' }
+    }
+  }
+
+  /** Reads what waits and is still on the page, and saves each at once, so that a restart loses little. */
+  async function readWaiting(source: Followed, documents: readonly Link[]): Promise<FoundPdf[]> {
+    let rows: readonly FoundPdf[] = await repo.listFound(source.guidelineId)
+    const waiting = documents
+      .flatMap(({ url }) => rowAt(rows, url) ?? [])
+      .filter((row) => row.status === 'waiting' && row.readAt === null && row.tries < MAX_TRIES)
+      .sort((a, b) => a.tries - b.tries)
+      .slice(0, MAX_READ)
+    if (waiting.length === 0) return []
+    const versions = await repo.listVersions(source.guidelineId)
+    const measure = await shelf.measure(versions)
+    const until = now().getTime() + READ_FOR_MS
+    const read: FoundPdf[] = []
+    for (const row of waiting) {
+      if (now().getTime() >= until) break
+      const after = await readOne(row, { source, versions, measure, rows })
+      const { id, guidelineId: _guideline, url: _url, status, ...patch } = after
+      // An admin may have decided in the meantime: the status is only written when reading changed it.
+      await repo.patchFound(id, status === row.status ? patch : { ...patch, status })
+      rows = rows.map((r) => (r.id === id ? after : r))
+      read.push(after)
+    }
+    return read
+  }
+
+  async function get(guidelineId: string, id: string): Promise<FoundPdf> {
+    const row = (await repo.listFound(guidelineId)).find((r) => r.id === id)
+    if (!row) throw new TrackingError(404, 'This PDF does not exist in the list any more. Reload the page.')
+    return row
+  }
+
+  return {
+    get,
+    list: repo.listFound,
+
+    start: (guidelineId, documents) => repo.addFound(documents.map((link) => newRow(guidelineId, link, { status: 'seen_before' }))),
+
+    async note({ source, documents, replacement }) {
+      const { guidelineId, knownUrls, possible } = source
+      const rows = await repo.listFound(guidelineId)
+      const offered = new Set([possible?.url, replacement?.url].flatMap((url) => (url ? [stableAddress(url)] : [])))
+      const known = new Set(knownUrls.map(stableAddress).filter((url) => !offered.has(url)))
+      const fresh = documents.filter(({ url }) => !rowAt(rows, url))
+      await repo.addFound(fresh.map((link) => newRow(guidelineId, link, known.has(stableAddress(link.url)) ? { status: 'seen_before' } : {})))
+      const again = replacement && rowAt(rows, replacement.url)
+      if (again?.status === 'seen_before') await repo.patchFound(again.id, { status: 'waiting' })
+      const news = mostAlikeFirst((await readWaiting(source, documents)).filter(needsAdmin))
+      const [best] = news.map(({ label, share, flag }) => ({ label, share, flag }))
+      return { count: news.length, best: best ?? null }
+    },
+
+    async hold({ guidelineId }, link, { textHash }, shares) {
+      const row = rowAt(await repo.listFound(guidelineId), link.url)
+      const flag = judgeDocument({ ...shares, isOlder: false })
+      const isNew = row?.textHash !== textHash || row.status !== 'waiting'
+      if (isNew) await put(guidelineId, link, { ...shares, flag, textHash, label: link.label, status: 'waiting', problem: null, readAt: stamp(), decidedAt: null })
+      return { isNew, row: { label: link.label, share: shares.share, flag } }
+    },
+
+    async isTurnedDown(guidelineId, textHash) {
+      return (await repo.listFound(guidelineId)).some((row) => row.status === 'dismissed' && row.textHash === textHash)
+    },
+
+    async saved(guidelineId, textHash) {
+      for (const row of await repo.listFound(guidelineId)) {
+        if (row.textHash === textHash && row.status !== 'used') await repo.patchFound(row.id, { status: 'used', decidedAt: stamp() })
+      }
+    },
+
+    async turnDown({ guidelineId, textHash, sourceUrl, fileName }) {
+      const own = (await repo.listFound(guidelineId)).filter((row) => row.textHash === textHash)
+      for (const row of own) await repo.patchFound(row.id, { status: 'dismissed', decidedAt: stamp() })
+      if (own.length === 0 && sourceUrl) await put(guidelineId, { url: sourceUrl, label: fileName }, { textHash, status: 'dismissed', readAt: stamp(), decidedAt: stamp() })
+    },
+
+    async dismiss(guidelineId, id) {
+      const row = await get(guidelineId, id)
+      if (row.status === 'used') throw new TrackingError(409, 'This PDF is a saved version. Delete that version instead.')
+      await repo.patchFound(id, { status: 'dismissed', decidedAt: stamp() })
+    },
+
+    async bringBack(guidelineId, id) {
+      const row = await get(guidelineId, id)
+      if (row.status === 'used') throw new TrackingError(409, 'This PDF is a saved version already.')
+      await repo.patchFound(id, { status: 'waiting', decidedAt: null })
+    },
+  }
+}

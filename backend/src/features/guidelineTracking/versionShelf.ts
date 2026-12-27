@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { compareDocuments } from './compare.js'
 import { plainText, readPdf, UnreadablePdfError } from './pdfText.js'
-import { sharedShare } from './sameDocument.js'
+import { sharesOf, wordsOf, type Shares } from './sameDocument.js'
 import type { ChangeCounts, DocumentStore, GuidelineVersion, TrackingRepository } from './repository.js'
 import { TrackingError } from './trackingError.js'
 import type { Comparison, PdfText } from './types.js'
@@ -26,12 +26,15 @@ export interface NewDocument extends ReadDocument {
   placement: 'newest' | 'oldest'
 }
 
+/** How alike a document is to the most alike of some versions. */
+export type Measure = (document: ReadDocument) => Shares
+
 export interface VersionShelf {
   read(bytes: Buffer): Promise<ReadDocument>
   /** True when the document says what the version says, however it is laid out. */
   isSame(document: ReadDocument, version: GuidelineVersion): Promise<boolean>
-  /** How much of the version's text the document keeps, from 0 to 1. */
-  share(document: ReadDocument, version: GuidelineVersion): Promise<number>
+  /** Reads the versions once, to measure any number of documents. */
+  measure(versions: readonly GuidelineVersion[]): Promise<Measure>
   add(document: NewDocument): Promise<GuidelineVersion>
   compare(before: GuidelineVersion, after: GuidelineVersion): Promise<Comparison>
   remove(version: GuidelineVersion): Promise<void>
@@ -122,7 +125,16 @@ export function createVersionShelf(deps: { repo: TrackingRepository; files: Docu
       return (await compareDocuments(await textOf(version), document.text)).changes.length === 0
     },
 
-    share: async (document, version) => sharedShare(await textOf(version), document.text),
+    async measure(versions) {
+      const saved: string[][] = []
+      // One after another: a long text takes up to a hundred megabytes, its words far less.
+      for (const version of versions) saved.push(wordsOf(await textOf(version)))
+      return (document) => {
+        const own = wordsOf(document.text)
+        const most = ({ share, backShare }: Shares) => Math.max(share, backShare)
+        return saved.map((words) => sharesOf(words, own)).reduce((best, next) => (most(next) > most(best) ? next : best), { share: 0, backShare: 0 })
+      }
+    },
 
     async add({ bytes, text, textHash, placement, reviewed, archivedAt = null, ...about }) {
       const id = randomUUID()

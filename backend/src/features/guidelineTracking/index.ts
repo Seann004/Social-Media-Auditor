@@ -58,7 +58,7 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
     web: createReader(env),
     library,
     // In the background: both look after their own failures.
-    events: { newVersion: (version) => void followUp.newVersion(version), trouble: (trouble) => void followUp.trouble(trouble), possibleVersion: (possible) => void followUp.possibleVersion(possible) },
+    events: { newVersion: (version) => void followUp.newVersion(version), trouble: (trouble) => void followUp.trouble(trouble), foundPdfs: (news) => void followUp.foundPdfs(news) },
   })
   // Admin edits collect in a draft; the library changes only when a version is saved.
   const versions = createChecklistVersions({ repo: createSupabaseChecklistVersions(db), tracking: repo })

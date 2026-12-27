@@ -5,6 +5,7 @@ import { addChecklistVersionRoutes } from './checklistVersionRoutes.js'
 import type { ChecklistVersions } from './checklistVersions.js'
 import { addCompareRoutes } from './compareRoutes.js'
 import { MAX_DOCUMENT_BYTES } from './config.js'
+import { addFoundPdfRoutes } from './foundPdfRoutes.js'
 import { answerError, handle, parse, shownVersion } from './http.js'
 import { knownSourceFor } from './knownSources.js'
 import { TrackingError, type Tracker, type TrackingState } from './tracker.js'
@@ -100,11 +101,6 @@ export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersi
     res.json({ state: await stateOf(req.params.guidelineId) })
   }))
 
-  router.delete(`${base}/tracking/possible`, admin, handle(async (req, res) => {
-    await tracker.dismissPossible(req.params.guidelineId)
-    res.json({ state: await stateOf(req.params.guidelineId) })
-  }))
-
   router.post(`${base}/tracking/check`, admin, handle(async (req, res) => {
     const { guidelineId } = req.params
     const check = await tracker.check(guidelineId, 'manual')
@@ -139,6 +135,7 @@ export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersi
     res.end(bytes)
   }))
 
+  addFoundPdfRoutes(router, tracker, { reader, admin }, stateOf)
   addCompareRoutes(router, tracker.compare, reader)
   if (versions) addChecklistVersionRoutes(router, versions, { reader, admin })
 

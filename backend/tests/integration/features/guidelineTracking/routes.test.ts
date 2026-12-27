@@ -266,33 +266,3 @@ describe('adding a website for a new guideline', () => {
     expect((await open({ url: FILE })).status).toBe(400)
   })
 })
-
-describe('a possible new version over HTTP', () => {
-  const possible = { url: 'https://regulator.test/code-v3-draft.pdf', label: 'Code version 3 draft', share: 0.32, foundAt: '2026-12-26T08:00:00.000Z' }
-  beforeEach(async () => {
-    await track()
-    await memory.repo.patchSource(G, { possible })
-  })
-
-  it('is listed in the overview', async () => {
-    const overview = await request(app).get('/api/guideline-tracking').set('Authorization', bearer('head_auditor'))
-    expect(overview.body).toEqual([expect.objectContaining({ guidelineId: G, possible })])
-  })
-
-  it('is cleared by an admin with Not this one, and the new state comes back', async () => {
-    const res = await request(app).delete(`${base}/tracking/possible`).set('Authorization', bearer('admin'))
-    expect(res.status).toBe(200)
-    expect(res.body.state.source.possible).toBeNull()
-  })
-
-  it('cannot be cleared by a head auditor', async () => {
-    expect((await request(app).delete(`${base}/tracking/possible`).set('Authorization', bearer('head_auditor'))).status).toBe(403)
-    expect((await memory.repo.getSource(G))?.possible).toEqual(possible)
-  })
-
-  it('says when the guideline does not exist', async () => {
-    const res = await request(app).delete('/api/guidelines/22222222-2222-4222-8222-222222222222/tracking/possible').set('Authorization', bearer('admin'))
-    expect(res.status).toBe(404)
-    expect(res.body.error).toBe('Guideline not found.')
-  })
-})

@@ -82,17 +82,21 @@ describe('trouble with a website', () => {
   })
 })
 
-describe('a possible new version', () => {
-  const possible = { guidelineId: G, url: 'https://regulator.test/code-v3-draft.pdf', label: 'Code version 3 draft', share: 0.32, foundAt: '2026-12-14T08:00:00.000Z' }
-  it('tells the admins once, with the PDF, its share and the Websites page', async () => {
-    await followUp.possibleVersion(possible)
-    await followUp.possibleVersion(possible)
+describe('new PDFs on a website', () => {
+  const news = { guidelineId: G, count: 3, best: { label: 'Code version 3 draft', share: 0.82, flag: 'likely' as const }, foundAt: '2026-12-14T08:00:00.000Z' }
+  it('tells the admins once per check, with the number and the most alike PDF', async () => {
+    await followUp.foundPdfs(news)
+    await followUp.foundPdfs(news)
     expect(told().map((n) => n.userId).sort()).toEqual(['admin', 'boss'])
     expect(told()[0]).toMatchObject({
-      kind: 'possible_version', title: 'Possible new version of Child Code', link: '/guidelines/websites',
-      body: expect.stringContaining('Code version 3 draft'),
+      kind: 'possible_version', title: '3 new PDFs found for Child Code', link: '/guidelines/websites',
+      body: 'The most alike is "Code version 3 draft": it has 82% of the text of a saved version, so it is likely a new version.\nOn the Websites page, choose what to do with each.',
     })
-    expect(told()[0].body).toContain('32%')
-    expect(told()[0].body).toContain(possible.url)
+    await followUp.foundPdfs({ ...news, foundAt: '2026-12-21T08:00:00.000Z' })
+    expect(told()).toHaveLength(4)
+  })
+  it('names a single PDF, also one that could not be read', async () => {
+    await followUp.foundPdfs({ ...news, count: 1, best: { label: 'Scanned code', share: null, flag: null } })
+    expect(told()[0]).toMatchObject({ title: 'New PDF found for Child Code', body: '"Scanned code" could not be read. Please look at it yourself.\nOn the Websites page, choose what to do with it.' })
   })
 })

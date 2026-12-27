@@ -1,15 +1,16 @@
 import type { Notifier } from '../notifications/notifier.js'
 import type { NotificationRepository } from '../notifications/repository.js'
 import type { ChangeCounts, GuidelineVersion, TrackingRepository } from './repository.js'
-import type { PossibleVersion, Trouble } from './tracker.js'
+import type { Likeness } from './sameDocument.js'
+import type { FoundNews, Trouble } from './tracker.js'
 
 export interface FollowUp {
   /** Tells the people concerned that a version was saved, and how much changed. Never rejects. */
   newVersion(version: GuidelineVersion): Promise<void>
   /** Reminds the admins to look at a website that the app cannot read. Never rejects. */
   trouble(trouble: Trouble): Promise<void>
-  /** Asks the admins whether a PDF found on the website is the next edition. Once per PDF. Never rejects. */
-  possibleVersion(possible: PossibleVersion): Promise<void>
+  /** Asks the admins to decide on the PDFs that a check found. Once per check. Never rejects. */
+  foundPdfs(news: FoundNews): Promise<void>
   /** Finishes the follow-ups that a restart cut off. */
   catchUp(): Promise<void>
 }
@@ -33,6 +34,16 @@ function savedText({ versionNo, label, changeCounts }: GuidelineVersion): string
   if (changeCounts === null) return `${name}.`
   const total = COUNTED.reduce((sum, [type]) => sum + changeCounts[type], 0)
   return total === 0 ? `${name}. The wording is the same.` : `${name}: ${total} ${total === 1 ? 'change' : 'changes'}.\n${said.join(', ')}.`
+}
+
+const SEEMS: Record<Likeness, string> = {
+  likely: 'it is likely a new version', older: 'it may be an older edition', part: 'it seems to be a bigger file with the guideline in it',
+  unsure: 'it may be a new version or another document', different: 'it seems to be another document',
+}
+
+function bestText({ label, share, flag }: FoundNews['best'], isOnly: boolean): string {
+  if (flag === null) return `${isOnly ? '' : 'One of them, '}"${label}"${isOnly ? '' : ','} could not be read. Please look at it yourself.`
+  return `${isOnly ? 'It' : 'The most alike'} is "${label}": it has ${Math.round((share ?? 0) * 100)}% of the text of a saved version, so ${SEEMS[flag]}.`
 }
 
 const lines = (...parts: string[]): string => parts.filter(Boolean).join('\n')
@@ -99,24 +110,21 @@ export function createFollowUp({ repo, people, notifier, now = () => new Date() 
       }
     },
 
-    async possibleVersion({ guidelineId, url, label, share }) {
+    async foundPdfs({ guidelineId, count, best, foundAt }) {
       try {
         const name = await nameOf(guidelineId)
         if (name === null) return
+        const isOnly = count === 1
         await notifier.notify(await people.listAdmins(), {
           guidelineId,
           kind: 'possible_version',
-          title: `Possible new version of ${name}`,
-          body: lines(
-            `A check found "${label}". It keeps ${Math.round(share * 100)}% of the current version's text, so it may be the next edition, or another document.`,
-            'On the Websites page, choose Accept to follow it, or Not this one.',
-            `Address: ${url}`,
-          ),
+          title: isOnly ? `New PDF found for ${name}` : `${count} new PDFs found for ${name}`,
+          body: lines(bestText(best, isOnly), `On the Websites page, choose what to do with ${isOnly ? 'it' : 'each'}.`),
           link: '/guidelines/websites',
-          eventKey: `possible:${guidelineId}:${url}`,
+          eventKey: `found:${guidelineId}:${foundAt}`,
         })
       } catch (err) {
-        console.error(`[guideline-tracking] The notice of a possible new version of ${guidelineId} was not sent:`, err instanceof Error ? err.message : err)
+        console.error(`[guideline-tracking] The notice about the found PDFs of ${guidelineId} was not sent:`, err instanceof Error ? err.message : err)
       }
     },
 

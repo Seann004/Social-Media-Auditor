@@ -30,49 +30,25 @@ const versionPdf = (n: number): DocumentLink => ({
   foundOn: { url: versionPage(n), title: `Children's Code, version ${n}` },
 })
 
-describe('which PDFs a check tries, from the typed page and linked pages alike', () => {
-  const ranked = (documents: DocumentLink[], tracked: DocumentLink, known: string[]) => rankDocuments(documents, tracked, known)
-
-  it('lists an alike letter on a linked page to be compared, and keeps the tracked PDF as the current one', () => {
-    expect(ranked([TRACKED, DRAFT, letter(1)], TRACKED, [TRACKED.url, DRAFT.url])).toEqual({ current: TRACKED, candidates: [letter(1)] })
-  })
-
-  it('lists the most alike first: a new edition on the typed page before letters on linked pages', () => {
+describe('sorting the PDFs of a page, and of the pages it links to alike', () => {
+  it('knows the tracked one, and lists the others with the most alike name first', () => {
     const v3: DocumentLink = { url: `${EDPB}/system/files/2027-01/edpb_03-2022_guidelines_on_deceptive_design_patterns_v3_en.pdf`, label: 'Guidelines 03/2022 - Version 3.0' }
-    expect(ranked([letter(1), v3, TRACKED, DRAFT, letter(2)], TRACKED, [TRACKED.url, DRAFT.url]).candidates[0]).toEqual(v3)
+    const { current, others } = rankDocuments([letter(1), v3, TRACKED, letter(2)], TRACKED)
+    expect(current).toEqual(TRACKED)
+    expect(others[0]).toEqual(v3)
+    expect(others).toHaveLength(3)
   })
 
-  it('lists a new version page of a list of versions', () => {
-    const tracked = versionPdf(2)
-    expect(ranked([versionPdf(1), tracked, versionPdf(3)], tracked, [versionPdf(1).url, tracked.url])).toEqual({ current: tracked, candidates: [versionPdf(3)] })
-  })
-
-  it('lists nothing to try when no new PDF appeared', () => {
-    const tracked = versionPdf(2)
-    expect(ranked([versionPdf(1), tracked], tracked, [versionPdf(1).url, tracked.url])).toEqual({ current: tracked, candidates: [] })
-  })
-
-  it('leaves out PDFs seen before, and names numbered apart', () => {
+  it('puts names numbered apart last, however alike they are', () => {
+    const tracked = { ...TRACKED, label: 'Guidelines 03/2022 on deceptive design patterns in social media platform interfaces' }
     const other: DocumentLink = { url: `${EDPB}/system/files/guidelines_02-2022_en.pdf`, label: 'Guidelines 02/2022 on deceptive design patterns in social media platform interfaces' }
-    expect(ranked([TRACKED, DRAFT, other], { ...TRACKED, label: 'Guidelines 03/2022 on deceptive design patterns in social media platform interfaces' }, [TRACKED.url]).candidates).not.toContainEqual(other)
-    expect(ranked([TRACKED, letter(1)], TRACKED, [TRACKED.url, letter(1).url]).candidates).toEqual([])
+    expect(rankDocuments([other, DRAFT], tracked).others).toEqual([DRAFT, other])
   })
 
-  it('lists an alike PDF on a linked page when the tracked PDF is gone', () => {
-    const moved: DocumentLink = { ...TRACKED, url: `${EDPB}/system/files/2023-02/moved_v2_en.pdf`, foundOn: { url: CONSULTATION, title: 'Archive' } }
-    expect(ranked([moved], TRACKED, [TRACKED.url])).toEqual({ current: null, candidates: [moved] })
-    // An alike one seen before stays the fallback, as it was before the text was compared.
-    expect(ranked([DRAFT, moved], TRACKED, [TRACKED.url, DRAFT.url])).toEqual({ current: DRAFT, candidates: [moved] })
-  })
-
-  it('lists the only new link with the same text when names say nothing and the tracked PDF is gone', () => {
-    const tracked = { url: 'https://regulator.test/a81f.pdf', label: 'Download PDF' }
-    const next = { url: 'https://regulator.test/b22c.pdf', label: 'Download PDF' }
-    expect(ranked([next], tracked, [tracked.url])).toEqual({ current: null, candidates: [next] })
-  })
-
-  it('lists nothing when the tracked PDF is gone and nothing is alike', () => {
-    expect(ranked([{ url: `${EDPB}/system/files/annual-report.pdf`, label: 'Annual report 2026' }], TRACKED, [TRACKED.url])).toEqual({ current: null, candidates: [] })
+  it('names the replacement when the tracked PDF is gone and another is alike', () => {
+    expect(rankDocuments([letter(1), DRAFT], TRACKED)).toMatchObject({ current: null, replacement: { url: expect.any(String) } })
+    expect(rankDocuments([{ url: `${EDPB}/system/files/annual-report.pdf`, label: 'Annual report 2026' }], TRACKED).replacement).toBeNull()
+    expect(rankDocuments([TRACKED, DRAFT], TRACKED).replacement).toBeNull()
   })
 })
 
@@ -132,7 +108,7 @@ describe('checking a page whose linked pages hold alike PDFs', () => {
     expect((await tracker.state(G)).source?.documentUrl).toBe(TRACKED.url)
   })
 
-  it('saves the new version from a new version page on a list of versions', async () => {
+  it('offers the new version from a new version page on a list of versions', async () => {
     page(LIST, 'Versions', [], [main(versionPage(1), 'Version 1'), main(versionPage(2), 'Version 2')])
     for (const n of [1, 2]) page(versionPage(n), versionPdf(n).foundOn!.title, [versionPdf(n)])
     pdfAt(versionPdf(2).url, pdf('should'))
@@ -140,7 +116,7 @@ describe('checking a page whose linked pages hold alike PDFs', () => {
     page(LIST, 'Versions', [], [main(versionPage(1), 'Version 1'), main(versionPage(2), 'Version 2'), main(versionPage(3), 'Version 3')])
     page(versionPage(3), versionPdf(3).foundOn!.title, [versionPdf(3)])
     pdfAt(versionPdf(3).url, pdf('must'))
-    expect((await tracker.check(G, 'manual')).status).toBe('new_version')
-    expect((await tracker.state(G)).source?.documentUrl).toBe(versionPdf(3).url)
+    expect((await tracker.check(G, 'manual')).status).toBe('unchanged')
+    expect(await tracker.foundPdfs(G)).toContainEqual(expect.objectContaining({ url: versionPdf(3).url, status: 'waiting' }))
   })
 })

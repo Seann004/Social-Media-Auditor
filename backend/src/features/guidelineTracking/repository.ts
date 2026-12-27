@@ -1,3 +1,4 @@
+import type { FoundPdfRepository } from './foundPdfRepository.js'
 import type { ChangeType } from './types.js'
 
 export type TrackingMode = 'file' | 'link' | 'page'
@@ -5,7 +6,7 @@ export type Frequency = 'daily' | 'weekly' | 'monthly' | 'manual'
 export type CheckStatus = 'first_version' | 'new_version' | 'unchanged' | 'failed'
 export type ChangeCounts = Record<ChangeType, number>
 
-/** A PDF found on the website that may be the next edition: its text is partly like the saved version. An admin decides. */
+/** What an older server kept about a found PDF. Read once, so that it is not lost: see foundPdfs.ts. */
 export interface PossibleVersion {
   url: string
   label: string
@@ -26,7 +27,7 @@ export interface GuidelineSource {
   lastCheckedAt: string | null
   lastStatus: CheckStatus | null
   lastDetail: string | null
-  /** Null when nothing waits for an admin. */
+  /** Only an older server writes it. */
   possible: PossibleVersion | null
   createdBy: string | null
 }
@@ -74,7 +75,7 @@ export interface GuidelineInfo {
 export type VersionPatch = Partial<Pick<GuidelineVersion, 'versionNo' | 'label' | 'reviewedAt' | 'changeCounts' | 'followedUpAt'>>
 export type SourcePatch = Partial<Omit<GuidelineSource, 'guidelineId'>>
 
-export interface TrackingRepository {
+export interface TrackingRepository extends FoundPdfRepository {
   /** A library guideline. Null for an unknown id, and for a project's own copy, which is never tracked. */
   getGuideline(guidelineId: string): Promise<GuidelineInfo | null>
 

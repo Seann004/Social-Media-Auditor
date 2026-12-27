@@ -109,10 +109,13 @@ describe('check', () => {
     for (const detail of [...checks.map((c) => c.detail), source?.lastDetail]) expect(detail).not.toMatch(/\d/)
   })
 
-  it('finds a new edition the page links to at another address', async () => {
+  it('offers a new edition at another address, and follows it once an admin uses it', async () => {
     await track()
     listing(FILE_2, FILE_1)
-    expect((await tracker.check(G, 'manual')).status).toBe('new_version')
+    expect((await tracker.check(G, 'manual')).status).toBe('unchanged')
+    const [offered] = await tracker.foundPdfs(G)
+    expect(offered).toMatchObject({ url: FILE_2, status: 'waiting' })
+    await tracker.useFound(G, offered.id, 'newest', 'admin-1')
     const state = await tracker.state(G)
     expect(state.source).toMatchObject({ documentUrl: FILE_2 })
     expect(state.versions[0].sourceUrl).toBe(FILE_2)
@@ -337,7 +340,7 @@ describe('versions', () => {
     await tracker.check(G, 'manual')
     expect(await tracker.overview()).toEqual([{
       guidelineId: G, versionCount: 2, latestVersionNo: 2, latestLabel: 'Edition 1.0', tracked: true, url: (await tracker.state(G)).source!.url, frequency: 'weekly', nextCheckAt: (await tracker.state(G)).source!.nextCheckAt,
-      lastStatus: 'new_version', lastDetail: expect.stringContaining('A new version was saved'), lastCheckedAt: now.toISOString(), unreviewed: true, possible: null,
+      lastStatus: 'new_version', lastDetail: expect.stringContaining('A new version was saved'), lastCheckedAt: now.toISOString(), unreviewed: true, waitingPdfs: 0,
     }])
   })
 })
