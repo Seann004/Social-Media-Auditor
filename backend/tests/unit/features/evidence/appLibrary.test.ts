@@ -90,6 +90,7 @@ describe('the saved screens an audit reads', () => {
 
     const screens = await read([TEEN])
     expect(screens.walks).toMatchObject([{ runId: complete.id, isComplete: true, triedAt: new Date(daysAgo(1)).toISOString() }])
+    expect(screens.runIds).toEqual([complete.id])
     expect(await screensOf(screens, TEEN)).toEqual(['/settings/privacy', '/settings/alerts'])
   })
 
@@ -120,7 +121,7 @@ describe('the saved screens an audit reads', () => {
   it.each([
     ['another login name', { loginName: 'somebody.else@example.test' }],
     ['another age', { age: 17 }],
-    ['another age group', { ageGroup: 'adult', age: 30 }],
+    ['another age group', { ageGroup: 'adult' }],
   ] as const)('are not those saved before the account got %s', async (_what, change) => {
     const run = await aSaving(1, { walked: ['teen'] })
     await savePages(stores, run.id, TEEN, [{ at: '/settings/privacy' }])

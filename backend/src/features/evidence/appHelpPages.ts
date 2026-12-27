@@ -106,9 +106,9 @@ function withoutRepeats(runs: readonly RunPages[]): RunPages[] {
 export async function helpPagesOfRuns(repo: EvidenceRepository, appRepo: AppRepository, projectId: string, runIds: readonly string[]): Promise<HelpPages | undefined> {
   const stepPages = new Set((await Promise.all(runIds.map((id) => appRepo.listSteps(id)))).flat().flatMap((s) => s.pageId ?? []))
   const runs = await Promise.all(runIds.map(async (runId): Promise<RunPages> => ({ runId, pages: await repo.listPageSummaries(runId) })))
-  // An extra copy of a screen a step shows is the app itself, not a help page.
+  // A step's page is the app itself, and so is an extra copy of it.
   const stepAddresses = new Set(runs.flatMap(({ pages }) => pages.filter((p) => stepPages.has(p.id)).map(keyOf)))
-  const found = runs.map(({ runId, pages }) => ({ runId, pages: readable(pages).filter((p) => !stepPages.has(p.id) && !stepAddresses.has(keyOf(p))) }))
+  const found = runs.map(({ runId, pages }) => ({ runId, pages: readable(pages).filter((p) => !stepAddresses.has(keyOf(p))) }))
   const pagesRun = await repo.latestResultRunOfSource(projectId, 'pages')
   const listed = pagesRun === null ? [] : [{ runId: pagesRun.capturedInRunId, pages: readable(await repo.listPageSummaries(pagesRun.capturedInRunId)) }]
   const sources = [...withoutRepeats(found), ...listed].filter(({ pages }) => pages.length > 0)
