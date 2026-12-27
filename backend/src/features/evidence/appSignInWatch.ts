@@ -3,7 +3,7 @@
  * keeps a sign-in only while its account is signed in, and to the password gate, which lets a password be typed once a day.
  */
 import { wait } from '../../lib/groq.js'
-import { signInAnswer, signInOffers, type PasswordGate } from './appConnection.js'
+import { showsSignInForm, signInAnswer, signInOffers, type PasswordGate } from './appConnection.js'
 import { besidePasswordField, isCredentialField, sendsSignIn } from './appFields.js'
 import type { AppSessionPool } from './appSession.js'
 import type { AgentAccount, AppAction, AppElement, AppView } from './appTypes.js'
@@ -18,16 +18,29 @@ export const unusableReason = (label: string, why: string): string => `${label} 
 export const asClause = (sentence: string): string => sentence.replace(/^(?:The|This)\b/, (word) => word.toLowerCase()).replace(/\.$/, '')
 
 /**
- * The checks the check loop makes before the safety rules: an unusable account signs in no more (ruling A19), also not by a
- * form's "Continue" that still holds its password, and credentials go only into credential fields (rulings A14, A14b). Null
- * when none applies.
+ * Whether a page with a password field is a log-in. An app may also ask an account that is signed in for its password, before
+ * it shows or changes something: for that account only the sign-in form is a log-in.
  */
-export function credentialRefusal(action: AppAction, el: AppElement | null, view: AppView | null, who: AgentAccount | null, unusable: string | null): string | null {
-  const signingIn = action.type === 'fill_credential' || (action.type === 'click' && el !== null && sendsSignIn(el, view?.hasPasswordField === true))
+export const asksToLogIn = (view: AppView, isSignedIn: boolean): boolean => view.hasPasswordField && (!isSignedIn || showsSignInForm(view))
+
+/**
+ * The checks the check loop makes before the safety rules: an unusable account signs in no more (ruling A19), also not by a
+ * form's "Continue" that still holds its password, and credentials go only into credential fields (rulings A14, A14b) of a
+ * page that asks the account to log in. Null when none applies.
+ */
+export function credentialRefusal(
+  action: AppAction,
+  el: AppElement | null,
+  view: AppView | null,
+  who: AgentAccount | null,
+  { unusable, isSignedIn }: { unusable: string | null; isSignedIn: boolean },
+): string | null {
+  const signingIn = action.type === 'fill_credential' || (action.type === 'click' && el !== null && sendsSignIn(el, view, view?.hasPasswordField === true))
   if (signingIn && who !== null && unusable !== null) return unusableReason(who.label, unusable)
   if (action.type !== 'fill_credential' || el === null) return null
   if (!isCredentialField(el)) return NOT_A_CREDENTIAL_FIELD
   if (action.field === 'login' && view !== null && !besidePasswordField(el, view)) return NOT_THE_SIGN_IN_FORM
+  if (who !== null && view !== null && !asksToLogIn(view, isSignedIn)) return `${who.label} is signed in and this page is no log-in, so its login name and password aren't typed here.`
   return null
 }
 
@@ -38,8 +51,10 @@ export const mayHaveSent = (before: AppView | null, after: AppView | null): bool
 export interface SignInWatch {
   /** The first page of an account's session in a check. Returns whether the account is signed in there; a page that can't tell changes nothing. */
   opened(who: AgentAccount, view: AppView): boolean
-  /** Why nothing may be typed for the account, as the reason of the refused step, or null. The account is then set aside for the run. */
-  mayType(who: AgentAccount): Promise<string | null>
+  /** Why this may not be typed for the account, as the reason of the refused step, or null. The account is then set aside for the run. */
+  mayType(who: AgentAccount, field: 'login' | 'password'): Promise<string | null>
+  /** The account's password is in its field. */
+  passwordTyped(who: AgentAccount): void
   /** The form with the account's password was sent. */
   sent(who: AgentAccount): void
   /** The page once the app has answered, or once `waitMs` is over: a form that still shows, or an empty page, may only be slow. */
@@ -52,7 +67,7 @@ export interface SignInWatch {
 }
 
 export interface SignInWatchDeps {
-  pool: Pick<AppSessionPool, 'markUnusable' | 'noteSignedIn' | 'saveSignIns'>
+  pool: Pick<AppSessionPool, 'isSignedIn' | 'markUnusable' | 'noteSignedIn' | 'saveSignIns'>
   /** Without it, any number of tries is allowed, and an account is not recorded as connected or refused. */
   gate?: PasswordGate
   /** Whether the page is on the address the account's password was typed on. */
@@ -74,16 +89,18 @@ export function createSignInWatch({ pool, gate, onLogInPath, read, waitMs = 0, p
   return {
     opened(who, view) {
       const { state } = signInAnswer(view, false)
-      const looksIn = state === 'signed_in' && signInOffers(view).length === 0
-      if (looksIn || state === 'still_asks') pool.noteSignedIn(who.id, looksIn)
+      const asks = state === 'still_asks' || (state === 'signed_in' && asksToLogIn(view, pool.isSignedIn(who.id)))
+      const looksIn = state === 'signed_in' && !asks && signInOffers(view).length === 0
+      if (looksIn || asks) pool.noteSignedIn(who.id, looksIn)
       return looksIn
     },
-    async mayType(who) {
-      const why = (await gate?.mayType(who.id)) ?? null
+    async mayType(who, field) {
+      const why = (await gate?.mayType(who.id, field)) ?? null
       if (why === null) return null
       pool.markUnusable(who.id, asClause(why))
       return unusableReason(who.label, asClause(why))
     },
+    passwordTyped: (who) => gate?.passwordTyped(who.id),
     sent(who) {
       unanswered = new Set(unanswered).add(who.id)
       gate?.sent(who.id)

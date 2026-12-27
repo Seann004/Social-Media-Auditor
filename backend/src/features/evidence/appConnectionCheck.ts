@@ -71,6 +71,8 @@ export async function confirmSignedIn(input: ConfirmInput): Promise<ConfirmedSig
       signal: abort.signal,
       aborted: watch.aborted,
       signIns,
+      // Without it the page would show a visitor, and the account would look signed out.
+      needsSavedSignIn: true,
       borrowProfile: false,
     })
   // The renewed sign-in is handed back, never saved from here.

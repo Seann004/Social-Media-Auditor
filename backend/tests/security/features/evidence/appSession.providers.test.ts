@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { createSessionPool, type AppSessionPool } from '../../../../src/features/evidence/appSession.js'
+import { openSignInWindow } from '../../../../src/features/evidence/appSignInLive.js'
 import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 
@@ -80,6 +81,33 @@ describe('session pool: bot-check providers while a run waits', () => {
       await loadFramedCheck(world.teen.id)
       await loadFramedCheck(world.adult.id)
       expect(requests).toBe(2)
+    },
+    TEST_TIMEOUT_MS,
+  )
+})
+
+describe('a sign-in window: a person is at it the whole time', () => {
+  it(
+    'loads the puzzle an app shows in a frame, so that the person can solve it',
+    async () => {
+      const window = await openSignInWindow({
+        projectId: 'p-window',
+        account: world.teen,
+        app: { ...world.app, appUrl: `${world.social.url}/framed-check?src=${encodeURIComponent(providerUrl)}` },
+        browser: world.browser,
+        baseGuard: world.baseGuard,
+        secretKey: world.secretKey,
+        signIns: { load: async () => null, save: async () => true },
+        confirm: async () => ({ state: 'signed_out', note: null, signIn: null }),
+        onConnected: async () => undefined,
+        captchaProvider: (url) => url.startsWith(providerUrl),
+      })
+      try {
+        await window.page().waitForTimeout(500)
+        expect(requests).toBe(1)
+      } finally {
+        await window.cancel()
+      }
     },
     TEST_TIMEOUT_MS,
   )

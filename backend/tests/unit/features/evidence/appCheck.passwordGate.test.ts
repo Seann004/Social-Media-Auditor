@@ -119,6 +119,24 @@ describe('runCheck: a password the app refuses', () => {
     expect(outcome.steps[4]).toMatchObject({ outcome: 'refused', refusalReason: STILL_ASKS_REFUSAL })
   })
 
+  it('is typed once in a run although the form\'s button has a name SafetyAudit doesn\'t know', async () => {
+    world.social.setMode({ signInButton: 'Entrar' })
+    await useKit([wrongTeen(), world.adult])
+    const items = [await kit.check([TEEN, on('button', 'Entrar'), FINISH, FINISH], {}, gated()), await kit.check([TEEN, FINISH, FINISH], {}, gated())]
+    expect(attempts()).toEqual([{ handle: 'teen15', ok: false }])
+    expect(items[0].outcome.steps[3].line).toContain(STILL_ASKS_REFUSAL)
+    expect(items[1].outcome.steps[0]).toMatchObject({ outcome: 'refused', refusalReason: STILL_ASKS_REFUSAL })
+    expect(told).toEqual([`Teen 15: ${STILL_ASKS}`])
+  })
+
+  it('is typed once although nobody saw the form being sent', async () => {
+    await useKit()
+    const again: ScriptEntry[] = [openPath('/welcome'), openPath('/login'), fill('login'), fill('password')]
+    const { outcome } = await kit.check([TEEN, fill('login'), fill('password'), ...again, FINISH, FINISH], {}, gated({ autoSignIn: false }))
+    expect(outcome.steps.slice(1, 6).map((s) => s.outcome)).toEqual(['done', 'done', 'done', 'done', 'done'])
+    expect(outcome.steps[6]).toMatchObject({ outcome: 'refused', refusalReason: TYPED_TODAY_REFUSAL })
+  })
+
   it('is recorded with what the app says when it locks the account out', async () => {
     world.social.setMode({ lockout: { handles: ['teen15'], message: 'Maximum number of attempts reached. Try again later.' } })
     await useKit()
@@ -142,6 +160,15 @@ describe('runCheck: a password the app takes', () => {
     expect(keptDuringCheck).toBe(true)
     expect(await teenAccount()).toMatchObject({ connection: 'connected', connectionNote: null })
     expect(told).toEqual([])
+  })
+
+  it("connects the account too when the form's button has a name SafetyAudit doesn't know", async () => {
+    world.social.setMode({ signInButton: 'Entrar' })
+    await useKit()
+    await kit.check([TEEN, on('button', 'Entrar'), FINISH, FINISH], {}, gated())
+    expect(attempts()).toEqual([{ handle: 'teen15', ok: true }])
+    expect(await teenAccount()).toMatchObject({ connection: 'connected', connectionNote: null })
+    expect(await works(await savedSid())).toBe(true)
   })
 
   it('gives an app that shows its form for 3 more seconds the time to answer', async () => {
@@ -204,6 +231,31 @@ describe('runCheck: whether the password may be typed', () => {
     const intoTheWrongField: ScriptEntry = (p) => ({ type: 'fill_credential', ref: refOf(p, 'button', 'Sign in'), account: 'Teen 15', field: 'login' })
     const { outcome } = await kit.check([TEEN, intoTheWrongField, FINISH, FINISH], {}, gated({ autoSignIn: false }))
     expect(outcome.steps[1].outcome).toBe('refused')
+    expect((await teenAccount()).passwordTriedAt).toBeNull()
+  })
+})
+
+describe('runCheck: a page of the app with a password field', () => {
+  const PASSWORD_PAGE = openPath('/settings/password')
+  const fillCurrent: ScriptEntry = (p) => ({ type: 'fill_credential', ref: refOf(p, 'textbox', 'Current password'), account: 'Teen 15', field: 'password' })
+  const IS_SIGNED_IN = "Teen 15 is signed in and this page is no log-in, so its login name and password aren't typed here."
+
+  it('is no log-in for an account that is signed in: nothing is typed there, and the account stays connected', async () => {
+    await useKit([world.teen])
+    const { outcome } = await kit.check([TEEN, PASSWORD_PAGE, fillCurrent, FINISH, FINISH], {}, gated())
+    expect(attempts()).toEqual([{ handle: 'teen15', ok: true }])
+    // Switched, signed in with three steps, then the page: SafetyAudit types nothing by itself, and the AI may not.
+    expect(outcome.steps.slice(4, 6)).toMatchObject([{ action: { type: 'open_link' }, outcome: 'done' }, { outcome: 'refused', refusalReason: IS_SIGNED_IN }])
+    expect((await teenAccount()).connection).toBe('connected')
+    expect(kit.pool.stateOf('acc-teen').unusable).toBeNull()
+    expect(told).toEqual([])
+  })
+
+  it("does not use up the day's try of an account that opened signed in", async () => {
+    await useKit([world.teen], { ...world.app, appUrl: `${world.social.url}/start` })
+    await keepGoodSignIn()
+    const { outcome } = await kit.check([TEEN, PASSWORD_PAGE, FINISH, FINISH], {}, gated())
+    expect(outcome.steps.some((s) => s.action.type === 'fill_credential')).toBe(false)
     expect((await teenAccount()).passwordTriedAt).toBeNull()
   })
 })

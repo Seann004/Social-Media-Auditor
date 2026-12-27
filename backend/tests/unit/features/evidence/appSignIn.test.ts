@@ -175,11 +175,11 @@ describe('createSignInStore', () => {
     expect(await store.load(ACCOUNT)).toBeNull()
   })
 
-  it("says so when the database refuses, never throws, and logs only the kind of error", async () => {
+  it("says so when the database refuses, which is not the same as nothing saved, and tells only the kind of error", async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const store = createSignInStore({ repo: memoryRepo(true), key: KEY, projectId: PROJECT, app })
     await expect(store.save(ACCOUNT, SIGN_IN)).resolves.toBe(false)
-    await expect(store.load(ACCOUNT)).resolves.toBeNull()
+    await expect(store.load(ACCOUNT)).rejects.toThrow(/^The saved sign-in could not be read\.$/)
     const logged = JSON.stringify(error.mock.calls)
     expect(error).toHaveBeenCalledTimes(2)
     expect(logged).toContain('Error')

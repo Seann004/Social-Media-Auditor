@@ -2,7 +2,7 @@
  * A test account's saved sign-in: the app's cookies and what the app stored in the browser (local storage and browser
  * databases), sealed with the same key as the account's password, so the next run's fresh session for that account starts
  * signed in. Some apps ask a new device to prove who it is; with the sign-in kept, that is asked once per account instead of
- * every run. Accounts never share a sign-in: each one has its own. Saving and loading never stop a run.
+ * every run. Accounts never share a sign-in: each one has its own.
  */
 import type { BrowserContext } from 'playwright'
 import { z } from 'zod'
@@ -47,7 +47,7 @@ export interface SignInRepo {
 }
 
 export interface SavedSignInStore {
-  /** The account's saved sign-in, or null when there is none or it cannot be read. Never throws. */
+  /** The account's saved sign-in, or null when there is none or it can't be opened. Rejects when it couldn't be read, which doesn't mean that there is none. */
   load(accountId: string): Promise<SavedSignIn | null>
   /** Keeps the app's part of this sign-in (nothing left clears it). False when it could not be stored. Never throws. */
   save(accountId: string, signIn: SavedSignIn): Promise<boolean>
@@ -157,7 +157,7 @@ export function createSignInStore(opts: { repo: SignInRepo; key: Buffer; project
         return blob === null ? null : openSignIn(blob, key, projectId, accountId)
       } catch (err) {
         logFailure('Could not load a saved sign-in', app.appUrl, err)
-        return null
+        throw new Error('The saved sign-in could not be read.')
       }
     },
     async save(accountId, signIn) {

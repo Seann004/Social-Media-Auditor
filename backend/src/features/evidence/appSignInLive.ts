@@ -22,6 +22,8 @@ export const SIGN_IN_WINDOW_IDLE_MS = 10 * 60_000
 export const SIGN_IN_WINDOW_LEFT_MS = 30_000
 /** How long closing waits for an input still under way. */
 const LAST_INPUT_MS = 5_000
+/** The longest the app may take to open. Until it is open, nothing else can start on the project. */
+const OPEN_TIMEOUT_MS = 90_000
 
 export const WINDOW_OPEN = 'A sign-in window is open on this project. Finish or cancel it first.'
 export const WINDOW_GONE = 'This sign-in window has closed. Open a new one.'
@@ -44,6 +46,9 @@ export interface SignInWindowInput {
   /** The account's sign-in is kept: writes down that it is connected. `note`: set when only a person could tell. */
   onConnected(note: string | null): Promise<void>
   idleMs?: number
+  openMs?: number
+  /** Which addresses count as a bot-check provider's. Default: isCaptchaProviderUrl. */
+  captchaProvider?: (url: string) => boolean
 }
 
 /**
@@ -127,16 +132,22 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
     aborted: new Promise((resolve) => abort.signal.addEventListener('abort', () => resolve(null), { once: true })),
     // The account's earlier sign-in, to start from. Nothing here is noted as signed in, so the pool itself saves nothing.
     signIns: input.signIns,
+    // The person signs in anyway.
+    needsSavedSignIn: false,
     // A sign-in made in the audit Chrome's own profile would never be saved.
     borrowProfile: false,
+    captchaProvider: input.captchaProvider,
   })
+  // A person is at this page all the time, so a puzzle the app shows in a frame may load, as while a run waits at a bot check.
+  pool.allowCaptchaProviders(true)
   let session: AppSession
   try {
-    session = await pool.open(input.account.id)
+    session = await withinTimeout(pool.open(input.account.id), input.openMs ?? OPEN_TIMEOUT_MS, 'Opening the app')
   } catch (err) {
-    projects = without(projects, input.projectId)
-    await pool.closeAll().catch(() => undefined)
+    // First, because it ends a page that hangs, which closing would wait for.
     abort.abort()
+    await pool.closeAll().catch(() => undefined)
+    projects = without(projects, input.projectId)
     throw err
   }
 

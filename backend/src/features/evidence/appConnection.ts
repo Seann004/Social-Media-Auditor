@@ -141,10 +141,12 @@ export function mayTypePassword(account: Pick<TestAccount, 'connection' | 'passw
 /** Lets each account's password be typed at most once a day, whatever the app answers, and writes down what came of it. Never throws. */
 export interface PasswordGate {
   /**
-   * Null: go ahead, and the day's try is written down. It stays allowed until the form is sent, so that a login name and its
-   * password are one try. Otherwise why not, as a sentence.
+   * Null: go ahead, and the day's try is written down. A login name and its password are one try: the password may go into its
+   * field once, the login name until the form is sent. Otherwise why not, as a sentence.
    */
-  mayType(accountId: string): Promise<string | null>
+  mayType(accountId: string, field: 'login' | 'password'): Promise<string | null>
+  /** The password is in its field: a button of any name may send it from now on. */
+  passwordTyped(accountId: string): void
   /** The form was sent: whatever is typed after it would be another try. */
   sent(accountId: string): void
   /** The app let the account in. `kept`: its sign-in is stored for the next run. Without that the account isn't connected. */
@@ -166,8 +168,8 @@ function logGateProblem(what: string, accountId: string, err: unknown): void {
 }
 
 export function createPasswordGate({ appRepo, onNeedsPerson, now = Date.now }: PasswordGateDeps): PasswordGate {
-  /** Accounts whose try is written down and whose form isn't sent yet. Replaced, never changed in place. */
-  let granted: ReadonlySet<string> = new Set()
+  /** Accounts whose try is written down and whose form isn't sent yet, with what may still be typed. Replaced, never changed in place. */
+  let granted: ReadonlyMap<string, 'both' | 'login'> = new Map()
   const at = (): string => new Date(now()).toISOString()
 
   async function needsPerson(account: TestAccount, why: string): Promise<void> {
@@ -181,8 +183,9 @@ export function createPasswordGate({ appRepo, onNeedsPerson, now = Date.now }: P
   }
 
   return {
-    async mayType(accountId) {
-      if (granted.has(accountId)) return null
+    async mayType(accountId, field) {
+      const grant = granted.get(accountId)
+      if (grant === 'both' || (grant !== undefined && grant === field)) return null
       try {
         const account = await appRepo.getTestAccount(accountId)
         if (account === null) return ACCOUNT_REMOVED
@@ -196,11 +199,14 @@ export function createPasswordGate({ appRepo, onNeedsPerson, now = Date.now }: P
         logGateProblem("Could not write down the day's try at a password", accountId, err)
         return TRY_NOT_RECORDED
       }
-      granted = new Set(granted).add(accountId)
+      granted = new Map(granted).set(accountId, 'both')
       return null
     },
+    passwordTyped(accountId) {
+      if (granted.has(accountId)) granted = new Map(granted).set(accountId, 'login')
+    },
     sent(accountId) {
-      granted = new Set([...granted].filter((id) => id !== accountId))
+      granted = new Map([...granted].filter(([id]) => id !== accountId))
     },
     async signedIn(accountId, kept) {
       if (!kept) return

@@ -144,6 +144,13 @@ describe('the sign-in window', () => {
     expect(signInWindowOfProject(PROJECT)?.id).toBe(window.id)
   })
 
+  it("opens signed out when a connected account's sign-in can't be put back, as the person signs in anyway", async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const unreadable = { ...storeOf(), load: () => Promise.reject(new Error('The saved sign-in could not be read.')) }
+    expect(isOpen(await open({ account: { ...world.teen, connection: 'connected' }, signIns: unreadable }))).toBe(true)
+    expect(said).toHaveBeenCalledOnce()
+  })
+
   it('clicks and typed keys reach the page, and Done saves the sign-in for the next run', async () => {
     const window = await open({ confirm: realCheck })
     await signInByHand(window)
@@ -220,6 +227,16 @@ describe('a window whose page nobody looks at any more', () => {
     passes(SIGN_IN_WINDOW_LEFT_MS)
     expect(await isWindowInUse(PROJECT)).toBe(true)
     expect(isOpen(await opening)).toBe(true)
+  })
+})
+
+describe('a window whose page hangs as it opens', () => {
+  it('gives up after its limit, closes the page, and leaves the project free', async () => {
+    const started = Date.now()
+    await expect(open({ app: { ...world.app, appUrl: `${world.social.url}/busy` }, openMs: 3_000 })).rejects.toThrow(/timed out/)
+    expect(Date.now() - started).toBeLessThan(25_000)
+    expect(await isWindowInUse(PROJECT)).toBe(false)
+    expect(world.browser.contexts()).toEqual([])
   })
 })
 

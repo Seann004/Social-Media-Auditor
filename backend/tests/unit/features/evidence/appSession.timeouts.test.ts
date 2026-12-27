@@ -55,6 +55,27 @@ async function stall(page: import('playwright').Page, ms: number): Promise<void>
 }
 
 describe('bounded by the action limit', () => {
+  it('closing does not wait for a session whose page never opens, and closes it once it does', async () => {
+    let openLate: () => void = () => undefined
+    const newContext = world.browser.newContext.bind(world.browser)
+    vi.spyOn(world.browser, 'newContext').mockImplementation(async (opts) => {
+      const context = await newContext(opts)
+      const newPage = context.newPage.bind(context)
+      vi.spyOn(context, 'newPage').mockImplementation(() => new Promise((resolve, reject) => (openLate = () => void newPage().then(resolve, reject))))
+      return context
+    })
+    const opening = pool.open(world.teen.id)
+    await vi.waitFor(() => expect(world.browser.contexts()).toHaveLength(1), { timeout: 10_000 })
+
+    const started = Date.now()
+    await pool.closeAll()
+    expect(Date.now() - started).toBeLessThan(6_000)
+
+    openLate()
+    await opening
+    await vi.waitFor(() => expect(world.browser.contexts()).toEqual([]), { timeout: 10_000 })
+  })
+
   it('screenshot and photographQuote give null instead of waiting for a busy page', async () => {
     const session = await pool.open(world.teen.id)
     await session.read()

@@ -49,7 +49,7 @@ describe('mayTypePassword', () => {
 
 describe('createPasswordGate: may the password be typed?', () => {
   it('writes the try down before it says yes', async () => {
-    expect(await gateAt().mayType(ID)).toBeNull()
+    expect(await gateAt().mayType(ID, 'password')).toBeNull()
     expect((await stored()).passwordTriedAt).toBe(isoAt(NOW))
     expect(onNeedsPerson).not.toHaveBeenCalled()
   })
@@ -57,7 +57,7 @@ describe('createPasswordGate: may the password be typed?', () => {
   it('says no 23 hours after the last try: the account needs a person, who is told once', async () => {
     await repo.updateTestAccount(ID, { connection: 'connected', passwordTriedAt: hoursAgo(23) })
     const gate = gateAt()
-    expect(await gate.mayType(ID)).toBe(TYPED_TODAY)
+    expect(await gate.mayType(ID, 'password')).toBe(TYPED_TODAY)
     expect(await stored()).toMatchObject({ connection: 'needs_reconnect', connectionNote: TYPED_TODAY, passwordTriedAt: hoursAgo(23) })
     expect(onNeedsPerson).toHaveBeenCalledTimes(1)
     expect(onNeedsPerson).toHaveBeenCalledWith(expect.objectContaining({ id: ID, label: 'Teen 15' }), TYPED_TODAY, isoAt(NOW))
@@ -65,13 +65,13 @@ describe('createPasswordGate: may the password be typed?', () => {
 
   it('says yes 25 hours after the last try, and starts a new day', async () => {
     await repo.updateTestAccount(ID, { connection: 'connected', passwordTriedAt: hoursAgo(25) })
-    expect(await gateAt().mayType(ID)).toBeNull()
+    expect(await gateAt().mayType(ID, 'password')).toBeNull()
     expect(await stored()).toMatchObject({ connection: 'connected', passwordTriedAt: isoAt(NOW) })
   })
 
   it('says no for an account that already needs reconnecting, and tells nobody again', async () => {
     await repo.updateTestAccount(ID, { connection: 'needs_reconnect', connectionNote: REFUSED, passwordTriedAt: hoursAgo(72) })
-    expect(await gateAt().mayType(ID)).toBe(NEEDS_RECONNECTING)
+    expect(await gateAt().mayType(ID, 'password')).toBe(NEEDS_RECONNECTING)
     expect(await stored()).toMatchObject({ connectionNote: REFUSED, passwordTriedAt: hoursAgo(72) })
     expect(onNeedsPerson).not.toHaveBeenCalled()
   })
@@ -79,21 +79,47 @@ describe('createPasswordGate: may the password be typed?', () => {
   it('counts the login name and the password of one form as one try', async () => {
     const claim = vi.fn(repo.claimPasswordTry)
     const gate = gateAt(NOW, { claimPasswordTry: claim })
-    expect([await gate.mayType(ID), await gate.mayType(ID)]).toEqual([null, null])
+    expect([await gate.mayType(ID, 'password'), await gate.mayType(ID, 'password')]).toEqual([null, null])
     expect(claim).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the password into its field once: a button SafetyAudit does not know may have sent it', async () => {
+    const gate = gateAt()
+    await gate.mayType(ID, 'login')
+    await gate.mayType(ID, 'password')
+    gate.passwordTyped(ID)
+    expect(await gate.mayType(ID, 'password')).toBe(TYPED_TODAY)
+    expect((await stored()).connection).toBe('needs_reconnect')
+    expect(onNeedsPerson).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the login name go in after the password, until the form is sent', async () => {
+    const gate = gateAt()
+    await gate.mayType(ID, 'password')
+    gate.passwordTyped(ID)
+    expect(await gate.mayType(ID, 'login')).toBeNull()
+    gate.sent(ID)
+    expect(await gate.mayType(ID, 'login')).toBe(TYPED_TODAY)
+  })
+
+  it('gives no right to type by noting a typed password: the try is still written down first', async () => {
+    const gate = gateAt()
+    gate.passwordTyped(ID)
+    expect(await gate.mayType(ID, 'login')).toBeNull()
+    expect((await stored()).passwordTriedAt).toBe(isoAt(NOW))
   })
 
   it('counts what is typed after the form was sent as another try', async () => {
     const gate = gateAt()
-    await gate.mayType(ID)
+    await gate.mayType(ID, 'password')
     gate.sent(ID)
-    expect(await gate.mayType(ID)).toBe(TYPED_TODAY)
+    expect(await gate.mayType(ID, 'password')).toBe(TYPED_TODAY)
     expect((await stored()).connection).toBe('needs_reconnect')
     expect(onNeedsPerson).toHaveBeenCalledTimes(1)
   })
 
   it('lets only one of two servers type at the same moment, and does not call the other one a failure', async () => {
-    const answers = await Promise.all([gateAt().mayType(ID), gateAt().mayType(ID)])
+    const answers = await Promise.all([gateAt().mayType(ID, 'password'), gateAt().mayType(ID, 'password')])
     expect(answers.filter((answer) => answer === null)).toHaveLength(1)
     expect(answers).toContain('Another check is signing this account in right now.')
     expect(await stored()).toMatchObject({ connection: 'not_connected', connectionNote: null })
@@ -102,13 +128,13 @@ describe('createPasswordGate: may the password be typed?', () => {
 
   it('says no for an account that was removed meanwhile', async () => {
     await repo.deleteTestAccount(ID)
-    expect(await gateAt().mayType(ID)).toBe('This account was removed.')
+    expect(await gateAt().mayType(ID, 'password')).toBe('This account was removed.')
   })
 
   it("says no when the try can't be written down, and logs no login name", async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const gate = gateAt(NOW, { claimPasswordTry: () => Promise.reject(new Error(`connect ETIMEDOUT for ${LOGIN_NAME}`)) })
-    expect(await gate.mayType(ID)).toBe("The day's try at the password couldn't be written down, so nothing was typed.")
+    expect(await gate.mayType(ID, 'password')).toBe("The day's try at the password couldn't be written down, so nothing was typed.")
     expect(await stored()).toMatchObject({ connection: 'not_connected', passwordTriedAt: null })
     expect(logged).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(logged.mock.calls)).not.toContain(LOGIN_NAME)
@@ -118,18 +144,18 @@ describe('createPasswordGate: may the password be typed?', () => {
 describe('createPasswordGate: what came of it', () => {
   it('records the account as connected once its sign-in is kept, and still types nothing more that day', async () => {
     const gate = gateAt()
-    await gate.mayType(ID)
+    await gate.mayType(ID, 'password')
     gate.sent(ID)
     await gate.signedIn(ID, true)
     expect(await stored()).toMatchObject({ connection: 'connected', connectionNote: null, connectionCheckedAt: isoAt(NOW) })
-    expect(await gateAt(NOW + 3 * HOUR_MS).mayType(ID)).toBe(TYPED_TODAY)
+    expect(await gateAt(NOW + 3 * HOUR_MS).mayType(ID, 'password')).toBe(TYPED_TODAY)
     expect((await stored()).connection).toBe('needs_reconnect')
     expect(onNeedsPerson).toHaveBeenCalledTimes(1)
   })
 
   it('does not call an account connected when its sign-in was not kept', async () => {
     const gate = gateAt()
-    await gate.mayType(ID)
+    await gate.mayType(ID, 'password')
     gate.sent(ID)
     await gate.signedIn(ID, false)
     expect(await stored()).toMatchObject({ connection: 'not_connected', connectionCheckedAt: null })
@@ -137,7 +163,7 @@ describe('createPasswordGate: what came of it', () => {
 
   it('records why the app refused it, and tells one person once, also when it is refused twice', async () => {
     const gate = gateAt()
-    await gate.mayType(ID)
+    await gate.mayType(ID, 'password')
     gate.sent(ID)
     await gate.refused(ID, REFUSED)
     await gate.refused(ID, 'The page asks for a captcha.')
@@ -148,11 +174,11 @@ describe('createPasswordGate: what came of it', () => {
 
   it('allows a try again once the account got a new password', async () => {
     const gate = gateAt()
-    await gate.mayType(ID)
+    await gate.mayType(ID, 'password')
     gate.sent(ID)
     await gate.refused(ID, REFUSED)
     await repo.updateTestAccount(ID, { passwordCiphertext: 'sealed again', connection: 'not_connected', connectionNote: null, passwordTriedAt: null })
-    expect(await gate.mayType(ID)).toBeNull()
+    expect(await gate.mayType(ID, 'password')).toBeNull()
   })
 
   it("only logs an outcome that can't be recorded, without a login name", async () => {

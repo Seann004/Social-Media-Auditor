@@ -912,6 +912,8 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
         : send(ctx.res, page('Too many requests', '<p>Please wait a few minutes.</p>'), 429, endedSession(ctx.req)),
     // A page that never answers.
     'GET /hang': () => undefined,
+    // A page that loads, and whose script then never ends.
+    'GET /busy': (ctx) => send(ctx.res, page('Busy', '<h1>Busy</h1><script>setTimeout(() => { for (;;); }, 300)</script>')),
     'GET /device': (ctx) => send(ctx.res, page('This device', DEVICE_PAGE_HTML)),
     // A sign-in form whose error repeats the login name that was typed, as some platforms do.
     'GET /login-echo': (ctx) => send(ctx.res, loginPage(null, '/login-echo')),

@@ -57,6 +57,11 @@ export interface SessionPoolOptions {
   aborted: Promise<null>
   /** Each account's own saved sign-in: loaded into its fresh session, saved by saveSignIns. Not used with a borrowed profile. */
   signIns?: SavedSignInStore
+  /**
+   * Whether an account isn't opened when its saved sign-in can't be put back: as a visitor it would look signed out by the app.
+   * Default: only a connected account isn't.
+   */
+  needsSavedSignIn?: boolean
   /** False: never the audit Chrome's own profile, whose sign-in isn't saved. Default: as createSession says. */
   borrowProfile?: boolean
   /** Which addresses count as a bot-check provider's, allowed only while the run waits at a check. Default: isCaptchaProviderUrl. */
@@ -88,6 +93,7 @@ export interface AppSessionPool {
   markUnusable(accountId: string, reason: string): AccountRunState
   /** Whether the account was last seen signed in. Only then is its sign-in saved. A page read with the app's log-in form notes that it isn't. */
   noteSignedIn(accountId: string, signedIn: boolean): void
+  isSignedIn(accountId: string): boolean
   /** The app's part of the open session's sign-in. Null when it isn't open, borrows Chrome's own profile, or can't be read. */
   signInOf(accountId: string): Promise<SavedSignIn | null>
   /**
@@ -139,7 +145,7 @@ function logSignInFailure(what: string, app: AppSource, err: unknown): void {
   logCaptureFailure(what, redactUrl(app.appUrl), err instanceof Error ? err.name : 'error')
 }
 
-/** Puts the account's saved sign-in into its fresh context. A store that fails leaves the session signed out. */
+/** Puts the account's saved sign-in into its fresh context. When that fails, the session stays signed out, or isn't opened (`needsSavedSignIn`). */
 async function loadSignIn(opts: SessionPoolOptions, context: RunContext, account: TestAccount): Promise<void> {
   if (opts.signIns === undefined) return
   try {
@@ -147,6 +153,7 @@ async function loadSignIn(opts: SessionPoolOptions, context: RunContext, account
     if (signIn !== null) await withinTimeout(putSignIn(context.context, signIn), APP_ACTION_TIMEOUT_MS, 'Putting a sign-in back')
   } catch (err) {
     logSignInFailure('Could not load a saved sign-in', opts.app, err)
+    if (opts.needsSavedSignIn ?? account.connection === 'connected') throw new Error(`The saved sign-in of ${account.label} could not be put back.`)
   }
 }
 
@@ -405,7 +412,7 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
   /** Keeps the account's sign-in for its next run, when it was last seen signed in. Returns whether it is now stored. Never rejects. */
   async function saveSignIn(opened: OpenSession): Promise<boolean> {
     const { id } = opened.session.account
-    if (opts.signIns === undefined || signedIn.get(id) !== true) return false
+    if (opts.signIns === undefined || !isSignedIn(id)) return false
     const signIn = await readSignIn(opened)
     if (signIn === null) return false
     // Saving an empty sign-in clears the stored one: that is done, but there is nothing to sign in with next time.
@@ -422,9 +429,10 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
     }
   }
 
-  const noteSignedIn = (accountId: string, isSignedIn: boolean): void => {
-    signedIn = new Map(signedIn).set(accountId, isSignedIn)
+  const noteSignedIn = (accountId: string, seenSignedIn: boolean): void => {
+    signedIn = new Map(signedIn).set(accountId, seenSignedIn)
   }
+  const isSignedIn = (accountId: string): boolean => signedIn.get(accountId) === true
 
   /** The app signed the account out when any page asks it to log in: what its session then holds must not replace the sign-in kept for the next run. */
   function withSignInWatched(opened: OpenSession): OpenSession {
@@ -478,6 +486,7 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
       return next
     },
     noteSignedIn,
+    isSignedIn,
     async signInOf(accountId) {
       const opened = open.get(accountId)
       return opened === undefined ? null : readSignIn(opened)
@@ -496,8 +505,11 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
     },
     allowCaptchaProviders: (on) => guard.setProvidersAllowed(on),
     async closeAll() {
-      // An open still under way finishes first, so that its context is closed too.
-      await Promise.allSettled([...opening.values()])
+      // An open still under way finishes first, so that its context is closed too. One that hangs is closed whenever it ends.
+      const underWay = [...opening.values()]
+      await withinTimeout(Promise.allSettled(underWay), APP_ACTION_TIMEOUT_MS, 'Waiting for the sessions to open').catch(() => {
+        for (const late of underWay) void late.then((opened) => opened.context.end()).catch(() => undefined)
+      })
       const all = [...open.values()]
       open = new Map()
       opening = new Map()

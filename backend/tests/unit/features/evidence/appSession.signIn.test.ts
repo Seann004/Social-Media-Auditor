@@ -46,12 +46,12 @@ function fakeStore(opts: { failLoad?: boolean; refuses?: number } = {}): FakeSto
 let world: AppWorld
 let pools: AppSessionPool[] = []
 
-function poolWith(signIns?: SavedSignInStore, appPath = '/login'): AppSessionPool {
+function poolWith(signIns?: SavedSignInStore, appPath = '/login', accounts: TestAccount[] = [world.teen, world.adult]): AppSessionPool {
   const pool = createSessionPool({
     browser: world.browser,
     baseGuard: world.baseGuard,
     app: { ...world.app, appUrl: `${world.social.url}${appPath}` },
-    accounts: [world.teen, world.adult],
+    accounts,
     secretKey: world.secretKey,
     signal: world.abort.signal,
     aborted: world.aborted,
@@ -169,6 +169,54 @@ describe('saved sign-in per test account', () => {
     await first.closeAll()
     const second = poolWith()
     expect(await isSignedIn(await second.open(world.teen.id))).toBe(false)
+  })
+})
+
+describe('a saved sign-in that cannot be put back', () => {
+  /** A cookie the browser refuses, so that nothing can be put into the session. */
+  const REFUSED: SavedSignIn = {
+    cookies: [{ name: '__Host-sid', value: 'x', domain: '.127.0.0.1', path: '/deep', expires: -1, httpOnly: true, secure: false, sameSite: 'None' }],
+    origins: [],
+  }
+  const connected = (): TestAccount => ({ ...world.teen, connection: 'connected' })
+
+  it('does not open a connected account as a visitor, whose page would look signed out: the next try may work', async () => {
+    const store = fakeStore()
+    const first = poolWith(store)
+    await signedInSession(first, world.teen)
+    await first.closeAll()
+
+    let isDown = true
+    const flaky: SavedSignInStore = { ...store, load: (id) => (isDown ? Promise.reject(new Error('store down')) : store.load(id)) }
+    const pool = poolWith(flaky, '/login', [connected(), world.adult])
+    await expect(pool.open(world.teen.id)).rejects.toThrow('The saved sign-in of Teen 15 could not be put back.')
+    expect(pool.get(world.teen.id)).toBeNull()
+    isDown = false
+    expect(await isSignedIn(await pool.open(world.teen.id))).toBe(true)
+  })
+
+  it('is one the browser refuses too', async () => {
+    const pool = poolWith({ load: async () => REFUSED, save: async () => true }, '/login', [connected()])
+    await expect(pool.open(world.teen.id)).rejects.toThrow('The saved sign-in of Teen 15 could not be put back.')
+    expect(world.browser.contexts()).toEqual([])
+  })
+
+  it('opens an account that is not connected signed out, as before', async () => {
+    const pool = poolWith({ load: async () => REFUSED, save: async () => true })
+    expect(await isSignedIn(await pool.open(world.teen.id))).toBe(false)
+  })
+})
+
+describe('whether an account was last seen signed in', () => {
+  it('is no until somebody saw it, and no again once a page asks it to log in', async () => {
+    const pool = poolWith(fakeStore())
+    const session = await pool.open(world.teen.id)
+    expect(pool.isSignedIn(world.teen.id)).toBe(false)
+    pool.noteSignedIn(world.teen.id, true)
+    expect(pool.isSignedIn(world.teen.id)).toBe(true)
+    expect(pool.isSignedIn(world.adult.id)).toBe(false)
+    await session.read()
+    expect(pool.isSignedIn(world.teen.id)).toBe(false)
   })
 })
 

@@ -17,7 +17,7 @@ import { isSafetyPlaceLink, isSectionTitle, isSettingsEntryLink, isSettingsLink,
 import { plain } from './appSafetyText.js'
 import { nextReportFlow, reportDetail, type ReportFlow } from './appReportFlow.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
-import { createSignInWatch, credentialRefusal, mayHaveSent, unusableReason } from './appSignInWatch.js'
+import { asksToLogIn, createSignInWatch, credentialRefusal, mayHaveSent, unusableReason } from './appSignInWatch.js'
 import {
   detectChange,
   FINISHED_TOO_EARLY,
@@ -624,7 +624,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   /** The next field or button of a visible sign-in form, in the order a person fills it. Null when there is nothing to do. */
   function nextSignInAction(at: AppView, who: AgentAccount): AppAction | null {
-    if (!at.hasPasswordField) return null
+    if (!asksToLogIn(at, pool.isSignedIn(who.id))) return null
     const password = at.elements.find((e) => e.inputType === 'password')
     if (password === undefined) return null
     const login = at.elements.find((e) => e !== password && isCredentialField(e) && besidePasswordField(e, at))
@@ -754,7 +754,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   async function act(action: Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' } | { type: 'search_help' }>): Promise<void> {
     const before = view
     const el = 'ref' in action && action.ref !== undefined ? (before?.elements.find((e) => e.ref === action.ref) ?? null) : null
-    const refusal = credentialRefusal(action, el, before, account, account === null ? null : pool.stateOf(account.id).unusable)
+    const known = account === null ? { unusable: null, isSignedIn: false } : { unusable: pool.stateOf(account.id).unusable, isSignedIn: pool.isSignedIn(account.id) }
+    const refusal = credentialRefusal(action, el, before, account, known)
     if (refusal !== null) return refuse(action, refusal)
     const verdict = checkAction(action, before, safety())
     if (!verdict.allowed) return refuse(action, verdict.reason)
@@ -776,14 +777,14 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       return
     }
     // Asked last, so that a step refused for another reason uses up no try.
-    const mayNotType = action.type === 'fill_credential' ? await signIns.mayType(who) : null
+    const mayNotType = action.type === 'fill_credential' ? await signIns.mayType(who, action.field) : null
     if (mayNotType !== null) return refuse(action, mayNotType)
     const result = await current.execute(action)
     const setting = before !== null && touchesSetting(action, before)
     // A setting action may have acted even when it reports failure, so its page is read again if need be (ruling A16).
     const read = (await readView()) ?? (setting ? await readView() : null)
     // A sign-in click sends the form (a failed one shows it again, emptied).
-    const signInClick = action.type === 'click' && el !== null && sendsSignIn(el, passwordWaiting.has(who.id))
+    const signInClick = action.type === 'click' && el !== null && sendsSignIn(el, before, passwordWaiting.has(who.id))
     const sent = signInClick && passwordWaiting.has(who.id) && (result.ok || mayHaveSent(before, read))
     if (sent) {
       signIns.sent(who)
@@ -808,6 +809,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (action.type === 'fill_credential' && action.field === 'password' && before !== null) {
       loginPaths = new Map(loginPaths).set(who.id, pathOf(before.url))
       passwordWaiting = new Set(passwordWaiting).add(who.id)
+      signIns.passwordTyped(who)
     }
     let signedInNow = false
     if (action.type === 'click' && el !== null && before !== null) {

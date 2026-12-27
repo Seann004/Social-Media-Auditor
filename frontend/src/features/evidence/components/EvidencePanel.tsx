@@ -153,6 +153,17 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
     setActionError(null)
   }, [run, resultRun])
 
+  // A run can find a test account signed out by the app. Its accounts are loaded again when it goes on to another item and when
+  // it ends, so that the row says so and has its Reconnect button. The run that arrives as the page opens is no change.
+  const runMark = run?.source === 'app' ? `${run.id} ${run.status} ${run.currentItemId ?? ''}` : ''
+  const lastMark = useRef(runMark)
+  const { reload: reloadAccounts } = appSetup
+  useEffect(() => {
+    const before = lastMark.current
+    lastMark.current = runMark
+    if (before !== '' && before !== runMark) void reloadAccounts()
+  }, [runMark, reloadAccounts])
+
   const flaggedCount = useMemo(
     () => [...suggestionsByItem.values()].filter((s) => s.flags.length > 0).length,
     [suggestionsByItem],

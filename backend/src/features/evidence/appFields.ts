@@ -46,13 +46,22 @@ export function signInButtonOf(buttons: AppElement[]): AppElement | null {
   return own.find((el) => SIGN_IN_CONTROL.test(el.name)) ?? own.find((el) => SUBMIT_LIKE_BUTTON.test(el.name)) ?? null
 }
 
+/** A button about the password itself, like "Show password": it says "password", or what the app calls its password box. */
+function isAboutPassword(el: AppElement, view: AppView): boolean {
+  const boxes = view.elements.filter((other) => other.inputType === 'password').map((box) => box.name.toLowerCase().replace(/[\s:*]+$/, ''))
+  return ['password', ...boxes].some((label) => label !== '' && el.name.toLowerCase().includes(label))
+}
+
 /**
  * A click that sends the sign-in form: a control named like a sign-in, or, once a password was filled and not yet sent, the
- * form's Submit, Continue or Next button. "Show password" and "Continue with Google" never count.
+ * form's Submit, Continue or Next button, or a button the browser sends the password's form with, whatever its name or
+ * language. "Show password" and "Continue with Google" never count.
  */
-export function sendsSignIn(el: AppElement, passwordWaiting: boolean): boolean {
+export function sendsSignIn(el: AppElement, view: AppView | null, passwordWaiting: boolean): boolean {
   if (SIGN_IN_CONTROL.test(el.name)) return true
-  return passwordWaiting && isButton(el) && SENDS_FORM_BUTTON.test(el.name) && !OTHER_SERVICE_BUTTON.test(el.name)
+  if (!passwordWaiting || !isButton(el) || OTHER_SERVICE_BUTTON.test(el.name)) return false
+  if (SENDS_FORM_BUTTON.test(el.name)) return true
+  return el.inputType === 'submit' && view !== null && besidePasswordField(el, view) && !isAboutPassword(el, view)
 }
 
 /** The app saying on a sign-in page (a password field, or the account's login address) that it turns sign-in away for now. */

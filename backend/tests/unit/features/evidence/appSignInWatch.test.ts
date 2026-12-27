@@ -19,22 +19,41 @@ interface World {
   watch: SignInWatch
   /** Everything the pool and the gate were told, in order. */
   told: string[]
+  /** The fields the gate was asked about. */
+  asked: () => string[]
   controller: AbortController
 }
 
-/** `pages`: what each next read of the page gives. */
-function watching(opts: { gated?: boolean; kept?: boolean; waitMs?: number; pages?: (AppView | null)[]; onLogInPath?: boolean; mayType?: string | null } = {}): World {
+interface WorldOptions {
+  gated?: boolean
+  kept?: boolean
+  waitMs?: number
+  /** What each next read of the page gives. */
+  pages?: (AppView | null)[]
+  onLogInPath?: boolean
+  mayType?: string | null
+  /** Whether the account was seen signed in before. */
+  isSignedIn?: boolean
+}
+
+function watching(opts: WorldOptions = {}): World {
   const told: string[] = []
+  let asked: string[] = []
   const controller = new AbortController()
   const pages = [...(opts.pages ?? [])]
   const gate: PasswordGate = {
-    mayType: async () => opts.mayType ?? null,
+    mayType: async (_id, field) => {
+      asked = [...asked, field]
+      return opts.mayType ?? null
+    },
+    passwordTyped: () => void told.push('gate: password typed'),
     sent: () => void told.push('gate: sent'),
     signedIn: async (_id, kept) => void told.push(`gate: signed in, ${kept ? 'kept' : 'not kept'}`),
     refused: async (_id, why) => void told.push(`gate: refused: ${why}`),
   }
   const watch = createSignInWatch({
     pool: {
+      isSignedIn: () => opts.isSignedIn ?? false,
       noteSignedIn: (_id, signedIn) => void told.push(`pool: signed in ${signedIn}`),
       markUnusable: (_id, reason) => {
         told.push(`pool: unusable: ${reason}`)
@@ -49,14 +68,17 @@ function watching(opts: { gated?: boolean; kept?: boolean; waitMs?: number; page
     pollMs: 1,
     signal: controller.signal,
   })
-  return { watch, told, controller }
+  return { watch, told, asked: () => asked, controller }
 }
 
 describe('the first page of a session', () => {
+  const ASKS_FOR_PASSWORD = view([passwordField, button('Continue')])
+
   it.each([
     ['signed in when it asks nobody to log in', HOME, true, ['pool: signed in true']],
     ['signed out when it shows the form', FORM, false, ['pool: signed in false']],
     ['signed out when it offers a log-in, as visitors get', VISITOR, false, ['pool: signed in false']],
+    ['signed out when it asks for a password without a word about logging in', ASKS_FOR_PASSWORD, false, ['pool: signed in false']],
     ['unknown when it is a bot check or asks for a code', CODE_PAGE, false, []],
     ['unknown when it is empty', BLANK, false, []],
     ['unknown when it only offers another account', view([link('For you'), button('Log in to another account')]), false, []],
@@ -64,6 +86,12 @@ describe('the first page of a session', () => {
     const w = watching()
     expect(w.watch.opened(TEEN, page)).toBe(looksIn)
     expect(w.told).toEqual(told)
+  })
+
+  it('is no log-in when it asks an account seen signed in for its password', () => {
+    const w = watching({ isSignedIn: true })
+    expect(w.watch.opened(TEEN, ASKS_FOR_PASSWORD)).toBe(true)
+    expect(w.told).toEqual(['pool: signed in true'])
   })
 })
 
@@ -156,13 +184,22 @@ describe('waiting for the answer', () => {
 describe('whether anything may be typed', () => {
   it('is the reason of the refused step, and sets the account aside', async () => {
     const w = watching({ mayType: 'This account needs reconnecting.' })
-    expect(await w.watch.mayType(TEEN)).toBe("Teen 15 can't be used in this run: this account needs reconnecting")
+    expect(await w.watch.mayType(TEEN, 'password')).toBe("Teen 15 can't be used in this run: this account needs reconnecting")
     expect(w.told).toEqual(['pool: unusable: this account needs reconnecting'])
   })
 
   it('is yes with a try left, and always without a gate', async () => {
-    expect(await watching().watch.mayType(TEEN)).toBeNull()
-    expect(await watching({ gated: false }).watch.mayType(TEEN)).toBeNull()
+    expect(await watching().watch.mayType(TEEN, 'password')).toBeNull()
+    expect(await watching({ gated: false }).watch.mayType(TEEN, 'password')).toBeNull()
+  })
+
+  it('depends on the field, and the gate is told once the password is in it', async () => {
+    const w = watching()
+    await w.watch.mayType(TEEN, 'login')
+    await w.watch.mayType(TEEN, 'password')
+    w.watch.passwordTyped(TEEN)
+    expect(w.asked()).toEqual(['login', 'password'])
+    expect(w.told).toEqual(['gate: password typed'])
   })
 })
 
@@ -171,17 +208,33 @@ describe('credentialRefusal', () => {
   const REFUSED = `Teen 15 can't be used in this run: ${WHY}`
   const click = (page: AppView, name: string) => {
     const el = page.elements.find((e) => e.name === name) ?? null
-    return credentialRefusal({ type: 'click', ref: el?.ref ?? '' }, el, page, TEEN, WHY)
+    return credentialRefusal({ type: 'click', ref: el?.ref ?? '' }, el, page, TEEN, { unusable: WHY, isSignedIn: false })
   }
 
   it("refuses every way to send an unusable account's form", () => {
-    const form = view([passwordField, button('Continue'), button('Log in')])
+    const form = view([passwordField, button('Continue'), button('Log in'), control('button', 'Entrar', { tag: 'button', inputType: 'submit' })])
     expect(click(form, 'Continue')).toBe(REFUSED)
     expect(click(form, 'Log in')).toBe(REFUSED)
+    expect(click(form, 'Entrar')).toBe(REFUSED)
   })
 
   it('leaves a "Continue" on any other page alone', () => {
     expect(click(view([button('Continue')]), 'Continue')).toBeNull()
+  })
+
+  describe('a password field on a page of the app', () => {
+    const fillInto = (page: AppView, isSignedIn: boolean) =>
+      credentialRefusal({ type: 'fill_credential', ref: passwordField.ref, account: TEEN.label, field: 'password' }, passwordField, page, TEEN, { unusable: null, isSignedIn })
+    const CHANGE_PASSWORD = view([passwordField, button('Change password')], { url: 'https://www.app.test/settings/password' })
+
+    it('gets nothing for an account that is signed in, as the page is no log-in', () => {
+      expect(fillInto(CHANGE_PASSWORD, true)).toBe("Teen 15 is signed in and this page is no log-in, so its login name and password aren't typed here.")
+    })
+
+    it('is a log-in while the account is signed out, or once the page shows the sign-in form', () => {
+      expect(fillInto(CHANGE_PASSWORD, false)).toBeNull()
+      expect(fillInto(FORM, true)).toBeNull()
+    })
   })
 })
 

@@ -107,6 +107,12 @@ describe('confirmSignedIn', () => {
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(sidOf(signIn))
   })
 
+  it("can't tell when the sign-in can't be put into the browser, which is not the same as signed out", async () => {
+    const signIn = await goodSignIn()
+    const refused: SavedSignIn = { ...signIn, cookies: signIn.cookies.map((cookie) => ({ ...cookie, name: '__Host-sid', path: '/deep' })) }
+    expect(await check(refused, '/start')).toEqual({ state: 'unsure', note: "The app's page didn't load on this server.", signIn: refused })
+  })
+
   it("can't tell when the app answers the account with an error", async () => {
     const result = await check(await goodSignIn(), '/nowhere')
     expect(result).toMatchObject({ state: 'unsure', note: "The app answered with an error (404), so SafetyAudit can't tell." })
