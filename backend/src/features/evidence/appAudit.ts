@@ -76,7 +76,6 @@ async function putBackFirst(turn: Turn, state: AuditState): Promise<AppChange[]>
     await endIfRunGone(ctx)
     logRunProblem(ctx, 'Could not open the app to put its settings back', err)
   }
-  await saveState(ctx, state)
   return readLeft()
 }
 

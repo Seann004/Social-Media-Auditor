@@ -305,6 +305,32 @@ describe('the turns of an audit', () => {
     expect(await w.turn(run)).toMatchObject({ status: 'completed', categoriesDone: 2 })
   })
 
+  it('does something also when its time was over before it could begin', async () => {
+    await begin({ items: [POSTS, WORDS] })
+    w.queue.waiting = 1
+    let isLate = false
+    const slowStart = (call: Call): boolean => {
+      if (!isLate && call.name === 'listChecklistItems') {
+        isLate = true
+        w.passes(SHARED_SITTING_MS)
+      }
+      return false
+    }
+    expect(await w.turn(await w.newAudit(), { diesAt: slowStart })).toMatchObject({ status: 'queued', categoriesDone: 1 })
+  })
+
+  it('goes on in the next one when the saved screens are gone by then', async () => {
+    const { kit } = await begin({ items: [POSTS, WORDS] })
+    onJudging(() => w.passes(SITTING_MS))
+    const run = await w.newAudit()
+    await w.turn(run)
+    vi.spyOn(kit.repo, 'listCollectRuns').mockResolvedValue([])
+    const done = await w.finish(run)
+    expect(await w.answers(run)).toMatchObject({ posts: 'yes' })
+    expect(done.error ?? '').not.toContain('nothing was audited')
+    expect(auditStateOf(done).ending).toBe('done')
+  })
+
   it('goes on in the next one when its time is cut short', async () => {
     const { kit } = await begin({ items: [POSTS, WORDS] })
     const deps = w.deps()

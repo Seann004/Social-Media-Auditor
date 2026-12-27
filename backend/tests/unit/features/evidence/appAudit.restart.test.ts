@@ -209,6 +209,18 @@ describe('an audit whose server stops', () => {
     toldOnce()
   })
 
+  it('answers those that are the same requirement at its end when the server stopped before their copies', async () => {
+    const { kit } = await begin({ items: [POSTS, WORDS], saved: [POSTS] })
+    kit.audit.listDuplicateGroups = async () => [['posts', 'words']]
+    const run = await w.newAudit()
+    await w.turn(run, { diesAt: isAnswerTo('words') })
+    expect(await itemIdsOf(run)).toEqual(['posts'])
+    const done = await w.finish(run)
+    expect(done).toMatchObject({ status: 'completed', error: null, uncheckedItemIds: [], categoriesDone: 2 })
+    expect(await itemIdsOf(run)).toEqual(['posts', 'words'])
+    expect(auditStateOf(done).answered).toBe(2)
+  })
+
   it('still lists what it had not checked when that happens while it copies the earlier answers', async () => {
     const { kit } = await begin({ items: [POSTS, ACTIVITY, WORDS], connected: [] })
     await w.earlierRun({ activity: 'no', words: 'no' })

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { auditStateOf } from '../../../../src/features/evidence/appAuditPlan.js'
+import { auditTokenCap } from '../../../../src/features/evidence/appBudget.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { resetLiveRuns } from '../../../../src/features/evidence/liveRun.js'
 import type { RunPatch } from '../../../../src/features/evidence/repository.js'
@@ -9,7 +10,9 @@ import {
   ACTIVITY,
   createAuditWorld,
   FAMILY,
+  CHECK_TOKENS,
   HEAD,
+  JUDGE_TOKENS,
   judgedByProof,
   LIMIT,
   NOT_SHOWN,
@@ -107,6 +110,22 @@ describe('an audit of the whole checklist', () => {
     expect(auditStateOf(run)).toMatchObject({ proven: ['posts', 'words', 'activity'], answered: 3 })
   })
 
+  it("lists such an item as not checked too when the other one couldn't be", async () => {
+    const { kit } = await begin({ items: [FAMILY, WORDS], saved: [POSTS], connected: [] })
+    kit.audit.listDuplicateGroups = async () => [['family', 'words']]
+    const run = await w.turn(await w.newAudit())
+    expect(run).toMatchObject({ status: 'partial', uncheckedItemIds: ['family', 'words'] })
+    expect(await w.answers(run)).toEqual({ family: null, words: null })
+  })
+
+  it('leaves nothing open in the browser when its turn is over', async () => {
+    const { world } = await begin()
+    const before = world.browser.contexts().length
+    const run = await w.turn(await w.newAudit())
+    expect(await w.visits(run)).toEqual(['family', 'limit'])
+    expect(world.browser.contexts()).toHaveLength(before)
+  })
+
   it("leaves such an item its own earlier answer when it couldn't tell", async () => {
     const { kit } = await begin({ items: [FAMILY, WORDS], saved: [POSTS], connected: [] })
     kit.audit.listDuplicateGroups = async () => [['family', 'words']]
@@ -167,6 +186,14 @@ describe('where an item shows', () => {
     expect(run.status).toBe('completed')
   })
 
+  it('may cost no more than the audit has left', async () => {
+    await begin()
+    await w.turn(await w.newAudit())
+    const spent = 6 * JUDGE_TOKENS + 3 * CHECK_TOKENS // six items read, three answers checked a second time
+    expect(w.sortItems).toHaveBeenCalledOnce()
+    expect(w.sortItems.mock.calls[0][1]).toMatchObject({ maxTokens: auditTokenCap() - spent })
+  })
+
   it("isn't asked when nothing is left open", async () => {
     await begin({ items: [POSTS, RECORDS], saved: [POSTS] })
     const run = await w.turn(await w.newAudit())
@@ -209,6 +236,57 @@ describe('what happens during an audit', () => {
     await expect(runEvidenceJob(run.id, w.deps())).resolves.toBeUndefined()
     expect(w.judgedItems()).toEqual(['posts', 'activity'])
     expect(w.notices()).toEqual([])
+  })
+
+  it('asks the AI nothing for a project that is no longer there', async () => {
+    await begin()
+    w.submission.current = null
+    const run = await w.turn(await w.newAudit())
+    expect(w.judgedItems()).toEqual([])
+    expect(await w.answers(run)).toEqual({})
+    expect(w.notices()).toEqual([])
+  })
+
+  describe('when looking for an item breaks off', () => {
+    const logged: string[] = []
+    const isBroken = (line: string): boolean => line.includes('Looking for item family in the app broke off')
+    /** Both visits for the family item break off. The first one turned a setting off that can't be put back. */
+    async function breaking(items: AuditWorldOptions['items']): Promise<void> {
+      logged.length = 0
+      const { kit, world } = await begin({ items, saved: [POSTS] })
+      kit.scripts.family = [
+        AS_TEEN,
+        openPath('/settings'),
+        PRIVATE_SWITCH,
+        () => {
+          world.social.setMode({ hidePrivacySwitch: true })
+          return openPath('/family')
+        },
+        AS_TEEN,
+        openPath('/family'),
+      ]
+      const { addStep } = kit.appRepo
+      vi.spyOn(kit.appRepo, 'addStep').mockImplementation(async (step) => {
+        if (step.itemId === 'family' && step.action.type === 'open_link' && step.action.url === '/family') throw new TypeError('cannot read properties of undefined')
+        return addStep(step)
+      })
+      vi.spyOn(console, 'error').mockImplementation((...said) => void logged.push(said.join(' ')))
+    }
+
+    it('tells the visits after it what it left changed', async () => {
+      await breaking([FAMILY, LIMIT])
+      const run = await w.turn(await w.newAudit())
+      expect(logged.filter(isBroken)).toHaveLength(2)
+      expect(await w.answers(run)).toEqual({ family: null, limit: 'yes' })
+      expect(w.kit.prompts.find((p) => p.item.id === 'limit')?.leftChanged).toEqual(['Teen 15: "Private account" on /settings is off (was on)'])
+    })
+
+    it("doesn't count it as one that stopped the server", async () => {
+      await breaking([FAMILY])
+      const run = await w.turn(await w.newAudit())
+      expect(auditStateOf(run)).toMatchObject({ visits: { family: 2 }, cutOff: 0 })
+      expect((await w.suggestionOf(run, 'family'))?.reason).toContain('Two visits to look for this were cut off.')
+    })
   })
 
   it('leaves an item unchecked when the AI fails on it, and goes on with the others', async () => {
@@ -315,6 +393,13 @@ describe('without an account to look with', () => {
     expect((await w.suggestionOf(run, 'family'))?.reason).toBe(`${NOT_SHOWN} ${NOBODY}`)
     expect((await w.suggestionOf(run, 'records'))?.reason).toMatch(/provider's own records/)
     expect(kit.browserProvider).not.toHaveBeenCalled()
+  })
+
+  it('names the account that needs a person to sign it in', async () => {
+    const { kit, world } = await begin({ items: [FAMILY], saved: [POSTS] })
+    await kit.appRepo.updateTestAccount(world.teen.id, { connection: 'needs_reconnect' })
+    const run = await w.turn(await w.newAudit())
+    expect(run).toMatchObject({ status: 'partial', uncheckedItemIds: ['family'], error: "1 item could not be checked. Teen 15 can't be used in this run: it needs reconnecting." })
   })
 
   it.each([
