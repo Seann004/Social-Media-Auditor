@@ -1,11 +1,10 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { ArrowsClockwiseIcon, PlusIcon, UploadSimpleIcon } from '@phosphor-icons/react'
+import { ArrowsClockwiseIcon, PlusIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { useIsOpen } from '../../../hooks/useIsOpen'
 import { useStore } from '../../../store/useStore'
 import { checkNow, dismissPossible, messageOf, trackAddress } from '../api'
 import AddWebsiteDialog from '../components/AddWebsiteDialog'
-import BulkUploadDialog from '../components/BulkUploadDialog'
 import { ErrorNote } from '../components/Dialog'
 import { BackLink } from '../components/PageHeader'
 import { CARD, FOCUS } from '../components/styles'
@@ -41,7 +40,7 @@ export default function WebsitesPage() {
   const { overview, error, reload } = useWebsites()
   const known = useKnownSources(isAdmin)
   const [show, setShow] = useState<Show>('all')
-  const [dialog, setDialog] = useState<'add' | 'upload' | null>(null)
+  const [dialog, setDialog] = useState<'add' | null>(null)
   const [checking, setChecking] = useState<{ id: string; at: number; of: number } | null>(null)
   const [said, setSaid] = useState<string | null>(null)
   const isOpen = useIsOpen()
@@ -92,7 +91,6 @@ export default function WebsitesPage() {
   }
 
   const close = () => setDialog(null)
-  const candidates = () => guidelines.map(({ id, name, itemCount }) => ({ id, name, itemCount, versionCount: overview?.get(id)?.versionCount ?? 0, words: known.get(id)?.words ?? [] }))
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 md:px-8 py-6 md:py-8">
@@ -105,7 +103,6 @@ export default function WebsitesPage() {
         {isAdmin && overview && (
           <div className="flex flex-wrap gap-2">
             {tracked.length > 0 && <Button variant="secondary" onClick={() => setDialog('add')} disabled={checking !== null}><PlusIcon size={16} aria-hidden />Add website</Button>}
-            <Button variant="secondary" onClick={() => setDialog('upload')} disabled={checking !== null}><UploadSimpleIcon size={16} aria-hidden />Upload PDFs</Button>
             {tracked.length > 0 && (
               <Button onClick={() => void check(tracked)} disabled={checking !== null}>
                 <ArrowsClockwiseIcon size={16} className={checking ? 'animate-spin' : ''} aria-hidden />
@@ -144,7 +141,6 @@ export default function WebsitesPage() {
         )}
       </div>
 
-      {dialog === 'upload' && <BulkUploadDialog candidates={candidates()} onClose={() => { close(); reload() }} />}
       {dialog === 'add' && (
         <AddWebsiteDialog library={guidelines} untracked={untracked} known={known} onClose={close} onAdded={(text, created) => {
           setSaid(text)
