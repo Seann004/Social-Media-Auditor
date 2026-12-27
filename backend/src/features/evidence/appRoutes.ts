@@ -9,7 +9,7 @@ import type { Browser } from 'playwright'
 import { z } from 'zod'
 import { requireSession, type Sessions } from '../auth/session.js'
 import { usesAccounts } from './appConnection.js'
-import { addConnectRoutes, checksElsewhere, IN_USE_ELSEWHERE, RUN_ACTIVE, whyAccountIsBusy } from './appConnectRoutes.js'
+import { addConnectRoutes, IN_USE_ELSEWHERE, isSavingOnly, runsElsewhere, SAVING_SCREENS, whyAccountIsBusy, whyInUse } from './appConnectRoutes.js'
 import type { ConfirmInput } from './appConnectionCheck.js'
 import { checkLoginDomains, isPublicSuffix } from './appLoginDomains.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
@@ -20,6 +20,7 @@ import { INPUT_FAILED } from './appSignInLive.js'
 import type { AgeGroup, TestAccount, TestAccountPatch } from './appTypes.js'
 import { toAppChangeView, toAppSourceView, toAppStepView, toSharedAccountView, toTestAccountView, type SharedFromView } from './appViews.js'
 import type { AuditData, ProjectAccess } from './auditData.js'
+import { activeRunsOf } from './autoAuditStart.js'
 import {
   API_REQUESTS_PER_MINUTE,
   APP_MAX_HANDLES,
@@ -34,7 +35,7 @@ import type { EvidenceNotices } from './evidenceNotices.js'
 import type { RunQueue } from './queue.js'
 import type { EvidenceRepository } from './repository.js'
 import { createProjectQueue, fail, invalid, jsonErrorHandler, notFound, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
-import { PROJECT_BUSY, sweepStaleRuns, type RunStartDeps, type StartOutcome } from './runStart.js'
+import { PROJECT_BUSY, type RunStartDeps, type StartOutcome } from './runStart.js'
 import { encryptSecret, secretAad } from './secrets.js'
 import { liveRunOf, liveState, noteInput, noteWatched, type LiveRun } from './liveRun.js'
 import type { PageSummary } from './types.js'
@@ -223,7 +224,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
 
   /**
    * Work that gives the project an app address or a first account of its own, which ends its use of another project's accounts.
-   * Refused while a check of this project uses those, because their own project would no longer see that they are in use.
+   * Refused while a run of this project uses those, because their own project would no longer see that they are in use.
    */
   async function endingSharing<T>(res: Response, projectId: string, work: () => Promise<T>): Promise<T | null> {
     const release = deps.acquire(projectId)
@@ -233,9 +234,9 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     }
     try {
       const isLinked = ((await appRepo.getAppSource(projectId))?.sharedFromProjectId ?? null) !== null
-      const active = isLinked ? await sweepStaleRuns(runDeps, projectId) : null
-      if (active !== null && usesAccounts(active)) {
-        fail(res, 409, RUN_ACTIVE)
+      const using = isLinked ? (await activeRunsOf(runDeps, projectId)).filter(usesAccounts) : []
+      if (using.length > 0) {
+        fail(res, 409, whyInUse(using))
         return null
       }
       return await work()
@@ -389,8 +390,9 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       const release = deps.acquire(projectId)
       if (!release) return fail(res, 409, PROJECT_BUSY)
       try {
-        if (await sweepStaleRuns(runDeps, projectId)) return fail(res, 409, RUN_IN_PROGRESS)
-        if ((await checksElsewhere(runDeps, projectId)).length > 0) return fail(res, 409, IN_USE_ELSEWHERE)
+        const active = await activeRunsOf(runDeps, projectId)
+        if (active.length > 0) return fail(res, 409, isSavingOnly(active) ? SAVING_SCREENS : RUN_IN_PROGRESS)
+        if ((await runsElsewhere(runDeps, projectId)).length > 0) return fail(res, 409, IN_USE_ELSEWHERE)
         await appRepo.deleteTestAccount(account.id)
         res.status(204).end()
       } finally {

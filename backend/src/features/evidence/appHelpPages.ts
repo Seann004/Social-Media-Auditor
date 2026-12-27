@@ -182,20 +182,48 @@ function startPageOf(appUrl: string | undefined): string | null {
   }
 }
 
-/**
- * The links one round reads: first each item's own best link (so every item gets a page that fits it before any general one),
- * then the best remaining ones overall, keeping back one page per item for the next round; never more than HELP_LINKS_PER_ROUND
- * (or one per item, if more) or the pages left.
- */
-function roundPicks(candidates: Array<{ url: string; score: number; perItem: number[] }>, items: number, last: boolean, left: number): string[] {
-  const max = Math.min(Math.max(HELP_LINKS_PER_ROUND, items), left)
+/** A link found on the help pages read so far, with how well it fits the items: at best, and each one. */
+interface HelpCandidate {
+  url: string
+  score: number
+  perItem: number[]
+}
+
+const bestFor = (item: number, candidates: readonly HelpCandidate[]): HelpCandidate | undefined =>
+  candidates.filter((c) => (c.perItem[item] ?? 0) > 0).sort((a, b) => (b.perItem[item] ?? 0) - (a.perItem[item] ?? 0))[0]
+
+/** Each item's own best link, so that every item gets a page that fits it. */
+function ownLinks(candidates: readonly HelpCandidate[], items: number, max: number): string[] {
   const picked: string[] = []
   for (let i = 0; i < items && picked.length < max; i++) {
-    const best = candidates.filter((c) => !picked.includes(c.url) && (c.perItem[i] ?? 0) > 0).sort((a, b) => (b.perItem[i] ?? 0) - (a.perItem[i] ?? 0))[0]
+    const best = bestFor(i, candidates.filter((c) => !picked.includes(c.url)))
     if (best !== undefined) picked.push(best.url)
   }
-  // Before the last round, pages for the next round's picks are kept back: one per item.
-  const room = last ? max : Math.min(max, left - items)
+  return picked
+}
+
+/** The links that are the best one for the most items: with fewer pages than items, those further down the list are not left out. */
+function sharedLinks(candidates: readonly HelpCandidate[], items: number, max: number): string[] {
+  const wanted = Array.from({ length: items }, (_, i) => bestFor(i, candidates)?.url)
+  const votes = (c: HelpCandidate): number => wanted.filter((url) => url === c.url).length
+  return candidates
+    .map((c) => ({ c, votes: votes(c) }))
+    .filter((v) => v.votes > 0)
+    .sort((a, b) => b.votes - a.votes || b.c.score - a.c.score)
+    .slice(0, max)
+    .map((v) => v.c.url)
+}
+
+/**
+ * The links one round reads: first the ones that fit the items best, then the best remaining ones overall; never more than
+ * HELP_LINKS_PER_ROUND (or one per item, if more) or the pages left. Before the last round, pages are kept back for it, so that a
+ * page behind a hub page is still reached: one per item, or half of those left when the list is longer than that.
+ */
+export function roundPicks(candidates: readonly HelpCandidate[], items: number, last: boolean, left: number): string[] {
+  const isLongList = !last && items > left / 2
+  const max = Math.min(Math.max(HELP_LINKS_PER_ROUND, items), isLongList ? Math.max(1, Math.floor(left / 2)) : left)
+  const picked = items > max ? sharedLinks(candidates, items, max) : ownLinks(candidates, items, max)
+  const room = last || isLongList ? max : Math.min(max, left - items)
   const rest = candidates.filter((c) => !picked.includes(c.url)).sort((a, b) => b.score - a.score)
   return [...picked, ...rest.map((c) => c.url)].slice(0, Math.max(picked.length, room))
 }
@@ -217,7 +245,7 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
   let visited = 0
   let read: ReadonlySet<string> = new Set([...input.alreadyRead].map(helpPageKey))
   let readNow: string[] = []
-  let candidates = new Map<string, { url: string; score: number; perItem: number[] }>()
+  let candidates = new Map<string, HelpCandidate>()
   const readRound = async (urls: string[]): Promise<void> => {
     read = new Set([...read, ...urls.map(helpPageKey)])
     readNow = [...readNow, ...urls]

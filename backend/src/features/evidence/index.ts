@@ -14,7 +14,7 @@ import { createAuditData, type AuditData } from './auditData.js'
 import { DEFAULT_CLAUDE_MODEL, MAX_ROUTE_PARAM_LENGTH, ROUTE_ID_PATTERN } from './config.js'
 import { createEvidenceNotices, type EvidenceNotices } from './evidenceNotices.js'
 import { createItemKindRouter } from './itemKindRoutes.js'
-import { createRunQueue } from './queue.js'
+import { createRunQueue, type RunQueue } from './queue.js'
 import { createRunKeeper, serverName } from './runResume.js'
 import { createRepoRouter } from './repoRoutes.js'
 import type { RepoRepository } from './repoRepository.js'
@@ -175,7 +175,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
 
   const embedder = createEmbedder(env)
   const notices = admin === null ? undefined : noticesFor(env, admin, { audit, appRepo })
-  const queue = createRunQueue((runId) =>
+  const queue: RunQueue = createRunQueue((runId) =>
     (options.runJob ?? runEvidenceJob)(runId, {
       repo,
       screenshots,
@@ -186,6 +186,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
       app: { appRepo, secretKey, notices, verifyClaim: env.EVIDENCE_VERIFY_CLAIMS === 'off' ? null : verifyClaim },
       code: { repoRepo },
       embedder,
+      queue,
     }),
   )
   const server = serverName(env)

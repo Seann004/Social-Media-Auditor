@@ -231,6 +231,28 @@ export const APP_UNREADABLE_REPLIES_BEFORE_STOP = 3
 /** Refused or failed steps in a row after which a check stops: the AI is stuck, and each further step costs tokens for nothing. */
 export const APP_STALLED_STEPS_BEFORE_STOP = 4
 
+// Saving an app's screens, for the audits that read them
+/** How long one turn of saving an app's screens may take. */
+export const COLLECT_TIMEOUT_MS = 3_600_000
+/** How many settings sections are opened per test account: more than in a check, since every later audit's "no" rests on them. */
+export const COLLECT_MAX_SECTIONS = 100
+/** How many pages outside the settings are saved per test account: those the app's own menu leads to. */
+export const COLLECT_MAX_MAIN_PAGES = 15
+/** How many help pages are read while screens are saved, for all accounts together. */
+export const COLLECT_MAX_HELP_PAGES = 60
+/** The browser window's height while screens are saved. A picture shows what the window shows, and settings pages are long. */
+export const COLLECT_WINDOW_HEIGHT = 2_000
+/** How often an account's walk is started before the account is left: one that is cut off each time would never end. */
+export const COLLECT_MAX_TRIES = 2
+/** Nobody is waited for at a bot check while screens are saved, but one that clears by itself gets this long. */
+export const COLLECT_BLOCK_WAIT_MS = 15_000
+
+// Long jobs work in turns, so that other runs get theirs
+/** The longest turn. The browser's memory is freed after it. */
+export const SITTING_MS = 3_600_000
+/** The longest turn while another run waits. */
+export const SHARED_SITTING_MS = 1_200_000
+
 // Crypto and AI
 export const SECRET_KEY_BYTES = 32
 export const AI_REASONING_EFFORT = 'low'

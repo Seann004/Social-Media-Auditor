@@ -59,9 +59,9 @@ export const SOCIAL_LANDING_CHANGES_MS = 2_000
 
 /**
  * How /landing is drawn: as it stays, or first something else for a moment: visitors' page with its "Log in", the sign-in
- * form, or a page that doesn't offer to log in yet. 'for_everybody': accounts get the visitors' page too, and it stays.
+ * form, a page that doesn't offer to log in yet, or a bot check. 'for_everybody': accounts get the visitors' page too, and it stays.
  */
-export type LandingDraws = 'at_once' | 'log_in_first' | 'form_first' | 'log_in_late' | 'for_everybody'
+export type LandingDraws = 'at_once' | 'log_in_first' | 'form_first' | 'log_in_late' | 'check_first' | 'for_everybody'
 
 export interface LandingMode {
   landingDraws: LandingDraws
@@ -80,6 +80,14 @@ const LANDING_FORM = `<form method="post" action="/login"><input name="username"
 const LANDING_ACCOUNT = `<nav><a href="/home">Home</a> <a href="/messages/new">Messages</a> <a href="/settings">Settings</a> <button type="button">Upload</button></nav>
   <main><h1>Feed</h1><p>Posts from friends.</p></main>`
 
+/** What a bot check says while it looks at the browser by itself. */
+export const CHECKING_BROWSER = '<p>Checking your browser before accessing the site.</p>'
+
+/** A settings page taller than a browser window, with a green row 1,500 pixels down. */
+export const LONG_SETTINGS_HTML = `<h1>All preferences</h1>
+  <div style="position:absolute;left:0;top:1500px;width:400px;height:40px;background:#00ff00">Teen protections</div>
+  <div style="position:absolute;top:2600px">The end</div>`
+
 /** An offer to log in that only an account sees, as in an app that lets a person switch between accounts. */
 const ACCOUNT_SWITCHER = '<a href="/login">Log in to another account</a>'
 
@@ -94,7 +102,7 @@ export function landingBody(signedIn: boolean, { landingDraws: draws, landingCha
   const forVisitors = landingVisitor(landingLogIn)
   const visitors = draws === 'form_first' ? LANDING_FORM : forVisitors
   const last = signedIn && draws !== 'for_everybody' ? `${LANDING_ACCOUNT}${accountSwitcher ? ACCOUNT_SWITCHER : ''}` : visitors
-  const first = { at_once: last, log_in_first: forVisitors, form_first: LANDING_FORM, log_in_late: LANDING_SHELL, for_everybody: forVisitors }[draws]
+  const first = { at_once: last, log_in_first: forVisitors, form_first: LANDING_FORM, log_in_late: LANDING_SHELL, check_first: CHECKING_BROWSER, for_everybody: forVisitors }[draws]
   return `<div id="app">${first}</div><template id="last">${last}</template>
   <script>setTimeout(() => { document.getElementById('app').innerHTML = document.getElementById('last').innerHTML }, ${changesMs})</script>`
 }

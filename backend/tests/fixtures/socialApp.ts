@@ -3,9 +3,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import {
   applyStatePatch,
+  CHECKING_BROWSER,
   DEVICE_PAGE_HTML,
   landingBody,
   LOG_IN_OPTIONS_HTML,
+  LONG_SETTINGS_HTML,
   NAME_FIRST_HTML,
   PRIVATE_BANNER_HTML,
   SETTINGS_MENU_HTML,
@@ -814,6 +816,17 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     // A settings page drawn alike for everybody, with the "Log in" of a visitor.
     'GET /settings/about': (ctx) => send(ctx.res, page('About', '<nav><a href="/find">Explore</a> <a href="/login">Log in</a></nav><h1>About Social</h1><p>Version 1.</p>')),
     'GET /settings/broken': (ctx) => void ctx.res.socket?.destroy(),
+    // A section behind a bot check that clears by itself.
+    'GET /settings/checking': (ctx) =>
+      send(
+        ctx.res,
+        page(
+          'Devices',
+          `<div id="app">${CHECKING_BROWSER}</div>
+          <script>setTimeout(() => { document.getElementById('app').innerHTML = '<h1>Devices</h1><p>Phones and computers this account was used on.</p>' }, ${SOCIAL_LANDING_CHANGES_MS})</script>`,
+        ),
+      ),
+    'GET /settings/long': (ctx) => send(ctx.res, page('All preferences', LONG_SETTINGS_HTML)),
     'GET /settings/verify': (ctx) => send(ctx.res, page('Security check', '<h1>Security check</h1><p>Please complete the captcha to continue.</p>')),
     // A help article that uses sign-in lockout wording on a page that is not a sign-in page.
     'GET /help/sign-in-limits': (ctx) =>

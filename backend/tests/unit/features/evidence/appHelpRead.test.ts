@@ -1,6 +1,6 @@
 /** Reading the help pages an app links to, with no AI: the fake help site in a real browser, in-memory storage made per test. */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readHelpPages, sameHelpSite } from '../../../../src/features/evidence/appHelpPages.js'
+import { readHelpPages, roundPicks, sameHelpSite } from '../../../../src/features/evidence/appHelpPages.js'
 import type { HelpLink } from '../../../../src/features/evidence/appHelpLinks.js'
 import type { AssessItem } from '../../../../src/features/evidence/assess.js'
 import { closeBrowser, getBrowser } from '../../../../src/features/evidence/browser.js'
@@ -166,6 +166,50 @@ describe('readHelpPages, a help center with numeric addresses', () => {
     const ctx = await setUp({ numeric: true })
     await readHelpPages(ctx, { links: front(), items: [BLOCK_ITEM], alreadyRead: new Set(), pagesLeft: 15 })
     expect((await okPaths(ctx)).filter((p) => p === '/answer/48213')).toHaveLength(1)
+  })
+})
+
+describe('the help pages of a long checklist', () => {
+  /** One link per item that fits it best, and every other item a little. */
+  const oneEach = (n: number) => Array.from({ length: n }, (_, i) => ({ url: `https://help.test/${i}`, score: 8, perItem: Array.from({ length: n }, (_x, item) => (item === i ? 8 : 1)) }))
+  const link = (url: string, perItem: number[]) => ({ url, score: Math.max(...perItem), perItem })
+
+  it('with 100 items and 60 pages, the first round takes 30 of them and the last the other 30', () => {
+    expect(roundPicks(oneEach(100), 100, false, 60)).toHaveLength(30)
+    expect(roundPicks(oneEach(100), 100, true, 30)).toHaveLength(30)
+  })
+
+  it('the page that fits the most items best comes first, wherever they stand in the list', () => {
+    const links = [link('own-of-1', [9, 1, 1, 1]), link('own-of-2', [1, 9, 1, 1]), link('of-3-and-4', [1, 1, 5, 5])]
+    expect(roundPicks(links, 4, false, 4)).toEqual(['of-3-and-4', 'own-of-1'])
+    expect(roundPicks(links, 4, true, 1)).toEqual(['of-3-and-4'])
+  })
+
+  it('pages that fit no item best fill the round, the best ones first', () => {
+    const links = [link('fits-all', [9, 9, 9, 9, 9, 9]), link('so-so', [2, 2, 2, 2, 2, 2]), link('better', [3, 3, 3, 3, 3, 3])]
+    expect(roundPicks(links, 6, false, 6)).toEqual(['fits-all', 'better', 'so-so'])
+  })
+
+  it('a short list is read as before: a page for each item, and one per item kept back', () => {
+    const links = [link('a', [9, 9]), link('b', [5, 5]), link('c', [1, 1]), link('d', [1, 1])]
+    expect(roundPicks(links, 2, false, 5)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('the only page left is still read', () => {
+    expect(roundPicks([link('a', [9])], 1, false, 1)).toEqual(['a'])
+  })
+
+  it('a page behind a hub page is still reached', async () => {
+    const ctx = await setUp({ numeric: true, topics: 30 })
+    const about = (id: string, text: string): AssessItem => ({ id, guidelineId: 'g', category: 'Safety', name: null, text, helpText: null })
+    const items = [
+      about('safe', 'Does the app help with staying safe?'),
+      about('block', 'What happens when a user blocks someone?'),
+      ...Array.from({ length: 28 }, (_, i) => about(`t${i}`, 'Is there a teen privacy topic?')),
+    ]
+    const result = await readHelpPages(ctx, { links: front(), items, alreadyRead: new Set(), pagesLeft: 12 })
+    expect(await okPaths(ctx)).toContain('/answer/48213')
+    expect(result.visited).toBeLessThanOrEqual(12)
   })
 })
 

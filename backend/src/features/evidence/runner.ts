@@ -1,4 +1,5 @@
 import type { Browser } from 'playwright'
+import { executeCollect } from './appCollect.js'
 import { executeAppRun } from './appRunner.js'
 import { assessBatch as defaultAssessBatch, type AssessItem } from './assess.js'
 import { getBrowser } from './browser.js'
@@ -29,6 +30,7 @@ import {
   safeMessage,
   updateRun,
   updateRunReliably,
+  type JobEnd,
   type ResolvedDeps,
   type RunCtx,
   type RunHandle,
@@ -56,8 +58,8 @@ interface Progress {
 
 const defaultFetcher = (guard: UrlGuard, signal: AbortSignal): GithubFetcher => createGithubFetcher({ guard, signal })
 
-/** How to let go of each run this server is working on. */
-const jobs = new Map<string, () => void>()
+/** How to let go of each run this server is working on. Replaced, never changed in place. */
+let jobs: ReadonlyMap<string, () => void> = new Map()
 
 /**
  * Lets go of a run that was ended elsewhere while this server works on it. Its job stops and writes nothing more
@@ -99,6 +101,8 @@ function resolve(deps: RunnerDeps, isLetGo: () => boolean): ResolvedDeps {
     app: deps.app ? { ...deps.app, appRepo: storeOfJob(deps.app.appRepo, isLetGo) } : null,
     embedder: deps.embedder ?? null,
     code: deps.code ? { repoRepo: storeOfJob(deps.code.repoRepo, isLetGo), fetcher: deps.code.fetcher ?? defaultFetcher } : null,
+    queue: deps.queue ?? null,
+    now: deps.now ?? Date.now,
   }
 }
 
@@ -280,11 +284,20 @@ async function readRun(runId: string, deps: ResolvedDeps): Promise<EvidenceRun |
   }
 }
 
+/** Does a run's work, which its kind and source decide. */
+async function work(ctx: RunCtx): Promise<JobEnd> {
+  const { kind, source } = ctx.run
+  if (kind === 'collect') return executeCollect(ctx)
+  await (source === 'app' ? executeAppRun(ctx) : source === 'repo' ? executeRepoRun(ctx) : execute(ctx))
+  return 'over'
+}
+
 /**
  * Runs one evidence job: capture (or reuse the pages of an earlier run), then assess category by
  * category, store suggestions, and end the run as completed, partial or failed. An app run goes to
- * executeAppRun instead, and a repo run to executeRepoRun. It never changes an answer or the score,
- * and it never rejects: whatever goes wrong ends up on the run.
+ * executeAppRun instead, a repo run to executeRepoRun, and a run that saves an app's screens to
+ * executeCollect, which works in turns. It never changes an answer or the score, and it never
+ * rejects: whatever goes wrong ends up on the run.
  */
 export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<void> {
   const controller = new AbortController()
@@ -296,7 +309,8 @@ export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<v
   const resolved = resolve(deps, () => isLetGo)
   let timer: ReturnType<typeof setTimeout> | undefined
   let ctx: RunCtx | null = null
-  jobs.set(runId, letGo)
+  let end: JobEnd = 'over'
+  jobs = new Map(jobs).set(runId, letGo)
   try {
     const run = await readRun(runId, resolved)
     if (!run) return
@@ -305,7 +319,7 @@ export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<v
     // The run's own time starts once it is known which kind of run it is.
     timer = setTimeout(() => controller.abort(), deps.runTimeoutMs ?? runTimeoutMsOf(run))
     ctx = await startContext(run, resolved, controller.signal)
-    await (run.source === 'app' ? executeAppRun(ctx) : run.source === 'repo' ? executeRepoRun(ctx) : execute(ctx))
+    end = await work(ctx)
   } catch (err) {
     try {
       if (ctx) await endAfterCrash(ctx, err)
@@ -318,6 +332,8 @@ export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<v
   } finally {
     clearTimeout(timer)
     // A run that went back to the queue may already have its next job.
-    if (jobs.get(runId) === letGo) jobs.delete(runId)
+    if (jobs.get(runId) === letGo) jobs = new Map([...jobs].filter(([id]) => id !== runId))
   }
+  // Last of all, so that its next turn meets nothing of this one.
+  if (end === 'again') resolved.queue?.enqueue(runId)
 }

@@ -3,8 +3,9 @@ import { unfinishedAppItems } from '../../../../src/features/evidence/appRunPlan
 import { putBack, type CheckSetup } from '../../../../src/features/evidence/appRunSetup.js'
 import { isFullSweep } from '../../../../src/features/evidence/appSteps.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
+import { registerLiveRun, resetLiveRuns } from '../../../../src/features/evidence/liveRun.js'
 import type { RunCtx } from '../../../../src/features/evidence/runnerShared.js'
-import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
+import { ADULT_PASSWORD, startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { createCheckKit, createMeter, ITEM, on, openPath, RUN, type CheckKit } from '../../../fixtures/checkWorld.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 
@@ -38,6 +39,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  resetLiveRuns()
   await kit.pool.closeAll()
   await world.close()
   vi.restoreAllMocks()
@@ -127,6 +129,96 @@ describe('runCheck without an item', () => {
     await kit.check([], WALK, BY_ITSELF)
     expect(await kit.appRepo.listSteps(RUN.id, ITEM.id)).toEqual([])
     expect(await unfinishedAppItems(kit.repo, kit.appRepo, { projectId: RUN.projectId, capturedInRunId: RUN.id }, [ITEM.id])).toEqual([])
+  })
+})
+
+describe('runCheck: the pages asked for after the settings walk', () => {
+  const at = (path: string): string => `${world.social.url}${path}`
+  const openedIn = (steps: readonly { line: string }[]): string[] => steps.flatMap(({ line }) => /· opened (\/\S+)/.exec(line)?.[1] ?? [])
+
+  it('are opened once the record of the settings is made, which leaves them out, and are chosen by what the account has seen', async () => {
+    const asked: string[][] = []
+    const pagesAfterWalk = (opened: ReadonlySet<string>): string[] => {
+      asked.push([...opened])
+      return [at('/messages/new'), at('/filters')]
+    }
+    const views: string[] = []
+    const { outcome } = await kit.check([], { ...WALK, pagesAfterWalk, onView: (view) => views.push(new URL(view.url).pathname) }, BY_ITSELF)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toEqual(expect.arrayContaining(['/home', '/settings', '/settings/privacy', '/settings/sharing']))
+    expect(asked[0].every((path) => path.startsWith('/'))).toBe(true)
+    expect(openedIn(outcome.steps).slice(-2)).toEqual(['/messages/new', '/filters'])
+    expect(views.slice(-2)).toEqual(['/messages/new', '/filters'])
+    const sweeps = outcome.steps.filter(isFullSweep)
+    expect(sweeps).toHaveLength(1)
+    expect(outcome.steps.indexOf(sweeps[0])).toBe(outcome.steps.length - 3)
+    expect(outcome).toMatchObject({ stop: null, stoppedBy: null })
+  })
+
+  it('are opened too when the walk stopped at its limit, and the sections left stay left', async () => {
+    const { outcome } = await kit.check([], { ...WALK, pagesAfterWalk: () => [at('/messages/new'), at('/filters')] }, { ...BY_ITSELF, tourMaxSections: 2 })
+    expect(openedIn(outcome.steps).filter((path) => !path.startsWith('/settings'))).toEqual(['/messages/new', '/filters'])
+    expect(openedIn(outcome.steps).filter((path) => path.startsWith('/settings'))).toHaveLength(2)
+    expect(outcome.steps.filter(isFullSweep)).toEqual([])
+  })
+
+  it('end at a bot check', async () => {
+    const { outcome } = await kit.check([], { ...WALK, pagesAfterWalk: () => [at('/checking-forever'), at('/filters')] }, BY_ITSELF)
+    expect(outcome.stoppedBy).toMatchObject({ url: at('/checking-forever') })
+    expect(openedIn(outcome.steps)).not.toContain('/filters')
+  })
+
+  it("aren't asked for when a bot check ended the walk", async () => {
+    world.social.setMode({ extraMenuHtml: '<a href="/settings/verify">Verify</a>' })
+    const pagesAfterWalk = vi.fn(() => [at('/filters')])
+    await kit.check([], { ...WALK, pagesAfterWalk }, BY_ITSELF)
+    expect(pagesAfterWalk).not.toHaveBeenCalled()
+  })
+})
+
+describe('runCheck: a bot check nobody is waited for', () => {
+  const NOBODY = { ...BY_ITSELF, blockWait: { maxMs: 8_000, pollMs: 100, where: 'nobody' as const } }
+  const linesOf = (steps: readonly { line: string }[]): string => steps.map((s) => s.line).join('\n')
+
+  it('goes on with the sections left once it cleared by itself, and says so in one step', async () => {
+    world.social.setMode({ extraMenuHtml: '<a href="/settings/checking">Devices</a> <a href="/settings/screen-time">Screen time</a>' })
+    const allowProviders = vi.fn()
+    registerLiveRun({ runId: RUN.id, projectId: RUN.projectId, session: () => null, allowProviders })
+    const views: string[] = []
+    const { outcome } = await kit.check([], { ...WALK, onView: (view) => views.push(view.text) }, NOBODY)
+    expect(outcome.steps.filter((s) => s.line.includes('A bot check showed and cleared by itself.'))).toHaveLength(1)
+    expect(linesOf(outcome.steps)).not.toMatch(/waiting for you/i)
+    expect(linesOf(outcome.steps)).toContain('opened /settings/screen-time')
+    expect(views.some((text) => text.includes('Phones and computers this account was used on.'))).toBe(true)
+    expect(outcome.steps.filter(isFullSweep)).toHaveLength(1)
+    expect(allowProviders).not.toHaveBeenCalled()
+  })
+
+  it('stops at one that stays, with no word to a person', async () => {
+    world.social.setMode({ extraMenuHtml: '<a href="/settings/verify">Verify</a> <a href="/settings/screen-time">Screen time</a>' })
+    const { outcome } = await kit.check([], WALK, { ...NOBODY, blockWait: { ...NOBODY.blockWait, maxMs: 300 } })
+    expect(outcome.stoppedBy).toMatchObject({ url: `${world.social.url}/settings/verify` })
+    expect(linesOf(outcome.steps)).not.toMatch(/waiting for you/i)
+    expect(linesOf(outcome.steps)).not.toContain('/settings/screen-time')
+  })
+
+  it("on an account's first page, looks at whether the account is signed in on the page behind it", async () => {
+    world.social.setMode({ landingDraws: 'check_first' })
+    const app = { ...world.app, appUrl: `${world.social.url}/landing` }
+    const own = createCheckKit(world, [world.adult], app)
+    try {
+      const session = await own.pool.open(world.adult.id)
+      const signedIn = await fetch(`${world.social.url}/login`, { method: 'POST', body: new URLSearchParams({ username: world.adult.loginName, password: ADULT_PASSWORD }), redirect: 'manual' })
+      const sid = /sid=([0-9a-f]+)/.exec(signedIn.headers.get('set-cookie') ?? '')?.[1] ?? ''
+      await session.page.context().addCookies([{ name: 'sid', value: sid, url: world.social.url }])
+      const { outcome } = await own.check([], { ...WALK, mustBeSignedIn: true, connected: new Set([world.adult.id]) }, { ...NOBODY, secondLookMs: 0 })
+      expect(outcome).toMatchObject({ stop: null, stoppedBy: null })
+      expect(outcome.steps.filter(isFullSweep)).toHaveLength(1)
+      expect((await own.repo.listPages(RUN.id)).map((p) => new URL(p.finalUrl ?? p.url).pathname)).toEqual(expect.arrayContaining(['/landing', '/settings', '/settings/privacy']))
+      expect(world.social.state().loginAttempts).toHaveLength(1)
+    } finally {
+      await own.pool.closeAll()
+    }
   })
 })
 

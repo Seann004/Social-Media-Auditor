@@ -66,6 +66,8 @@ export interface SessionPoolOptions {
   borrowProfile?: boolean
   /** Which addresses count as a bot-check provider's, allowed only while the run waits at a check. Default: isCaptchaProviderUrl. */
   captchaProvider?: (url: string) => boolean
+  /** How tall each account's window is, in pixels. Default: the browser's own size. */
+  windowHeight?: number
 }
 
 export interface AppSession {
@@ -97,10 +99,16 @@ export interface AppSessionPool {
   /** The app's part of the open session's sign-in. Null when it isn't open, borrows Chrome's own profile, or can't be read. */
   signInOf(accountId: string): Promise<SavedSignIn | null>
   /**
-   * Saves the sign-in of every open account last seen signed in, unless it is as last saved. Returns the accounts whose sign-in
-   * is now stored as it is. Never rejects.
+   * Saves the sign-in of every open account last seen signed in, unless it is as last saved, or a person stored a newer one
+   * meanwhile. Returns the accounts whose sign-in is now stored as it is. Never rejects.
    */
   saveSignIns(): Promise<ReadonlySet<string>>
+  /**
+   * The run's accounts as they are now, for a run that goes on while accounts are connected. The session of an account left out is
+   * closed as closeAll does, and what is known of it stays. One that a person connected again starts anew: its session is closed
+   * without saving, and why it couldn't be used is forgotten. Never rejects.
+   */
+  renew(accounts: readonly TestAccount[]): Promise<void>
   resetAll(): Promise<void>
   /** Saves the sign-ins as saveSignIns does, then closes every session. */
   closeAll(): Promise<void>
@@ -175,6 +183,7 @@ async function createSession(opts: SessionPoolOptions, guard: UrlGuard, account:
     followPageRedirects: true,
     ownBrowser: isOwnChrome(),
     borrowProfile: borrowed,
+    windowHeight: opts.windowHeight,
   })
   if (context === null) throw new Error(`Could not open a browser session for ${account.label}.`)
   try {
@@ -387,11 +396,19 @@ function buildSession(
 
 const NEW_STATE: AccountRunState = Object.freeze({ loginFailures: 0, unusable: null })
 
+/** The same map without some of its accounts. */
+function without<T>(map: ReadonlyMap<string, T>, leaves: (accountId: string) => boolean): ReadonlyMap<string, T> {
+  return new Map([...map].filter(([id]) => !leaves(id)))
+}
+
 /** One guarded browser context per test account, each signed in once per run. */
 export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
   // One guard for every session of the run, so one switch opens and closes bot-check providers for all of them.
   const guard = createWaitingGuard(createAppGuard(opts.baseGuard, opts.app.appUrl, opts.app.loginDomains), opts.baseGuard, opts.captchaProvider)
-  // These maps are replaced, never changed in place.
+  // The accounts and these maps are replaced, never changed in place.
+  let accounts: readonly TestAccount[] = opts.accounts
+  /** Every account the run has had, also one that is left out now, as the run last knew it. */
+  let known: ReadonlyMap<string, TestAccount> = new Map(accounts.map((account) => [account.id, account]))
   let opening: ReadonlyMap<string, Promise<OpenSession>> = new Map()
   let open: ReadonlyMap<string, OpenSession> = new Map()
   let states: ReadonlyMap<string, AccountRunState> = new Map()
@@ -409,10 +426,14 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
     }
   }
 
+  /** Whether a person stored another sign-in for the account since the run opened it. Null when nobody can say. */
+  const wasReplaced = async (accountId: string): Promise<boolean | null> => (await opts.signIns?.replacedSince?.(accountId)) ?? null
+
   /** Keeps the account's sign-in for its next run, when it was last seen signed in. Returns whether it is now stored. Never rejects. */
   async function saveSignIn(opened: OpenSession): Promise<boolean> {
     const { id } = opened.session.account
     if (opts.signIns === undefined || !isSignedIn(id)) return false
+    if ((await wasReplaced(id)) === true) return false
     const signIn = await readSignIn(opened)
     if (signIn === null) return false
     // Saving an empty sign-in clears the stored one: that is done, but there is nothing to sign in with next time.
@@ -446,9 +467,29 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
   }
 
   async function openOne(accountId: string): Promise<OpenSession> {
-    const account = opts.accounts.find((candidate) => candidate.id === accountId)
+    const account = accounts.find((candidate) => candidate.id === accountId)
     if (account === undefined) throw new Error('That test account is not part of this run.')
-    return withSignInWatched(await createSession(opts, guard, account))
+    return withSignInWatched(await createSession({ ...opts, accounts: [...accounts] }, guard, account))
+  }
+
+  /** Saves these accounts' sign-ins as saveSignIns does, and closes their sessions. */
+  async function closeSessions(leaves: (accountId: string) => boolean): Promise<void> {
+    // An open still under way finishes first, so that its context is closed too. One that hangs is closed whenever it ends.
+    const underWay = [...opening].filter(([id]) => leaves(id)).map(([, pending]) => pending)
+    await withinTimeout(Promise.allSettled(underWay), APP_ACTION_TIMEOUT_MS, 'Waiting for the sessions to open').catch(() => {
+      for (const late of underWay) void late.then((opened) => opened.context.end()).catch(() => undefined)
+    })
+    const leaving = [...open].filter(([id]) => leaves(id)).map(([, opened]) => opened)
+    open = without(open, leaves)
+    opening = without(opening, leaves)
+    await Promise.all(leaving.map((opened) => saveSignIn(opened).then(() => opened.context.end())))
+  }
+
+  /** Whether a person connected the account again since the run last knew it: not when the run itself signed it in. */
+  async function isConnectedAgain(account: TestAccount): Promise<boolean> {
+    const before = known.get(account.id)
+    if (before === undefined || before.connectionCheckedAt === account.connectionCheckedAt) return false
+    return (await wasReplaced(account.id)) ?? true
   }
 
   const stateOf = (accountId: string): AccountRunState => states.get(accountId) ?? NEW_STATE
@@ -463,7 +504,7 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
             open = new Map(open).set(accountId, opened)
           },
           () => {
-            opening = new Map([...opening].filter(([id]) => id !== accountId))
+            opening = without(opening, (id) => id === accountId)
           },
         )
       }
@@ -496,6 +537,18 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
       const stored = await Promise.all(all.map(saveSignIn))
       return new Set(all.filter((_, i) => stored[i]).map((opened) => opened.session.account.id))
     },
+    async renew(next) {
+      const isAnew = await Promise.all(next.map(isConnectedAgain))
+      const anew: ReadonlySet<string> = new Set(next.filter((_, i) => isAnew[i]).map((account) => account.id))
+      const stays: ReadonlySet<string> = new Set(next.map((account) => account.id).filter((id) => !anew.has(id)))
+      accounts = next
+      known = new Map([...known, ...next.map((account): [string, TestAccount] => [account.id, account])])
+      // Not seen signed in: the older sign-in its session still holds isn't saved over the new one.
+      for (const id of anew) noteSignedIn(id, false)
+      await closeSessions((id) => !stays.has(id))
+      states = without(states, (id) => anew.has(id))
+      lastSaved = without(lastSaved, (id) => anew.has(id))
+    },
     async resetAll() {
       await Promise.all(
         [...open.values()].map((opened) =>
@@ -504,16 +557,6 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
       )
     },
     allowCaptchaProviders: (on) => guard.setProvidersAllowed(on),
-    async closeAll() {
-      // An open still under way finishes first, so that its context is closed too. One that hangs is closed whenever it ends.
-      const underWay = [...opening.values()]
-      await withinTimeout(Promise.allSettled(underWay), APP_ACTION_TIMEOUT_MS, 'Waiting for the sessions to open').catch(() => {
-        for (const late of underWay) void late.then((opened) => opened.context.end()).catch(() => undefined)
-      })
-      const all = [...open.values()]
-      open = new Map()
-      opening = new Map()
-      await Promise.all(all.map((opened) => saveSignIn(opened).then(() => opened.context.end())))
-    },
+    closeAll: () => closeSessions(() => true),
   }
 }

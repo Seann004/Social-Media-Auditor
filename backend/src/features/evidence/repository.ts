@@ -105,6 +105,7 @@ export interface EvidenceRepository {
   createRun(input: NewRun): Promise<EvidenceRun>
   updateRun(id: string, patch: RunPatch): Promise<EvidenceRun>
   getRun(id: string): Promise<EvidenceRun | null>
+  /** This one and the four below leave out the runs that only save an app's screens: they answer nothing. See listCollectRuns. */
   latestRun(projectId: string): Promise<EvidenceRun | null>
   /** Latest run with status completed or partial. */
   latestResultRun(projectId: string): Promise<EvidenceRun | null>
@@ -113,6 +114,8 @@ export interface EvidenceRepository {
   countRunsSince(projectId: string, iso: string): Promise<number>
   /** Latest run that is queued, capturing or assessing. */
   activeRun(projectId: string): Promise<EvidenceRun | null>
+  /** The runs that save an app's screens, newest first, whatever became of them. */
+  listCollectRuns(projectId: string, limit: number): Promise<EvidenceRun[]>
   /** Notes a sign of life for the runs in a server's hands. Gives back those that are still its own and unfinished. */
   beatRuns(server: string, ids: readonly string[], at: string): Promise<{ id: string; stopRequestedAt: string | null }[]>
   /** The unfinished runs of a server last heard from before `silentSince`, oldest first, without those that wait until after `now`. */

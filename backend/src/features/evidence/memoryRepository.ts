@@ -67,6 +67,8 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
   const files = new Map<string, Buffer>()
 
   const findRun = (id: string) => runs.find((r) => r.id === id)
+  /** The project's runs but those that only save an app's screens. */
+  const answering = (projectId: string) => runs.filter((r) => r.projectId === projectId && r.kind !== 'collect')
 
   return {
     async saveSource(projectId, startUrls, userId) {
@@ -149,23 +151,26 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
       return run ? copy(run) : null
     },
     async latestRun(projectId) {
-      const run = last(runs.filter((r) => r.projectId === projectId))
+      const run = last(answering(projectId))
       return run ? copy(run) : null
     },
     async latestResultRun(projectId) {
-      const run = last(runs.filter((r) => r.projectId === projectId && RESULT.includes(r.status)))
+      const run = last(answering(projectId).filter((r) => RESULT.includes(r.status)))
       return run ? copy(run) : null
     },
     async latestResultRunOfSource(projectId, source) {
-      const run = last(runs.filter((r) => r.projectId === projectId && RESULT.includes(r.status) && (r.source ?? 'pages') === source))
+      const run = last(answering(projectId).filter((r) => RESULT.includes(r.status) && (r.source ?? 'pages') === source))
       return run ? copy(run) : null
     },
     async countRunsSince(projectId, iso) {
-      return runs.filter((r) => r.projectId === projectId && r.createdAt >= iso).length
+      return answering(projectId).filter((r) => r.createdAt >= iso).length
     },
     async activeRun(projectId) {
-      const run = last(runs.filter((r) => r.projectId === projectId && ACTIVE.includes(r.status)))
+      const run = last(answering(projectId).filter((r) => ACTIVE.includes(r.status)))
       return run ? copy(run) : null
+    },
+    async listCollectRuns(projectId, limit) {
+      return copy(runs.filter((r) => r.projectId === projectId && r.kind === 'collect').reverse().slice(0, limit))
     },
     async beatRuns(server, ids, at) {
       const alive: { id: string; stopRequestedAt: string | null }[] = []

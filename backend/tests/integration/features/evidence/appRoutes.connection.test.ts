@@ -7,7 +7,7 @@ import { closeAllSignInWindows, signInWindowOf } from '../../../../src/features/
 import type { TestAccount } from '../../../../src/features/evidence/appTypes.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { createEvidenceModule } from '../../../../src/features/evidence/index.js'
-import { makeWorld, P1, P2, SECRET, TEST_SECRET_KEY, USERS, type World, type WorldOptions } from '../../../../src/features/evidence/routesTestKit.js'
+import { makeWorld, P1, P2, P3, SECRET, TEST_SECRET_KEY, TEST_SERVER, USERS, type World, type WorldOptions } from '../../../../src/features/evidence/routesTestKit.js'
 import { startAppWorld, TEEN_PASSWORD, type AppWorld } from '../../../fixtures/appWorld.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { resetTables, supabase, tables } from '../../../helpers/fakeSupabase.js'
@@ -21,6 +21,7 @@ const RUN_ACTIVE = "A check is running on this project. Try again once it's fini
 const WINDOW_OPEN = 'A sign-in window is open on this project. Finish or cancel it first.'
 const PROJECT_BUSY = 'Something else is starting on this project. Try again in a moment.'
 const BY_HAND = "Confirmed by a person. SafetyAudit couldn't check it itself."
+const SAVING = "The app's screens are being saved. Try again once that's finished."
 
 let app: AppWorld
 let world: World
@@ -46,6 +47,11 @@ const setAppPage = (path: string) => world.appRepo.saveAppSource(P1, { appUrl: `
 
 /** A check that is going on: the run is made and never starts, as when it waits its turn. */
 const startRun = () => world.repo.createRun({ projectId: P1, startedBy: USERS.auditor.userId, scope: 'all', source: 'app', checkedItemIds: ['item-1'] })
+
+/** The savings of the app's screens, newest first. */
+const savings = (project = P1) => world.repo.listCollectRuns(project, 10)
+/** A saving of the app's screens that is going on. */
+const startSaving = (project = P1) => world.repo.createRun({ projectId: project, startedBy: USERS.auditor.userId, scope: 'all', source: 'app', kind: 'collect', server: TEST_SERVER })
 
 async function store(): Promise<SavedSignInStore> {
   return createSignInStore({ repo: world.appRepo, key: TEST_SECRET_KEY, projectId: P1, app: (await world.appRepo.getAppSource(P1))! })
@@ -140,6 +146,134 @@ describe('connecting an account', () => {
   it('takes only an empty body or keep: true', async () => {
     const windowId = (await connect()).body.windowId as string
     for (const body of [{ keep: 'yes' }, { keep: false }, { keep: true, more: 1 }]) expect((await done(windowId, body)).status).toBe(400)
+  })
+})
+
+describe("saving the app's screens after an account is connected", () => {
+  it('starts by itself, once, however often Done is pressed', async () => {
+    const windowId = await openSignedIn()
+    await done(windowId, { keep: 'yes' })
+    expect(await savings()).toEqual([])
+    const both = await Promise.all([done(windowId), done(windowId)])
+    expect(both.map((r) => r.body.connected)).toEqual([true, true])
+    const runs = await savings()
+    expect(runs).toMatchObject([{ kind: 'collect', source: 'app', scope: 'all', status: 'queued', startedBy: USERS.auditor.userId, server: TEST_SERVER }])
+    expect(world.enqueued).toEqual([runs[0].id])
+  })
+
+  it("starts only once the sign-in window has closed: until then the account isn't opened", async () => {
+    const windowId = await openSignedIn()
+    const create = world.repo.createRun.bind(world.repo)
+    let wasOpen: boolean | null = null
+    vi.spyOn(world.repo, 'createRun').mockImplementation(async (input) => {
+      wasOpen = signInWindowOf(windowId) !== null
+      return create(input)
+    })
+    await done(windowId)
+    expect(wasOpen).toBe(false)
+  })
+
+  it('does not start while nobody is signed in', async () => {
+    const windowId = (await connect()).body.windowId as string
+    expect((await done(windowId)).body.connected).toBe(false)
+    expect(await savings()).toEqual([])
+  })
+
+  it('does not start a second time while one is going on', async () => {
+    const windowId = await openSignedIn()
+    const going = await startSaving()
+    expect((await done(windowId)).body.connected).toBe(true)
+    expect((await savings()).map((r) => r.id)).toEqual([going.id])
+    expect(world.enqueued).toEqual([])
+  })
+
+  it('starts when the one before was lost with its server, and ends that one', async () => {
+    const lost = await world.repo.createRun({ projectId: P1, startedBy: null, scope: 'all', source: 'app', kind: 'collect', server: 'railway:another' })
+    await world.repo.updateRun(lost.id, { status: 'capturing', lastSeenAt: new Date(Date.now() - 11 * 60_000).toISOString() })
+    await done(await openSignedIn())
+    const [now, before] = await savings()
+    expect(now).toMatchObject({ status: 'queued', server: TEST_SERVER })
+    expect(before).toMatchObject({ id: lost.id, status: 'failed', error: "Saving the app's screens was cut off: its server stopped." })
+    expect(before.finishedAt).not.toBeNull()
+  })
+
+  it('does not start for an audit that was submitted: its answers can no longer change', async () => {
+    world.audit.submission.set(P1, 'pending_review')
+    expect((await done(await openSignedIn())).body.connected).toBe(true)
+    expect(await savings()).toEqual([])
+  })
+
+  it("leaves the account connected when it can't be started, and logs that", async () => {
+    vi.spyOn(world.repo, 'createRun').mockRejectedValue(new Error('store down'))
+    const res = await done(await openSignedIn())
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ connected: true, canKeep: false, note: null })
+    expect(await account()).toMatchObject({ connection: 'connected' })
+    expect(vi.mocked(console.error).mock.calls.flat().join(' ')).toContain('store down')
+  })
+})
+
+describe("while the app's screens are being saved", () => {
+  let secondId: string
+
+  beforeEach(async () => {
+    await connected()
+    const added = await post(accounts(), { label: 'Adult 30', ageGroup: 'adult', age: 30, loginName: app.adult.loginName, password: 'Adult-Pass-222', handles: ['adult30'] })
+    secondId = added.body.account.id as string
+    await startSaving()
+  })
+
+  const remove = (id: string) => request(world.app).delete(`${accounts()}/${id}`).set(as('auditor'))
+
+  it('a second account can be connected', async () => {
+    expect((await connect(secondId)).status).toBe(201)
+  })
+
+  it('a connected one is neither checked nor given another login, with the reason', async () => {
+    for (const res of [await checkAgain(), await connect(), await edit({ password: 'New-Pass-222' })]) {
+      expect(res.status).toBe(409)
+      expect(res.body).toEqual({ error: SAVING })
+    }
+  })
+
+  it('neither is removed, with the reason', async () => {
+    for (const id of [accountId, secondId]) {
+      const res = await remove(id)
+      expect(res.status).toBe(409)
+      expect(res.body).toEqual({ error: SAVING })
+      expect(await world.appRepo.getTestAccount(id)).not.toBeNull()
+    }
+  })
+
+  it('a check can be started: it waits its turn', async () => {
+    expect((await post(`/api/projects/${P1}/app-runs`, { itemIds: ['item-1'] })).status).toBe(202)
+  })
+})
+
+describe("while another project saves the app's screens with the shared accounts", () => {
+  const IN_USE = "A check on another project is using the test accounts. Try again once it's finished."
+
+  beforeEach(async () => {
+    await connected()
+    await world.appRepo.linkAppSource(P3, (await world.appRepo.getAppSource(P1))!, USERS.auditorP3.userId)
+    await startSaving(P3)
+  })
+
+  it('they are neither checked nor removed where they belong', async () => {
+    for (const res of [await checkAgain(), await request(world.app).delete(`${accounts()}/${accountId}`).set(as('auditor'))]) {
+      expect(res.status).toBe(409)
+      expect(res.body).toEqual({ error: IN_USE })
+    }
+  })
+
+  it('that project keeps using them until it has finished', async () => {
+    const res = await request(world.app)
+      .put(`/api/projects/${P3}/app-source`)
+      .set(as('auditorP3'))
+      .send({ appUrl: 'https://example.com', loginDomains: [] })
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual({ error: SAVING })
+    expect((await world.appRepo.getAppSource(P3))?.sharedFromProjectId).toBe(P1)
   })
 })
 
@@ -392,7 +526,10 @@ describe('the evidence feature as the server builds it', () => {
 describe('what the server says', () => {
   it('holds no password, login cookie or saved sign-in, in an answer or a log', async () => {
     const windowId = await openSignedIn()
-    const answers = [await done(windowId), await checkAgain(), await edit({ label: 'Teen B' })]
+    const first = await done(windowId)
+    const [saving] = await savings()
+    await world.repo.updateRun(saving.id, { status: 'completed' })
+    const answers = [first, await checkAgain(), await edit({ label: 'Teen B' })]
     app.social.setMode({ expireSessions: true })
     const kept = sidOf(await (await store()).load(accountId))!
     const blob = (await world.appRepo.getSavedSignIn(accountId))!

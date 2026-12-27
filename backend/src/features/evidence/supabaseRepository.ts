@@ -135,7 +135,7 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
     projectId: string,
     statuses?: string[],
   ): Promise<EvidenceRun | null> {
-    let q = admin.from('Evidence_Run').select('*').eq('projectId', projectId)
+    let q = admin.from('Evidence_Run').select('*').eq('projectId', projectId).neq('kind', 'collect')
     if (statuses) q = q.in('status', statuses)
     const row = unwrap(op, await q.order('createdAt', { ascending: false }).limit(1).maybeSingle())
     return row ? toRun(row) : null
@@ -241,7 +241,7 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
     latestResultRun: (projectId) => latestWhere('latestResultRun', projectId, RESULT),
     async latestResultRunOfSource(projectId, source) {
       // A run stored before sources existed has none, and was a pages run.
-      let q = admin.from('Evidence_Run').select('*').eq('projectId', projectId).in('status', RESULT)
+      let q = admin.from('Evidence_Run').select('*').eq('projectId', projectId).neq('kind', 'collect').in('status', RESULT)
       q = source === 'pages' ? q.or('source.eq.pages,source.is.null') : q.eq('source', source)
       const row = unwrap('latestResultRunOfSource', await q.order('createdAt', { ascending: false }).limit(1).maybeSingle())
       return row ? toRun(row) : null
@@ -251,11 +251,25 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
         .from('Evidence_Run')
         .select('id', { count: 'exact', head: true })
         .eq('projectId', projectId)
+        .neq('kind', 'collect')
         .gte('createdAt', iso)
       if (res.error) throw new Error(`countRunsSince: ${res.error.message}`)
       return res.count ?? 0
     },
     activeRun: (projectId) => latestWhere('activeRun', projectId, ACTIVE),
+    async listCollectRuns(projectId, limit) {
+      const rows = unwrap(
+        'listCollectRuns',
+        await admin
+          .from('Evidence_Run')
+          .select('*')
+          .eq('projectId', projectId)
+          .eq('kind', 'collect')
+          .order('createdAt', { ascending: false })
+          .limit(limit),
+      )
+      return (rows ?? []).map(toRun)
+    },
     async beatRuns(server, ids, at) {
       if (ids.length === 0) return []
       const rows = unwrap(

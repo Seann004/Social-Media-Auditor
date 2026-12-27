@@ -173,10 +173,14 @@ export const usesAccounts = (run: EvidenceRun): boolean => run.source === 'app' 
 
 /**
  * Whether the account can't be signed in or checked now. `active`: the runs still going where it is used. A run has stopped
- * using an account that needs reconnecting, so that one can be reconnected at any time.
+ * using an account that needs reconnecting, so that one can be reconnected at any time. Saving the screens and auditing a whole
+ * checklist open connected accounts only, so any other one can be connected meanwhile; and a run that waits for another day uses none.
  */
-export function isAccountInUse(account: Pick<TestAccount, 'connection'>, active: readonly EvidenceRun[]): boolean {
-  return account.connection !== 'needs_reconnect' && active.some(usesAccounts)
+export function isAccountInUse(account: Pick<TestAccount, 'connection'>, active: readonly EvidenceRun[], now: number = Date.now()): boolean {
+  if (account.connection === 'needs_reconnect') return false
+  const waits = (run: EvidenceRun): boolean => run.resumeAfter !== null && Date.parse(run.resumeAfter) > now
+  const opensConnectedOnly = (run: EvidenceRun): boolean => run.kind === 'collect' || run.kind === 'audit'
+  return active.some((run) => usesAccounts(run) && !waits(run) && (account.connection === 'connected' || !opensConnectedOnly(run)))
 }
 
 export const ALL_NEED_RECONNECTING = 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.'

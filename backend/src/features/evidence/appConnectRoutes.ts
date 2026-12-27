@@ -16,14 +16,16 @@ import { INPUT_FAILED, isWindowInUse, openSignInWindow, signInWindowOf, WINDOW_G
 import type { AppSource, TestAccount } from './appTypes.js'
 import { toTestAccountView } from './appViews.js'
 import type { ProjectAccess } from './auditData.js'
+import { activeRunsOf, collectAfterConnect } from './autoAuditStart.js'
 import { getBrowser } from './browser.js'
 import { logCaptureFailure } from './captureLog.js'
-import { fail, invalid, notFound, route, type ProjectGate } from './routeSupport.js'
-import { PROJECT_BUSY, sweepStaleRuns, type SweepDeps } from './runStart.js'
+import { fail, invalid, notFound, route, sessionOf, type ProjectGate } from './routeSupport.js'
+import { PROJECT_BUSY, type SweepDeps } from './runStart.js'
 import { redactUrl } from './secrets.js'
 import type { EvidenceRun } from './types.js'
 
-export const RUN_ACTIVE = "A check is running on this project. Try again once it's finished."
+const RUN_ACTIVE = "A check is running on this project. Try again once it's finished."
+export const SAVING_SCREENS = "The app's screens are being saved. Try again once that's finished."
 export const IN_USE_ELSEWHERE = "A check on another project is using the test accounts. Try again once it's finished."
 const NO_APP_ADDRESS = "Save the app's address first."
 const NEVER_CONNECTED = 'Connect this account first.'
@@ -45,19 +47,25 @@ export interface ConnectRouteCtx {
 
 type BusyDeps = SweepDeps & { appRepo: AppRepository }
 
-/** The checks that other projects run with the test accounts of this one. */
-export async function checksElsewhere(deps: BusyDeps, holderProjectId: string): Promise<EvidenceRun[]> {
+/** Whether `runs` only save the app's screens. */
+export const isSavingOnly = (runs: readonly EvidenceRun[]): boolean => runs.every((run) => run.kind === 'collect')
+
+/** Why accounts that this project's `runs` use have to be left alone, as a sentence. */
+export const whyInUse = (runs: readonly EvidenceRun[]): string => (isSavingOnly(runs) ? SAVING_SCREENS : RUN_ACTIVE)
+
+/** What other projects do with the test accounts of this one now: checks, audits and savings of the app's screens. */
+export async function runsElsewhere(deps: BusyDeps, holderProjectId: string): Promise<EvidenceRun[]> {
   const projects = await deps.appRepo.listSharingProjects(holderProjectId)
-  const active = await Promise.all(projects.map((id) => sweepStaleRuns(deps, id)))
-  return active.flatMap((run) => (run !== null && usesAccounts(run) ? [run] : []))
+  const active = await Promise.all(projects.map((id) => activeRunsOf(deps, id)))
+  return active.flat().filter(usesAccounts)
 }
 
 /** Why the account can't be signed in, checked or given another login now, as a sentence, or null. Ask it under the project's lock. */
 export async function whyAccountIsBusy(deps: BusyDeps, account: TestAccount): Promise<string | null> {
   if (await isWindowInUse(account.projectId)) return WINDOW_OPEN
-  const active = await sweepStaleRuns(deps, account.projectId)
-  if (isAccountInUse(account, active === null ? [] : [active])) return RUN_ACTIVE
-  return isAccountInUse(account, await checksElsewhere(deps, account.projectId)) ? IN_USE_ELSEWHERE : null
+  const using = (await activeRunsOf(deps, account.projectId)).filter((run) => isAccountInUse(account, [run]))
+  if (using.length > 0) return whyInUse(using)
+  return isAccountInUse(account, await runsElsewhere(deps, account.projectId)) ? IN_USE_ELSEWHERE : null
 }
 
 interface FreeAccount {
@@ -158,6 +166,7 @@ export function addConnectRoutes(router: Router, ctx: ConnectRouteCtx): void {
           onConnected: async (note) => {
             await recordConnection(appRepo, account.id, { connection: 'connected', note, at: new Date().toISOString() })
           },
+          afterClosed: () => collectAfterConnect(deps, projectId, sessionOf(res).userId),
         }),
       )
       if (window !== null) res.status(201).json({ windowId: window.id })

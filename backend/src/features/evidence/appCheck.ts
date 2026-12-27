@@ -92,6 +92,11 @@ export interface CheckInput {
    * a full sweep per account, so a "no" can rest on it. Only pages are opened; nothing is switched or saved. Needs autoOpenSettings.
    */
   tour?: boolean
+  /**
+   * More pages to open for each account once its settings walk is done and written down, such as the app's main pages. Asked with the
+   * paths the account has seen or tried so far. Each is opened as the walk opens a page, with what it leads to in the settings.
+   */
+  pagesAfterWalk?: (opened: ReadonlySet<string>) => readonly string[]
 }
 
 export interface CheckDeps {
@@ -120,9 +125,10 @@ export interface CheckDeps {
   /**
    * Wait this long for a bot check or captcha to clear before stopping. It may clear by itself, or a person may
    * clear it: in the auditor's own Chrome window ('own_chrome', the default) or in the live view of a website run
-   * ('live_view'); the AI never does. Off when not given: the check stops at once.
+   * ('live_view'); the AI never does. 'nobody': only a check that clears by itself is waited for, and no person is asked.
+   * Off when not given: the check stops at once.
    */
-  blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' }
+  blockWait?: { maxMs: number; pollMs: number; where?: 'own_chrome' | 'live_view' | 'nobody' }
   /** The settings tour's limit of sections per account; APP_TOUR_MAX_SECTIONS when not given. */
   tourMaxSections?: number
   /** Searches help pages with SafetyAudit's own signed-out reader, for the search_help action. Without it, that action is refused. */
@@ -131,6 +137,7 @@ export interface CheckDeps {
 
 const BLOCK_CLEARED = 'A bot check showed; it cleared (a person may have solved it) and the check carried on.'
 const BLOCK_CLEARED_BY_PERSON = 'A bot check showed; a person on the project cleared it in the live view, and the check carried on.'
+const BLOCK_CLEARED_BY_ITSELF = 'A bot check showed and cleared by itself.'
 
 /** How long the wait is, in words. */
 const waitWords = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minute(s)` : `${Math.round(ms / 1000)} seconds`)
@@ -612,8 +619,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   }
 
   /**
-   * In own-Chrome mode, at a block page, records that the check waits for the person and prints it, then waits for the page to clear,
-   * re-reading it. When it clears, records that and view is the page behind it. Does nothing outside own-Chrome mode.
+   * With waiting on, at a block page: records that the check waits for the person and prints it, then waits for the page to clear,
+   * re-reading it. When it clears, records that and view is the page behind it. With nobody to wait for, only the clearing is recorded.
    */
   async function waitOutBlock(): Promise<void> {
     const block = view === null ? null : detectBlock(view)
@@ -621,7 +628,13 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (block === null || limits === undefined) return
     // A locked account cannot be cleared on the page; after a wait nobody watched, nobody is there to clear the next one.
     if (!isClearableBlock(block) || !mayWait(input.run.id)) return
-    const detail = waitingDetail(block, limits.maxMs, limits.where ?? 'own_chrome')
+    const where = limits.where ?? 'own_chrome'
+    if (where === 'nobody') {
+      if (!(await waitForBlockToClear(limits))) return
+      await record({ action: SYSTEM_STEP, outcome: 'done', detail: BLOCK_CLEARED_BY_ITSELF, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
+      return
+    }
+    const detail = waitingDetail(block, limits.maxMs, where)
     console.warn(`[appCheck] run ${input.run.id}: ${detail}`)
     await record({ action: SYSTEM_STEP, outcome: 'done', detail, refusalReason: null, view, screenshot: await shoot(), description: READ_PAGE })
     startWait(input.run.id, block, limits.maxMs)
@@ -1003,10 +1016,35 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     return false
   }
 
+  /** Opens the sections left, up to the walk's limit. A block page that clears doesn't end it. True when the tour must stop. */
+  async function walkSections(): Promise<boolean> {
+    openLimit = autoOpenSteps + (deps.tourMaxSections ?? APP_TOUR_MAX_SECTIONS)
+    let wasBlocked: boolean
+    do {
+      await openSettingsByItself()
+      wasBlocked = view !== null && detectBlock(view) !== null
+      if (await tourBlocked()) return true
+    } while (wasBlocked)
+    return false
+  }
+
+  /** Opens the pages the run wants besides the settings (see `CheckInput.pagesAfterWalk`). Sections left over at the walk's limit stay left. */
+  async function openPagesAfterWalk(): Promise<void> {
+    const mine = accountKey('')
+    const opened = [...seenPaths, ...triedPaths].filter((key) => key.startsWith(mine)).map((key) => key.slice(mine.length))
+    const pages = signal.aborted ? [] : (input.pagesAfterWalk?.(new Set(opened)) ?? [])
+    if (pages.length === 0) return
+    triedPaths = new Set([...triedPaths, ...untriedKeys()])
+    settingsLinks = new Map([...settingsLinks, ...pages.map((url) => [accountKey(pathOf(url)), { name: '', url, place: true }] as const)])
+    await walkSections()
+  }
+
   /** Tours one account's settings: its sections are opened from the page in view, or else from the app's start page. */
   async function tourAccount(who: AgentAccount): Promise<void> {
     await switchAccount({ type: 'switch_account', account: who.label })
     if (account?.id !== who.id) return
+    // Only the page behind a bot check tells whether the account is signed in.
+    if (shouldBeSignedIn(who) && view !== null && !showsSignInForm(view) && (await tourBlocked())) return
     await arrive()
     if (pool.stateOf(who.id).unusable !== null) return
     if (view !== null) noteSettingsLinks(view)
@@ -1019,10 +1057,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       if (await tourBlocked()) return
       if (!hasUntriedSections() && (await openMenusForSettings())) return
     }
-    openLimit = autoOpenSteps + (deps.tourMaxSections ?? APP_TOUR_MAX_SECTIONS)
-    await openSettingsByItself()
-    if (await tourBlocked()) return
+    if (await walkSections()) return
     await recordFullSweep()
+    await openPagesAfterWalk()
   }
 
   /** The settings tour (see `CheckInput.tour`): untouched accounts first. Its steps cost the AI none of its own. */

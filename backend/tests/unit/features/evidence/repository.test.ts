@@ -155,6 +155,44 @@ describe.each(variants)('evidence repository (%s)', (variant, factory) => {
     expect(await h.repo.countRunsSince(h.projectId, '2999-01-01T00:00:00.000Z')).toBe(0)
   })
 
+  it('a run that saves screens is in none of the lookups of the other runs, while it goes on or after it', async () => {
+    const check = await newRun({ source: 'app' })
+    await h.repo.updateRun(check.id, { status: 'completed' })
+    const saving = await newRun({ source: 'app', kind: 'collect' })
+    expect(await h.repo.activeRun(h.projectId)).toBeNull()
+    expect((await h.repo.latestRun(h.projectId))?.id).toBe(check.id)
+    await h.repo.updateRun(saving.id, { status: 'completed' })
+    expect((await h.repo.latestRun(h.projectId))?.id).toBe(check.id)
+    expect((await h.repo.latestResultRun(h.projectId))?.id).toBe(check.id)
+    expect((await h.repo.latestResultRunOfSource(h.projectId, 'app'))?.id).toBe(check.id)
+    expect(await h.repo.countRunsSince(h.projectId, '2000-01-01T00:00:00.000Z')).toBe(1)
+  })
+
+  it('an audit is in all of them, as a check is', async () => {
+    const audit = await newRun({ source: 'app', kind: 'audit' })
+    expect((await h.repo.activeRun(h.projectId))?.id).toBe(audit.id)
+    await h.repo.updateRun(audit.id, { status: 'partial' })
+    expect((await h.repo.latestRun(h.projectId))?.id).toBe(audit.id)
+    expect((await h.repo.latestResultRun(h.projectId))?.id).toBe(audit.id)
+    expect((await h.repo.latestResultRunOfSource(h.projectId, 'app'))?.id).toBe(audit.id)
+    expect(await h.repo.countRunsSince(h.projectId, '2000-01-01T00:00:00.000Z')).toBe(1)
+  })
+
+  it('listCollectRuns gives the runs that save screens only, newest first, whatever became of them', async () => {
+    expect(await h.repo.listCollectRuns(h.projectId, 5)).toEqual([])
+    const first = await newRun({ source: 'app', kind: 'collect' })
+    await h.repo.updateRun(first.id, { status: 'failed' })
+    await newRun({ source: 'app' })
+    const second = await newRun({ source: 'app', kind: 'collect' })
+    const third = await newRun({ source: 'app', kind: 'collect' })
+    await h.repo.updateRun(third.id, { status: 'partial', jobState: { walked: ['a-1'] } })
+    const found = await h.repo.listCollectRuns(h.projectId, 5)
+    expect(found.map((r) => r.id)).toEqual([third.id, second.id, first.id])
+    expect(found[0]).toMatchObject({ kind: 'collect', status: 'partial', jobState: { walked: ['a-1'] } })
+    expect((await h.repo.listCollectRuns(h.projectId, 2)).map((r) => r.id)).toEqual([third.id, second.id])
+    expect(await h.repo.listCollectRuns(randomUUID(), 5)).toEqual([])
+  })
+
   it('saves and reads the source and the latest permission', async () => {
     expect(await h.repo.getSource(h.projectId)).toBeNull()
     expect(await h.repo.getPermission(h.projectId)).toBeNull()

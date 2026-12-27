@@ -4,6 +4,7 @@ import type { RunSource } from './appTypes.js'
 import type { AuditData } from './auditData.js'
 import {
   APP_RUN_TIMEOUT_MS,
+  COLLECT_TIMEOUT_MS,
   LOCKED_SUBMISSION_STATUSES,
   maxRunsPerProjectPerDay,
   MAX_STALE_SWEEP,
@@ -53,8 +54,9 @@ const CODE_NOT_CONFIGURED = "Reading code repositories isn't configured on this 
 
 const refuse = (status: 400 | 404 | 409 | 429, error: string): StartOutcome => ({ ok: false, status, error })
 
-/** How long a run may take: an app run has its own, longer limit. A repo run has a pages run's. */
-export function runTimeoutMsOf(run: Pick<EvidenceRun, 'source'>): number {
+/** How long a run may take: an app run has its own, longer limit, and so has one turn of saving an app's screens. A repo run has a pages run's. */
+export function runTimeoutMsOf(run: Pick<EvidenceRun, 'source'> & Partial<Pick<EvidenceRun, 'kind'>>): number {
+  if (run.kind === 'collect') return COLLECT_TIMEOUT_MS
   return run.source === 'app' ? APP_RUN_TIMEOUT_MS : RUN_TIMEOUT_MS
 }
 

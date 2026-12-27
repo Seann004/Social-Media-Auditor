@@ -51,6 +51,11 @@ export interface SavedSignInStore {
   load(accountId: string): Promise<SavedSignIn | null>
   /** Keeps the app's part of this sign-in (nothing left clears it). False when it could not be stored. Never throws. */
   save(accountId: string, signIn: SavedSignIn): Promise<boolean>
+  /**
+   * Whether somebody else stored another sign-in for the account since this store last loaded or saved it, as a person does who
+   * connects it again. Null when that can't be said: it did neither, or the stored one can't be read. Never throws.
+   */
+  replacedSince?(accountId: string): Promise<boolean | null>
 }
 
 const cookieSchema = z.object({
@@ -150,10 +155,16 @@ function logFailure(what: string, appUrl: string, err: unknown): void {
 
 export function createSignInStore(opts: { repo: SignInRepo; key: Buffer; projectId: string; app: AppSource }): SavedSignInStore {
   const { repo, key, projectId, app } = opts
+  /** Each account's sealed sign-in as this store last read or wrote it: no two are sealed alike. Replaced, never changed in place. */
+  let known: ReadonlyMap<string, string | null> = new Map()
+  const remember = (accountId: string, blob: string | null): void => {
+    known = new Map(known).set(accountId, blob)
+  }
   return {
     async load(accountId) {
       try {
         const blob = await repo.getSavedSignIn(accountId)
+        remember(accountId, blob)
         return blob === null ? null : openSignIn(blob, key, projectId, accountId)
       } catch (err) {
         logFailure('Could not load a saved sign-in', app.appUrl, err)
@@ -164,11 +175,23 @@ export function createSignInStore(opts: { repo: SignInRepo; key: Buffer; project
       try {
         const kept = inAppScope(signIn, app.appUrl, app.loginDomains)
         const empty = kept.cookies.length === 0 && kept.origins.length === 0
-        await repo.setSavedSignIn(accountId, empty ? null : sealSignIn(kept, key, projectId, accountId))
+        const blob = empty ? null : sealSignIn(kept, key, projectId, accountId)
+        await repo.setSavedSignIn(accountId, blob)
+        remember(accountId, blob)
         return true
       } catch (err) {
         logFailure('Could not save a sign-in', app.appUrl, err)
         return false
+      }
+    },
+    async replacedSince(accountId) {
+      const mine = known.get(accountId)
+      if (mine === undefined) return null
+      try {
+        return (await repo.getSavedSignIn(accountId)) !== mine
+      } catch (err) {
+        logFailure('Could not look at a saved sign-in', app.appUrl, err)
+        return null
       }
     },
   }

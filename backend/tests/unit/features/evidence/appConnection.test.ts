@@ -293,7 +293,20 @@ describe('isAccountInUse', () => {
     expect(isAccountInUse({ connection: 'connected' }, [{ ...run, ...over }])).toBe(false)
   })
 
-  it('one that needs reconnecting never is: a run has stopped using it', () => {
-    expect(isAccountInUse({ connection: 'needs_reconnect' }, [run])).toBe(false)
+  it.each(['check', 'collect', 'audit'] as const)('one that needs reconnecting never is: a run of kind %s has stopped using it', (kind) => {
+    expect(isAccountInUse({ connection: 'needs_reconnect' }, [{ ...run, kind }])).toBe(false)
+  })
+
+  it.each(['collect', 'audit'] as const)('one that was never connected can be connected during a run of kind %s, which opens connected ones only', (kind) => {
+    expect(isAccountInUse({ connection: 'not_connected' }, [{ ...run, kind }])).toBe(false)
+    expect(isAccountInUse({ connection: 'connected' }, [{ ...run, kind }])).toBe(true)
+    expect(isAccountInUse({ connection: 'not_connected' }, [{ ...run, kind }, { ...run, kind: 'check' }])).toBe(true)
+  })
+
+  it('is free while a run waits for another day', () => {
+    const now = Date.parse('2026-12-27T08:00:00.000Z')
+    const waitsUntil = (ms: number): EvidenceRun => ({ ...run, kind: 'audit', status: 'queued', resumeAfter: new Date(now + ms).toISOString() })
+    expect(isAccountInUse({ connection: 'connected' }, [waitsUntil(60_000)], now)).toBe(false)
+    expect(isAccountInUse({ connection: 'connected' }, [waitsUntil(-1)], now)).toBe(true)
   })
 })

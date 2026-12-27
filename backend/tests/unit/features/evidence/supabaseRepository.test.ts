@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { SUPABASE_NETWORK_RETRY_DELAYS_MS, SUPABASE_READ_PAGE_SIZE } from '../../../../src/features/evidence/config.js'
+import type { EvidenceRepository } from '../../../../src/features/evidence/repository.js'
 import { createSupabaseRepository, createSupabaseScreenshotStore } from '../../../../src/features/evidence/supabaseRepository.js'
 import { cappedTable, newReads } from '../../../helpers/cappedTable.js'
 
@@ -170,6 +171,30 @@ describe('supabase repository without a database', () => {
 
     it.each(['getRun', 'getPage', 'getSuggestion', 'getQuote'] as const)('%s still throws on any other error', async (method) => {
       await expect(repoWith(downError)[method]('abc')).rejects.toThrow(/down/)
+    })
+  })
+
+  describe('runs that save screens', () => {
+    const readWith = async (read: (repo: EvidenceRepository) => Promise<unknown>): Promise<string[]> => {
+      const log: string[] = []
+      await read(createSupabaseRepository({ from: () => builder({ data: null, count: 0, error: null }, log, 'q') } as unknown as SupabaseClient))
+      return log
+    }
+    const lookups: [string, (repo: EvidenceRepository) => Promise<unknown>][] = [
+      ['latestRun', (repo) => repo.latestRun('p')],
+      ['latestResultRun', (repo) => repo.latestResultRun('p')],
+      ['latestResultRunOfSource', (repo) => repo.latestResultRunOfSource('p', 'app')],
+      ['activeRun', (repo) => repo.activeRun('p')],
+      ['countRunsSince', (repo) => repo.countRunsSince('p', '2026-01-01T00:00:00.000Z')],
+    ]
+
+    it.each(lookups)('%s leaves them out', async (_name, read) => {
+      expect(await readWith(read)).toContain('q.neq(kind,collect)')
+    })
+
+    it('listCollectRuns asks for them only, the newest first', async () => {
+      const log = await readWith((repo) => repo.listCollectRuns('p', 5))
+      expect(log).toEqual(expect.arrayContaining(['q.eq(projectId,p)', 'q.eq(kind,collect)', 'q.order(createdAt,)', 'q.limit()']))
     })
   })
 

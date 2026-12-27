@@ -9,6 +9,7 @@ import {
   type SavedCookie,
   type SavedOrigin,
   type SavedSignIn,
+  type SavedSignInStore,
   type SignInRepo,
 } from '../../../../src/features/evidence/appSignIn.js'
 import { SIGN_IN_MAX_BYTES } from '../../../../src/features/evidence/config.js'
@@ -173,6 +174,75 @@ describe('createSignInStore', () => {
   it('loads nothing for an account with nothing saved', async () => {
     const store = createSignInStore({ repo: memoryRepo(), key: KEY, projectId: PROJECT, app })
     expect(await store.load(ACCOUNT)).toBeNull()
+  })
+
+  describe('whether somebody else stored another sign-in since', () => {
+    const other: SavedSignIn = { cookies: [cookie('sid', '.app.test', 'session-789')], origins: [] }
+    const world = (): { store: SavedSignInStore; elsewhere: SavedSignInStore; repo: ReturnType<typeof memoryRepo> } => {
+      const repo = memoryRepo()
+      const storeOf = (): SavedSignInStore => createSignInStore({ repo, key: KEY, projectId: PROJECT, app })
+      return { store: storeOf(), elsewhere: storeOf(), repo }
+    }
+
+    it("can't be said by a store that has neither loaded nor saved the account's", async () => {
+      const { store, elsewhere } = world()
+      await elsewhere.save(ACCOUNT, SIGN_IN)
+      expect(await store.replacedSince?.(ACCOUNT)).toBeNull()
+    })
+
+    it('is no after loading it, and after saving it', async () => {
+      const { store, elsewhere } = world()
+      await elsewhere.save(ACCOUNT, SIGN_IN)
+      await store.load(ACCOUNT)
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(false)
+      await store.save(ACCOUNT, other)
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(false)
+    })
+
+    it('is yes once another store saved one, also the same one again, and no after loading that one', async () => {
+      const { store, elsewhere } = world()
+      await store.save(ACCOUNT, SIGN_IN)
+      await elsewhere.save(ACCOUNT, SIGN_IN)
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(true)
+      await store.load(ACCOUNT)
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(false)
+    })
+
+    it('counts a first sign-in where there was none, and one that was cleared', async () => {
+      const { store, elsewhere, repo } = world()
+      await store.load(ACCOUNT)
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(false)
+      await elsewhere.save(ACCOUNT, SIGN_IN)
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(true)
+      await store.load(ACCOUNT)
+      repo.blobs.set(ACCOUNT, null)
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(true)
+    })
+
+    it("is asked for each account on its own, and isn't changed by a save that failed", async () => {
+      const { store, elsewhere, repo } = world()
+      await store.save(ACCOUNT, SIGN_IN)
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const write = vi.spyOn(repo, 'setSavedSignIn').mockRejectedValueOnce(new Error('db down'))
+      expect(await store.save(ACCOUNT, other)).toBe(false)
+      write.mockRestore()
+      error.mockRestore()
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(false)
+      await elsewhere.save('account-2', other)
+      expect(await store.replacedSince?.(ACCOUNT)).toBe(false)
+      expect(await store.replacedSince?.('account-2')).toBeNull()
+    })
+
+    it("can't be said when the database doesn't answer, and the log has only the kind of error", async () => {
+      const { store, repo } = world()
+      await store.save(ACCOUNT, SIGN_IN)
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      vi.spyOn(repo, 'getSavedSignIn').mockRejectedValueOnce(new Error('db down with session-123'))
+      expect(await store.replacedSince?.(ACCOUNT)).toBeNull()
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(error.mock.calls)).not.toContain('session-123')
+      error.mockRestore()
+    })
   })
 
   it("says so when the database refuses, which is not the same as nothing saved, and tells only the kind of error", async () => {

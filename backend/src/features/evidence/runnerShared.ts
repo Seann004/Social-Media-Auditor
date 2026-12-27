@@ -9,7 +9,9 @@ import type { AssessInput, AssessItem, AssessOutput } from './assess.js'
 import type { AuditData } from './auditData.js'
 import type { EvidenceNotices } from './evidenceNotices.js'
 import type { CaptureOptions } from './capture.js'
+import { SHARED_SITTING_MS, SITTING_MS } from './config.js'
 import type { HighlightOptions } from './highlight.js'
+import type { RunQueue } from './queue.js'
 import type { GithubFetcher } from './repoFetch.js'
 import type { RepoRepository } from './repoRepository.js'
 import type { EvidenceRepository, RunPatch, ScreenshotStore } from './repository.js'
@@ -77,6 +79,10 @@ export interface RunnerDeps {
   runTimeoutMs?: number
   /** Waits between tries at an update that failed. For tests. Defaults to RUN_UPDATE_RETRY_DELAYS_MS. */
   retryDelaysMs?: readonly number[]
+  /** This server's queue, in which a long job lines up again for its next turn. Without it, the keeper takes the job up again. */
+  queue?: Pick<RunQueue, 'enqueue' | 'waitingCount'> | null
+  /** For tests. Defaults to the clock. */
+  now?: () => number
 }
 
 export type ResolvedDeps = Required<Omit<RunnerDeps, 'runTimeoutMs' | 'code'>> & { code: ResolvedCodeDeps | null }
@@ -96,6 +102,16 @@ export interface RunCtx extends RunHandle {
   robots: RobotsChecker | null
   /** The browser of this run, started on first use. */
   browser(): Promise<Browser>
+}
+
+/** How a job ended: the run is over, or it is queued again and goes on in its next turn. */
+export type JobEnd = 'over' | 'again'
+
+/** Whether a long job that has worked since then should let others go first: after an hour, or after 20 minutes when a run waits. */
+export function isSittingOver(ctx: Pick<RunCtx, 'deps'>, since: number): boolean {
+  const { queue, now } = ctx.deps
+  const isAnyWaiting = (queue?.waitingCount() ?? 0) > 0
+  return now() - since >= (isAnyWaiting ? SHARED_SITTING_MS : SITTING_MS)
 }
 
 /** The run was ended elsewhere, or deleted with its project, while the job was running. The job ends without a word. */

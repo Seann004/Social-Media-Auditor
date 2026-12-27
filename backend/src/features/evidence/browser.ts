@@ -439,7 +439,12 @@ export interface GuardedContextOptions {
   documentGuard?: UrlGuard
   /** Own-Chrome mode (see isOwnChrome): allowed requests are loaded by the browser, under its own identity. */
   ownBrowser?: boolean
+  /** How tall the window is, in pixels. Default: the browser's own size. */
+  windowHeight?: number
 }
+
+/** As wide as the browser's own window, so that a page is laid out alike whatever its height. */
+const WINDOW_WIDTH = 1_280
 
 /** Contexts in own-Chrome mode, so gotoGuarded lets the browser load their navigations itself. */
 const ownBrowserContexts = new WeakSet<BrowserContext>()
@@ -452,7 +457,12 @@ const ownBrowserContexts = new WeakSet<BrowserContext>()
 export async function createGuardedContext(browser: Browser, guard: UrlGuard, opts: GuardedContextOptions = {}): Promise<GuardedContext> {
   const ownBrowser = opts.ownBrowser ?? false
   // A real Chrome keeps its own identity: the audit's bot name is what gets it blocked.
-  const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false, ...(ownBrowser ? {} : { userAgent: USER_AGENT }) })
+  const context = await browser.newContext({
+    serviceWorkers: 'block',
+    acceptDownloads: false,
+    ...(ownBrowser ? {} : { userAgent: USER_AGENT }),
+    ...(opts.windowHeight === undefined ? {} : { viewport: { width: WINDOW_WIDTH, height: opts.windowHeight } }),
+  })
   if (ownBrowser) ownBrowserContexts.add(context)
   const { violations } = await putGuardOn(context, guard, { ...opts, ownBrowser })
   return { context, violations }
@@ -730,6 +740,8 @@ export interface RunContextOptions {
   ownBrowser?: boolean
   /** Own-Chrome mode: use the browser's own profile (borrowGuardedContext) instead of a fresh context. */
   borrowProfile?: boolean
+  /** As in GuardedContextOptions. A borrowed profile keeps its own size. */
+  windowHeight?: number
 }
 
 type Opened = GuardedContext & { release?: () => Promise<void> }
@@ -744,7 +756,7 @@ export async function openRunContext(opts: RunContextOptions): Promise<RunContex
   const guardOpts = { followPageRedirects: opts.followPageRedirects, documentGuard: opts.documentGuard }
   const opening: Promise<Opened> = opts.borrowProfile
     ? borrowGuardedContext(opts.browser, opts.guard, guardOpts)
-    : createGuardedContext(opts.browser, opts.guard, { ...guardOpts, ownBrowser: opts.ownBrowser })
+    : createGuardedContext(opts.browser, opts.guard, { ...guardOpts, ownBrowser: opts.ownBrowser, windowHeight: opts.windowHeight })
   try {
     const opened = await withinTimeoutOrAbort(opening, opts.timeoutMs, 'Opening a browser context', opts.aborted)
     if (opened !== null) return withEnd(opened, signal, logUrl)

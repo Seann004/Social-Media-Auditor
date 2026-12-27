@@ -45,6 +45,8 @@ export interface SignInWindowInput {
   confirm(signIn: SavedSignIn): Promise<ConfirmedSignIn>
   /** The account's sign-in is kept: writes down that it is connected. `note`: set when only a person could tell. */
   onConnected(note: string | null): Promise<void>
+  /** The account is connected and the window has closed, so the account can be opened elsewhere. Must not throw. */
+  afterClosed?(): Promise<void>
   idleMs?: number
   openMs?: number
   /** Which addresses count as a bot-check provider's. Default: isCaptchaProviderUrl. */
@@ -200,6 +202,7 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
       return refuse(NOT_SAVED)
     }
     await close()
+    await input.afterClosed?.()
     return { connected: true, canKeep: false, note }
   }
 

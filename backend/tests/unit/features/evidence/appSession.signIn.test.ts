@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
-import { createSessionPool, type AppSession, type AppSessionPool } from '../../../../src/features/evidence/appSession.js'
+import { createSessionPool, type AppSession, type AppSessionPool, type SessionPoolOptions } from '../../../../src/features/evidence/appSession.js'
 import { takeSignIn, type SavedSignIn, type SavedSignInStore } from '../../../../src/features/evidence/appSignIn.js'
 import type { AppElement, AppView, TestAccount } from '../../../../src/features/evidence/appTypes.js'
 
@@ -17,17 +17,21 @@ interface FakeStore extends SavedSignInStore {
   loads: string[]
   /** The accounts saved, in order. */
   saves: string[]
+  /** A person's sign-in window stores another sign-in, while a run has the account open. */
+  replace(accountId: string, signIn: SavedSignIn): void
 }
 
 /** `refuses`: how many saves the store turns down before it takes one. */
 function fakeStore(opts: { failLoad?: boolean; refuses?: number } = {}): FakeStore {
   let refusals = opts.refuses ?? 0
+  let known: ReadonlyMap<string, SavedSignIn | undefined> = new Map()
   const store: FakeStore = {
     saved: new Map(),
     loads: [],
     saves: [],
     async load(accountId) {
       store.loads = [...store.loads, accountId]
+      known = new Map(known).set(accountId, store.saved.get(accountId))
       return opts.failLoad ? null : (store.saved.get(accountId) ?? null)
     },
     async save(accountId, signIn) {
@@ -37,7 +41,14 @@ function fakeStore(opts: { failLoad?: boolean; refuses?: number } = {}): FakeSto
         return false
       }
       store.saved = new Map(store.saved).set(accountId, signIn)
+      known = new Map(known).set(accountId, signIn)
       return true
+    },
+    async replacedSince(accountId) {
+      return known.has(accountId) ? known.get(accountId) !== store.saved.get(accountId) : null
+    },
+    replace(accountId, signIn) {
+      store.saved = new Map(store.saved).set(accountId, signIn)
     },
   }
   return store
@@ -46,8 +57,14 @@ function fakeStore(opts: { failLoad?: boolean; refuses?: number } = {}): FakeSto
 let world: AppWorld
 let pools: AppSessionPool[] = []
 
-function poolWith(signIns?: SavedSignInStore, appPath = '/login', accounts: TestAccount[] = [world.teen, world.adult]): AppSessionPool {
+function poolWith(
+  signIns?: SavedSignInStore,
+  appPath = '/login',
+  accounts: TestAccount[] = [world.teen, world.adult],
+  extra: Partial<SessionPoolOptions> = {},
+): AppSessionPool {
   const pool = createSessionPool({
+    ...extra,
     browser: world.browser,
     baseGuard: world.baseGuard,
     app: { ...world.app, appUrl: `${world.social.url}${appPath}` },
@@ -296,6 +313,149 @@ describe('saving during the run', () => {
     await pool.open(world.teen.id)
     pool.noteSignedIn(world.teen.id, true)
     expect([...(await pool.saveSignIns())]).toEqual([])
+  })
+})
+
+/** Signs the account in on its own, as a person does in a sign-in window, and gives the sign-in that is then stored. */
+async function signedInByAPerson(account: TestAccount): Promise<SavedSignIn> {
+  const own = poolWith()
+  await signedInSession(own, account)
+  const signIn = await own.signInOf(account.id)
+  if (signIn === null) throw new Error('The practice app gave no sign-in.')
+  return signIn
+}
+
+const sidOf = (signIn: SavedSignIn | null | undefined): string | undefined => signIn?.cookies.find((c) => c.name === 'sid')?.value
+
+describe('a sign-in that somebody else stored during the run', () => {
+  it('is never replaced by the older one the run still holds', async () => {
+    const store = fakeStore()
+    const pool = poolWith(store)
+    const session = await signedInSession(pool, world.teen)
+    await pool.saveSignIns()
+    const newer = await signedInByAPerson(world.teen)
+    store.replace(world.teen.id, newer)
+    await session.page.evaluate(() => localStorage.setItem('theme', 'dark'))
+    expect([...(await pool.saveSignIns())]).toEqual([])
+    await pool.closeAll()
+    expect(store.saves).toEqual([world.teen.id])
+    expect(store.saved.get(world.teen.id)).toBe(newer)
+  })
+
+  it("is left alone too when the run's own didn't change, and the run is told that its own isn't the stored one", async () => {
+    const store = fakeStore()
+    const pool = poolWith(store)
+    await signedInSession(pool, world.teen)
+    expect([...(await pool.saveSignIns())]).toEqual([world.teen.id])
+    store.replace(world.teen.id, await signedInByAPerson(world.teen))
+    expect([...(await pool.saveSignIns())]).toEqual([])
+  })
+
+  it('is no reason not to save when nobody can say whether there is one', async () => {
+    const store = { ...fakeStore(), replacedSince: async () => null }
+    const pool = poolWith(store)
+    await signedInSession(pool, world.teen)
+    expect([...(await pool.saveSignIns())]).toEqual([world.teen.id])
+  })
+})
+
+describe('a long run whose accounts change', () => {
+  const T1 = '2026-12-27T01:00:00.000Z'
+  const T2 = '2026-12-27T02:00:00.000Z'
+  const connected = (account: TestAccount, at: string): TestAccount => ({ ...account, connection: 'connected', connectionCheckedAt: at })
+
+  it("closes the session of an account that isn't needed any more, with its sign-in kept, and leaves the others open", async () => {
+    const store = fakeStore()
+    const pool = poolWith(store)
+    const teen = await signedInSession(pool, world.teen)
+    const adult = await signedInSession(pool, world.adult)
+    await pool.renew([world.adult])
+    expect(cookieNames(store.saved.get(world.teen.id))).toContain('sid')
+    expect(store.saves).toEqual([world.teen.id])
+    expect(teen.page.isClosed()).toBe(true)
+    expect(pool.get(world.teen.id)).toBeNull()
+    expect(pool.get(world.adult.id)).toBe(adult)
+    expect(adult.page.isClosed()).toBe(false)
+    await expect(pool.open(world.teen.id)).rejects.toThrow('That test account is not part of this run.')
+  })
+
+  it('opens an account that was connected after the run began', async () => {
+    const pool = poolWith(fakeStore(), '/login', [connected(world.teen, T1)])
+    await expect(pool.open(world.adult.id)).rejects.toThrow('That test account is not part of this run.')
+    await pool.renew([connected(world.adult, T2)])
+    expect((await pool.open(world.adult.id)).account.id).toBe(world.adult.id)
+  })
+
+  it('opens an account a person connected again with its new sign-in, and never saves the old one over it', async () => {
+    const store = fakeStore()
+    const pool = poolWith(store, '/login', [connected(world.teen, T1)])
+    const before = await signedInSession(pool, world.teen)
+    pool.markUnusable(world.teen.id, 'the app signed it out')
+    const newer = await signedInByAPerson(world.teen)
+    store.replace(world.teen.id, newer)
+
+    await pool.renew([connected(world.teen, T2)])
+    expect(before.page.isClosed()).toBe(true)
+    expect(store.saves).toEqual([])
+    expect(pool.stateOf(world.teen.id)).toEqual({ loginFailures: 0, unusable: null })
+    expect(pool.isSignedIn(world.teen.id)).toBe(false)
+
+    await pool.open(world.teen.id)
+    expect(sidOf(await pool.signInOf(world.teen.id))).toBe(sidOf(newer))
+  })
+
+  it('is the same when nobody can say whether its sign-in is a new one', async () => {
+    const store = { ...fakeStore(), replacedSince: async () => null }
+    const pool = poolWith(store, '/login', [connected(world.teen, T1)])
+    const before = await signedInSession(pool, world.teen)
+    await pool.renew([connected(world.teen, T2)])
+    expect(before.page.isClosed()).toBe(true)
+    expect(store.saves).toEqual([])
+  })
+
+  it("stays open when the run signed the account in itself, and keeps why it can't be used", async () => {
+    const pool = poolWith(fakeStore(), '/login', [connected(world.teen, T1)])
+    const session = await signedInSession(pool, world.teen)
+    await pool.saveSignIns()
+    pool.markUnusable(world.teen.id, 'a bot check showed')
+    await pool.renew([connected(world.teen, T2)])
+    expect(pool.get(world.teen.id)).toBe(session)
+    expect(pool.isSignedIn(world.teen.id)).toBe(true)
+    expect(pool.stateOf(world.teen.id).unusable).toBe('a bot check showed')
+  })
+
+  it("remembers why an account can't be used while it is left out, until a person connects it again", async () => {
+    const store = fakeStore()
+    const pool = poolWith(store, '/login', [connected(world.teen, T1), world.adult])
+    await pool.open(world.teen.id)
+    pool.markUnusable(world.teen.id, 'the app signed it out')
+    await pool.renew([world.adult])
+    await pool.renew([connected(world.teen, T1)])
+    expect(pool.stateOf(world.teen.id).unusable).toBe('the app signed it out')
+    await pool.renew([world.adult])
+    store.replace(world.teen.id, await signedInByAPerson(world.teen))
+    await pool.renew([connected(world.teen, T2)])
+    expect(pool.stateOf(world.teen.id).unusable).toBeNull()
+  })
+
+  it('waits for a session that is still opening, so that none is left behind', async () => {
+    const pool = poolWith(fakeStore())
+    const opening = pool.open(world.teen.id)
+    await pool.renew([world.adult])
+    expect((await opening).page.isClosed()).toBe(true)
+    expect(world.browser.contexts()).toEqual([])
+  })
+})
+
+describe('the size of the window', () => {
+  it('is as tall as the run asks for, so that a picture shows more of a long page', async () => {
+    const session = await poolWith(fakeStore(), '/login', [world.teen], { windowHeight: 2_000 }).open(world.teen.id)
+    expect(session.page.viewportSize()).toEqual({ width: 1_280, height: 2_000 })
+  })
+
+  it("is the browser's own when the run doesn't ask", async () => {
+    const session = await poolWith(fakeStore(), '/login', [world.teen]).open(world.teen.id)
+    expect(session.page.viewportSize()).toEqual({ width: 1_280, height: 720 })
   })
 })
 
