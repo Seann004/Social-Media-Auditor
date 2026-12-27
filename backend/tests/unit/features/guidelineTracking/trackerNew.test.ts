@@ -17,7 +17,7 @@ let created: { name: string; url: string; userId: string | null }[]
 let removed: string[]
 let tracker: Tracker
 
-const fails = (problem: 'refused' | 'other') => () => { throw new WebsiteError(`It went wrong (${problem}).`, problem) }
+const fails = (problem: 'refused' | 'unreachable' | 'other') => () => { throw new WebsiteError(`It went wrong (${problem}).`, problem) }
 const web: WebReader = {
   open: async (url) => { visits += 1; return (pages.get(url) ?? fails('other'))() },
   printPage: async () => { throw new Error('not used') },
@@ -73,13 +73,11 @@ describe('creating a guideline from its website', () => {
     expect(memory.sources.size).toBe(0)
   })
 
-  it('tracks a website that refuses apps with reminders, without visiting it again', async () => {
-    pages.set(FILE, fails('refused'))
-    expect((await tracker.previewNew('New Code', FILE, `new:${ADMIN}`)).kind).toBe('blocked')
-    const done = await trackNew('New Code', { evenIfBlocked: true })
-    expect(visits).toBe(1)
-    expect(done).toMatchObject({ guidelineId: 'new-1', check: { status: 'failed', detail: 'It went wrong (refused).' } })
-    expect((await tracker.state('new-1')).source).toMatchObject({ url: FILE })
+  it.each(['refused', 'unreachable'] as const)('leaves no empty guideline behind when the website is %s', async (problem) => {
+    pages.set(FILE, fails(problem))
+    await expect(trackNew('New Code')).rejects.toMatchObject({ problem })
+    expect(created).toEqual([])
+    expect([memory.sources.size, memory.versions.size]).toEqual([0, 0])
   })
 
   it('removes the new guideline again when saving its tracking fails', async () => {
@@ -100,11 +98,11 @@ describe('creating a guideline from its website', () => {
 describe('opening an address for a new name', () => {
   it('suggests the PDF on the page whose name fits', async () => {
     pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Codes', documents: [{ url: 'https://regulator.test/report.pdf', label: 'Annual report 2025' }, { url: FILE, label: 'Child Safety Code (2026)' }] }))
-    expect(await tracker.previewNew('Child Safety Code', PAGE, `new:${ADMIN}`)).toMatchObject({ kind: 'page', suggestedUrl: FILE })
+    expect(await tracker.previewNew('Child Safety Code', PAGE)).toMatchObject({ kind: 'page', suggestedUrl: FILE })
   })
 
   it('says when the website refuses', async () => {
     pages.set(FILE, fails('refused'))
-    expect(await tracker.previewNew('Child Safety Code', FILE, `new:${ADMIN}`)).toMatchObject({ kind: 'blocked', url: FILE })
+    expect(await tracker.previewNew('Child Safety Code', FILE)).toMatchObject({ kind: 'blocked', url: FILE, problem: 'refused' })
   })
 })

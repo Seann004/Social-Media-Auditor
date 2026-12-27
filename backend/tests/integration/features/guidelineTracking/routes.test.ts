@@ -110,7 +110,8 @@ describe('tracking over HTTP', () => {
     online = null
     const res = await track()
     expect(res.status).toBe(422)
-    expect(res.body.error).toMatch(/403/)
+    expect(res.body).toEqual({ error: expect.stringMatching(/403/), problem: 'refused' })
+    expect((await request(app).get(`${base}/tracking`).set('Authorization', bearer('admin'))).body).toMatchObject({ source: null, versions: [] })
   })
 
   it('refuses a file over the limit', async () => {
@@ -168,12 +169,22 @@ describe('comparing over HTTP', () => {
 })
 
 describe('setting up', () => {
-  it('tracks a blocked website for its reminders', async () => {
+  it('shows that a website refuses, and does not add it, also when an old page asks for reminders', async () => {
     online = null
     const seen = await request(app).post(`${base}/tracking/preview`).set('Authorization', bearer('admin')).send({ url: FILE })
-    expect(seen.body).toMatchObject({ kind: 'blocked', url: FILE, reason: expect.stringMatching(/403/) })
-    const started = await track({ url: FILE, mode: 'file', frequency: 'weekly', evenIfBlocked: true })
-    expect(started.body).toMatchObject({ check: { status: 'failed' }, state: { source: { url: FILE }, versions: [] } })
+    expect(seen.body).toMatchObject({ kind: 'blocked', url: FILE, problem: 'refused', reason: expect.stringMatching(/403/) })
+    expect((await track({ url: FILE, mode: 'file', frequency: 'weekly', evenIfBlocked: true })).status).toBe(422)
+    expect((await request(app).get('/api/guideline-tracking').set('Authorization', bearer('admin'))).body).toEqual([])
+  })
+  it('changes the frequency, for admins only', async () => {
+    const change = (body: object, role: 'admin' | 'head_auditor' | 'auditor' = 'admin') => request(app).patch(`${base}/tracking`).set('Authorization', bearer(role)).send(body)
+    expect((await change({ frequency: 'daily' })).status).toBe(409)
+    await track()
+    const changed = await change({ frequency: 'daily' })
+    expect([changed.status, changed.body.state.source.frequency]).toEqual([200, 'daily'])
+    expect((await change({ frequency: 'hourly' })).body.error).toBe('Choose how often to check.')
+    expect((await change({ frequency: 'weekly' }, 'head_auditor')).status).toBe(403)
+    expect((await change({ frequency: 'weekly' }, 'auditor')).status).toBe(403)
   })
   it('suggests official addresses to admins only', async () => {
     const known = (role: 'admin' | 'head_auditor') => request(app).get('/api/guideline-tracking/known-sources').set('Authorization', bearer(role))
@@ -249,7 +260,9 @@ describe('adding a website for a new guideline', () => {
   it('opens an address for a new name, and says when the website refuses', async () => {
     expect((await open({ name: 'New Code', url: FILE })).body).toMatchObject({ kind: 'pdf', url: FILE, pageCount: 1 })
     online = null
-    expect((await open({ name: 'New Code', url: FILE })).body).toMatchObject({ kind: 'blocked', url: FILE })
+    expect((await open({ name: 'New Code', url: FILE })).body).toMatchObject({ kind: 'blocked', url: FILE, problem: 'refused' })
+    expect((await create(NEW)).status).toBe(422)
+    expect(made).toEqual([])
     expect((await open({ url: FILE })).status).toBe(400)
   })
 })

@@ -19,7 +19,7 @@ export function shownVersion({ storagePath: _path, textHash: _hash, followedUpAt
 
 export function answerError(err: unknown, res: Response): void {
   if (err instanceof TrackingError) res.status(err.status).json({ error: err.message })
-  else if (err instanceof WebsiteError) res.status(422).json({ error: err.message })
+  else if (err instanceof WebsiteError) res.status(422).json({ error: err.message, problem: err.problem })
   else if (err instanceof TrackingTablesMissingError) res.status(503).json({ error: err.message })
   else if ((err as { type?: string } | null)?.type === 'entity.too.large') {
     res.status(413).json({ error: `The document is larger than ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB.` })

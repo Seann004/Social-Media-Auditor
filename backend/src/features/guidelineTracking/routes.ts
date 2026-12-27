@@ -21,13 +21,14 @@ const label = z.string().trim().max(MAX_LABEL_CHARS, `The name can have at most 
 
 const previewBody = z.object({ url: webAddress })
 const guidelineName = z.string('Give the guideline a name.')
+const frequency = z.enum(['daily', 'weekly', 'monthly', 'manual'], 'Choose how often to check.')
+const frequencyBody = z.object({ frequency })
 const trackBody = z
   .object({
     url: webAddress,
     mode: z.enum(['file', 'link', 'page'], 'Choose what to track.'),
     documentUrl: webAddress.optional(),
-    frequency: z.enum(['daily', 'weekly', 'monthly', 'manual'], 'Choose how often to check.'),
-    evenIfBlocked: z.boolean().optional(),
+    frequency,
   })
   .refine((b) => b.mode !== 'link' || b.documentUrl !== undefined, 'Choose which document on the page to track.')
 const uploadQuery = z.object({
@@ -66,7 +67,7 @@ export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersi
   // A website for a guideline that is not in the library yet: the guideline is made once its address works.
   router.post('/guideline-tracking/preview', admin, handle(async (req, res) => {
     const { name, url } = parse(z.object({ name: guidelineName, url: webAddress }), req.body)
-    res.json(await tracker.previewNew(name, url, `new:${req.user!.userId}`))
+    res.json(await tracker.previewNew(name, url))
   }))
 
   router.post('/guideline-tracking/guidelines', admin, handle(async (req, res) => {
@@ -87,6 +88,11 @@ export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersi
     const { guidelineId } = req.params
     const check = await tracker.track(guidelineId, parse(trackBody, req.body), req.user!.userId)
     res.json({ check, state: await stateOf(guidelineId) })
+  }))
+
+  router.patch(`${base}/tracking`, admin, handle(async (req, res) => {
+    await tracker.setFrequency(req.params.guidelineId, parse(frequencyBody, req.body).frequency)
+    res.json({ state: await stateOf(req.params.guidelineId) })
   }))
 
   router.delete(`${base}/tracking`, admin, handle(async (req, res) => {
