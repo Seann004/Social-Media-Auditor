@@ -14,6 +14,8 @@ create table if not exists "Guideline_Found_Pdf" (
   "backShare" real,
   "flag" text check ("flag" in ('likely', 'older', 'part', 'unsure', 'different')),
   "textHash" text,
+  -- Every text of this address that an admin turned down or deleted: none of them is offered again.
+  "turnedDown" text[] not null default '{}',
   -- Why it could not be read, and how often that was tried.
   "problem" text,
   "tries" integer not null default 0,

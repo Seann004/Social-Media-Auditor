@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { compareDocuments } from './compare.js'
 import { plainText, readPdf, UnreadablePdfError } from './pdfText.js'
-import { sharesOf, wordsOf, type Shares } from './sameDocument.js'
+import { moreAlike, sharesOf, wordsOf, type Shares } from './sameDocument.js'
 import type { ChangeCounts, DocumentStore, GuidelineVersion, TrackingRepository } from './repository.js'
 import { TrackingError } from './trackingError.js'
 import type { Comparison, PdfText } from './types.js'
@@ -133,8 +133,7 @@ export function createVersionShelf(deps: { repo: TrackingRepository; files: Docu
       for (const version of versions) saved.push(wordsOf(await textOf(version)))
       return (document) => {
         const own = wordsOf(document.text)
-        const most = ({ share, backShare }: Shares) => Math.max(share, backShare)
-        return saved.map((words) => sharesOf(words, own)).reduce((best, next) => (most(next) > most(best) ? next : best), { share: 0, backShare: 0 })
+        return saved.map((words) => sharesOf(words, own)).reduce(moreAlike, { share: 0, backShare: 0 })
       }
     },
 

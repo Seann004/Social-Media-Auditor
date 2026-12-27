@@ -54,6 +54,15 @@ export function judgeDocument({ share, backShare, isOlder }: Shares & { isOlder:
   return share >= NEW_VERSION_SHARE ? 'likely' : 'unsure'
 }
 
+const FROM_ALIKE: readonly Likeness[] = ['likely', 'part', 'unsure', 'different']
+
+/** Which of two saved versions a document is more like. What it seems to be counts first: a short text can be in anything. */
+export function moreAlike(a: Shares, b: Shares): Shares {
+  const rank = (shares: Shares) => FROM_ALIKE.indexOf(judgeDocument({ ...shares, isOlder: false }))
+  const both = ({ share, backShare }: Shares) => share + backShare
+  return (rank(b) - rank(a) || both(a) - both(b)) < 0 ? b : a
+}
+
 /** Whether a link names an earlier edition than the tracked one: by version number, else by year, else by the folder's month. Only what both say counts. */
 export function isOlderEdition(link: DocumentLink, tracked: DocumentLink): boolean {
   const [own, other] = [editionParts(link), editionParts(tracked)]

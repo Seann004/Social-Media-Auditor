@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { dayOf } from './archive.js'
 import { searchDocuments } from './deepSearch.js'
-import { suggestDocument, type DocumentLink } from './documentLinks.js'
+import { stableAddress, suggestDocument, type DocumentLink } from './documentLinks.js'
 import type { FoundPdf } from './foundPdfRepository.js'
 import { createFoundPdfs, needsAdmin, type News } from './foundPdfs.js'
 import { knownSourceFor } from './knownSources.js'
@@ -377,8 +377,15 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
   type Shelved = { status: keyof typeof FOUND; version: GuidelineVersion | null; note: string | null; news: News }
   const NO_NEWS: News = { count: 0, best: null }
 
-  /** A changed file at the tracked address is saved by itself only when it is clearly the same document. */
   async function shelveChange(source: GuidelineSource, found: Found): Promise<Shelved> {
+    const shelved = await judgeChange(source, found)
+    // An old copy says nothing about the file of today.
+    if (shelved.note !== CHANGED_FILE_WAITS && found.asOf === null) await quietly('close a changed file that is gone', () => pdfs.settle(source.guidelineId, found.url))
+    return shelved
+  }
+
+  /** A changed file at the tracked address is saved by itself only when it is clearly the same document. */
+  async function judgeChange(source: GuidelineSource, found: Found): Promise<Shelved> {
     const { guidelineId } = source
     const versions = await repo.listVersions(guidelineId)
     if (versions.length > 0) {
@@ -452,8 +459,11 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       return kept(source, found, await shelveChange(source, found))
     })().catch((err: unknown) => failed(source, err))
     await stillTracked(guidelineId)
-    const news = look === null ? NO_NEWS : await noteFound(source, look)
-    await repo.patchSource(guidelineId, { ...followed.patch, possible: null })
+    const noted = look === null ? NO_NEWS : await noteFound(source, look)
+    const { knownUrls, ...followedNow } = followed.patch
+    // PDFs that could not be listed are not "seen": the next check finds them again.
+    await repo.patchSource(guidelineId, noted ? { ...followed.patch, possible: null } : followedNow)
+    const news = noted ?? NO_NEWS
     const total: News = { count: followed.news.count + news.count, best: followed.news.best ?? news.best }
     if (total.best) tell((e) => e.foundPdfs?.({ guidelineId, count: total.count, best: total.best!, foundAt: now().toISOString() }))
     const detail = [followed.detail, news.count === 0 ? null : followed.status === 'failed' ? THEY_WAIT : NEW_PDFS].filter(Boolean).join(' ')
@@ -482,8 +492,25 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     return { status: 'failed', detail: reason, versionId: null, news: NO_NEWS, patch: { nextCheckAt: nextTry(source.frequency, waitMs) } }
   }
 
-  const noteFound = async (source: GuidelineSource, { documents, replacement }: Look): Promise<News> =>
-    (documents.length === 0 ? null : await quietly('list the found PDFs', () => pdfs.note({ source, documents, replacement }))) ?? NO_NEWS
+  /** Null when the list could not be saved. */
+  const noteFound = async (source: GuidelineSource, { documents, replacement }: Look): Promise<News | null> =>
+    documents.length === 0 ? NO_NEWS : quietly('list the found PDFs', () => pdfs.note({ source, documents, replacement }))
+
+  /** A page that is tracked as a page is printed again. Everything else that was found is a PDF. */
+  async function openFound(source: GuidelineSource | null, url: string): Promise<Pick<Found, 'document' | 'archivedAt'> & { title: string | null }> {
+    const isPage = source?.mode === 'page' && stableAddress(source.url) === stableAddress(url)
+    return isPage ? visitor.openAddress(url, 'page') : { ...await visitor.openPdf(url), title: null }
+  }
+
+  /** With the followed version gone, the address of the newest one that came from the website is followed again. */
+  async function followRemaining(source: GuidelineSource | null, gone: GuidelineVersion): Promise<void> {
+    const isAt = (url: string | null, other: string | null) => url !== null && other !== null && stableAddress(url) === stableAddress(other)
+    if (source?.mode !== 'link' || !isAt(gone.sourceUrl, source.documentUrl)) return
+    const next = (await repo.listVersions(source.guidelineId)).find((v) => v.origin !== 'upload' && v.sourceUrl !== null)
+    if (!next || isAt(next.sourceUrl, source.documentUrl)) return
+    const listed = (await repo.listFound(source.guidelineId)).find((row) => isAt(row.url, next.sourceUrl))
+    await repo.patchSource(source.guidelineId, { documentUrl: next.sourceUrl, documentLabel: listed?.label || next.fileName.replace(/\.pdf$/i, '') })
+  }
 
   /** Two servers can share one database: only the one that takes hold of a due check does it. */
   async function runIfOurs(source: GuidelineSource): Promise<boolean> {
@@ -576,16 +603,19 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
 
     useFound: (guidelineId, foundId, as, userId) => alone(guidelineId, async () => {
       const row = await pdfs.get(guidelineId, foundId)
-      const { document, archivedAt } = await visitor.openPdf(row.url)
+      const source = await repo.getSource(guidelineId)
+      const { document, archivedAt, title } = await openFound(source, row.url)
       await assertNotSaved(guidelineId, document.textHash)
       const version = await add({
         ...document, guidelineId, origin: archivedAt === null ? 'website' : 'archive', archivedAt, sourceUrl: row.url,
-        fileName: fileNameOf(row.url, null), label: null, createdBy: userId, reviewed: true, placement: as,
+        fileName: fileNameOf(row.url, title), label: null, createdBy: userId, reviewed: true, placement: as,
       })
       // Also when the file changed since the check that read it.
       await repo.patchFound(row.id, { status: 'used', textHash: document.textHash, decidedAt: now().toISOString() })
-      const source = await repo.getSource(guidelineId)
-      if (as === 'newest' && source?.mode === 'link') await repo.patchSource(guidelineId, { documentUrl: row.url, documentLabel: row.label })
+      if (as === 'newest' && source?.mode === 'link') {
+        await quietly('keep the address that was followed', () => pdfs.leave(source))
+        await repo.patchSource(guidelineId, { documentUrl: row.url, documentLabel: row.label })
+      }
       return version
     }),
 
@@ -645,8 +675,10 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       await alone(guidelineId, async () => {
         const version = await versionOf(guidelineId, versionId)
         await pdfGuard?.assertPdfFree(version.id)
-        await quietly('remember that the version was deleted', () => pdfs.turnDown(version))
+        const source = await repo.getSource(guidelineId)
+        await quietly('remember that the version was deleted', () => pdfs.turnDown(version, source && (source.documentUrl ?? source.url)))
         await shelf.remove(version)
+        await quietly('follow the version before it again', () => followRemaining(source, version))
       })
     },
 

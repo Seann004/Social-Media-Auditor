@@ -15,6 +15,8 @@ export interface FoundPdf {
   backShare: number | null
   flag: Likeness | null
   textHash: string | null
+  /** The texts of this address that an admin turned down or deleted. None of them is offered again. */
+  turnedDown: readonly string[]
   /** Why it could not be read. */
   problem: string | null
   tries: number

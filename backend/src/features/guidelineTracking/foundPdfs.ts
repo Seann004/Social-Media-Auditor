@@ -42,8 +42,12 @@ export interface FoundPdfs {
   isTurnedDown(guidelineId: string, textHash: string): Promise<boolean>
   /** A text became a version: it waits no more. */
   saved(guidelineId: string, textHash: string): Promise<void>
-  /** The version of this text goes: the next check must not bring it back. */
-  turnDown(version: GuidelineVersion): Promise<void>
+  /** The version of this text goes: the next check must not bring it back. `followed`: the address that is tracked. */
+  turnDown(version: GuidelineVersion, followed: string | null): Promise<void>
+  /** The tracked address has a known text again: a changed file that was there waits no more. */
+  settle(guidelineId: string, url: string): Promise<void>
+  /** Another address is followed from now on. Keeps this one with its name, for when that is undone. */
+  leave(source: Followed): Promise<void>
   get(guidelineId: string, id: string): Promise<FoundPdf>
   dismiss(guidelineId: string, id: string): Promise<void>
   bringBack(guidelineId: string, id: string): Promise<void>
@@ -73,11 +77,13 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
   const stamp = () => now().toISOString()
 
   const newRow = (guidelineId: string, { url, label }: Link, over: Partial<FoundPdf> = {}): FoundPdf => ({
-    id: randomUUID(), guidelineId, url, label, share: null, backShare: null, flag: null, textHash: null, problem: null, tries: 0,
+    id: randomUUID(), guidelineId, url, label, share: null, backShare: null, flag: null, textHash: null, turnedDown: [], problem: null, tries: 0,
     status: 'waiting', foundAt: stamp(), readAt: null, decidedAt: null, ...over,
   })
 
   const rowAt = (rows: readonly FoundPdf[], url: string) => rows.find((row) => stableAddress(row.url) === stableAddress(url))
+
+  const withText = (texts: readonly string[], textHash: string | null): string[] => [...new Set([...texts, ...(textHash === null ? [] : [textHash])])]
 
   async function put(guidelineId: string, link: Link, patch: FoundPdfPatch): Promise<void> {
     const row = rowAt(await repo.listFound(guidelineId), link.url)
@@ -89,7 +95,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
   function statusFor(textHash: string, id: string, versions: readonly GuidelineVersion[], rows: readonly FoundPdf[]): FoundPdf['status'] {
     if (versions.some((v) => v.textHash === textHash)) return 'used'
     const twins = rows.filter((row) => row.id !== id && row.textHash === textHash)
-    if (twins.some((row) => row.status === 'dismissed')) return 'dismissed'
+    if (rows.some((row) => row.turnedDown.includes(textHash))) return 'dismissed'
     return twins.some((row) => row.status === 'waiting') ? 'seen_before' : 'waiting'
   }
 
@@ -170,7 +176,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
     },
 
     async isTurnedDown(guidelineId, textHash) {
-      return (await repo.listFound(guidelineId)).some((row) => row.status === 'dismissed' && row.textHash === textHash)
+      return (await repo.listFound(guidelineId)).some((row) => row.turnedDown.includes(textHash))
     },
 
     async saved(guidelineId, textHash) {
@@ -179,21 +185,40 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       }
     },
 
-    async turnDown({ guidelineId, textHash, sourceUrl, fileName }) {
-      const own = (await repo.listFound(guidelineId)).filter((row) => row.textHash === textHash)
-      for (const row of own) await repo.patchFound(row.id, { status: 'dismissed', decidedAt: stamp() })
-      if (own.length === 0 && sourceUrl) await put(guidelineId, { url: sourceUrl, label: fileName }, { textHash, status: 'dismissed', readAt: stamp(), decidedAt: stamp() })
+    async turnDown({ guidelineId, textHash, sourceUrl, fileName }, followed) {
+      const rows = await repo.listFound(guidelineId)
+      const own = rows.filter((row) => row.textHash === textHash)
+      for (const row of own) await repo.patchFound(row.id, { status: 'dismissed', turnedDown: withText(row.turnedDown, textHash), decidedAt: stamp() })
+      const url = sourceUrl ?? followed
+      if (own.length > 0 || !url) return
+      const row = rowAt(rows, url)
+      const turnedDown = withText(row?.turnedDown ?? [], textHash)
+      // Another file that waits at this address goes on waiting.
+      if (row?.status === 'waiting') await repo.patchFound(row.id, { turnedDown })
+      else await put(guidelineId, { url, label: fileName }, { textHash, turnedDown, status: 'dismissed', readAt: stamp(), decidedAt: stamp() })
+    },
+
+    async settle(guidelineId, url) {
+      const row = rowAt(await repo.listFound(guidelineId), url)
+      if (row?.status === 'waiting') await repo.patchFound(row.id, { status: 'seen_before' })
+    },
+
+    async leave({ guidelineId, documentUrl, documentLabel }) {
+      if (documentUrl && !rowAt(await repo.listFound(guidelineId), documentUrl)) await repo.addFound([newRow(guidelineId, { url: documentUrl, label: documentLabel ?? '' }, { status: 'used', readAt: stamp() })])
     },
 
     async dismiss(guidelineId, id) {
       const row = await get(guidelineId, id)
       if (row.status === 'used') throw new TrackingError(409, 'This PDF is a saved version. Delete that version instead.')
-      await repo.patchFound(id, { status: 'dismissed', decidedAt: stamp() })
+      await repo.patchFound(id, { status: 'dismissed', turnedDown: withText(row.turnedDown, row.textHash), decidedAt: stamp() })
     },
 
     async bringBack(guidelineId, id) {
       const row = await get(guidelineId, id)
       if (row.status === 'used') throw new TrackingError(409, 'This PDF is a saved version already.')
+      for (const other of await repo.listFound(guidelineId)) {
+        if (row.textHash && other.turnedDown.includes(row.textHash)) await repo.patchFound(other.id, { turnedDown: other.turnedDown.filter((text) => text !== row.textHash) })
+      }
       await repo.patchFound(id, { status: 'waiting', decidedAt: null })
     },
   }

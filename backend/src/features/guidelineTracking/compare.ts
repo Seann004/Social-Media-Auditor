@@ -259,12 +259,14 @@ function oneSided(type: 'added' | 'removed', sentences: readonly Sentence[], { p
   })
 }
 
+/** The same words cut into sentences differently, as when a paragraph is split in two. */
+const isCutAnew = (before: readonly Sentence[], after: readonly Sentence[]): boolean => joinKeys(wordsOf(before)) === joinKeys(wordsOf(after))
+
 /** Sentences of `from` up to the next paired one, as changes, in order with the pairs themselves. */
 function changesOfGap(gap: Gap, isMoved: (s: Sentence) => boolean): Piece[] {
   const before = gap.before.filter((s) => !isMoved(s))
   const after = gap.after.filter((s) => !isMoved(s))
-  // The same words cut into sentences differently, as when a paragraph is split in two.
-  if (joinKeys(wordsOf(before)) === joinKeys(wordsOf(after))) return []
+  if (isCutAnew(before, after)) return []
   const pieces: Piece[] = []
   let [i, j] = [0, 0]
   for (const [p, q] of [...pairSentences({ before, after }), [before.length, after.length] as [number, number]]) {
@@ -317,10 +319,14 @@ async function findMoves(a: readonly Sentence[], b: readonly Sentence[], gaps: r
 const movedDraft = (before: Sentence, after: Sentence): Draft => ({ ...reworded(before, after), type: 'moved', clause: after.clause })
 
 /** How much of the older text is still where it was, from 0 to 1, word by word. */
-function shareInPlace(a: readonly Sentence[], steps: readonly Step[], drafts: readonly Draft[]): number {
+function shareInPlace(a: readonly Sentence[], steps: readonly Step[], drafts: readonly Draft[], isMoved: (s: Sentence) => boolean): number {
   const size = (text: string) => text.split(/\s+/).filter(Boolean).length
   const all = a.reduce((sum, s) => sum + s.words.length, 0)
-  const same = steps.reduce((sum, step) => sum + ('same' in step ? step.same[0].words.length : 0), 0)
+  const same = steps.reduce((sum, step) => {
+    if ('same' in step) return sum + step.same[0].words.length
+    const [before, after] = [step.gap.before, step.gap.after].map((side) => side.filter((s) => !isMoved(s)))
+    return sum + (isCutAnew(before, after) ? wordsOf(before).length : 0)
+  }, 0)
   const kept = drafts.filter((d) => d.type === 'modified').flatMap((d) => d.parts).reduce((sum, p) => sum + (p.op === 'same' ? size(p.text) : 0), 0)
   return all === 0 ? 1 : Math.min(1, (same + kept) / all)
 }
@@ -364,11 +370,12 @@ export async function compareDocuments(before: PdfText, after: PdfText): Promise
   await nextTurn()
   const moves = await findMoves(a, b, steps.flatMap((step) => ('gap' in step ? [step.gap] : [])))
   const movedTo = new Map([...moves].map(([from, to]) => [to, from]))
+  const isMoved = (s: Sentence) => moves.has(s) || movedTo.has(s)
   const pieces = await inTurns(steps, (step): Piece[] => {
     if ('same' in step) return samePiece(step)
     // Text that moved is out of reading order in one of the documents, so it gets no row of its own.
     return [
-      ...changesOfGap(step.gap, (s) => moves.has(s) || movedTo.has(s)),
+      ...changesOfGap(step.gap, isMoved),
       ...step.gap.after.filter((s) => movedTo.has(s)).map((s) => ({ draft: movedDraft(movedTo.get(s)!, s), edges: null })),
     ]
   })
@@ -387,7 +394,7 @@ export async function compareDocuments(before: PdfText, after: PdfText): Promise
   return {
     changes,
     counts: { added: count('added'), removed: count('removed'), modified: count('modified'), moved: count('moved') },
-    inPlace: shareInPlace(a, steps, changes),
+    inPlace: shareInPlace(a, steps, changes, isMoved),
     anchors: thinned(anchors),
     rows: alignRows(cuts, before, after),
     textBoxes: { before: textBoxesOf(before), after: textBoxesOf(after) },

@@ -5,6 +5,8 @@ import { TrackingTablesMissingError, unwrap, type DbResult } from './supabaseRep
 import { TrackingError } from './trackingError.js'
 
 const TABLE = 'Guideline_Found_Pdf'
+/** Supabase answers at most this many rows at a time. */
+const PAGE_SIZE = 1000
 const NOT_SET_UP = 'The list of found PDFs is not set up yet: run 019_found_pdfs_and_checklist_updates.sql (backend/supabase/migrations) in the Supabase SQL editor.'
 
 function write(op: string, result: DbResult<unknown>): void {
@@ -25,13 +27,22 @@ function read(op: string, result: DbResult<FoundPdf[]>): FoundPdf[] {
   }
 }
 
+async function readAll(op: string, page: (from: number, to: number) => PromiseLike<DbResult<FoundPdf[]>>): Promise<FoundPdf[]> {
+  const all: FoundPdf[] = []
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const rows = read(op, await page(from, from + PAGE_SIZE - 1))
+    all.push(...rows)
+    if (rows.length < PAGE_SIZE) return all
+  }
+}
+
 export function createSupabaseFoundPdfs(db: SupabaseClient): FoundPdfRepository {
   return {
     async listFound(guidelineId) {
-      return read('listFound', await db.from(TABLE).select('*').eq('guidelineId', guidelineId).order('foundAt').order('id'))
+      return readAll('listFound', (from, to) => db.from(TABLE).select('*').eq('guidelineId', guidelineId).order('foundAt').order('id').range(from, to))
     },
     async listWaitingFound() {
-      return read('listWaitingFound', await db.from(TABLE).select('*').eq('status', 'waiting').order('id'))
+      return readAll('listWaitingFound', (from, to) => db.from(TABLE).select('*').eq('status', 'waiting').order('id').range(from, to))
     },
     async addFound(rows) {
       if (rows.length > 0) write('addFound', await db.from(TABLE).upsert(rows.map((row) => dbSafe(row)), { onConflict: 'guidelineId,url', ignoreDuplicates: true }))

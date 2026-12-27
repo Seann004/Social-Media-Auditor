@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FoundPdf } from '../../../../src/features/guidelineTracking/foundPdfRepository.js'
 import { createSupabaseFoundPdfs } from '../../../../src/features/guidelineTracking/supabaseFoundPdfs.js'
+import { cappedTable, newReads } from '../../../helpers/cappedTable.js'
 import { failNext, resetTables, supabase, tables } from '../../../helpers/fakeSupabase.js'
 
 // A pretend database in memory. The real one is never opened by a test.
@@ -8,7 +9,7 @@ const TABLE = 'Guideline_Found_Pdf'
 const MISSING = { code: 'PGRST205', message: `Could not find the table 'public.${TABLE}' in the schema cache` }
 const row = (id: string, over: Partial<FoundPdf> = {}): FoundPdf => ({
   id, guidelineId: 'g-1', url: `https://regulator.test/${id}.pdf`, label: id, share: null, backShare: null, flag: null, textHash: null,
-  problem: null, tries: 0, status: 'waiting', foundAt: '2026-12-26T08:00:00.000Z', readAt: null, decidedAt: null, ...over,
+  turnedDown: [], problem: null, tries: 0, status: 'waiting', foundAt: '2026-12-26T08:00:00.000Z', readAt: null, decidedAt: null, ...over,
 })
 const repo = createSupabaseFoundPdfs(supabase as unknown as Parameters<typeof createSupabaseFoundPdfs>[0])
 
@@ -40,6 +41,14 @@ describe('the list of found PDFs in the database', () => {
     expect(await repo.listWaitingFound()).toEqual([])
     await repo.removeFound('g-1', 'all')
     await expect(repo.addFound([row('a')])).rejects.toMatchObject({ status: 503, message: expect.stringContaining('019_found_pdfs_and_checklist_updates.sql') })
+  })
+
+  it('reads more rows than one answer holds', async () => {
+    const reads = newReads()
+    const many = Array.from({ length: 1_200 }, (_, i) => ({ ...row(`r${i}`) }))
+    const long = createSupabaseFoundPdfs({ from: () => cappedTable(many, reads) } as never)
+    expect(await long.listFound('g-1')).toHaveLength(1_200)
+    expect(await long.listWaitingFound()).toHaveLength(1_200)
   })
 
   it('passes on any other database error', async () => {

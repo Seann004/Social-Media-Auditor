@@ -111,6 +111,9 @@ describe('compareDocuments', () => {
     const movedAway = await compareDocuments(await read([LONG_RULE, '', ...BASE]), await read([...BASE, '', LONG_RULE]))
     expect(movedAway.inPlace).toBeGreaterThan(0.6)
     expect(movedAway.inPlace).toBeLessThan(1)
+    // The same words, cut into sentences in another way.
+    const [long, cut] = [['Records are kept for a year', 'Staff check them every month'], ['Records are kept for a year', '', '', 'Staff check them every month']]
+    expect((await compareDocuments(await read(long), await read(cut))).inPlace).toBe(1)
   })
 
   it('calls a clause that only changed place moved, not removed and added', async () => {

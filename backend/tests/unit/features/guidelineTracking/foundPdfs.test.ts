@@ -42,6 +42,7 @@ let opened: string[] = []
 let news: FoundNews[]
 let now: Date
 let tracker: Tracker
+let printed: Buffer
 
 const web: WebReader = {
   open: async (url) => {
@@ -50,7 +51,7 @@ const web: WebReader = {
     if (!reply) throw new WebsiteError('The website answered with an error (HTTP 404).')
     return reply()
   },
-  printPage: async () => { throw new Error('not used') },
+  printPage: async () => ({ bytes: printed, title: 'Design' }),
 }
 const listed = (...documents: DocumentLink[]) => pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Design', documents, links: [] }))
 const pdfAt = ({ url }: DocumentLink, bytes: Buffer) => pages.set(url, () => ({ kind: 'pdf', url, bytes }))
@@ -98,6 +99,14 @@ describe('what a check says about each PDF it finds', () => {
 
   it('compares with the saved version that is most alike, not only with the latest', async () => {
     await tracker.upload(G, { bytes: pdfOf(...filler('tax', 10)), fileName: 'other.pdf', label: null, anyway: true }, 'admin-1')
+    listed(TRACKED, V3)
+    pdfAt(V3, EDITION)
+    await check()
+    expect(await rowOf(V3)).toMatchObject({ flag: 'likely' })
+  })
+
+  it('is not fooled by a short saved version that is inside the PDF as well', async () => {
+    await tracker.upload(G, { bytes: pdfOf(...GUIDELINE.slice(0, 1)), fileName: 'title.pdf', label: null, placement: 'oldest', anyway: true }, 'admin-1')
     listed(TRACKED, V3)
     pdfAt(V3, EDITION)
     await check()
@@ -260,6 +269,73 @@ describe('the tracked file itself', () => {
   })
 })
 
+describe('after a version is deleted', () => {
+  it('follows the address of the version before it again', async () => {
+    listed(TRACKED, V3)
+    pdfAt(V3, EDITION)
+    await check()
+    const saved = await tracker.useFound(G, (await rowOf(V3)).id, 'newest', 'admin-1')
+    await tracker.removeVersion(G, saved.id)
+    expect(await source()).toMatchObject({ documentUrl: TRACKED.url, documentLabel: TRACKED.label })
+    pdfAt(TRACKED, pdfOf(...GUIDELINE, 'A new last sentence about children was added here.'))
+    expect((await check()).status).toBe('new_version')
+  })
+
+  it('keeps each text away that was turned down at one address', async () => {
+    const third = pdfOf(...GUIDELINE.slice(0, 7), 'Default settings must protect every adult by default.', 'Adopted after a second consultation.')
+    for (const bytes of [EDITION, third]) {
+      pdfAt(TRACKED, bytes)
+      expect((await check()).status).toBe('new_version')
+      await tracker.removeVersion(G, (await versions())[0].id)
+    }
+    for (const bytes of [EDITION, third]) {
+      pdfAt(TRACKED, bytes)
+      expect((await check()).detail).toMatch(/deleted/)
+    }
+    expect(await versions()).toHaveLength(1)
+  })
+
+  it('keeps an uploaded text away as well', async () => {
+    const uploaded = await tracker.upload(G, { bytes: EDITION, fileName: 'v3.pdf', label: null }, 'admin-1')
+    await tracker.removeVersion(G, uploaded.id)
+    pdfAt(TRACKED, EDITION)
+    expect((await check()).detail).toMatch(/deleted/)
+  })
+
+  it('offers a turned-down text again after the admin brings it back', async () => {
+    pdfAt(TRACKED, OTHER)
+    await check()
+    const { id } = await rowOf(TRACKED)
+    await tracker.dismissFound(G, id)
+    await tracker.bringBackFound(G, id)
+    expect((await check()).detail).toContain('waits')
+  })
+})
+
+describe('a changed file that waits', () => {
+  it('waits no more when the website has the saved text again', async () => {
+    pdfAt(TRACKED, OTHER)
+    await check()
+    pdfAt(TRACKED, SAME)
+    await check()
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'seen_before' })
+    pdfAt(TRACKED, OTHER)
+    await check()
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'waiting' })
+  })
+
+  it('can be saved when the tracked address is a web page', async () => {
+    printed = SAME
+    pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Design', documents: [], links: [] }))
+    await tracker.track(G, { url: PAGE, mode: 'page', frequency: 'weekly' }, 'admin-1')
+    printed = OTHER
+    await check()
+    const [row] = await found()
+    expect(await tracker.useFound(G, row.id, 'newest', 'admin-1')).toMatchObject({ versionNo: 2, sourceUrl: PAGE })
+    expect((await check()).status).toBe('unchanged')
+  })
+})
+
 describe('deciding', () => {
   beforeEach(async () => {
     listed(TRACKED, V3, V1)
@@ -342,6 +418,20 @@ describe('telling the admins', () => {
     expect((await tracker.overview())[0]).toMatchObject({ waitingPdfs: 1 })
     await tracker.untrack(G)
     expect((await tracker.overview())[0]).toMatchObject({ waitingPdfs: 0 })
+  })
+
+  it('finds the PDFs again at the next check when the list could not be saved', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { addFound } = memory.repo
+    memory.repo.addFound = async () => { throw new Error('database hiccup') }
+    listed(TRACKED, V3)
+    pdfAt(V3, EDITION)
+    await check()
+    memory.repo.addFound = addFound
+    await check()
+    expect(await rowOf(V3)).toMatchObject({ status: 'waiting', flag: 'likely' })
+    expect(news).toHaveLength(1)
+    errors.mockRestore()
   })
 
   it('does not fail the check when the list cannot be saved', async () => {

@@ -37,6 +37,8 @@ export interface Visitor {
   look(source: Followed): Promise<Look>
   /** The visit that starts the tracking. The admin chose the document, so it is not searched for. */
   first(request: { url: string; mode: TrackingMode; documentUrl?: string }): Promise<{ found: Found; documents: readonly DocumentLink[] }>
+  /** Opens the tracked address itself, as a PDF or as a page to print. */
+  openAddress(url: string, mode: Exclude<TrackingMode, 'link'>): Promise<Found>
   /** Opens an address that must give a PDF. */
   openPdf(url: string): Promise<Opened>
 }
@@ -95,6 +97,7 @@ export function createVisitor({ web, shelf }: { web: WebReader; shelf: Pick<Vers
 
   return {
     openPdf,
+    openAddress,
 
     async look(source) {
       const { url, mode, documentUrl } = source
