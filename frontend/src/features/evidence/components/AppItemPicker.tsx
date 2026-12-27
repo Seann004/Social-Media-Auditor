@@ -118,36 +118,36 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
               // Category names hold spaces, so the list id uses the position.
               const listId = `${baseId}-group-${positions.get(group.key)}`
               const pickedHere = group.items.filter((item) => picked.has(item.id)).length
-                const allHere = pickedHere === group.items.length
+              const allHere = pickedHere === group.items.length
               return (
                 <div key={group.key} className="overflow-hidden rounded-lg border border-slate-200">
                   <fieldset aria-labelledby={`${listId}-title`}>
                     <legend className="w-full">
-                <div className="flex items-center bg-slate-50 hover:bg-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => fold(group.key)}
-                    aria-expanded={open}
-                    aria-controls={listId}
-                    className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
-                  >
-                    <CaretDown size={12} weight="bold" aria-hidden="true" className={`shrink-0 text-slate-500 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
-                    <span id={`${listId}-title`} className="min-w-0 flex-1 text-xs font-semibold text-slate-900">{group.category}</span>
-                    <span aria-hidden="true" className="shrink-0 text-2xs tabular-nums text-slate-500">
-                      {pickedHere}/{group.items.length}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleGroup(group.items)}
-                    disabled={!allHere && full}
-                    aria-label={`${allHere ? 'Clear' : 'Select all in'} ${group.category}`}
-                    className={`mr-2 shrink-0 ${SMALL_BUTTON}`}
-                  >
-                    {allHere ? 'Clear' : 'Select all'}
-                  </button>
-                </div>
-              </legend>
+                      <div className="flex items-center bg-slate-50 hover:bg-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => fold(group.key)}
+                          aria-expanded={open}
+                          aria-controls={listId}
+                          className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                        >
+                          <CaretDown size={12} weight="bold" aria-hidden="true" className={`shrink-0 text-slate-500 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
+                          <span id={`${listId}-title`} className="min-w-0 flex-1 text-xs font-semibold text-slate-900">{group.category}</span>
+                          <span aria-hidden="true" className="shrink-0 text-2xs tabular-nums text-slate-500">
+                            {pickedHere}/{group.items.length}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(group.items)}
+                          disabled={!allHere && full}
+                          aria-label={`${allHere ? 'Clear' : 'Select all in'} ${group.category}`}
+                          className={`mr-2 shrink-0 ${SMALL_BUTTON}`}
+                        >
+                          {allHere ? 'Clear' : 'Select all'}
+                        </button>
+                      </div>
+                    </legend>
                     {open ? (
                       <ul id={listId} className="divide-y divide-slate-100 border-t border-slate-200">
                         {group.items.map((item) => {

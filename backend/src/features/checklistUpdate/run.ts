@@ -12,7 +12,7 @@ import { applyDecisions, type JudgedPlace } from './applyDecisions.js'
 import { judgeChanges, type ChangeJudgement } from './judgeChanges.js'
 import { judgeQuestions, type QuestionAnswer } from './judgeQuestions.js'
 import { writeNewQuestions } from './newQuestions.js'
-import { createTextIndex, locateQuestions, mostAlike } from './places.js'
+import { createTextIndex, locateQuestions, mostAlike, type TextIndex } from './places.js'
 import { sortQuestions } from './sortQuestions.js'
 import type { Tokens, UpdateResult } from './types.js'
 
@@ -42,6 +42,32 @@ function coveredByQuotes(change: Change, judgement: ChangeJudgement, items: read
   return { outcome: 'covered', reason: 'The checklist has a question about this text already.', itemIds: own, requirements: [] }
 }
 
+interface ToJudge {
+  items: readonly VersionItem[]
+  places: ReturnType<typeof locateQuestions>
+  sorted: ReturnType<typeof sortQuestions>
+  ruled: ReadonlyMap<number, ChangeJudgement>
+  judgements: ReadonlyMap<number, ChangeJudgement>
+  beforeText: TextIndex
+  afterText: TextIndex
+}
+
+/** The questions Claude must look at: their own clause changed, or a change was said to concern them. */
+function questionsToJudge({ items, places, sorted, ruled, judgements, beforeText, afterText }: ToJudge) {
+  const named = new Map<string, number[]>()
+  for (const [id, { outcome, itemIds }] of judgements) if (outcome === 'changes_question') for (const itemId of itemIds) named.set(itemId, [...named.get(itemId) ?? [], id])
+  const touched = new Map(sorted.toJudge.filter((q) => q.changeIds.some((id) => !ruled.has(id))).map((q) => [q.item.itemId, q]))
+  const onlyWording = sorted.toJudge.filter((q) => !touched.has(q.item.itemId) && !named.has(q.item.itemId))
+  const judged = items.flatMap((item): JudgedPlace[] => {
+    const own = sorted.toJudge.find((q) => q.item.itemId === item.itemId)
+    if (!touched.has(item.itemId) && !named.has(item.itemId)) return []
+    const place = places.get(item.itemId) ?? null
+    const passage = own ? own.after : place && mostAlike(afterText, beforeText.words.slice(place.from, place.to + 1).flat())
+    return [{ item, before: place, after: passage, changeIds: [...new Set([...own?.changeIds ?? [], ...named.get(item.itemId) ?? []])] }]
+  })
+  return { judged, onlyWording }
+}
+
 /** Updates a checklist from what changed between two editions. Rejects with a WholeDocumentError when Claude fails. */
 export async function runUpdate(input: UpdateInput, deps: ClaudeCallDeps & { newId?: () => string } = {}): Promise<{ draft: Draft; result: UpdateResult }> {
   const { items, categories, before, after } = input
@@ -56,18 +82,7 @@ export async function runUpdate(input: UpdateInput, deps: ClaudeCallDeps & { new
   const looked = open.length > 0 ? await judgeChanges({ ...claude, changes: open, items, categories }, deps) : { judgements: new Map<number, ChangeJudgement>(), ...NO_TOKENS }
   const judgements = new Map([...ruled, ...[...looked.judgements].map(([id, j]) => [id, coveredByQuotes(changes.find((c) => c.id === id)!, j, items)] as const)])
 
-  // A question is judged when its own clause changed, or when a change was said to concern it.
-  const named = new Map<string, number[]>()
-  for (const [id, { outcome, itemIds }] of judgements) if (outcome === 'changes_question') for (const itemId of itemIds) named.set(itemId, [...named.get(itemId) ?? [], id])
-  const touched = new Map(sorted.toJudge.filter((q) => q.changeIds.some((id) => !ruled.has(id))).map((q) => [q.item.itemId, q]))
-  const onlyWording = sorted.toJudge.filter((q) => !touched.has(q.item.itemId) && !named.has(q.item.itemId))
-  const judged = items.flatMap((item): JudgedPlace[] => {
-    const own = sorted.toJudge.find((q) => q.item.itemId === item.itemId)
-    if (!touched.has(item.itemId) && !named.has(item.itemId)) return []
-    const place = places.get(item.itemId) ?? null
-    const passage = own ? own.after : place && mostAlike(afterText, beforeText.words.slice(place.from, place.to + 1).flat())
-    return [{ item, before: place, after: passage, changeIds: [...new Set([...own?.changeIds ?? [], ...named.get(item.itemId) ?? []])] }]
-  })
+  const { judged, onlyWording } = questionsToJudge({ items, places, sorted, ruled, judgements, beforeText, afterText })
   const byId = new Map(changes.map((c) => [c.id, c]))
   const asked = judged.length > 0
     ? await judgeQuestions({ ...claude, questions: judged.map((j) => ({ item: j.item, oldClause: j.before?.text ?? null, newClause: j.after?.text ?? null, changes: j.changeIds.map((id) => byId.get(id)!) })) }, deps)
