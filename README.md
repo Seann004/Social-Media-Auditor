@@ -36,7 +36,7 @@ Social-Media-Auditor/
 │       │   ├── evidence/       ← AI evidence panel, suggestion cards, accept/override
 │       │   ├── generator/      ← AI guideline generator (Admin)
 │       │   ├── guidelines/     ← Browse compliance frameworks
-│       │   ├── guidelineTracking/ ← Versions of a guideline's document, website checks, comparison, checklist updates
+│       │   ├── guidelineTracking/ ← Versions of a guideline's document, website checks, found PDFs, comparison, checklist versions and their review
 │       │   ├── projects/       ← Project list + create audit
 │       │   └── reports/        ← Submission reports + compliance scores
 │       ├── hooks/
@@ -65,7 +65,8 @@ Social-Media-Auditor/
     └── src/
         ├── server.ts           ← All API routes
         ├── features/evidence/  ← AI evidence assessment: capture, assessment, decisions, routes
-        ├── features/guidelineTracking/ ← Website checks, PDF reading, comparison, what changes mean, checklist updates, routes
+        ├── features/guidelineTracking/ ← Website checks, found PDFs, PDF reading, comparison, checklist versions, routes
+        ├── features/checklistUpdate/ ← Updates a checklist to a newer PDF with Claude, as a draft to review
         ├── features/notifications/ ← Notices in the app and by email
         ├── routes/             ← Similar items and answer reuse routes
         ├── services/
@@ -245,36 +246,38 @@ Different guidelines often ask the same thing in different words. The app finds 
 
 ## Guideline versions and website tracking
 
-Regulators change their guidelines. This feature keeps every version of a guideline's official document, watches the regulator's website for a new one, shows two versions side by side with the differences marked, says which changes make a rule stricter or looser, and suggests what to change in the checklist. The comparison itself uses no AI: the text of both PDFs is compared word by word, so the same two files always give the same result.
+Regulators change their guidelines. This feature keeps every version of a guideline's official document, watches the regulator's website for a new one, shows two versions side by side with the differences marked, and can update the checklist to the newest version with AI, for an admin to review. The comparison itself uses no AI: the text of both PDFs is compared word by word, so the same two files always give the same result.
 
 **How to use it**
 1. **Websites** lists every guideline, the website it comes from and how the last check went. **Upload PDFs** takes the official documents of several guidelines at once and matches them by file name. **Check all websites** visits each in turn. For the guidelines the app knows (EDPB, UK ICO, eSafety, the Malaysian codes) the official address is filled in.
    For one guideline, open **Guidelines** and choose **Versions**. A checklist made from a PDF in the Generator already has that PDF as version 1.
-2. **Track a web address.** Give the regulator's page for the guideline. The app lists the PDFs the page links to and suggests the one that fits. It can also follow the address of a PDF, or the text of a web page (saved as a PDF). Choose how often to check: daily, weekly, monthly, or only by hand.
-3. When the text has changed, the new document is saved as the next version, and the guideline gets a **New version** badge until an admin marks it as reviewed. The same text in a new file is not a new version. A new edition under another file name on the same page is followed.
-4. **Compare** opens both PDFs side by side. They scroll together by content, so they stay in step after an added page. Red words are gone, green words are new, purple text has moved. The list on the right goes from change to change.
-5. **What a change means.** Each change is marked stricter, looser, different or the same, with the reason. Fixed rules judge the clear ones ("should" became "must", "48 hours" became "24 hours"). **Explain with AI** asks Groq about the rest; those answers are marked *AI* and kept, so each change is asked about once. It goes on until every change is judged. An edit that was made all over the document, such as a renamed term, is asked about once; when it changes nothing, that holds for every place. A new version is judged in the same way before its notice is sent, for at most 15 minutes.
-6. **Checklist updates.** A new version is compared with the checklist items that quote the changed clauses. The app suggests a new question and clause text, a new item, or a removal. A long new passage, such as an annex, leads to one suggestion per paragraph. What the checklist has already is left out: by its text, by the name it is cited under, or, as AI judges, in other words. So is text that asks nothing of a service. Those changes still show in the comparison. Nothing changes until an admin accepts it, and the text can be edited first. New audits use the updated checklist. Running audits keep the one they started with.
-7. **Notices.** Admins, and the head auditors of unfinished audits that use the guideline, get a notice under the bell and an email when the website has a new version. Admins also get one when a website has to be looked at by hand, at most once a month for each guideline.
+2. **Track a web address.** Give the regulator's page for the guideline. The app lists the PDFs the page links to and suggests the one that fits. It can also follow the address of a PDF, or the text of a web page (saved as a PDF). The website is checked once before it is added. If that check does not work, the website is not added and the app says why; upload the PDF instead. Choose how often to check: daily, weekly, monthly, or only by hand. This can be changed later without tracking the website again.
+3. When the file at the followed address has changed and is clearly the same document (at least half of the text is shared), it is saved as the next version, and the guideline gets a **New version** badge until an admin marks it as reviewed. The same text in a new file is not a new version. Every other PDF on the page is listed under **PDFs found on the website**, marked as likely a new version, maybe an older edition, part of a bigger file, not sure, or a different document. An admin decides: use it as the new version, save it as an earlier version, or "Not this document", which can be undone.
+4. **Upload new version** in the version history saves a PDF by hand. The app asks first when the file shares less than half of its text with the saved versions. The website, how often it is checked and the past checks are in **Tracking settings**.
+5. **Compare** opens both PDFs side by side, lined up by content. Red words are gone, green words are new, purple text has moved. Pointing at a change lights up the matching place in the other document; when that place is off screen, a note leads there. When less than 60% of the older text is still in the same place, the app says the document was largely rewritten and shows both documents whole.
+6. **Update the checklist with AI.** When the newest PDF is newer than the checklist, the version history offers **Update checklist with AI**. The app compares the PDF the checklist was made from with the newest one, and works from the existing questions. A question whose clause did not change stays as it is, without AI. Claude judges the other changes, rewrites a question only when the guideline changed what it asks, writes questions for new requirements, and suggests removals. The dialog shows the expected time and price first. A PDF without a checklist offers **Create checklist** instead.
+7. **Review what changed.** The result is a draft. Each changed question shows the old and the new wording, the reason, and the guideline text behind it with a link to the comparison. Changes are filled in already: edit or undo the wrong ones. Each suggested removal waits for its own decision. Guideline changes that led to no question are listed with the reason. Nothing reaches the library until an admin saves the draft as the next whole version, such as v2.0. An update that changes no question makes no new version. Hand edits make v1.1, v1.2 and so on. New audits use the saved checklist; running audits keep the one they started with.
+8. **Notices.** Admins, and the head auditors of unfinished audits that use the guideline, get a notice under the bell and an email when the website has a new version. Admins also get one when a check finds other new PDFs to look at.
 
 | Action | Role |
 |---|---|
-| Set up tracking, check now, upload, rename, delete, mark as reviewed, decide on checklist updates | Admin |
-| See the versions and checks, compare, explain with AI, download | Admin, head auditor |
+| Set up tracking, check now, upload, rename, delete, mark as reviewed, decide on found PDFs, update and edit the checklist | Admin |
+| See the versions, checks and found PDFs, compare, download | Admin, head auditor |
 
 **What to know**
-- Some regulators refuse automated visits (HTTP 403), for example ICO and eSafety. The app does not disguise itself to get past that. It uses the newest copy in the [Internet Archive](https://web.archive.org) instead, and says so with the copy's date. A copy can be months old, so when it is over 30 days old, or there is none, the admins get a reminder to look at the website and use **Upload a version**.
-- **Weekly AI news search.** Claude searches the web once a week for news of a new edition: for a guideline whose website refuses the app, and as a second check for every PDF the app knows or tracks, because a new edition can appear on another page. It reads search results only and does not open the regulator's website. A find must have a date and a source from the results. Admins then get one notice and email with the source, download the PDF in their own browser (or save the web pages as a PDF, for a guideline that has no PDF, such as eSafety's Safety by Design), and upload it. Each search appears in the list of website checks. It can miss an edition, so the monthly reminder stays.
-- The Internet Archive limits how often it may be asked. It can also turn the app away altogether. The check then fails with a message, is tried again after an hour and daily after that, and the admins get the reminder if the second try fails too.
-- AI can be wrong. Its answers are suggestions with a reason, for a person to check.
+- Some regulators refuse automated visits (HTTP 403), for example ICO and eSafety. The app does not disguise itself to get past that. It uses the newest copy in the [Internet Archive](https://web.archive.org) instead, and says so with the copy's date. When that copy is over 30 days old, or there is none, the website cannot be added. A website that was added earlier stays, and its failed checks are shown.
+- **Weekly AI news search.** Claude searches the web once a week for news of a new edition: for a guideline whose website refuses the app, and as a second check for every PDF the app knows or tracks, because a new edition can appear on another page. It reads search results only and does not open the regulator's website. A find must have a date and a source from the results. Admins then get one notice and email with the source, download the PDF in their own browser (or save the web pages as a PDF, for a guideline that has no PDF, such as eSafety's Safety by Design), and upload it. Each search appears in the list of website checks. It can miss an edition.
+- The Internet Archive limits how often it may be asked. It can also turn the app away altogether. The check then fails with a message, and is tried again after an hour and daily after that.
+- AI can be wrong. A checklist update is a draft with reasons, for a person to check. While it runs, the checklist cannot be edited. When it fails, or the server restarts, nothing has changed and it can be started again.
+- One check reads at most 10 found PDFs. The rest are read at the next checks.
 - A failed check is tried again the next day. Checks run while the backend is running, a missed one runs soon after it starts, and one that a restart cut off runs again within the hour.
 - A PDF must contain text. A scan (pictures of pages) cannot be compared. The limit is 30 MB.
 - Only text is compared. A changed picture or layout is not reported.
 
 **Setup**
-- Run `backend/supabase/migrations/012_guideline_tracking.sql` in the Supabase SQL editor. It adds three tables and the private `guideline-documents` storage bucket. Then run `013_guideline_follow_up.sql` for the checklist updates, meanings and notices. `SUPABASE_SERVICE_ROLE_KEY` must be set.
+- Run `backend/supabase/migrations/012_guideline_tracking.sql` in the Supabase SQL editor. It adds three tables and the private `guideline-documents` storage bucket. Then run `013_guideline_follow_up.sql` for the notices, `016_guideline_possible_version.sql`, `018_checklist_versions.sql` for the checklist versions, and `019_found_pdfs_and_checklist_updates.sql` for the found PDFs and the AI updates. `SUPABASE_SERVICE_ROLE_KEY` must be set.
 - Emails need the Brevo settings, and `APP_URL` with the address of the app for their links. `NOTIFICATION_EMAILS=off` leaves only the notices in the app.
-- Optional in `backend/.env`: `GUIDELINE_TRACKING_SCHEDULE=off` turns the scheduled checks off (checking by hand still works), and `GUIDELINE_TRACKING_INTERVAL_MINUTES` sets how often the server looks for checks that are due (default 10). `GUIDELINE_ARCHIVE=off` leaves out the Internet Archive, `GUIDELINE_AI=off` the AI, `GUIDELINE_NEWS_WATCH=off` the weekly news search (which needs `CLAUDE_API_KEY`; `GUIDELINE_NEWS_MODEL` picks its model, default `claude-sonnet-5-5`), and `GUIDELINE_GROQ_MODEL` picks its model (default `openai/gpt-oss-120b`).
+- Optional in `backend/.env`: `GUIDELINE_TRACKING_SCHEDULE=off` turns the scheduled checks off (checking by hand still works), and `GUIDELINE_TRACKING_INTERVAL_MINUTES` sets how often the server looks for checks that are due (default 10). The AI update needs `CLAUDE_API_KEY`. `GUIDELINE_ARCHIVE=off` leaves out the Internet Archive and `GUIDELINE_NEWS_WATCH=off` the weekly news search (which needs `CLAUDE_API_KEY`; `GUIDELINE_NEWS_MODEL` picks its model, default `claude-sonnet-5-5`).
 
 ---
 
@@ -510,8 +513,8 @@ TikTok, Instagram, Facebook, Snapchat, YouTube, Discord, X (Twitter), and **Othe
 | `Project_Member` | Project ↔ user membership |
 | `Project_Guideline` | Project ↔ guideline assignment |
 | `Evidence_Source`, `Evidence_Permission`, `Evidence_Run`, `Evidence_Page`, `Evidence_Passage` | AI evidence assessment: links, robots.txt permission, runs, captured pages and their text |
-| `Guideline_Source`, `Guideline_Version`, `Guideline_Check` | Guideline tracking: the followed web address, each saved version of the document, and a log of the website checks |
-| `Guideline_Change_Meaning`, `Checklist_Suggestion`, `Notification` | What AI said a change means, the suggested checklist updates with each decision, and the notices of each person |
+| `Guideline_Source`, `Guideline_Version`, `Guideline_Check`, `Guideline_Found_Pdf` | Guideline tracking: the followed web address, each saved version of the document, a log of the website checks, and the PDFs found on the website with each decision |
+| `Checklist_Version`, `Checklist_Update`, `Notification` | Each saved checklist version, each AI update with its reasons and decisions, and the notices of each person. `Guideline_Change_Meaning` and `Checklist_Suggestion` hold older data and are no longer used |
 | `AI_Suggestion`, `AI_Suggestion_Quote`, `AI_Suggestion_Decision` | AI suggestions, their quotes, and each auditor's accept or override |
 
 ---
