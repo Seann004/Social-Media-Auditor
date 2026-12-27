@@ -149,12 +149,12 @@ describe('a visit', () => {
   it('opens no settings section again that was saved', async () => {
     world.social.setMode({ settingsMenu: true })
     kit.scripts.i2 = [switchTo('Teen 15'), openPath('/settings'), FINISH]
-    const visited = await visit(await open({ autoOpenSettings: true, saved: [{ at: '/settings/privacy', texts: ['Who can see your posts'] }], swept: SECTIONS.slice(1).map((path) => `acc-teen|${path}`) }))
+    const visited = await visit(await open({ autoOpenSettings: true, saved: [{ at: '/settings/privacy', texts: ['Who can see your posts, as saved before'] }], swept: SECTIONS.slice(1).map((path) => `acc-teen|${path}`) }))
     // Only the one that wasn't, and those pages it can't open itself.
     expect(await pathsSaved()).toEqual(['/landing', '/settings', '/settings/privacy', '/settings/privacy'])
     expect([...visited.memory.swept]).toEqual(expect.arrayContaining(SECTIONS.map((path) => `acc-teen|${path}`)))
     // The items after it are still judged from the saved screen too.
-    expect([...visited.memory.passages.values()].flat().map((p) => p.text)).toContain('Who can see your posts')
+    expect([...visited.memory.passages.values()].flat().map((p) => p.text)).toContain('Who can see your posts, as saved before')
   })
 
   it('tells the AI which screens were judged for the item already: the 30 that fit it best, the best last', async () => {
@@ -215,15 +215,17 @@ describe('a visit', () => {
   it('keeps the sign-ins as the app renewed them, should the server stop right after it', async () => {
     world.social.setMode({ renewSessions: true })
     // The last page of the visit renews the sign-in once more.
-    kit.scripts.i2 = [switchTo('Teen 15'), openPath('/family'), openPath('/landing'), FINISH, switchTo('Teen 15'), openPath('/family'), FINISH]
+    const [before, after] = [[switchTo('Teen 15'), openPath('/family'), openPath('/filters'), openPath('/landing'), FINISH], [switchTo('Teen 15'), openPath('/family'), openPath('/filters'), FINISH, FINISH]]
+    kit.scripts.i2 = [...before, ...after]
     const { memory } = await visit(await open())
     const typed = world.social.state().loginAttempts.length
+    const known = (await stepsOf('i2')).length
     // A server that starts anew knows only what was stored.
     const left = setup as CheckSetup
     setup = await openCheckSetup(ctx, { platform: 'TikTok', items: [FAMILY], runCap: PLENTY, meter: createMeter() })
     left.endSessions()
-    const again = await visit(memory)
-    expect(again.judgement).not.toBeNull()
+    await visit(memory)
+    expect((await stepsOf('i2')).slice(known).map((s) => s.line.replace(/^Step \d+ · /, '')).slice(0, 2)).toEqual(['Teen 15 · switched to Teen 15 → page /landing opened', 'Teen 15 · opened /family → page /family opened'])
     expect(world.social.state().loginAttempts).toHaveLength(typed)
   })
 })
@@ -367,8 +369,8 @@ describe('what a visit changed in the app', () => {
     expect(visited).toMatchObject({ judgement: null, stop })
     expect(kit.judged).toEqual([])
     expect(isPutBack()).toBe(true)
-    // Nothing more was looked at after that.
-    expect(await pathsSaved()).not.toContain('/find')
+    // Nothing more was opened after that.
+    expect((await stepsOf('i2')).at(-1)?.line).toContain('opened /family')
   })
 
   it('is put back when the database fails in the middle, and the audit is told of that failure', async () => {
