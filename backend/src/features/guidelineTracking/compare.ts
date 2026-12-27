@@ -1,6 +1,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { alignRows, textBoxesOf, type Edge, type RowCut } from './alignRows.js'
 import { runsOf } from './diffRuns.js'
+import { createPassageIndex, findPassage } from './passages.js'
 import { rounded } from './pdfText.js'
 import { FOOTNOTE_CLAUSE, joinKeys, joinText, sentencesOf, type Sentence } from './sentences.js'
 import type { Anchor, Caret, Change, ChangePart, ChangeSide, ChangeType, Comparison, HighlightRect, PdfText, Side, Word } from './types.js'
@@ -39,8 +40,6 @@ type Piece = { draft: Draft; edges: Edges | null } | { cut: RowCut }
 
 /** Two sentences count as one that was reworded, not as one removed and one added, from this likeness up. */
 const SAME_SENTENCE = 0.5
-/** Shorter text that turns up elsewhere is a coincidence, not a move. */
-const MIN_MOVED_WORDS = 6
 /** Past this, aligning by likeness costs too much, and the sentences have little in common anyway. */
 const MAX_ALIGN_CELLS = 250_000
 /** Longest stretch of work before the server may answer others. */
@@ -280,24 +279,50 @@ function changesOfGap(gap: Gap, isMoved: (s: Sentence) => boolean): Piece[] {
   return pieces
 }
 
-/** Sentences that left one place and turned up unchanged in another, each matched with one twin. */
-function findMoves(gaps: readonly Gap[]): Map<Sentence, Sentence> {
-  const arrivals = new Map<string, Sentence[]>()
-  for (const s of gaps.flatMap((g) => g.after)) arrivals.set(s.key, [...(arrivals.get(s.key) ?? []), s])
+/** The sentences of a gap that became no sentence of the other side of it: they came, went, or stand somewhere else. */
+function leftOver({ before, after }: Gap): Pick<Gap, 'before' | 'after'> {
+  const pairs = pairSentences({ before, after })
+  const [paired, pairedNow] = [new Set(pairs.map(([i]) => i)), new Set(pairs.map(([, j]) => j))]
+  return { before: before.filter((_, i) => !paired.has(i)), after: after.filter((_, j) => !pairedNow.has(j)) }
+}
+
+/** Sentences that left one place and turned up in another, unchanged or reworded, each matched with one twin. */
+async function findMoves(a: readonly Sentence[], b: readonly Sentence[], gaps: readonly Gap[]): Promise<Map<Sentence, Sentence>> {
+  const [old, now] = [createPassageIndex(a), createPassageIndex(b)]
+  const place = (all: readonly Sentence[]) => new Map(all.map((s, at) => [s, at]))
+  const [oldAt, nowAt] = [place(a), place(b)]
   const moves = new Map<Sentence, Sentence>()
-  for (const s of gaps.flatMap((g) => g.before)) {
-    if (s.words.length < MIN_MOVED_WORDS) continue
-    const [twin, ...rest] = arrivals.get(s.key) ?? []
-    if (!twin) continue
-    moves.set(s, twin)
-    arrivals.set(s.key, rest)
+  /** Looks for each of `gone` among `came`: each is matched once, the most alike first. */
+  async function match(gone: readonly Sentence[], came: readonly Sentence[], isTwin: (share: number) => boolean) {
+    const free = new Set(came.map((s) => nowAt.get(s)!))
+    const found = await inTurns(gone, (s) => {
+      const hit = findPassage(old, oldAt.get(s)!, now, (at) => free.has(at))
+      return hit && isTwin(hit.share) ? [{ s, share: hit.share }] : []
+    })
+    for (const { s } of found.sort((x, y) => y.share - x.share)) {
+      const hit = findPassage(old, oldAt.get(s)!, now, (at) => free.has(at))
+      if (!hit || !isTwin(hit.share)) continue
+      free.delete(hit.at)
+      moves.set(s, b[hit.at])
+    }
   }
+  // Text that is still the same comes first, so that a reworded sentence never takes its place.
+  await match(gaps.flatMap((g) => g.before), gaps.flatMap((g) => g.after), (share) => share === 1)
+  const taken = new Set(moves.values())
+  const rest = await inTurns(gaps, (g) => [leftOver({ ...g, before: g.before.filter((s) => !moves.has(s)), after: g.after.filter((s) => !taken.has(s)) })])
+  await match(rest.flatMap((g) => g.before), rest.flatMap((g) => g.after), () => true)
   return moves
 }
 
-function movedDraft(before: Sentence, after: Sentence): Draft {
-  const plain = (words: readonly Word[]) => sideOf(words, () => false)
-  return { type: 'moved', clause: after.clause, parts: [{ op: 'same', text: joinText(after.words) }], before: plain(before.words), after: plain(after.words), carets: [] }
+const movedDraft = (before: Sentence, after: Sentence): Draft => ({ ...reworded(before, after), type: 'moved', clause: after.clause })
+
+/** How much of the older text is still where it was, from 0 to 1, word by word. */
+function shareInPlace(a: readonly Sentence[], steps: readonly Step[], drafts: readonly Draft[]): number {
+  const size = (text: string) => text.split(/\s+/).filter(Boolean).length
+  const all = a.reduce((sum, s) => sum + s.words.length, 0)
+  const same = steps.reduce((sum, step) => sum + ('same' in step ? step.same[0].words.length : 0), 0)
+  const kept = drafts.filter((d) => d.type === 'modified').flatMap((d) => d.parts).reduce((sum, p) => sum + (p.op === 'same' ? size(p.text) : 0), 0)
+  return all === 0 ? 1 : Math.min(1, (same + kept) / all)
 }
 
 /** Above this, a passage that came or went is no longer one thing to read, judge or ask about. */
@@ -337,7 +362,7 @@ export async function compareDocuments(before: PdfText, after: PdfText): Promise
   await nextTurn()
   const { steps, anchors } = splitIntoSteps(a, b)
   await nextTurn()
-  const moves = findMoves(steps.flatMap((step) => ('gap' in step ? [step.gap] : [])))
+  const moves = await findMoves(a, b, steps.flatMap((step) => ('gap' in step ? [step.gap] : [])))
   const movedTo = new Map([...moves].map(([from, to]) => [to, from]))
   const pieces = await inTurns(steps, (step): Piece[] => {
     if ('same' in step) return samePiece(step)
@@ -362,6 +387,7 @@ export async function compareDocuments(before: PdfText, after: PdfText): Promise
   return {
     changes,
     counts: { added: count('added'), removed: count('removed'), modified: count('modified'), moved: count('moved') },
+    inPlace: shareInPlace(a, steps, changes),
     anchors: thinned(anchors),
     rows: alignRows(cuts, before, after),
     textBoxes: { before: textBoxesOf(before), after: textBoxesOf(after) },
