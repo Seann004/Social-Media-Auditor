@@ -1,0 +1,116 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { auditMemoryOf, type AuditMemory } from '../../../../src/features/evidence/appAuditItem.js'
+import { appMapOf, mapContents, readMapPages, type AppMap } from '../../../../src/features/evidence/appMap.js'
+import type { AppSource, TestAccount } from '../../../../src/features/evidence/appTypes.js'
+import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
+import { PROJECT_ID } from '../../../fixtures/appWorld.js'
+import { createJudgeKit, PRIVATE_ITEM, PRIVATE_TEXT, type JudgeKit } from '../../../fixtures/judgeKit.js'
+import { finishedSaving, SAVED_APP, saveHelpPage, savePages, saveSweep } from '../../../fixtures/savedScreens.js'
+
+/** Every saved page of an app in one map, from memory stores: no app and no AI. */
+const APP: AppSource = { id: 'app-1', projectId: PROJECT_ID, appUrl: `${SAVED_APP}/start`, loginDomains: [], sharedFromProjectId: null, updatedBy: null, updatedAt: '2026-01-01T00:00:00.000Z' }
+const account = (id: string, label: string, handles: string[] = []): TestAccount => ({
+  id,
+  projectId: PROJECT_ID,
+  label,
+  ageGroup: 'under_18',
+  age: 15,
+  loginName: `${id}@example.test`,
+  passwordCiphertext: 'sealed',
+  handles,
+  untouched: false,
+  connection: 'connected',
+  connectionNote: null,
+  connectionCheckedAt: null,
+  passwordTriedAt: null,
+  createdBy: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+})
+const TEEN = account('acc-teen', 'Teen 15', ['quiet.teen'])
+const ADULT = account('acc-adult', 'Adult 30')
+const PLENTY = 150_000
+
+let kit: JudgeKit
+let saving: EvidenceRun
+
+beforeEach(async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  kit = await createJudgeKit()
+  saving = await finishedSaving(kit, { app: APP, who: [TEEN, ADULT] })
+})
+afterEach(() => vi.restoreAllMocks())
+
+const memoryOf = (): Promise<AuditMemory> => auditMemoryOf(kit.ctx, kit.appRepo, { source: APP, accounts: [TEEN, ADULT] }, 'The app')
+const mapOf = async (): Promise<AppMap> => appMapOf(kit.ctx, await memoryOf())
+const textsOf = (map: AppMap): string[] => map.pages.flatMap((p) => p.passages.map((x) => x.text))
+
+describe('the map of an app', () => {
+  it('holds the screens of every account, the help pages and the policy pages', async () => {
+    await savePages(kit, saving.id, TEEN, [{ at: '/settings/privacy', title: 'Privacy', texts: [PRIVATE_TEXT] }])
+    await savePages(kit, saving.id, ADULT, [{ at: '/settings/alerts', title: 'Alerts', texts: ['Quiet hours are off.'] }])
+    await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/teens', title: 'Teens', texts: ['Teen accounts start private.'] })
+    await saveHelpPage(kit, saving.id, { at: 'https://www.app.test/legal/privacy-policy', title: 'Privacy policy', texts: ['We keep your data for two years.'] })
+    const map = await mapOf()
+    expect(map.pages.map(({ kind, title, account }) => [kind, title, account])).toEqual([
+      ['screen', 'Privacy', 'Teen 15'],
+      ['screen', 'Alerts', 'Adult 30'],
+      ['help', 'Teens', null],
+      ['policy', 'Privacy policy', null],
+    ])
+    expect(map.pages[0]?.screenshotPath).toMatch(/^shots\//)
+  })
+
+  it('holds a page that was saved twice once, as it was last', async () => {
+    const [, last] = await savePages(kit, saving.id, TEEN, [{ at: '/a', texts: [PRIVATE_TEXT] }, { at: '/b', texts: [PRIVATE_TEXT] }])
+    const map = await mapOf()
+    expect(map.pages.map((p) => p.pageId)).toEqual([last?.pageId])
+  })
+
+  it("leaves SafetyAudit's own step lines out, and what the AI typed in them", async () => {
+    await savePages(kit, saving.id, TEEN, [{ at: '/search', texts: ['No results.'], action: { type: 'type', element: 'e1', text: 'parental controls' } as never }])
+    expect(textsOf(await mapOf())).toEqual(['No results.'])
+  })
+
+  it('knows for which accounts every settings section was opened, with the record of it', async () => {
+    await savePages(kit, saving.id, TEEN, [{ at: '/settings/alerts', texts: ['Quiet hours are on.'] }])
+    await saveSweep(kit, saving.id, TEEN, ['Alerts'])
+    const map = await mapOf()
+    expect(map.sweeps.map((s) => s.account)).toEqual(['Teen 15'])
+    expect(map.sweeps[0]?.passage.text).toContain('Every settings section found was opened.')
+  })
+})
+
+describe('what is read of the map', () => {
+  it('is every page, in the same order for every item, when all of it fits', async () => {
+    await savePages(kit, saving.id, TEEN, [{ at: '/a', texts: ['First page.'] }, { at: '/b', texts: [PRIVATE_TEXT] }])
+    const map = await mapOf()
+    const other = { ...PRIVATE_ITEM, id: 'i2', text: 'Can a page be the first?' }
+    const read = readMapPages(map, PRIVATE_ITEM, PLENTY)
+    expect(read.leftOut).toEqual([])
+    expect(read.passages.map((p) => p.text)).toEqual(['First page.', PRIVATE_TEXT])
+    expect(readMapPages(map, other, PLENTY).passages).toEqual(read.passages)
+  })
+
+  it('is the best fitting pages when it does not fit, and says what was left out', async () => {
+    const others = Array.from({ length: 8 }, (_, i) => ({ at: `/section-${i}`, title: `Section ${i}`, texts: [`Colours number ${i}: ${'blue green red '.repeat(20)}`] }))
+    await savePages(kit, saving.id, TEEN, [...others, { at: '/privacy', title: 'Privacy', texts: [PRIVATE_TEXT] }])
+    const read = readMapPages(await mapOf(), PRIVATE_ITEM, 200)
+    expect(read.passages[0]?.text).toBe(PRIVATE_TEXT)
+    expect(read.leftOut.length).toBeGreaterThan(0)
+    expect(read.leftOut.map((p) => p.title)).not.toContain('Privacy')
+  })
+})
+
+describe('the list of pages', () => {
+  it('names each page once, without a login name or handle', async () => {
+    await savePages(kit, saving.id, TEEN, [
+      { at: '/quiet.teen/privacy', title: 'Privacy of @quiet.teen (acc-teen@example.test)', texts: [PRIVATE_TEXT] },
+      { at: '/alerts', title: 'Alerts', texts: ['Quiet hours are on.'] },
+    ])
+    const list = mapContents(await mapOf(), [TEEN, ADULT])
+    expect(list.split('\n')).toHaveLength(2)
+    expect(list).toContain('screen | Alerts | /alerts | Teen 15')
+    expect(list).not.toMatch(/quiet\.teen|acc-teen/)
+  })
+})

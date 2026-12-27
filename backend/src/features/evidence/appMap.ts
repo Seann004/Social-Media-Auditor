@@ -1,0 +1,130 @@
+/**
+ * Everything SafetyAudit has saved of an app, in one map: the screens of each test account, the help pages and the policy
+ * pages. An item is answered from all of it, so the map is read whole and in the same order for every item as long as it fits.
+ */
+import type { AuditMemory } from './appAuditItem.js'
+import { withoutChrome } from './appChrome.js'
+import type { HelpPages } from './appHelpPages.js'
+import { groupByPage, STEP_LINE_POSITION } from './appJudge.js'
+import { rankPages } from './appRelevance.js'
+import { pagesOf } from './appRunSetup.js'
+import { isFullSweep, pathOf } from './appSteps.js'
+import type { AppStep, TestAccount } from './appTypes.js'
+import { estimateTokens, type AssessItem } from './assess.js'
+import { queryOf } from './runnerAssess.js'
+import type { RunCtx } from './runnerShared.js'
+import type { PageSummary, Passage } from './types.js'
+
+export type MapPageKind = 'screen' | 'help' | 'policy'
+
+export interface MapPage {
+  pageId: string
+  kind: MapPageKind
+  title: string
+  url: string
+  /** The test account whose screen it is. Null for a public page. */
+  account: string | null
+  savedAt: string
+  screenshotPath: string | null
+  passages: readonly Passage[]
+}
+
+/** SafetyAudit's own record that it opened every settings section of an account. */
+export interface Sweep {
+  account: string | null
+  passage: Passage
+}
+
+export interface AppMap {
+  pages: readonly MapPage[]
+  sweeps: readonly Sweep[]
+}
+
+/** What an address of the platform's rules names, against its help centre. */
+const POLICY_ADDRESS = /polic(?:y|ies)|terms|legal|privacy|guidelines|standards|rules|transparency/i
+
+const screensOf = (memory: AuditMemory): AppStep[] => [...memory.screens.walks.flatMap((w) => w.steps), ...memory.visited].filter((s) => s.pageId !== null)
+
+const pageOf = (summary: PageSummary | undefined, pageId: string, rest: Pick<MapPage, 'kind' | 'account' | 'passages'>): MapPage => ({
+  ...rest,
+  pageId,
+  title: summary?.title ?? '',
+  url: summary?.finalUrl ?? summary?.url ?? '',
+  savedAt: summary?.capturedAt ?? '',
+  screenshotPath: summary?.screenshotPath ?? null,
+})
+
+/** One copy of each content per account: the newest, which comes last, wins. A page without text says nothing. */
+function withoutRepeats(pages: readonly MapPage[]): MapPage[] {
+  const keyOf = (p: MapPage): string => [p.account ?? '', ...p.passages.map((x) => x.text)].join('\u0000')
+  const newestOf = new Map(pages.map((p) => [keyOf(p), p.pageId]))
+  return pages.filter((p) => p.passages.length > 0 && newestOf.get(keyOf(p)) === p.pageId)
+}
+
+async function screenPages(ctx: RunCtx, memory: AuditMemory): Promise<MapPage[]> {
+  const steps = screensOf(memory).filter((s) => !isFullSweep(s))
+  const summaries = await pagesOf(ctx, steps)
+  const accountOf = new Map(steps.map((s) => [s.pageId as string, s.accountLabel]))
+  // A step's own line is SafetyAudit's words, and holds what the AI typed.
+  const passagesOf = (pageId: string): Passage[] => (memory.passages.get(pageId) ?? []).filter((p) => p.position !== STEP_LINE_POSITION)
+  const rankable = [...accountOf].map(([pageId, account]) => ({ pageId, accountKey: account ?? '', passages: passagesOf(pageId) }))
+  return withoutChrome(rankable).map(({ pageId, passages }) => pageOf(summaries.get(pageId), pageId, { kind: 'screen', account: accountOf.get(pageId) ?? null, passages }))
+}
+
+async function publicPages(ctx: RunCtx, help: HelpPages | undefined): Promise<MapPage[]> {
+  const ids = [...new Set((help?.sources ?? []).flatMap((s) => [...s.pageIds]))]
+  if (ids.length === 0) return []
+  const { repo } = ctx.deps
+  const [summaries, passages] = await Promise.all([repo.getPageSummaries(ids), repo.listPassagesOfPages(ids)])
+  const byPage = groupByPage(passages)
+  const summaryOf = new Map(summaries.map((s) => [s.id, s]))
+  return ids.map((id) => {
+    const page = pageOf(summaryOf.get(id), id, { kind: 'help', account: null, passages: byPage.get(id) ?? [] })
+    return { ...page, kind: POLICY_ADDRESS.test(pathOf(page.url)) ? 'policy' : 'help' }
+  })
+}
+
+function sweepsOf(memory: AuditMemory): Sweep[] {
+  return screensOf(memory)
+    .filter(isFullSweep)
+    .flatMap((s) => (memory.passages.get(s.pageId as string) ?? []).filter((p) => p.position === STEP_LINE_POSITION).map((passage) => ({ account: s.accountLabel, passage })))
+}
+
+export async function appMapOf(ctx: RunCtx, memory: AuditMemory): Promise<AppMap> {
+  const [screens, others] = await Promise.all([screenPages(ctx, memory), publicPages(ctx, memory.help)])
+  return { pages: withoutRepeats([...screens, ...others]), sweeps: sweepsOf(memory) }
+}
+
+/** The text without what a test account is called in the app. */
+function withoutNames(text: string, accounts: readonly Pick<TestAccount, 'label' | 'loginName' | 'handles'>[]): string {
+  const names = accounts.flatMap((a) => [a.loginName, ...a.handles].filter((n) => n.trim() !== '').map((name) => ({ name, label: a.label })))
+  return names.sort((a, b) => b.name.length - a.name.length).reduce((done, { name, label }) => done.split(name).join(label), text)
+}
+
+/** One line per page: "kind | title | address | account". */
+export function mapContents(map: AppMap, accounts: readonly Pick<TestAccount, 'label' | 'loginName' | 'handles'>[]): string {
+  return map.pages.map((p) => withoutNames([p.kind, p.title.replace(/\s+/g, ' '), pathOf(p.url), p.account ?? 'public'].join(' | '), accounts)).join('\n')
+}
+
+export interface MapReading {
+  passages: Passage[]
+  /** The pages that did not fit. Nothing may be concluded from their silence. */
+  leftOut: MapPage[]
+}
+
+const costOf = (page: Pick<MapPage, 'passages'>): number => page.passages.reduce((sum, p) => sum + estimateTokens(p.text), 0)
+
+/** The text of the map for one item: all of it, or when that is over `maxTokens`, the pages that fit the item best. */
+export function readMapPages(map: AppMap, item: AssessItem, maxTokens: number): MapReading {
+  if (map.pages.reduce((sum, p) => sum + costOf(p), 0) <= maxTokens) return { passages: map.pages.flatMap((p) => [...p.passages]), leftOut: [] }
+  const ranked = rankPages(queryOf(item), map.pages.map((p) => ({ pageId: p.pageId, accountKey: p.account ?? '', passages: [...p.passages] })))
+  let used = 0
+  const read = ranked.filter((page) => {
+    const cost = costOf(page)
+    if (used + cost > maxTokens) return false
+    used += cost
+    return true
+  })
+  const readIds = new Set(read.map((p) => p.pageId))
+  return { passages: read.flatMap((p) => p.passages), leftOut: map.pages.filter((p) => !readIds.has(p.pageId)) }
+}
