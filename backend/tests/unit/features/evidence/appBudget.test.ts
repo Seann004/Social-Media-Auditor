@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { itemTokenLimit, ONE_STEP_TOKENS, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
+import { auditMaxUsd, auditTokenCap, itemTokenLimit, ONE_STEP_TOKENS, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
 import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM, AUDIT_VISIT_TOKENS } from '../../../../src/features/evidence/config.js'
 
 describe('runTokenCap', () => {
@@ -52,5 +52,17 @@ describe('visitTokenLimit', () => {
     const limit = visitTokenLimit({ used: 970_000, cap: 1_000_000 })
     expect(limit).toBeLessThan(970_000 + AUDIT_VISIT_TOKENS)
     expect(limit + ONE_STEP_TOKENS + APP_JUDGE_TOKENS).toBe(1_000_000)
+  })
+})
+
+describe('what one audit may cost', () => {
+  it('is the limit set on the server, turned into tokens', () => {
+    expect(auditMaxUsd({ EVIDENCE_AUDIT_MAX_USD: '7.5' })).toBe(7.5)
+    expect(auditTokenCap({ EVIDENCE_AUDIT_MAX_USD: '3.6' })).toBe(1_000_000)
+  })
+
+  it.each([undefined, '', '  ', 'fifteen', '0', '-3', 'Infinity', '15 dollars'])('is 15 dollars when the server says %s', (value) => {
+    expect(auditMaxUsd({ EVIDENCE_AUDIT_MAX_USD: value })).toBe(15)
+    expect(auditTokenCap({ EVIDENCE_AUDIT_MAX_USD: value })).toBe(4_166_666)
   })
 })

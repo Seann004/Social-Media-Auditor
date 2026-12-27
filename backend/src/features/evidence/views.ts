@@ -5,7 +5,7 @@ import { categoryNameOf } from './runnerShared.js'
 import type { AccessStatus, AnswerStatus, Decision, EvidenceRun, PageSummary, Suggestion, SuggestedResult, SuggestionSummary } from './types.js'
 
 /** What only the server needs to know: which server works on the run, and how it carries on. */
-type ServerOnly = 'server' | 'lastSeenAt' | 'resumeAfter' | 'stopRequestedAt' | 'jobState'
+type ServerOnly = 'server' | 'lastSeenAt' | 'resumeAfter' | 'stopRequestedAt' | 'stopRequestedBy' | 'jobState'
 
 /** A run as the browser sees it: categories by name, never by key. */
 export type RunView = Omit<EvidenceRun, 'unassessedCategories' | ServerOnly> & { unassessedCategories: string[] }
@@ -57,7 +57,7 @@ export interface DecisionView {
 
 export function toRunView(run: EvidenceRun): RunView {
   const names = [...new Set(run.unassessedCategories.map(categoryNameOf))]
-  const { server: _server, lastSeenAt: _seen, resumeAfter: _after, stopRequestedAt: _stop, jobState: _state, ...rest } = run
+  const { server: _server, lastSeenAt: _seen, resumeAfter: _after, stopRequestedAt: _stop, stopRequestedBy: _by, jobState: _state, ...rest } = run
   return { ...rest, unassessedCategories: names }
 }
 

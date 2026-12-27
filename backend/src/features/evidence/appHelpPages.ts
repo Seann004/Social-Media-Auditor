@@ -87,6 +87,8 @@ interface RunPages {
 const addressOf = (page: PageSummary): string => page.finalUrl ?? page.url
 const keyOf = (page: PageSummary): string => helpPageKey(addressOf(page))
 const readable = (pages: readonly PageSummary[]): PageSummary[] => pages.filter((p) => p.accessStatus === 'ok')
+/** Whether the page was loaded by its address, as help pages are. A screen of the app is stored without an HTTP status (recordStep). */
+const isLoaded = (page: PageSummary): boolean => page.httpStatus !== null
 
 /** The runs without the pages that a run before them has too. */
 function withoutRepeats(runs: readonly RunPages[]): RunPages[] {
@@ -101,14 +103,14 @@ function withoutRepeats(runs: readonly RunPages[]): RunPages[] {
 /**
  * The help pages for the judge of items checked in the app: those that these app runs read themselves, which are their pages that
  * no step of theirs points to (of two copies the one of the run named first), and those of the project's latest finished pages
- * run. Undefined when there are none.
+ * run. A screen whose step was never recorded, since the server stopped in between, isn't one. Undefined when there are none.
  */
 export async function helpPagesOfRuns(repo: EvidenceRepository, appRepo: AppRepository, projectId: string, runIds: readonly string[]): Promise<HelpPages | undefined> {
   const stepPages = new Set((await Promise.all(runIds.map((id) => appRepo.listSteps(id)))).flat().flatMap((s) => s.pageId ?? []))
   const runs = await Promise.all(runIds.map(async (runId): Promise<RunPages> => ({ runId, pages: await repo.listPageSummaries(runId) })))
   // A step's page is the app itself, and so is an extra copy of it.
   const stepAddresses = new Set(runs.flatMap(({ pages }) => pages.filter((p) => stepPages.has(p.id)).map(keyOf)))
-  const found = runs.map(({ runId, pages }) => ({ runId, pages: readable(pages).filter((p) => !stepAddresses.has(keyOf(p))) }))
+  const found = runs.map(({ runId, pages }) => ({ runId, pages: readable(pages).filter((p) => isLoaded(p) && !stepAddresses.has(keyOf(p))) }))
   const pagesRun = await repo.latestResultRunOfSource(projectId, 'pages')
   const listed = pagesRun === null ? [] : [{ runId: pagesRun.capturedInRunId, pages: readable(await repo.listPageSummaries(pagesRun.capturedInRunId)) }]
   const sources = [...withoutRepeats(found), ...listed].filter(({ pages }) => pages.length > 0)

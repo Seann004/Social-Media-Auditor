@@ -31,15 +31,25 @@ export interface ItemResult<T = Suggestion> {
 
 const plural = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`
 
-/** The sentence for the summary of a partial app or repo run. */
-export function appPartialSummary(stop: StopReason | null, unchecked: number): string {
+/** Why a run ended early, as the beginning of a sentence. */
+export const WHY_ENDED: Record<Exclude<StopReason, 'report_filed' | 'app_time_limit'>, string> = {
+  limit: 'AI limit reached (the daily limit, or the Claude credit is used up)',
+  tokens: 'The AI budget for one run was used up',
+  timeout: 'The run ran out of time',
+  no_account: 'No test account could be used any more',
+  stopped: 'Stopped',
+  submitted: 'The audit was submitted, so checking ended',
+  error: 'Something went wrong, so checking ended',
+  lost: 'The server working on it stopped answering',
+}
+
+/** The sentence for the summary of a partial app or repo run. `maxUsd`: what an audit of the whole checklist may cost. */
+export function appPartialSummary(stop: StopReason | null, unchecked: number, maxUsd?: number): string {
   if (stop === 'report_filed') return unchecked === 0 ? `${REPORT_FILED_SUMMARY}.` : `${REPORT_FILED_SUMMARY}; ${plural(unchecked)} not checked`
-  if (stop === 'limit') return `AI limit reached (the daily limit, or the Claude credit is used up); ${plural(unchecked)} not checked`
-  if (stop === 'tokens') return `The AI budget for one run was used up; ${plural(unchecked)} not checked`
-  if (stop === 'timeout') return `The run ran out of time; ${plural(unchecked)} not checked`
-  if (stop === 'no_account') return `No test account could be used any more; ${plural(unchecked)} not checked`
   if (stop === 'app_time_limit') return "The app's daily time limit for a test account was reached; run the rest another day"
-  return `${plural(unchecked)} could not be checked`
+  if (stop === null) return `${plural(unchecked)} could not be checked`
+  const why = stop === 'tokens' && maxUsd !== undefined ? `The limit of $${maxUsd} for one audit was reached` : WHY_ENDED[stop]
+  return `${why}; ${plural(unchecked)} not checked`
 }
 
 /** The items this run did not assess whose category lost a carried suggestion. */

@@ -32,6 +32,8 @@ export interface EvidenceRouterDeps {
   queue: RunQueue
   /** This server, by `serverName`: the runs it starts are its own. */
   server: string
+  /** Ends an audit whose server is gone, with the answers it has. */
+  endLostAudit?: RunStartDeps['endLostAudit']
   /** A new guard each time: a guard caches DNS answers for as long as it lives. */
   guard: () => UrlGuard
   sessions: Sessions
@@ -88,6 +90,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     queue: deps.queue,
     acquire,
     server: deps.server,
+    endLostAudit: deps.endLostAudit,
     ...(deps.appRepo ? { appRepo: deps.appRepo } : {}),
     ...(deps.repoRepo ? { repoRepo: deps.repoRepo } : {}),
   }

@@ -127,6 +127,7 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
         lastSeenAt: new Date().toISOString(),
         resumeAfter: null,
         stopRequestedAt: null,
+        stopRequestedBy: null,
         jobState: null,
         checkedItemIds: [...(input.checkedItemIds ?? [])],
         uncheckedItemIds: [],
@@ -267,6 +268,10 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
       }
       suggestions.push(row)
       return copy(row)
+    },
+    async removeSuggestion(id) {
+      const at = suggestions.findIndex((s) => s.id === id)
+      if (at >= 0) suggestions.splice(at, 1)
     },
     async listSuggestions(runId) {
       return copy(suggestions.filter((s) => s.runId === runId))

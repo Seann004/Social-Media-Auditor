@@ -11,6 +11,7 @@ import type { EvidenceNotices } from './evidenceNotices.js'
 import type { CaptureOptions } from './capture.js'
 import { SHARED_SITTING_MS, SITTING_MS } from './config.js'
 import type { HighlightOptions } from './highlight.js'
+import type { classifyItemKinds } from './itemKinds.js'
 import type { RunQueue } from './queue.js'
 import type { GithubFetcher } from './repoFetch.js'
 import type { RepoRepository } from './repoRepository.js'
@@ -41,8 +42,10 @@ export interface AppRunnerDeps {
   signInWaitMs?: number
   /** For tests. Defaults to SECOND_LOOK_MS. */
   secondLookMs?: number
-  /** Tells people when an account needs one of them. Without it, the account only shows it on the website. */
-  notices?: Pick<EvidenceNotices, 'tellReconnect'>
+  /** Tells people when an account needs one of them, and when an audit is over. Without it, only the website shows that. */
+  notices?: Partial<EvidenceNotices>
+  /** Sorts the items of an audit by where they show: in the app, in its code or nowhere. Defaults to classifyItemKinds. */
+  sortItems?: typeof classifyItemKinds
 }
 
 /** What a code repository run needs besides a pages run's dependencies. */
@@ -83,9 +86,11 @@ export interface RunnerDeps {
   queue?: Pick<RunQueue, 'enqueue' | 'waitingCount'> | null
   /** For tests. Defaults to the clock. */
   now?: () => number
+  /** This server, by `serverName`: whose run an audit becomes that is ended here (endAuditNow). */
+  server?: string
 }
 
-export type ResolvedDeps = Required<Omit<RunnerDeps, 'runTimeoutMs' | 'code'>> & { code: ResolvedCodeDeps | null }
+export type ResolvedDeps = Required<Omit<RunnerDeps, 'runTimeoutMs' | 'code' | 'server'>> & { code: ResolvedCodeDeps | null }
 
 /** What the helpers that keep a run's status true need. A run that could not be read has only its id. */
 export interface RunHandle {
@@ -102,10 +107,12 @@ export interface RunCtx extends RunHandle {
   robots: RobotsChecker | null
   /** The browser of this run, started on first use. */
   browser(): Promise<Browser>
+  /** Whether a person has stopped the run, which aborts the signal as the end of its time does. */
+  stopRequested(): boolean
 }
 
-/** How a job ended: the run is over, or it is queued again and goes on in its next turn. */
-export type JobEnd = 'over' | 'again'
+/** How a job ended: the run is over, it is queued again for its next turn, or it waits outside the queue until this server's keeper takes it up. */
+export type JobEnd = 'over' | 'again' | 'later'
 
 /** Whether a long job that has worked since then should let others go first: after an hour, or after 20 minutes when a run waits. */
 export function isSittingOver(ctx: Pick<RunCtx, 'deps'>, since: number): boolean {
@@ -194,43 +201,47 @@ export async function updateRun(ctx: RunHandle, patch: RunPatch): Promise<boolea
   }
 }
 
+/** Does it, trying again after each of the configured delays. Rejects with the last error, and at once when the run is over or gone. */
+export async function reliably<T>({ retryDelaysMs }: Pick<ResolvedDeps, 'retryDelaysMs'>, work: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await work()
+    } catch (err) {
+      if (err instanceof RunGoneError || err instanceof RunFailure || attempt >= retryDelaysMs.length) throw err
+      await sleep(retryDelaysMs[attempt])
+    }
+  }
+}
+
 /**
  * Updates the run, trying again after each of the configured delays. For the updates that decide
  * whether the project is locked: a run left in a working status keeps the project from starting
  * another one until this server's keeper finds it silent. Returns false only when every try failed.
  */
 export async function updateRunReliably(ctx: RunHandle, patch: RunPatch): Promise<boolean> {
-  const delays = ctx.deps.retryDelaysMs
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await ctx.deps.repo.updateRun(ctx.run.id, patch)
-      return true
-    } catch (err) {
-      await endIfRunGone(ctx)
-      if (attempt >= delays.length) {
-        logRunProblem(ctx, 'Could not update the run, so it may stay in its last status', err)
-        return false
+  try {
+    await reliably(ctx.deps, async () => {
+      try {
+        await ctx.deps.repo.updateRun(ctx.run.id, patch)
+      } catch (err) {
+        await endIfRunGone(ctx)
+        throw err
       }
-      await sleep(delays[attempt])
-    }
+    })
+    return true
+  } catch (err) {
+    if (err instanceof RunGoneError) throw err
+    logRunProblem(ctx, 'Could not update the run, so it may stay in its last status', err)
+    return false
   }
 }
 
 /** Reads the run, trying again after each of the configured delays. Rejects with the last error. */
-export async function readRunReliably(deps: RunHandle['deps'], runId: string): Promise<EvidenceRun | null> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return await deps.repo.getRun(runId)
-    } catch (err) {
-      if (attempt >= deps.retryDelaysMs.length) throw err
-      await sleep(deps.retryDelaysMs[attempt])
-    }
-  }
-}
+export const readRunReliably = (deps: RunHandle['deps'], runId: string): Promise<EvidenceRun | null> => reliably(deps, () => deps.repo.getRun(runId))
 
-/** Counts the tokens of one run. */
-export function createMeter(): TokenMeter {
-  let used = 0
+/** Counts the tokens of one run, on from what its earlier turns used. */
+export function createMeter(start = 0): TokenMeter {
+  let used = start
   return {
     used: () => used,
     add(tokens) {

@@ -83,6 +83,6 @@ export async function createJudgeKit(items: AssessItem[] = [PRIVATE_ITEM]): Prom
     queue: null,
     now: Date.now,
   }
-  const ctx: RunCtx = { run, deps, signal: new AbortController().signal, robots: null, browser }
+  const ctx: RunCtx = { run, deps, signal: new AbortController().signal, robots: null, browser, stopRequested: () => false }
   return { repo, appRepo, run, ctx, asked, judge, secondCheck, browser }
 }

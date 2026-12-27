@@ -217,12 +217,14 @@ function flagsOf(round: Round, batch: BatchContext, result: AssessedItem, drafts
 
 const ENDS_A_SENTENCE = /[.!?\u2026\u3002]["'\u2019\u201d)\]]?$/u
 
+/** The text with a full stop, unless it ends as a sentence already. */
+export const asSentence = (text: string): string => (ENDS_A_SENTENCE.test(text) ? text : `${text}.`)
+
 /** The AI's reason, then a sentence of SafetyAudit's own, when there is one. */
 export function withAddition(reason: string, addition: string | undefined): string {
   if (addition === undefined) return reason
   const own = reason.trim()
-  if (own === '') return addition
-  return `${ENDS_A_SENTENCE.test(own) ? own : `${own}.`} ${addition}`
+  return own === '' ? addition : `${asSentence(own)} ${addition}`
 }
 
 async function closeUps(ctx: RunCtx, highlighter: Highlighter | null, quotesByPage: Map<string, string[]>): Promise<Map<string, string>> {

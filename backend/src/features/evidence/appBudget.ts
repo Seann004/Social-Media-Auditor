@@ -2,7 +2,16 @@
  * The AI token budget of an app run. The run's cap grows with the number of items it checks, up to a ceiling, and each item's
  * check may use only an equal share of what is left, so one item that keeps going cannot leave the later items unchecked.
  */
-import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_STEP_INPUT_TOKENS, APP_STEP_OUTPUT_TOKENS, APP_TOKENS_PER_ITEM, AUDIT_VISIT_TOKENS } from './config.js'
+import {
+  APP_JUDGE_TOKENS,
+  APP_MAX_TOKENS_PER_RUN,
+  APP_STEP_INPUT_TOKENS,
+  APP_STEP_OUTPUT_TOKENS,
+  APP_TOKENS_PER_ITEM,
+  AUDIT_MAX_USD,
+  AUDIT_VISIT_TOKENS,
+  USD_PER_1000_TOKENS,
+} from './config.js'
 
 /** A check ends at its share before asking the AI, so it can pass it by one step: that much is kept back for the judge. */
 export const ONE_STEP_TOKENS = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
@@ -34,4 +43,16 @@ export function itemTokenLimit({ used, runCap, itemsLeft, reserve = ONE_STEP_TOK
 /** The meter reading at which a visit of an audit ends: each visit gets the same, and near the cap only what leaves its judge room. */
 export function visitTokenLimit({ used, cap }: { used: number; cap: number }): number {
   return Math.min(used + AUDIT_VISIT_TOKENS, cap - ONE_STEP_TOKENS - APP_JUDGE_TOKENS)
+}
+
+/** What one audit of a whole checklist may cost, in US dollars: EVIDENCE_AUDIT_MAX_USD where that is a positive number. */
+export function auditMaxUsd(env: Record<string, string | undefined> = process.env): number {
+  const text = (env.EVIDENCE_AUDIT_MAX_USD ?? '').trim()
+  const set = text === '' ? Number.NaN : Number(text)
+  return Number.isFinite(set) && set > 0 ? set : AUDIT_MAX_USD
+}
+
+/** The tokens such an audit may use. */
+export function auditTokenCap(env: Record<string, string | undefined> = process.env): number {
+  return Math.floor((auditMaxUsd(env) * 1_000) / USD_PER_1000_TOKENS)
 }

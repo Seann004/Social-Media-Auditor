@@ -142,6 +142,8 @@ export interface EvidenceRepository {
 
   /** Throws if the run already has a suggestion for the item. */
   addSuggestion(input: NewSuggestion): Promise<Suggestion>
+  /** Takes back a suggestion that was only half stored, with the quotes it has. */
+  removeSuggestion(id: string): Promise<void>
   listSuggestions(runId: string): Promise<Suggestion[]>
   getSuggestion(id: string): Promise<Suggestion | null>
   /** The summary of each known id, in one read. Unknown ids are left out. */

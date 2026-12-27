@@ -11,13 +11,22 @@ import { createMemoryAppRepository } from '../../../../src/features/evidence/mem
 import { createMemoryRepoRepository } from '../../../../src/features/evidence/memoryRepoRepository.js'
 import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
 import { makeAudit } from '../../../../src/features/evidence/routesTestKit.js'
+import type { RunnerDeps } from '../../../../src/features/evidence/runner.js'
 import { resetTables, supabase, tables } from '../../../helpers/fakeSupabase.js'
 
-/** The runs the server let go because they were ended elsewhere. */
+/** The runs the server let go because they were ended elsewhere, those it was asked to stop, and the audits it ended itself. */
 const letGo = vi.hoisted(() => ({ runs: [] as string[] }))
+const stopped = vi.hoisted(() => ({ runs: [] as string[] }))
+type EndCall = [run: { id: string }, deps: RunnerDeps, stop: string]
+const ended = vi.hoisted(() => ({ calls: [] as unknown[] }))
 vi.mock('../../../../src/features/evidence/runner.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/features/evidence/runner.js')>()),
   abandonRun: (runId: string) => void letGo.runs.push(runId),
+  stopRun: (runId: string) => void stopped.runs.push(runId),
+  endAuditNow: async (...call: EndCall) => {
+    ended.calls.push(call)
+    await call[1].repo.updateRun(call[0].id, { status: 'partial' })
+  },
 }))
 
 const SECRET_KEY = Buffer.alloc(32, 5)
@@ -205,6 +214,20 @@ describe('createEvidenceModule', () => {
       m.stop()
     })
 
+    it('stops a run that it works on when somebody asked for that, on whichever server', async () => {
+      vi.useFakeTimers()
+      const repo = createMemoryRepository()
+      const audit = await aRun(repo, HERE, 600_000, 'audit')
+      const m = createEvidenceModule(LIVE, { admin, repo, screenshots: repo, audit: makeAudit(), appRepo: createMemoryAppRepository(), runJob: () => new Promise(() => undefined) })
+      await m.start()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(stopped.runs).toEqual([])
+      await repo.updateRun(audit.id, { stopRequestedAt: new Date().toISOString() })
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(stopped.runs).toEqual([audit.id])
+      m.stop()
+    })
+
     it('logs and does not throw when the database is down, and stop leaves no timer', async () => {
       vi.useFakeTimers()
       const repo = createMemoryRepository()
@@ -351,6 +374,28 @@ describe('how the module is wired', () => {
     const deps = (runJob.mock.calls[0] as unknown as [string, { app: { notices: EvidenceNotices } }])[1]
     await deps.app.notices.tellReconnect((await appRepo.getTestAccount('a-1')) as TestAccount, 'The app asks for a code.', '2026-12-27T01:00:00.000Z')
     expect(tables.Notification).toEqual([expect.objectContaining({ userId: 'u-head', kind: 'account_reconnect', title: 'Teen 15 needs reconnecting' })])
+  })
+
+  it.each([
+    ['evidence-runs', undefined],
+    ['app-runs', { itemIds: ['item-1'] }],
+    ['repo-runs', { itemIds: ['item-1'] }],
+  ])('ends an audit whose server is gone with the answers it has, when %s meets it', async (path, body) => {
+    ended.calls = []
+    const { app, repo, appRepo, repoRepo, runJob } = build({ ...CONFIGURED, RAILWAY_SERVICE_ID: 'svc-1' })
+    await repo.saveSource('p-1', ['https://example.com/'], 'u-aud')
+    await readyForAppRun(appRepo)
+    await repoRepo.saveRepoSource('p-1', { repoUrl: 'https://github.com/acme/social', owner: 'acme', name: 'social', branch: null }, null)
+    const lost = await repo.createRun({ projectId: 'p-1', startedBy: 'u-aud', scope: 'all', source: 'app', kind: 'audit', server: 'local:switched-off', checkedItemIds: ['item-1'] })
+    await repo.updateRun(lost.id, { status: 'assessing', lastSeenAt: new Date(Date.now() - 11 * 60_000).toISOString() })
+
+    expect((await request(app).post(`/api/projects/p-1/${path}`).set(head).send(body)).status).toBe(202)
+    expect(ended.calls).toHaveLength(1)
+    const [run, deps, stop] = ended.calls[0] as EndCall
+    expect([run.id, stop, deps.server, deps.app?.appRepo === appRepo]).toEqual([lost.id, 'lost', 'railway:svc-1', true])
+    // A job is given the same, so an audit that this server takes over knows whose it is.
+    await vi.waitFor(() => expect(runJob).toHaveBeenCalledTimes(1))
+    expect((runJob.mock.calls[0] as unknown[])[1]).toMatchObject({ server: 'railway:svc-1', queue: deps.queue, model: deps.model })
   })
 
   it('a page run and an app run share one lock across the two routers', async () => {

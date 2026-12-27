@@ -106,6 +106,12 @@ export function signInWindowOfProject(projectId: string): SignInWindow | null {
   return [...windows.values()].find((w) => w.projectId === projectId) ?? null
 }
 
+/** The account of the project that somebody is signing in at the moment. A window that was left behind doesn't count. */
+export function accountSigningIn(projectId: string): string | null {
+  const window = signInWindowOfProject(projectId)
+  return window === null || window.isLeft() ? null : window.accountId
+}
+
 /**
  * Whether somebody uses a window on the project, or one is still opening. One that was left behind is closed, and one that
  * is closing is waited for, so that neither holds up what comes next.

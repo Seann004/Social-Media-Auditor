@@ -61,10 +61,18 @@ describe('appPartialSummary', () => {
     ['tokens', 1, 'The AI budget for one run was used up; 1 item not checked'],
     ['timeout', 3, 'The run ran out of time; 3 items not checked'],
     ['no_account', 2, 'No test account could be used any more; 2 items not checked'],
+    ['stopped', 2, 'Stopped; 2 items not checked'],
+    ['submitted', 1, 'The audit was submitted, so checking ended; 1 item not checked'],
+    ['error', 2, 'Something went wrong, so checking ended; 2 items not checked'],
+    ['lost', 2, 'The server working on it stopped answering; 2 items not checked'],
     [null, 1, '1 item could not be checked'],
     [null, 4, '4 items could not be checked'],
   ] as const)('stop %s with %i unchecked', (stop, n, sentence) => {
     expect(appPartialSummary(stop, n)).toBe(sentence)
+  })
+
+  it('names the limit in dollars for an audit of the whole checklist', () => {
+    expect(appPartialSummary('tokens', 14, 7.5)).toBe('The limit of $7.5 for one audit was reached; 14 items not checked')
   })
 })
 
@@ -129,17 +137,19 @@ describe('executeAppRun, a capture run', () => {
     kit.scripts.i1 = [OPEN_TEEN]
     kit.scripts.i3 = [OPEN_ADULT]
     const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    // What was spent so far goes with each step, for a run that goes on after a restart.
+    const step = (n: number) => ({ currentStep: n, tokensUsed: expect.any(Number) })
     const progress = patches.filter((p) => 'currentItemId' in p || 'currentStep' in p)
     expect(progress).toEqual([
       // The first check's first finish is refused as too early (step 2) and the second is accepted (step 3). The second check
       // may finish at once (step 2): the first check's screens are in the run memory.
       { currentItemId: 'i1', currentStep: 0 },
-      { currentStep: 1 },
-      { currentStep: 2 },
-      { currentStep: 3 },
+      step(1),
+      step(2),
+      step(3),
       { currentItemId: 'i3', currentStep: 0 },
-      { currentStep: 1 },
-      { currentStep: 2 },
+      step(1),
+      step(2),
       expect.objectContaining({ currentItemId: null }),
     ])
     expect(run.currentItemId).toBeNull()

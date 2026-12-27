@@ -75,12 +75,16 @@ export async function readAllRows(op: string, readPage: (from: number, to: numbe
   }
 }
 
-/** The rows of these ids, a group of ids at a time. A group that fails fails the whole read. */
-async function readByIds(op: string, ids: readonly string[], readGroup: (group: string[]) => PromiseLike<DbResult<Row[]>>): Promise<Row[]> {
+/** What `readGroup` gives for these ids, a group of them at a time. A group that fails fails the whole read. */
+async function readInGroups(ids: readonly string[], readGroup: (group: string[]) => Promise<Row[]>): Promise<Row[]> {
   const wanted = [...new Set(ids)]
   const groups = Array.from({ length: Math.ceil(wanted.length / SUPABASE_IDS_PER_READ) }, (_, i) => wanted.slice(i * SUPABASE_IDS_PER_READ, (i + 1) * SUPABASE_IDS_PER_READ))
-  return (await Promise.all(groups.map(async (group) => unwrap(op, await readGroup(group)) ?? []))).flat()
+  return (await Promise.all(groups.map(readGroup))).flat()
 }
+
+/** The rows of these ids, one row or none for each. */
+const readByIds = (op: string, ids: readonly string[], readGroup: (group: string[]) => PromiseLike<DbResult<Row[]>>): Promise<Row[]> =>
+  readInGroups(ids, async (group) => unwrap(op, await readGroup(group)) ?? [])
 
 const byId = (a: Row, b: Row): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
@@ -96,6 +100,7 @@ function toRun(row: Row): EvidenceRun {
     lastSeenAt: row.lastSeenAt ?? null,
     resumeAfter: row.resumeAfter ?? null,
     stopRequestedAt: row.stopRequestedAt ?? null,
+    stopRequestedBy: row.stopRequestedBy ?? null,
     jobState: row.jobState ?? null,
     checkedItemIds: row.checkedItemIds ?? [],
     uncheckedItemIds: row.uncheckedItemIds ?? [],
@@ -148,12 +153,11 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
     return row ? toRun(row) : null
   }
 
-  async function quotesFor(op: string, suggestionIds: string[]): Promise<Row[]> {
-    if (suggestionIds.length === 0) return []
-    return readAllRows(op, (from, to) =>
-      admin.from('AI_Suggestion_Quote').select('*').in('suggestionId', suggestionIds).order('id').range(from, to),
+  /** The quotes of these suggestions; those of one suggestion are in the order of their ids. */
+  const quotesFor = (op: string, suggestionIds: string[]): Promise<Row[]> =>
+    readInGroups(suggestionIds, (group) =>
+      readAllRows(op, (from, to) => admin.from('AI_Suggestion_Quote').select('*').in('suggestionId', group).order('id').range(from, to)),
     )
-  }
 
   return {
     async saveSource(projectId, startUrls, userId) {
@@ -431,6 +435,10 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
       }
       return toSuggestion(suggestionRow, [...quoteRes.data].sort(byId))
     },
+    async removeSuggestion(id) {
+      const { error } = await dbCall('removeSuggestion', () => admin.from('AI_Suggestion').delete().eq('id', id))
+      if (error) throw new Error(`removeSuggestion: ${error.message}`)
+    },
     async listSuggestions(runId) {
       const rows: Row[] =
         unwrap(
@@ -446,16 +454,14 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
       return toSuggestion(row, await quotesFor('getSuggestion quotes', [row.id]))
     },
     async getSuggestionSummaries(ids) {
-      if (ids.length === 0) return {}
-      const rows: Row[] = unwrap('getSuggestionSummaries', await admin.from('AI_Suggestion').select('id, suggestedResult, originSuggestionId').in('id', ids)) ?? []
+      const rows = await readByIds('getSuggestionSummaries', ids, (group) => admin.from('AI_Suggestion').select('id, suggestedResult, originSuggestionId').in('id', group))
       return Object.fromEntries(
         rows.map((r) => [r.id, { suggestedResult: r.suggestedResult ?? null, originSuggestionId: r.originSuggestionId ?? null }]),
       )
     },
     async getSuggestionRunIds(ids) {
-      if (ids.length === 0) return {}
-      const rows = await readAllRows('getSuggestionRunIds', (from, to) =>
-        admin.from('AI_Suggestion').select('id, runId').in('id', ids).order('id').range(from, to),
+      const rows = await readInGroups(ids, (group) =>
+        readAllRows('getSuggestionRunIds', (from, to) => admin.from('AI_Suggestion').select('id, runId').in('id', group).order('id').range(from, to)),
       )
       return Object.fromEntries(rows.map((r) => [r.id, r.runId]))
     },

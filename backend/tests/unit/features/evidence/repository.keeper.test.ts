@@ -36,14 +36,14 @@ describe.each(variants)('which server a run belongs to, and its signs of life (%
   it('a new run is a check, belongs to the server that made it, and was just seen', async () => {
     const before = Date.now()
     const run = await repo.createRun({ projectId: randomUUID(), startedBy: null, scope: 'all', server: HERE })
-    expect(run).toMatchObject({ kind: 'check', server: HERE, resumeAfter: null, stopRequestedAt: null, jobState: null })
+    expect(run).toMatchObject({ kind: 'check', server: HERE, resumeAfter: null, stopRequestedAt: null, stopRequestedBy: null, jobState: null })
     expect(Date.parse(run.lastSeenAt ?? '')).toBeGreaterThanOrEqual(before)
     const unnamed = await repo.createRun({ projectId: randomUUID(), startedBy: null, scope: 'all', kind: 'audit' })
     expect(unnamed).toMatchObject({ kind: 'audit', server: null })
   })
 
   it('what a long job needs to carry on reads back as it was written', async () => {
-    const state = { resumeAfter: NOW, stopRequestedAt: SINCE, jobState: { visits: { i1: 2 }, waiting: ['i2'] } }
+    const state = { resumeAfter: NOW, stopRequestedAt: SINCE, stopRequestedBy: randomUUID(), jobState: { visits: { i1: 2 }, waiting: ['i2'] } }
     const { id } = await aRun(state)
     expect(await repo.getRun(id)).toMatchObject(state)
   })
@@ -135,6 +135,6 @@ describe('a run stored before servers said who they are', () => {
     const id = randomUUID()
     tables.Evidence_Run = [{ id, projectId: 'p', status: 'capturing', capturedInRunId: id }]
     const run = await createSupabaseRepository(supabase as unknown as SupabaseClient).getRun(id)
-    expect(run).toMatchObject({ kind: 'check', server: null, lastSeenAt: null, resumeAfter: null, stopRequestedAt: null, jobState: null })
+    expect(run).toMatchObject({ kind: 'check', server: null, lastSeenAt: null, resumeAfter: null, stopRequestedAt: null, stopRequestedBy: null, jobState: null })
   })
 })

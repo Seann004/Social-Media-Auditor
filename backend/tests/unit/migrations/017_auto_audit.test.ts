@@ -34,6 +34,7 @@ describe('017_auto_audit.sql', () => {
     expect(column('Evidence_Run', 'lastSeenAt')).toBe('timestamptz')
     expect(column('Evidence_Run', 'resumeAfter')).toBe('timestamptz')
     expect(column('Evidence_Run', 'stopRequestedAt')).toBe('timestamptz')
+    expect(column('Evidence_Run', 'stopRequestedBy')).toBe('uuid references "User"("userId") on delete set null')
     expect(column('Evidence_Run', 'jobState')).toBe('jsonb')
   })
 

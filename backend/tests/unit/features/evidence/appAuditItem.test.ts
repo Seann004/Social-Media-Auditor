@@ -306,11 +306,12 @@ describe("why an item wasn't looked for in the app", () => {
     expect(whyNotVisited(item, kind)).toBe(expected)
   })
 
-  const VISITED_ONCE = { item: inApp, kind: null, connected: 2, usable: 1, isUnreadable: false, visits: 1 }
+  const VISITED_ONCE = { item: inApp, kind: null, connected: 2, usable: 1, isUnreadable: false, isCutOff: false, visits: 1 }
   const NOBODY = "No test account was connected, so this wasn't looked for in the app."
   const STOPPED = 'The app stopped the test accounts before this could be looked for.'
   const UNREADABLE = "The app's pages couldn't be read, so this wasn't looked for in the app."
   const CUT_OFF = 'Two visits to look for this were cut off.'
+  const SERVER_STOPPED = "The server stopped several times while the app was open, so this wasn't looked for."
   it.each<[string, Partial<Parameters<typeof whyNotAnswered>[0]>, string | null]>([
     ['its evidence is in documents, whatever else', { item: inDocuments, connected: 0, usable: 0, visits: 2 }, DOCUMENTS],
     ['it shows in the code, whatever else', { kind: 'code', connected: 0, usable: 0, visits: 2 }, CODE],
@@ -319,6 +320,10 @@ describe("why an item wasn't looked for in the app", () => {
     ['the app stopped every account', { usable: 0 }, STOPPED],
     ['the app stopped every account after two visits', { usable: 0, visits: 2 }, STOPPED],
     ['no page of the app could be read', { usable: 0, isUnreadable: true }, UNREADABLE],
+    ['the server kept stopping while the app was open', { isCutOff: true }, SERVER_STOPPED],
+    ['the server kept stopping, and no account can be used now', { isCutOff: true, usable: 0 }, SERVER_STOPPED],
+    ['the server kept stopping, also during both of its visits', { isCutOff: true, visits: 2 }, CUT_OFF],
+    ['the server kept stopping, and no account was connected', { isCutOff: true, connected: 0, usable: 0 }, NOBODY],
     ['two visits were cut off', { visits: 2 }, CUT_OFF],
     ['it was looked for', {}, null],
   ])('%s', (_what, given, expected) => {

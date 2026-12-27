@@ -264,6 +264,24 @@ export const AUDIT_VISIT_TOKENS = APP_TOKENS_PER_ITEM - APP_JUDGE_TOKENS
 export const AUDIT_VISIT_TIMEOUT_MS = 600_000
 /** An item's visit that comes to nothing is made once more, and not again. */
 export const AUDIT_MAX_VISITS = 2
+/** After this many visits in a row during which the server stopped, an audit opens the app no more: that may be what stops it. */
+export const AUDIT_MAX_CUT_OFF = 3
+/** What one audit of a whole checklist may cost, in US dollars, unless the server sets EVIDENCE_AUDIT_MAX_USD. */
+export const AUDIT_MAX_USD = 15
+/** What 1,000 tokens of the app checks have cost with Claude, questions and answers together. */
+export const USD_PER_1000_TOKENS = 0.0036
+/** The longest one turn of an audit takes, whatever else happens: a turn ends by itself after SITTING_MS. */
+export const AUDIT_TIMEOUT_MS = 5_400_000
+/** Turns after which an audit ends with the answers it has, however little each one got done. */
+export const AUDIT_MAX_SITTINGS = 50
+/** How often one audit waits for an account that the app or a problem has stopped for a time. */
+export const AUDIT_MAX_NEXT_DAYS = 3
+/** An account that reached its app's daily time limit is used again after this long. */
+export const AUDIT_DAY_MS = 86_400_000
+/** An account whose pages couldn't be opened is tried again after this long. */
+export const AUDIT_MOMENT_MS = 900_000
+/** How long an audit waits before it looks again whether the app's screens are saved, or a person has finished signing in. */
+export const WAIT_FOR_SCREENS_MS = 60_000
 
 // Long jobs work in turns, so that other runs get theirs
 /** The longest turn. The browser's memory is freed after it. */

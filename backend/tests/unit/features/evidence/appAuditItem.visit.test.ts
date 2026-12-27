@@ -81,7 +81,7 @@ async function begin(helpSite?: HelpSite): Promise<void> {
   stopRun = new AbortController()
   const app = { ...kit.deps.app!, autoSignIn: true, secondLookMs: 0, notices: { tellReconnect } }
   const deps = { ...kit.deps, embedder: null, code: null, queue: null, now: Date.now, app } as ResolvedDeps
-  ctx = { run, deps, signal: stopRun.signal, robots: null, browser: kit.deps.browserProvider! }
+  ctx = { run, deps, signal: stopRun.signal, robots: null, browser: kit.deps.browserProvider!, stopRequested: () => stopRun.signal.aborted }
 }
 
 const appOf = async (): Promise<{ source: AppSource; accounts: TestAccount[] }> => ({

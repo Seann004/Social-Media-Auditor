@@ -3,7 +3,7 @@
  * pages it leads to, and putting back what a check changed.
  */
 import { decideStep as groqDecideStep } from './appAgent.js'
-import { runCheck, type CheckDeps, type CheckInput, type CheckOutcome } from './appCheck.js'
+import { leftChangedLine, runCheck, type CheckDeps, type CheckInput, type CheckOutcome } from './appCheck.js'
 import { createPasswordGate } from './appConnection.js'
 import { createVisitorPage } from './appConnectionCheck.js'
 import type { HelpLink } from './appHelpLinks.js'
@@ -16,7 +16,7 @@ import { createSessionPool, type AppSessionPool } from './appSession.js'
 import { setupProjectOf, whyNobodyCanBeUsed, type ProjectSetup } from './appSharedSetup.js'
 import { createSignInStore } from './appSignIn.js'
 import { recordStep, SYSTEM_STEP } from './appSteps.js'
-import type { AgentAccount, AppChange, AppSource, AppStep } from './appTypes.js'
+import type { AgentAccount, AppChange, AppSource, AppStep, TestAccount } from './appTypes.js'
 import type { AssessItem } from './assess.js'
 import { isOwnChrome } from './browser.js'
 import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_RESTORE_GRACE_MS, SIGN_IN_WAIT_MS, UNWATCHED_BLOCK_WAIT_MS } from './config.js'
@@ -27,8 +27,8 @@ import { logRunProblem, RunFailure, updateRun, type AppRunnerDeps, type RunCtx }
 import type { PageSummary } from './types.js'
 
 const NOT_CONFIGURED = "Checking inside the app isn't configured on this server."
-const SETUP_REMOVED = 'The app address or test accounts were removed before the run started.'
-const NEEDS_RECONNECTING = 'it needs reconnecting'
+export const SETUP_REMOVED = 'The app address or test accounts were removed before the run started.'
+export const NEEDS_RECONNECTING = 'it needs reconnecting'
 const HELP_READ = 'read the help pages the app links to'
 
 /** What a run checks with: the app, its accounts and an open session pool. */
@@ -114,7 +114,7 @@ export async function openCheckSetup(ctx: RunCtx, { platform, items, runCap, met
   const pool = createSessionPool({ browser, baseGuard: ctx.deps.guard, app: source, accounts, secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), signIns, windowHeight })
   for (const account of accounts.filter((a) => a.connection === 'needs_reconnect')) pool.markUnusable(account.id, NEEDS_RECONNECTING)
   // One gate for the whole run: a password typed in one item isn't typed again in the next.
-  const passwordGate = createPasswordGate({ appRepo: app.appRepo, onNeedsPerson: async (account, why, at) => app.notices?.tellReconnect(account, why, at) })
+  const passwordGate = createPasswordGate({ appRepo: app.appRepo, onNeedsPerson: async (account, why, at) => app.notices?.tellReconnect?.(account, why, at) })
   // One visitors' page for the whole run too. Opened only when an account's page offers to log in.
   const visitorPage = createVisitorPage({ browser, baseGuard: ctx.deps.guard, app: source, account: accounts[0], secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), secondLookMs: app.secondLookMs })
   const { repo, screenshots, apiKey, model } = ctx.deps
@@ -197,7 +197,8 @@ export async function checkInApp(ctx: RunCtx, setup: CheckSetup, input: InAppInp
       meter: setup.meter,
       signal: ctx.signal,
       onStep: async (position) => {
-        await updateRun(ctx, { currentStep: position })
+        // With what was spent so far: a run that goes on after a restart counts on from there.
+        await updateRun(ctx, { currentStep: position, tokensUsed: setup.meter.used() })
       },
       connected: setup.connected,
       seenScreens: input.seenScreens,
@@ -283,6 +284,27 @@ export async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string | n
   } finally {
     deadline.stop()
   }
+}
+
+/** Puts back what an earlier turn, one that was cut off, left changed on these accounts. On one that can't be opened it stays changed. */
+export async function putBackLeftOver(ctx: RunCtx, left: readonly AppChange[], accounts: readonly TestAccount[], openApp: () => Promise<CheckSetup>): Promise<void> {
+  const changed = accounts.filter((a) => left.some((c) => c.accountId === a.id))
+  if (changed.length === 0) return
+  const setup = await openApp()
+  for (const { id, label } of changed) {
+    try {
+      await setup.pool.open(id)
+    } catch (err) {
+      logRunProblem(ctx, `Could not open ${label} to put its settings back`, err)
+    }
+  }
+  await putBack(ctx, setup, null)
+}
+
+/** The settings that the run changed and couldn't put back, a sentence each. */
+export async function leftChangedOf(ctx: RunCtx, appRepo: AppRepository): Promise<string[]> {
+  const left = await appRepo.listChanges(ctx.run.id, { unrestoredOnly: true })
+  return left.map((change) => `${leftChangedLine(change)} and couldn't be put back.`)
 }
 
 /**

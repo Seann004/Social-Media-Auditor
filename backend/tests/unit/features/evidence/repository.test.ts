@@ -320,6 +320,20 @@ describe.each(variants)('evidence repository (%s)', (variant, factory) => {
     expect((await h.repo.listSuggestions(run.id)).length).toBe(1)
   })
 
+  it('removeSuggestion takes a suggestion back with its quotes, and the run may have another for the item', async () => {
+    const run = await newRun()
+    const kept = await h.repo.addSuggestion({ ...suggestion((await newRun()).id, 1) })
+    const removed = await h.repo.addSuggestion(suggestion(run.id, 2))
+    await h.repo.removeSuggestion(removed.id)
+    expect(await h.repo.getSuggestion(removed.id)).toBeNull()
+    expect(await h.repo.getQuote(removed.quotes[0].id)).toBeNull()
+    expect(await h.repo.listSuggestions(run.id)).toEqual([])
+    expect(await h.repo.getSuggestion(kept.id)).toEqual(kept)
+    expect(await h.repo.addSuggestion(suggestion(run.id))).toMatchObject({ runId: run.id, itemId: h.itemId })
+    // One that is gone already is no error.
+    await expect(h.repo.removeSuggestion(removed.id)).resolves.toBeUndefined()
+  })
+
   it('listDecisions returns every decision, so history is kept', async () => {
     const run = await newRun()
     const s = await h.repo.addSuggestion(suggestion(run.id))

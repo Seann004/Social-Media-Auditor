@@ -29,6 +29,8 @@ alter table "Evidence_Run" add column if not exists "lastSeenAt" timestamptz;
 -- An audit that waits, such as for the next day, isn't taken up before this.
 alter table "Evidence_Run" add column if not exists "resumeAfter" timestamptz;
 alter table "Evidence_Run" add column if not exists "stopRequestedAt" timestamptz;
+-- Who asked for the stop, so that they aren't told about it.
+alter table "Evidence_Run" add column if not exists "stopRequestedBy" uuid references "User"("userId") on delete set null;
 -- What a long job needs to carry on after a restart. No login name, no password.
 alter table "Evidence_Run" add column if not exists "jobState" jsonb;
 

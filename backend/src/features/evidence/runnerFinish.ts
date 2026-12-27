@@ -4,11 +4,16 @@ import type { NewSuggestion } from './repository.js'
 import { categoryKey, endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
 import { toAnswerStatus, type Suggestion } from './types.js'
 
-
-/** 'report_filed': an app run saw a report sent after one click, and stopped (app runs only). */
-/** 'app_time_limit': an app run met the app's daily time limit on a test account (see TIME_LIMIT_REASON). */
-/** 'no_account': every test account of an app run was set aside before any of them was signed in. */
-export type StopReason = 'limit' | 'tokens' | 'timeout' | 'report_filed' | 'app_time_limit' | 'no_account'
+/**
+ * Why a run ended before it was through.
+ * - `report_filed`: an app run saw a report sent after one click, and stopped (app runs only).
+ * - `app_time_limit`: an app run met the app's daily time limit on a test account (see TIME_LIMIT_REASON).
+ * - `no_account`: every test account of an app run was set aside before any of them was signed in.
+ * - The rest is for audits of a whole checklist: a person stopped it, its answers were submitted meanwhile, something broke
+ *   outside a single item, or its server is gone.
+ */
+export const STOP_REASONS = ['limit', 'tokens', 'timeout', 'report_filed', 'app_time_limit', 'no_account', 'stopped', 'submitted', 'error', 'lost'] as const
+export type StopReason = (typeof STOP_REASONS)[number]
 
 const plural = (n: number): string => `${n} ${n === 1 ? 'category' : 'categories'}`
 

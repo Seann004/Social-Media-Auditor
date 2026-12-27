@@ -233,6 +233,29 @@ describe('supabase repository without a database', () => {
     expect(asked).toHaveLength(3)
   })
 
+  it('reads the quotes, the results and the runs of many suggestions in groups as well', async () => {
+    const asked: Record<string, number[]> = {}
+    const read = (table: string, columns: string) => {
+      const name = `${table}: ${columns}`
+      const group = (ids: string[]) => {
+        asked[name] = [...(asked[name] ?? []), ids.length]
+        const rows = ids.map((id) => (table === 'AI_Suggestion' ? { id, runId: `run of ${id}`, suggestedResult: 'yes' } : { id: `quote of ${id}`, suggestionId: id, quoteText: 't', verified: true }))
+        const answer = { data: rows, error: null }
+        return Object.assign(Promise.resolve(answer), { order: () => ({ range: async () => answer }) })
+      }
+      return { in: (_column: string, ids: string[]) => group(ids), eq: () => ({ order: async () => ({ data: suggestions, error: null }) }) }
+    }
+    const ids = Array.from({ length: 120 }, (_, i) => `s${i}`)
+    const suggestions = ids.map((id) => ({ id, runId: 'r', projectId: 'p', itemId: `item of ${id}`, reason: '', confidence: 'low' }))
+    const repo = createSupabaseRepository({ from: (table: string) => ({ select: (columns: string) => read(table, columns) }) } as unknown as SupabaseClient)
+
+    const listed = await repo.listSuggestions('r')
+    expect(listed.map((s) => s.quotes.map((q) => q.id))).toEqual(ids.map((id) => [`quote of ${id}`]))
+    expect(Object.keys(await repo.getSuggestionSummaries(ids))).toHaveLength(120)
+    expect((await repo.getSuggestionRunIds(ids)).s119).toBe('run of s119')
+    expect(Object.values(asked)).toEqual([[50, 50, 20], [50, 50, 20], [50, 50, 20]])
+  })
+
   it('stores where a copy came from, and null for a suggestion with no origin', async () => {
     const inserted: Record<string, unknown>[] = []
     const admin = {

@@ -178,6 +178,16 @@ describe('helpPagesOfRuns', () => {
     expect([...(help?.urlOf ?? [])]).toEqual([[teens, 'https://help.app.test/teens'], [limits, 'https://help.app.test/limits']])
   })
 
+  it('takes no screen of the app whose step was never recorded, since the server stopped in between', async () => {
+    const stores = world()
+    const saving = await aSaving(stores)
+    // As recordStep stores a screen: without an HTTP status.
+    await stores.repo.addPage(saving, { ...pageOf('https://app.test/family'), httpStatus: null })
+    expect(await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, [saving])).toBeUndefined()
+    const help = await saveHelpPage(stores, saving, { at: 'https://help.app.test/teens' })
+    expect((await helpPagesOfRuns(stores.repo, stores.appRepo, PROJECT_ID, [saving]))?.sources).toEqual([{ runId: saving, pageIds: new Set([help]) }])
+  })
+
   it('takes the newest copy of a page that several runs read, however its link was followed', async () => {
     const stores = world()
     const [older, newer] = [await aSaving(stores), await aSaving(stores)]

@@ -33,6 +33,7 @@ const NOBODY_CONNECTED = "No test account was connected, so this wasn't looked f
 const ALL_STOPPED = 'The app stopped the test accounts before this could be looked for.'
 const UNREADABLE = "The app's pages couldn't be read, so this wasn't looked for in the app."
 const CUT_OFF_TWICE = 'Two visits to look for this were cut off.'
+const SERVER_STOPPED = "The server stopped several times while the app was open, so this wasn't looked for."
 
 /** What an audit knows of the app: its saved screens, and what the audit's own visits added. */
 export interface AuditMemory {
@@ -182,24 +183,25 @@ async function judgeVisit(ctx: RunCtx, setup: CheckSetup, known: ReturnType<type
   return { judgement: judged.created, stop: judged.stop }
 }
 
-/** Whether a person has to sign the account in again, as the account itself says by now. */
-async function needsReconnect(ctx: RunCtx, appRepo: AppRepository, accountId: string): Promise<boolean> {
+/** Whether it is up to a person to sign the account in again, as the account itself says by now, or somebody has done so since. */
+async function isPersonsMatter(ctx: RunCtx, appRepo: AppRepository, accountId: string, since: number): Promise<boolean> {
   try {
-    return (await appRepo.getTestAccount(accountId))?.connection === 'needs_reconnect'
+    const account = await appRepo.getTestAccount(accountId)
+    return account?.connection === 'needs_reconnect' || Date.parse(account?.connectionCheckedAt ?? '') >= since
   } catch (err) {
     logRunProblem(ctx, 'Could not read whether an account needs reconnecting', err)
     return false
   }
 }
 
-/** The accounts the visit can't go on with. One that a person has to sign in isn't among them: the account says so itself. */
-async function setAsideBy(ctx: RunCtx, setup: CheckSetup, usable: ReadonlySet<string>, { steps, stoppedBy }: CheckOutcome): Promise<SetAside[]> {
+/** The accounts the visit can't go on with. One that a person has to sign in isn't among them: the account says so itself. `since`: when the visit began. */
+async function setAsideBy(ctx: RunCtx, setup: CheckSetup, usable: ReadonlySet<string>, { steps, stoppedBy }: CheckOutcome, since: number): Promise<SetAside[]> {
   const stopped = stoppedBy === null ? undefined : [...steps].reverse().find((s) => s.outcome === 'blocked')
   const found = await Promise.all(
     setup.agents.map(async ({ id, label }): Promise<SetAside[]> => {
       if (stoppedBy !== null && stopped?.accountId === id) return [{ accountId: id, why: `${label}: ${stoppedBy.detail}`, for: stoppedBy.detail === TIME_LIMIT_REASON ? 'day' : 'audit' }]
       const { unusable } = setup.pool.stateOf(id)
-      if (!usable.has(id) || unusable === null || (await needsReconnect(ctx, setup.appRepo, id))) return []
+      if (!usable.has(id) || unusable === null || (await isPersonsMatter(ctx, setup.appRepo, id, since))) return []
       return [{ accountId: id, why: `${label}: ${unusable}.`, for: 'moment' }]
     }),
   )
@@ -223,6 +225,7 @@ async function rememberVisit(ctx: RunCtx, appRepo: AppRepository, memory: AuditM
  */
 export async function visitForMissingEvidence(ctx: RunCtx, setup: CheckSetup, item: AssessItem, memory: AuditMemory, input: VisitInput): Promise<Visit> {
   const { appRepo, pool, meter } = setup
+  const since = ctx.deps.now()
   const itemTokenLimit = visitTokenLimit({ used: meter.used(), cap: setup.runCap })
   if (itemTokenLimit <= meter.used()) return { judgement: null, memory, setAside: [], leftChanged: input.leftChanged, stop: 'tokens' }
   for (const { id } of setup.agents.filter((a) => !input.usable.has(a.id))) pool.markUnusable(id, NOT_IN_USE)
@@ -236,7 +239,7 @@ export async function visitForMissingEvidence(ctx: RunCtx, setup: CheckSetup, it
     const help = hasSearchedHelp ? ((await helpOf(ctx, appRepo, memory.screens)) ?? memory.help) : memory.help
     const known: AuditMemory = { ...memory, help, swept: outcome.sweptSettings }
     const judged = await judgeVisit(ctx, setup, knownFor(item, known, screens), outcome)
-    visit = { ...judged, memory: await rememberVisit(ctx, appRepo, known, item.id, outcome.steps), setAside: await setAsideBy(ctx, setup, input.usable, outcome) }
+    visit = { ...judged, memory: await rememberVisit(ctx, appRepo, known, item.id, outcome.steps), setAside: await setAsideBy(ctx, setup, input.usable, outcome, since) }
   } finally {
     stillChanged = await putBack(ctx, setup, item.id)
     // An app may renew a sign-in while it is used: none is lost with a server that stops.
@@ -252,13 +255,16 @@ export function betterOf(first: Judgement | null, second: Judgement | null): Jud
   return second ?? first
 }
 
+/** Whether an earlier run found the answer on a page. */
+export const wasFound = (earlier: Suggestion | undefined): earlier is Suggestion =>
+  earlier !== undefined && earlier.suggestedResult !== null && earlier.quotes.some((q) => q.verified)
+
 /**
  * Stores the item's judgement, with why it wasn't looked for in the app (`addition`). An answer that an earlier run found on a
  * page stays instead when the audit found none: not finding it again doesn't make it wrong.
  */
 export async function keepEarlierAnswer(ctx: RunCtx, judgement: Judgement, earlier: Suggestion | undefined, addition: string | null): Promise<Suggestion | null> {
-  const wasFound = earlier !== undefined && earlier.suggestedResult !== null && earlier.quotes.some((q) => q.verified)
-  return judgement.result === null && wasFound ? storeSuggestion(ctx, copyOf(ctx, earlier)) : judgement.store(addition ?? undefined)
+  return judgement.result === null && wasFound(earlier) ? storeSuggestion(ctx, copyOf(ctx, earlier)) : judgement.store(addition ?? undefined)
 }
 
 /** Why no visit could show the item. Null: the app may show it. `kind`: where it shows, as far as that is sure. */
@@ -276,15 +282,19 @@ export interface LookedFor {
   usable: number
   /** Whether none can be used only because the app's pages can't be read. */
   isUnreadable: boolean
+  /** Whether the app isn't opened any more because the server kept stopping while it was open. */
+  isCutOff: boolean
   /** Its visits so far that gave no judgement. */
   visits: number
 }
 
 /** Why the item wasn't looked for in the app, or not to the end. Null: nothing stands in the way of a visit. */
-export function whyNotAnswered({ item, kind, connected, usable, isUnreadable, visits }: LookedFor): string | null {
+export function whyNotAnswered({ item, kind, connected, usable, isUnreadable, isCutOff, visits }: LookedFor): string | null {
   const nowhere = whyNotVisited(item, kind)
   if (nowhere !== null) return nowhere
   if (connected === 0) return NOBODY_CONNECTED
+  const isVisited = visits >= AUDIT_MAX_VISITS
+  if (isCutOff) return isVisited ? CUT_OFF_TWICE : SERVER_STOPPED
   if (usable === 0) return isUnreadable ? UNREADABLE : ALL_STOPPED
-  return visits >= AUDIT_MAX_VISITS ? CUT_OFF_TWICE : null
+  return isVisited ? CUT_OFF_TWICE : null
 }

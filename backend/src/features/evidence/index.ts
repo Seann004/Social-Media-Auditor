@@ -21,7 +21,8 @@ import type { RepoRepository } from './repoRepository.js'
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import { createProjectLock } from './routeSupport.js'
 import { createEvidenceRouter } from './routes.js'
-import { abandonRun, runEvidenceJob, type RunnerDeps } from './runner.js'
+import { abandonRun, endAuditNow, runEvidenceJob, stopRun, type RunnerDeps } from './runner.js'
+import type { RunStartDeps } from './runStart.js'
 import { parseSecretKey } from './secrets.js'
 import { createSupabaseAppRepository } from './supabaseAppRepository.js'
 import { createSupabaseRepoRepository } from './supabaseRepoRepository.js'
@@ -175,22 +176,24 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
 
   const embedder = createEmbedder(env)
   const notices = admin === null ? undefined : noticesFor(env, admin, { audit, appRepo })
-  const queue: RunQueue = createRunQueue((runId) =>
-    (options.runJob ?? runEvidenceJob)(runId, {
-      repo,
-      screenshots,
-      audit,
-      guard: guard(),
-      apiKey,
-      model,
-      app: { appRepo, secretKey, notices, verifyClaim: env.EVIDENCE_VERIFY_CLAIMS === 'off' ? null : verifyClaim },
-      code: { repoRepo },
-      embedder,
-      queue,
-    }),
-  )
   const server = serverName(env)
-  const keeper = createRunKeeper({ repo, queue, server, onLost: abandonRun })
+  const queue: RunQueue = createRunQueue((runId) => (options.runJob ?? runEvidenceJob)(runId, jobDeps()))
+  /** What the work on a run needs. The guard is a new one each time. */
+  const jobDeps = (): RunnerDeps => ({
+    repo,
+    screenshots,
+    audit,
+    guard: guard(),
+    apiKey,
+    model,
+    app: { appRepo, secretKey, notices, verifyClaim: env.EVIDENCE_VERIFY_CLAIMS === 'off' ? null : verifyClaim },
+    code: { repoRepo },
+    embedder,
+    queue,
+    server,
+  })
+  const endLostAudit: RunStartDeps['endLostAudit'] = (run) => endAuditNow(run, jobDeps(), 'lost')
+  const keeper = createRunKeeper({ repo, queue, server, onStopRequested: stopRun, onLost: abandonRun })
   // One lock for both routers: a page run and an app run of a project never start at the same time.
   const acquire = createProjectLock()
   const aiConfigured = provider !== null
@@ -204,6 +207,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
         audit,
         queue,
         server,
+        endLostAudit,
         guard,
         sessions,
         aiConfigured,
@@ -212,8 +216,8 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
         repoRepo,
         requestsPerMinute,
       }),
-      createAppRouter({ repo, appRepo, audit, queue, server, guard, sessions, acquire, aiConfigured, secretKey, requestsPerMinute, notices }),
-      createRepoRouter({ repo, repoRepo, audit, queue, server, sessions, acquire, aiConfigured, requestsPerMinute }),
+      createAppRouter({ repo, appRepo, audit, queue, server, endLostAudit, guard, sessions, acquire, aiConfigured, secretKey, requestsPerMinute, notices }),
+      createRepoRouter({ repo, repoRepo, audit, queue, server, endLostAudit, sessions, acquire, aiConfigured, requestsPerMinute }),
       createItemKindRouter({ audit, sessions, aiConfigured, apiKey, model, requestsPerMinute }),
     ],
     async start() {

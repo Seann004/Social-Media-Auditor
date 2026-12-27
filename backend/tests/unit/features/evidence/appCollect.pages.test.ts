@@ -70,6 +70,7 @@ describe('the main pages of an app', () => {
 describe('the time a turn may take', () => {
   it('is an hour for saving screens, and as before for a check', () => {
     expect(runTimeoutMsOf({ source: 'app', kind: 'collect' })).toBe(3_600_000)
+    expect(runTimeoutMsOf({ source: 'app', kind: 'audit' })).toBe(5_400_000)
     expect(runTimeoutMsOf({ source: 'app', kind: 'check' })).toBe(APP_RUN_TIMEOUT_MS)
   })
 })

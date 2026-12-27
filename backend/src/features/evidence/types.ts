@@ -55,6 +55,8 @@ export interface EvidenceRun {
   /** The run waits until then, and gives no sign of life meanwhile. */
   resumeAfter: string | null
   stopRequestedAt: string | null
+  /** Who asked for the stop, so that they aren't told about it. */
+  stopRequestedBy: string | null
   jobState: JobState | null
   checkedItemIds: string[]
   uncheckedItemIds: string[]

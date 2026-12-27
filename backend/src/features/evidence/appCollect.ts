@@ -4,17 +4,17 @@
  */
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { leftChangedLine, type CheckOutcome } from './appCheck.js'
+import type { CheckOutcome } from './appCheck.js'
 import { plainNameOf, signInOffers } from './appConnection.js'
 import { isInAppScope } from './appGuard.js'
 import { isHelpName, type HelpLink } from './appHelpLinks.js'
 import { readHelpPages } from './appHelpPages.js'
 import type { AppRepository } from './appRepository.js'
-import { checkInApp, closeCheckSetup, configuredApp, openCheckSetup, putBack, recordHelpRead, setupOf, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
+import { checkInApp, closeCheckSetup, configuredApp, leftChangedOf, openCheckSetup, putBack, putBackLeftOver, recordHelpRead, setupOf, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
 import { addressOpens, DESTRUCTIVE_ACTION, GENERIC_LINK, SWEEP_SKIP } from './appSafety.js'
 import { decodeSafely, handleName, mentionsOf, parseUrl, plain } from './appSafetyText.js'
 import { LOGIN_PATH } from './appSafetyWords.js'
-import { signInWindowOfProject } from './appSignInLive.js'
+import { accountSigningIn } from './appSignInLive.js'
 import { unusableReason } from './appSignInWatch.js'
 import { isFullSweep, pathOf } from './appSteps.js'
 import type { AppElement, AppSource, AppStep, AppView, TestAccount } from './appTypes.js'
@@ -46,7 +46,7 @@ import type { EvidenceRun } from './types.js'
 const HELP = 'help'
 
 const NOTHING_SAVED = 'No screen of the app could be saved.'
-const NOBODY_CONNECTED = 'No test account is connected.'
+export const NOBODY_CONNECTED = 'No test account is connected.'
 const HELP_CUT_OFF = 'Reading the help pages was cut off twice.'
 const HELP_TOO_LONG = 'Reading the help pages took too long, so some are missing.'
 const cutOffTwice = (label: string): string => `${label}: Saving its screens was cut off twice.`
@@ -159,8 +159,7 @@ export const isScreenSaved = (step: AppStep): boolean => step.pageId !== null &&
 async function nextAccount(ctx: RunCtx, appRepo: AppRepository, { walked }: CollectState): Promise<TestAccount | null> {
   const app = await setupOf(ctx, appRepo)
   if (app === null) return null
-  const window = signInWindowOfProject(app.source.projectId)
-  const signingIn = window === null || window.isLeft() ? null : window.accountId
+  const signingIn = accountSigningIn(app.source.projectId)
   return app.accounts.find((a) => a.connection === 'connected' && !walked.includes(a.id) && a.id !== signingIn) ?? null
 }
 
@@ -272,21 +271,11 @@ async function collectHelp(ctx: RunCtx, appRepo: AppRepository, state: CollectSt
 }
 
 /** Puts back what a turn that was cut off left changed. An account that isn't connected any more can't be opened for it. */
-async function putBackLeftOver(ctx: RunCtx, appRepo: AppRepository, openApp: () => Promise<CheckSetup>): Promise<void> {
+async function putBackFirst(ctx: RunCtx, appRepo: AppRepository, openApp: () => Promise<CheckSetup>): Promise<void> {
   const left = await appRepo.listChanges(ctx.run.id, { unrestoredOnly: true })
   if (left.length === 0) return
   const accounts = (await setupOf(ctx, appRepo))?.accounts ?? []
-  const changed = accounts.filter((a) => a.connection === 'connected' && left.some((c) => c.accountId === a.id))
-  if (changed.length === 0) return
-  const setup = await openApp()
-  for (const { id, label } of changed) {
-    try {
-      await setup.pool.open(id)
-    } catch (err) {
-      logRunProblem(ctx, `Could not open ${label} to put its settings back`, err)
-    }
-  }
-  await putBack(ctx, setup, null)
+  await putBackLeftOver(ctx, left, accounts.filter((a) => a.connection === 'connected'), openApp)
 }
 
 /** One turn: account after account, then the help pages, until nothing is left or it is another run's turn. */
@@ -300,7 +289,7 @@ async function takeTurn(ctx: RunCtx, appRepo: AppRepository, since: number): Pro
   }
   let state = collectStateOf(ctx.run)
   try {
-    await putBackLeftOver(ctx, appRepo, openApp)
+    await putBackFirst(ctx, appRepo, openApp)
     for (let isFirst = true; ; isFirst = false) {
       // Read again each time: somebody may have connected another account meanwhile.
       const who = await nextAccount(ctx, appRepo, state)
@@ -313,11 +302,8 @@ async function takeTurn(ctx: RunCtx, appRepo: AppRepository, since: number): Pro
   }
 }
 
-/** The settings that the run changed and couldn't put back, a sentence each. */
-async function leftChangedOf(ctx: RunCtx, appRepo: AppRepository): Promise<string[]> {
-  const left = await appRepo.listChanges(ctx.run.id, { unrestoredOnly: true })
-  return left.map((change) => `${leftChangedLine(change)} and couldn't be put back.`)
-}
+/** Why a run that is over saved no screen, as sentences. Empty when it doesn't say, or when there was no such run. */
+export const whyNothingSaved = (run: Pick<EvidenceRun, 'error'> | undefined): string => (run?.error ?? '').replace(NOTHING_SAVED, '').trim()
 
 /** Ends the run: as failed when it saved no screen, and as partial when something is missing or stayed changed, which its error says. */
 async function endCollect(ctx: RunCtx, appRepo: AppRepository, state: CollectState): Promise<void> {

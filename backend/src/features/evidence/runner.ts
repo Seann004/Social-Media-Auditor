@@ -1,4 +1,7 @@
 import type { Browser } from 'playwright'
+import { executeAudit } from './appAudit.js'
+import { endAudit } from './appAuditEnd.js'
+import { StoreAway } from './appAuditStore.js'
 import { executeCollect } from './appCollect.js'
 import { executeAppRun } from './appRunner.js'
 import { assessBatch as defaultAssessBatch, type AssessItem } from './assess.js'
@@ -58,20 +61,36 @@ interface Progress {
 
 const defaultFetcher = (guard: UrlGuard, signal: AbortSignal): GithubFetcher => createGithubFetcher({ guard, signal })
 
-/** How to let go of each run this server is working on. Replaced, never changed in place. */
-let jobs: ReadonlyMap<string, () => void> = new Map()
+/** What can be asked of a job from outside. */
+interface Job {
+  letGo(): void
+  stop(): void
+}
+
+/** The runs this server is working on. Replaced, never changed in place. */
+let jobs: ReadonlyMap<string, Job> = new Map()
 
 /**
  * Lets go of a run that was ended elsewhere while this server works on it. Its job stops and writes nothing more
  * about the run. It still puts back the settings it changed in the app, and keeps the sign-ins of its accounts.
  */
 export function abandonRun(runId: string): void {
-  jobs.get(runId)?.()
+  jobs.get(runId)?.letGo()
+}
+
+/**
+ * Stops an audit that this server is working on, as a person asked: it puts back what it changed in the app, and ends with the
+ * answers it has. False when nobody works on it here.
+ */
+export function stopRun(runId: string): boolean {
+  const job = jobs.get(runId)
+  job?.stop()
+  return job !== undefined
 }
 
 /** What a job writes about its run, in any of its stores. */
 const RUN_WRITES: ReadonlySet<PropertyKey> = new Set<keyof EvidenceRepository | keyof AppRepository | keyof RepoRepository>([
-  'updateRun', 'addPage', 'addPassages', 'addSuggestion', 'addDecision', 'addStep', 'saveSnapshot', 'addPieces',
+  'updateRun', 'addPage', 'addPassages', 'addSuggestion', 'removeSuggestion', 'addDecision', 'addStep', 'saveSnapshot', 'addPieces',
 ])
 
 /** A store as one job sees it: once the job was let go, its run is gone, as after the run's project was deleted. */
@@ -262,7 +281,7 @@ async function robotsGranted(run: EvidenceRun, deps: ResolvedDeps): Promise<bool
   }
 }
 
-async function startContext(run: EvidenceRun, deps: ResolvedDeps, signal: AbortSignal): Promise<RunCtx> {
+async function startContext(run: EvidenceRun, deps: ResolvedDeps, signal: AbortSignal, stopRequested: () => boolean): Promise<RunCtx> {
   const granted = await robotsGranted(run, deps)
   let started: Promise<Browser> | null = null
   return {
@@ -271,6 +290,7 @@ async function startContext(run: EvidenceRun, deps: ResolvedDeps, signal: AbortS
     signal,
     robots: granted ? null : createRobotsChecker(deps.guard),
     browser: () => (started ??= deps.browserProvider()),
+    stopRequested,
   }
 }
 
@@ -288,6 +308,7 @@ async function readRun(runId: string, deps: ResolvedDeps): Promise<EvidenceRun |
 async function work(ctx: RunCtx): Promise<JobEnd> {
   const { kind, source } = ctx.run
   if (kind === 'collect') return executeCollect(ctx)
+  if (kind === 'audit') return executeAudit(ctx)
   await (source === 'app' ? executeAppRun(ctx) : source === 'repo' ? executeRepoRun(ctx) : execute(ctx))
   return 'over'
 }
@@ -295,22 +316,29 @@ async function work(ctx: RunCtx): Promise<JobEnd> {
 /**
  * Runs one evidence job: capture (or reuse the pages of an earlier run), then assess category by
  * category, store suggestions, and end the run as completed, partial or failed. An app run goes to
- * executeAppRun instead, a repo run to executeRepoRun, and a run that saves an app's screens to
- * executeCollect, which works in turns. It never changes an answer or the score, and it never
- * rejects: whatever goes wrong ends up on the run.
+ * executeAppRun instead, a repo run to executeRepoRun, a run that saves an app's screens to
+ * executeCollect, and an audit of a whole checklist to executeAudit; these two work in turns. It
+ * never changes an answer or the score, and it never rejects: whatever goes wrong ends up on the run.
  */
 export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<void> {
   const controller = new AbortController()
   let isLetGo = false
-  const letGo = (): void => {
-    isLetGo = true
-    controller.abort()
+  let isStopped = false
+  const job: Job = {
+    letGo() {
+      isLetGo = true
+      controller.abort()
+    },
+    stop() {
+      isStopped = true
+      controller.abort()
+    },
   }
   const resolved = resolve(deps, () => isLetGo)
   let timer: ReturnType<typeof setTimeout> | undefined
   let ctx: RunCtx | null = null
   let end: JobEnd = 'over'
-  jobs = new Map(jobs).set(runId, letGo)
+  jobs = new Map(jobs).set(runId, job)
   try {
     const run = await readRun(runId, resolved)
     if (!run) return
@@ -318,7 +346,7 @@ export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<v
     if (run.status !== 'queued') return
     // The run's own time starts once it is known which kind of run it is.
     timer = setTimeout(() => controller.abort(), deps.runTimeoutMs ?? runTimeoutMsOf(run))
-    ctx = await startContext(run, resolved, controller.signal)
+    ctx = await startContext(run, resolved, controller.signal, () => isStopped)
     end = await work(ctx)
   } catch (err) {
     try {
@@ -332,8 +360,25 @@ export async function runEvidenceJob(runId: string, deps: RunnerDeps): Promise<v
   } finally {
     clearTimeout(timer)
     // A run that went back to the queue may already have its next job.
-    if (jobs.get(runId) === letGo) jobs = new Map([...jobs].filter(([id]) => id !== runId))
+    if (jobs.get(runId) === job) jobs = new Map([...jobs].filter(([id]) => id !== runId))
   }
   // Last of all, so that its next turn meets nothing of this one.
   if (end === 'again') resolved.queue?.enqueue(runId)
+}
+
+/**
+ * Ends an audit that nobody is working on, with the answers it has: one that was stopped while it waited, or whose server is gone.
+ * It is this server's from then on. One that somebody worked on meanwhile is left to them. Never rejects.
+ */
+export async function endAuditNow(run: EvidenceRun, deps: RunnerDeps, stop: 'stopped' | 'lost'): Promise<void> {
+  const resolved = resolve(deps, () => false)
+  const taken = { server: deps.server ?? run.server, status: 'assessing', lastSeenAt: new Date(resolved.now()).toISOString(), resumeAfter: null } as const
+  try {
+    if (!(await resolved.repo.claimRun(run.id, run.lastSeenAt, taken))) return
+    await endAudit(await startContext({ ...run, ...taken }, resolved, new AbortController().signal, () => false), stop)
+  } catch (err) {
+    if (err instanceof RunGoneError) return
+    // This server's keeper finds it silent then, and takes it up.
+    logRunProblem({ run, deps: resolved }, 'Could not end an audit', err instanceof StoreAway ? (err.cause ?? err) : err)
+  }
 }

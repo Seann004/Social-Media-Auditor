@@ -545,7 +545,7 @@ describe('saving screens in turns', () => {
       if (isOver(step)) abort.abort()
     })
     const resolved: ResolvedDeps = { ...deps, code: null, embedder: null, queue: null, now: Date.now } as unknown as ResolvedDeps
-    return executeCollect({ run, deps: resolved, signal: abort.signal, robots: null, browser: async () => world.browser })
+    return executeCollect({ run, deps: resolved, signal: abort.signal, robots: null, browser: async () => world.browser, stopRequested: () => false })
   }
 
   it('counts an account that took a whole turn as saved, with a note', async () => {
