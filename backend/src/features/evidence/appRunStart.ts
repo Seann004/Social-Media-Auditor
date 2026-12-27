@@ -1,6 +1,6 @@
 /** Starting an app run: the AI checks the picked checklist items inside the platform's web app. */
 import { lockSetup, rememberSharedSetup, whyNobodyCanBeUsed, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
-import { hasSignInWindow, WINDOW_OPEN } from './appSignInLive.js'
+import { isWindowInUse, WINDOW_OPEN } from './appSignInLive.js'
 import { APP_MAX_ITEMS_PER_RUN, APP_PROMPT_VERSION } from './config.js'
 import { createUnderLock, PROJECT_BUSY, type Prepared, type RunStartDeps, type StartOutcome } from './runStart.js'
 
@@ -12,7 +12,7 @@ const refusal = (error: string, status: 400 | 409 = 400): Prepared => ({ refusal
 
 /** Why the app can't be opened for this project now, or null. Asked under the lock: a sign-in window opens under it too. */
 async function setupRefusal(deps: AppRunDeps, projectId: string, setup: ProjectSetup | null): Promise<Prepared | null> {
-  if (hasSignInWindow(setup?.source.projectId ?? projectId)) return refusal(setup?.shared ? WINDOW_OPEN_ELSEWHERE : WINDOW_OPEN, 409)
+  if (await isWindowInUse(setup?.source.projectId ?? projectId)) return refusal(setup?.shared ? WINDOW_OPEN_ELSEWHERE : WINDOW_OPEN, 409)
   if (setup === null) {
     const hasAddress = (await deps.appRepo.getAppSource(projectId)) !== null
     return refusal(hasAddress ? 'Add at least one test account before starting an app run.' : 'Save the app address before starting an app run.')

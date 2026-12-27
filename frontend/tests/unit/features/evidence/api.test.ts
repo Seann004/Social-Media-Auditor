@@ -23,6 +23,7 @@ import {
   reassess,
   saveSources,
   setPermission,
+  signInCancel,
   signInDone,
   startRun,
 } from '../../../../src/features/evidence/api'
@@ -224,6 +225,14 @@ describe('app evidence api client', () => {
     const sent = fetchMock.mock.calls.map(([url, init]) => ({ url: String(url), method: init.method, body: JSON.parse(init.body) }))
     expect(sent[0]).toEqual({ url: expect.stringMatching(/\/projects\/p1\/sign-in-windows\/w1\/done$/), method: 'POST', body: {} })
     expect(sent[1].body).toEqual({ keep: true })
+  })
+
+  it('signInCancel is still sent when the page goes away meanwhile', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await signInCancel('p1', 'w1')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toMatch(/\/projects\/p1\/sign-in-windows\/w1$/)
+    expect(init).toMatchObject({ method: 'DELETE', keepalive: true })
   })
 
   it('startAppRun posts itemIds and turns a 400 sentence into EvidenceApiError', async () => {

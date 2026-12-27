@@ -7,7 +7,9 @@ import { createSessionPool } from '../../../../src/features/evidence/appSession.
 import { createSignInStore, type SavedSignIn } from '../../../../src/features/evidence/appSignIn.js'
 import {
   closeAllSignInWindows,
+  isWindowInUse,
   openSignInWindow,
+  SIGN_IN_WINDOW_LEFT_MS,
   SignInWindowBusyError,
   signInWindowOf,
   signInWindowOfProject,
@@ -85,6 +87,11 @@ async function openWithSession(over: Partial<SignInWindowInput> = {}): Promise<S
 }
 
 const isOpen = (window: SignInWindow): boolean => signInWindowOf(window.id) !== null
+/** Moves the clock on by this much from now on. */
+function passes(ms: number): void {
+  const clock = Date.now
+  vi.spyOn(Date, 'now').mockImplementation(() => clock() + ms)
+}
 const stored = (): Promise<SavedSignIn | null> => storeOf().load(world.teen.id)
 
 /** The auditor's part: clicks into each box and types, then presses Sign in, all as live inputs. */
@@ -166,6 +173,71 @@ describe('the sign-in window', () => {
   it('a second window on the same project is refused while one is open', async () => {
     await open()
     await expect(open()).rejects.toBeInstanceOf(SignInWindowBusyError)
+  })
+})
+
+describe('a window whose page nobody looks at any more', () => {
+  it('is closed once another is wanted, and keeps nothing', async () => {
+    const left = await openWithSession()
+    passes(SIGN_IN_WINDOW_LEFT_MS)
+    expect(await isWindowInUse('p-another')).toBe(false)
+    expect(isOpen(left)).toBe(true)
+    expect(await isWindowInUse(PROJECT)).toBe(false)
+    expect(isOpen(left)).toBe(false)
+    expect(await stored()).toBeNull()
+    expect(isOpen(await open())).toBe(true)
+  })
+
+  it('is one whose picture is no longer asked for and whose page is no longer used', async () => {
+    const window = await open()
+    const almost = SIGN_IN_WINDOW_LEFT_MS - 5_000
+    passes(almost)
+    await window.picture()
+    passes(almost)
+    expect(await isWindowInUse(PROJECT)).toBe(true)
+    await window.input({ kind: 'keys', key: 'Tab' })
+    passes(almost)
+    expect(await isWindowInUse(PROJECT)).toBe(true)
+    expect(isOpen(window)).toBe(true)
+  })
+
+  it('is not one that Done still checks, however long that takes, nor right after it', async () => {
+    let answer: (seen: Awaited<ReturnType<SignInWindowInput['confirm']>>) => void = () => undefined
+    const confirm = vi.fn<SignInWindowInput['confirm']>(() => new Promise((resolve) => (answer = resolve)))
+    const window = await openWithSession({ confirm })
+    const done = window.done()
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalled(), { timeout: 10_000 })
+    passes(SIGN_IN_WINDOW_LEFT_MS * 3)
+    expect(await isWindowInUse(PROJECT)).toBe(true)
+    answer({ ...CANT_TELL, signIn: RENEWED })
+    await done
+    expect(await isWindowInUse(PROJECT)).toBe(true)
+    expect(isOpen(window)).toBe(true)
+  })
+
+  it('is not one that is still opening', async () => {
+    const opening = open()
+    passes(SIGN_IN_WINDOW_LEFT_MS)
+    expect(await isWindowInUse(PROJECT)).toBe(true)
+    expect(isOpen(await opening)).toBe(true)
+  })
+})
+
+describe('a window that is closing', () => {
+  it('is waited for, so that the next one can open at once', async () => {
+    const window = await open()
+    const closed = window.cancel()
+    expect(await isWindowInUse(PROJECT)).toBe(false)
+    expect(isOpen(await open())).toBe(true)
+    await closed
+  })
+
+  it('closes although an input never ends', async () => {
+    const window = await open()
+    vi.spyOn(window.page().keyboard, 'press').mockReturnValue(new Promise(() => undefined))
+    void window.input({ kind: 'keys', key: 'Enter' })
+    await window.cancel()
+    expect(await isWindowInUse(PROJECT)).toBe(false)
   })
 })
 

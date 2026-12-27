@@ -16,7 +16,7 @@ import { item } from '../../../fixtures/runnerWorld.js'
 const windows = vi.hoisted(() => ({ openOn: null as string | null }))
 vi.mock('../../../../src/features/evidence/appSignInLive.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/features/evidence/appSignInLive.js')>()),
-  hasSignInWindow: (projectId: string) => windows.openOn === projectId,
+  isWindowInUse: async (projectId: string) => windows.openOn === projectId,
 }))
 
 const PROJECT = 'project-1'

@@ -12,7 +12,7 @@ import { isAccountInUse, recordConnection, usesAccounts } from './appConnection.
 import { confirmSignedIn, type ConfirmedSignIn } from './appConnectionCheck.js'
 import { insidePage, liveClickBody, liveDragBody, liveKeysBody, type LiveInput } from './appLiveInput.js'
 import { createSignInStore, type SavedSignIn, type SavedSignInStore } from './appSignIn.js'
-import { hasSignInWindow, INPUT_FAILED, openSignInWindow, signInWindowOf, WINDOW_GONE, WINDOW_OPEN, type SignInWindow } from './appSignInLive.js'
+import { INPUT_FAILED, isWindowInUse, openSignInWindow, signInWindowOf, WINDOW_GONE, WINDOW_OPEN, type SignInWindow } from './appSignInLive.js'
 import type { AppSource, TestAccount } from './appTypes.js'
 import { toTestAccountView } from './appViews.js'
 import type { ProjectAccess } from './auditData.js'
@@ -54,7 +54,7 @@ export async function checksElsewhere(deps: BusyDeps, holderProjectId: string): 
 
 /** Why the account can't be signed in, checked or given another login now, as a sentence, or null. Ask it under the project's lock. */
 export async function whyAccountIsBusy(deps: BusyDeps, account: TestAccount): Promise<string | null> {
-  if (hasSignInWindow(account.projectId)) return WINDOW_OPEN
+  if (await isWindowInUse(account.projectId)) return WINDOW_OPEN
   const active = await sweepStaleRuns(deps, account.projectId)
   if (isAccountInUse(account, active === null ? [] : [active])) return RUN_ACTIVE
   return isAccountInUse(account, await checksElsewhere(deps, account.projectId)) ? IN_USE_ELSEWHERE : null

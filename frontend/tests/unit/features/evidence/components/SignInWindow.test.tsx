@@ -278,6 +278,19 @@ describe('Sign in through SafetyAudit: the window', () => {
     noWindow()
   })
 
+  it('comes into view by itself once its picture shows, and only then: the page stays where the person scrolls it', async () => {
+    const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+    getSignInPicture.mockResolvedValueOnce(null)
+    await openWindow()
+    expect(scrolled).not.toHaveBeenCalled()
+    await pass(PICTURE_EVERY_MS)
+    expect(scrolled.mock.instances).toEqual([theWindow()])
+    expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' })
+    getSignInPicture.mockResolvedValue({ url: 'blob:next', width: 1200, height: 600 })
+    await pass(PICTURE_EVERY_MS * 3)
+    expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
   it('fits a phone-width screen: the picture scales down and the buttons wrap', async () => {
     const win = await openWindow()
     expect(within(win).getByRole('img', { name: 'Live view of the app page' }).className).toMatch(/\bw-full\b.*\bh-auto\b|\bh-auto\b.*\bw-full\b/)
@@ -291,6 +304,22 @@ describe('Sign in through SafetyAudit: leaving the page', () => {
     view.unmount()
     await settle()
     expect(signInCancel).toHaveBeenCalledWith('p1', 'w1')
+  })
+
+  it('closes a window that is still open when the page is reloaded or closed', async () => {
+    await openWindow()
+    act(() => void window.dispatchEvent(new Event('pagehide')))
+    await settle()
+    expect(signInCancel.mock.calls).toEqual([['p1', 'w1']])
+  })
+
+  it('lets a check that was asked for finish when the page is reloaded or closed', async () => {
+    await openWindow()
+    heldDone()
+    await press('Done')
+    act(() => void window.dispatchEvent(new Event('pagehide')))
+    await settle()
+    expect(signInCancel).not.toHaveBeenCalled()
   })
 
   it('lets a check that was asked for finish, so that the sign-in is still kept', async () => {

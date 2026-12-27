@@ -1,7 +1,7 @@
 import request from 'supertest'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
-import { closeAllSignInWindows, signInWindowOf } from '../../../../src/features/evidence/appSignInLive.js'
+import { closeAllSignInWindows, SIGN_IN_WINDOW_LEFT_MS, signInWindowOf } from '../../../../src/features/evidence/appSignInLive.js'
 import { P1, P2, USERS, makeWorld, type World } from '../../../../src/features/evidence/routesTestKit.js'
 import { startAppWorld, TEEN_PASSWORD, type AppWorld } from '../../../fixtures/appWorld.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
@@ -82,6 +82,33 @@ describe('opening a sign-in window and signing in through it', () => {
     const windowId = await openAndSignIn()
     expect((await request(world.app).delete(windowPath(windowId)).set(as('auditor'))).status).toBe(204)
     expect((await setup()).accounts[0].hasSavedSignIn).toBe(false)
+  })
+})
+
+describe('a window left behind by a page that was closed', () => {
+  const pictureOf = (windowId: string) => request(world.app).get(`${windowPath(windowId)}/picture`).set(as('auditor'))
+  const startCheck = () => request(world.app).post(`/api/projects/${P1}/app-runs`).set(as('auditor')).send({ itemIds: ['item-1'] })
+  /** Moves the clock on by the time after which nobody looks at a window any more. */
+  const nobodyLooks = (): void => {
+    const clock = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + SIGN_IN_WINDOW_LEFT_MS)
+  }
+
+  it('makes way for the next one', async () => {
+    const left = (await open()).body.windowId as string
+    nobodyLooks()
+    const next = await open()
+    expect(next.status).toBe(201)
+    expect((await pictureOf(left)).status).toBe(404)
+    expect((await pictureOf(next.body.windowId as string)).status).toBe(200)
+  })
+
+  it('makes way for a check', async () => {
+    const left = (await open()).body.windowId as string
+    expect((await startCheck()).body.error).toBe('A sign-in window is open on this project. Finish or cancel it first.')
+    nobodyLooks()
+    expect((await startCheck()).status).toBe(202)
+    expect((await pictureOf(left)).status).toBe(404)
   })
 })
 

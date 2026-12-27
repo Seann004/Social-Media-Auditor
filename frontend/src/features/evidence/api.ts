@@ -77,13 +77,19 @@ async function failureMessage(res: Response): Promise<string> {
   return plainMessage(res.status)
 }
 
-async function call<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'GET', body?: unknown): Promise<T> {
+async function call<T>(
+  path: string,
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'GET',
+  body?: unknown,
+  extra: Pick<RequestInit, 'keepalive'> = {},
+): Promise<T> {
   const token = useStore.getState().authToken
   if (!token) throw new EvidenceApiError(401, NO_SESSION_MESSAGE)
 
   let res: Response
   try {
     res = await fetch(`${BASE_URL}${path}`, {
+      ...extra,
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -222,9 +228,9 @@ export function signInDone(projectId: string, windowId: string, keep = false): P
   return call(`${signInWindow(projectId, windowId)}/done`, 'POST', keep ? { keep } : {})
 }
 
-/** Closes the window and saves nothing. */
+/** Closes the window and saves nothing. Also sent when the page is going away, so it must outlive the page. */
 export function signInCancel(projectId: string, windowId: string): Promise<void> {
-  return call(signInWindow(projectId, windowId), 'DELETE')
+  return call(signInWindow(projectId, windowId), 'DELETE', undefined, { keepalive: true })
 }
 
 /** A short-lived signed link to a captured page or a highlighted quote. */

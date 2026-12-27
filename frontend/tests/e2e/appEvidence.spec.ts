@@ -215,6 +215,37 @@ const THREE_STATES: StubAccount[] = [
   { id: 'a3', label: 'Teen 13', ageGroup: 'under_18', age: 13, loginName: 'teen.thirteen@example.test', connection: 'not_connected' },
 ]
 
+test.describe('The sign-in window on a low screen', () => {
+  test.use({ viewport: { width: 1280, height: 700 } })
+
+  test('comes into view by itself, and a press on a picture that is partly scrolled away arrives where it was made', async ({ page }) => {
+    const stub = await openAudit(page, { appSetup: { accounts: THREE_STATES } })
+    const panel = await panelOf(page)
+    await panel.getByLabel('App (test accounts)').check()
+    await panel.getByRole('button', { name: 'Edit set-up' }).click()
+    await panel.getByRole('button', { name: 'Connect Teen 13' }).click()
+    const window = panel.getByRole('region', { name: 'Sign in to the app as Teen 13' })
+    const picture = window.getByRole('img', { name: 'Live view of the app page' })
+    await expect(picture).toBeVisible()
+    await expect.poll(() => isUncovered(picture)).toBe(true)
+    await snap(page, 'sign-in-window-opened')
+
+    // Only the top of the picture stays in view.
+    await picture.evaluate((img) => {
+      const area = img.closest('.overflow-y-auto')!
+      area.scrollTop -= area.getBoundingClientRect().bottom - 220 - img.getBoundingClientRect().top
+    })
+    const box = (await picture.boundingBox())!
+    await page.mouse.click(box.x + 100, box.y + 30)
+    await expect.poll(() => stub.signInClicks.length).toBe(1)
+    const scale = 1280 / box.width
+    expect(Math.abs(stub.signInClicks[0].x - 100 * scale)).toBeLessThan(2)
+    expect(Math.abs(stub.signInClicks[0].y - 30 * scale)).toBeLessThan(2)
+    expect((await picture.boundingBox())!.y).toBeCloseTo(box.y, 0)
+    expect(stub.violations).toEqual([])
+  })
+})
+
 for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
   test.describe(`Test accounts at ${device} width`, () => {
     test.use({ viewport: { width, height: 812 } })

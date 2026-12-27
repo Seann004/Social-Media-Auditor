@@ -1,4 +1,4 @@
-import { Fragment, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { UseSignInWindowResult } from '../useSignInWindow'
 import LivePictureView from './LivePicture'
 
@@ -23,8 +23,15 @@ export default function SignInWindow({ label, signIn: win, onSaved }: Props) {
   /** The question before a sign-in is kept that SafetyAudit can't tell about. */
   const [question, setQuestion] = useState<'none' | 'shown' | 'declined'>('none')
   const questionId = useId()
+  const box = useRef<HTMLElement>(null)
+  const hasPicture = win.picture !== null
   const refused = win.windowId === null && win.error !== null
   const asksToKeep = win.canKeep && question === 'shown'
+
+  // The picture makes the window much taller, so its buttons would open below the edge of the screen.
+  useEffect(() => {
+    if (hasPicture) box.current?.scrollIntoView({ block: 'nearest' })
+  }, [hasPicture])
 
   async function finish(keep = false): Promise<void> {
     setQuestion('none')
@@ -33,7 +40,7 @@ export default function SignInWindow({ label, signIn: win, onSaved }: Props) {
 
   return (
     <li>
-      <section aria-label={`Sign in to the app as ${label}`} className="border-t border-slate-100 bg-slate-50/60 px-3 py-3">
+      <section ref={box} aria-label={`Sign in to the app as ${label}`} className="border-t border-slate-100 bg-slate-50/60 px-3 py-3">
         <p className="text-sm font-semibold text-slate-900">Sign in to the app as {label}</p>
         <p className="mt-0.5 text-xs text-slate-600">{NEVER_TYPES}</p>
         <div className="mt-2">

@@ -35,13 +35,15 @@ export default function LivePictureView({ picture, interactive, onClick, onDrag,
   const onPointerDown = (e: PointerEvent<HTMLImageElement>): void => {
     if (!interactive) return
     e.preventDefault()
-    e.currentTarget.focus()
+    // First where it was pressed, then the focus, which must not scroll: a picture partly out of view would move under the pointer.
+    const from = toPage(e.currentTarget, e.clientX, e.clientY, 0)
+    e.currentTarget.focus({ preventScroll: true })
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId)
     } catch {
       // Capture is a nicety: the drag still works inside the picture without it.
     }
-    press.current = { start: Date.now(), shownX: e.clientX, shownY: e.clientY, path: [toPage(e.currentTarget, e.clientX, e.clientY, 0)] }
+    press.current = { start: Date.now(), shownX: e.clientX, shownY: e.clientY, path: [from] }
   }
 
   const onPointerMove = (e: PointerEvent<HTMLImageElement>): void => {
@@ -87,6 +89,8 @@ export default function LivePictureView({ picture, interactive, onClick, onDrag,
   return (
     <img
       src={picture.url}
+      width={picture.width}
+      height={picture.height}
       alt="Live view of the app page"
       draggable={false}
       tabIndex={interactive ? 0 : -1}

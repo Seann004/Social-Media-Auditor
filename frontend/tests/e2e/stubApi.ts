@@ -57,6 +57,8 @@ export interface Stub {
   savedAnswers: Json[]
   /** Bodies of test accounts posted, with the password the page sent. The stub never echoes it back. */
   accountBodies: SavedAccount[]
+  /** Where the page of a sign-in window was clicked, in its own pixels. */
+  signInClicks: { x: number; y: number }[]
   /** Item ids sent to start an app run. */
   appRunItems: string[][]
   /** Item ids sent to start a code repository run. */
@@ -242,7 +244,7 @@ const SOURCE_BASE = { id: 'src-1', projectId: PROJECT_ID, createdBy: AUDITOR.use
 
 /** Installs every stub for one page. State lives in the closure, so a decision changes what the next GET returns. */
 export async function installStub(page: Page, options: StubOptions): Promise<Stub> {
-  const stub: Stub = { violations: [], decisions: [], savedAnswers: [], accountBodies: [], appRunItems: [], repoRunItems: [], repoBodies: [], codeReads: 0 }
+  const stub: Stub = { violations: [], decisions: [], savedAnswers: [], accountBodies: [], signInClicks: [], appRunItems: [], repoRunItems: [], repoBodies: [], codeReads: 0 }
   const answers = new Map<string, StoredAnswer>()
   const decisions = new Map<string, Json>()
   let runState: 'none' | 'capturing' | 'completed' = options.withRun ? 'completed' : 'none'
@@ -252,7 +254,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
   let appRunItems: string[] = []
   let repoRunItems: string[] = []
   let repoSource: { repoUrl: string; branch: string | null; updatedAt: string } | null = null
-  const appSetup = createAppSetupStub(options.appSetup, (body) => stub.accountBodies.push(body))
+  const appSetup = createAppSetupStub(options.appSetup, (body) => stub.accountBodies.push(body), (at) => stub.signInClicks.push(at))
   const runItems = (): string[] => (runSource === 'repo' ? repoRunItems : appRunItems)
   const currentSuggestions = (): Json[] =>
     runSource === 'app' ? appSuggestions(appRunItems) : runSource === 'repo' ? repoSuggestions(repoRunItems) : SUGGESTIONS

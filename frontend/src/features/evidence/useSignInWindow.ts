@@ -73,15 +73,19 @@ export function useSignInWindow(projectId: string): UseSignInWindowResult {
     openId.current = windowId
   }, [windowId])
 
-  // Leaving the page with a window open cancels it, so no browser stays open for nothing. Not while Done checks it: a sign-in
-  // that works is still kept then.
-  useEffect(
-    () => () => {
-      turn.current += 1
+  // Leaving the page with a window open cancels it, so that no browser stays open for nothing and the next window can open.
+  // Not while Done checks it: a sign-in that works is still kept then. A reloaded or closed tab never unmounts: `pagehide`.
+  useEffect(() => {
+    const cancelOpen = (): void => {
       if (openId.current !== null && openId.current !== checkedId.current) cancelQuietly(projectId, openId.current)
-    },
-    [projectId],
-  )
+    }
+    window.addEventListener('pagehide', cancelOpen)
+    return () => {
+      window.removeEventListener('pagehide', cancelOpen)
+      turn.current += 1
+      cancelOpen()
+    }
+  }, [projectId])
 
   useEffect(() => {
     if (windowId === null) return undefined

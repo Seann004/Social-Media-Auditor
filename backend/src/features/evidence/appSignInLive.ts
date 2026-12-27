@@ -12,11 +12,16 @@ import { replayLiveInput, type LiveInput } from './appLiveInput.js'
 import { createSessionPool, type AppSession, type AppSessionPool } from './appSession.js'
 import type { SavedSignIn, SavedSignInStore } from './appSignIn.js'
 import type { AppSource, TestAccount } from './appTypes.js'
+import { withinTimeout } from './browser.js'
 import type { LivePicture } from './liveRun.js'
 import type { UrlGuard } from './urlGuard.js'
 
 /** A window with no input for this long closes by itself, keeping nothing. */
 export const SIGN_IN_WINDOW_IDLE_MS = 10 * 60_000
+/** A window nobody has asked anything of for this long was left behind: the website keeps asking for the picture of an open one. */
+export const SIGN_IN_WINDOW_LEFT_MS = 30_000
+/** How long closing waits for an input still under way. */
+const LAST_INPUT_MS = 5_000
 
 export const WINDOW_OPEN = 'A sign-in window is open on this project. Finish or cancel it first.'
 export const WINDOW_GONE = 'This sign-in window has closed. Open a new one.'
@@ -66,6 +71,8 @@ export interface SignInWindow {
   done(opts?: { keep?: boolean }): Promise<DoneAnswer>
   /** Closes the browser and keeps nothing. */
   cancel(): Promise<void>
+  /** Whether nobody uses it any more: it is closing, or its page was left without closing it. */
+  isLeft(): boolean
 }
 
 export class SignInWindowBusyError extends Error {
@@ -75,9 +82,10 @@ export class SignInWindowBusyError extends Error {
   }
 }
 
-/** Open windows by id, and the project each one holds; replaced, never changed in place. */
+/** Open windows by id; replaced, never changed in place. */
 let windows: ReadonlyMap<string, SignInWindow> = new Map()
-let projects: ReadonlySet<string> = new Set()
+/** The window each project holds, until its browser has closed; null while it is still opening. */
+let projects: ReadonlyMap<string, SignInWindow | null> = new Map()
 
 const without = <K, V>(map: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> => new Map([...map].filter(([k]) => k !== key))
 const refuse = (note: string, canKeep = false): DoneAnswer => ({ connected: false, canKeep, note })
@@ -91,8 +99,15 @@ export function signInWindowOfProject(projectId: string): SignInWindow | null {
   return [...windows.values()].find((w) => w.projectId === projectId) ?? null
 }
 
-/** Whether the project has a window open, or one still opening. */
-export function hasSignInWindow(projectId: string): boolean {
+/**
+ * Whether somebody uses a window on the project, or one is still opening. One that was left behind is closed, and one that
+ * is closing is waited for, so that neither holds up what comes next.
+ */
+export async function isWindowInUse(projectId: string): Promise<boolean> {
+  const window = projects.get(projectId)
+  if (window === undefined) return false
+  if (window === null || !window.isLeft()) return true
+  await window.cancel()
   return projects.has(projectId)
 }
 
@@ -100,7 +115,7 @@ export function hasSignInWindow(projectId: string): boolean {
 export async function openSignInWindow(input: SignInWindowInput): Promise<SignInWindow> {
   if (projects.has(input.projectId)) throw new SignInWindowBusyError()
   // Held before the first wait, so two opens at once cannot both pass the check.
-  projects = new Set(projects).add(input.projectId)
+  projects = new Map(projects).set(input.projectId, null)
   const abort = new AbortController()
   const pool: AppSessionPool = createSessionPool({
     browser: input.browser,
@@ -119,7 +134,7 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
   try {
     session = await pool.open(input.account.id)
   } catch (err) {
-    projects = new Set([...projects].filter((p) => p !== input.projectId))
+    projects = without(projects, input.projectId)
     await pool.closeAll().catch(() => undefined)
     abort.abort()
     throw err
@@ -133,6 +148,8 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
   let checking: Promise<DoneAnswer> | null = null
   /** How many clicks and keys the page got. */
   let uses = 0
+  /** When somebody last asked for its picture, used its page or pressed Done. */
+  let lastAsked = Date.now()
   /** The sign-in the last check couldn't tell about, and the uses of the page before that check. */
   let untold: { signIn: SavedSignIn; uses: number } | null = null
 
@@ -142,13 +159,14 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
     windows = without(windows, id)
     closing = (async () => {
       try {
-        await queue.catch(() => undefined)
+        // A page that hangs never ends its input.
+        await withinTimeout(queue, LAST_INPUT_MS, 'The last input').catch(() => undefined)
         await pool.closeAll()
       } catch (err) {
         console.error('Could not close a sign-in window', { projectId: input.projectId, error: kindOf(err) })
       } finally {
         abort.abort()
-        projects = new Set([...projects].filter((p) => p !== input.projectId))
+        projects = without(projects, input.projectId)
       }
     })()
     return closing
@@ -193,8 +211,12 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
     projectId: input.projectId,
     accountId: input.account.id,
     page: () => session.page,
-    picture: () => session.livePicture(),
+    picture() {
+      lastAsked = Date.now()
+      return session.livePicture()
+    },
     input(next) {
+      lastAsked = Date.now()
       uses += 1
       resetIdle()
       const turn = queue.then(() => replayLiveInput(session.page, next))
@@ -206,13 +228,16 @@ export async function openSignInWindow(input: SignInWindowInput): Promise<SignIn
       clearTimeout(idleTimer)
       checking = check(keep).finally(() => {
         checking = null
+        lastAsked = Date.now()
         resetIdle()
       })
       return checking
     },
     cancel: close,
+    isLeft: () => closing !== null || (checking === null && Date.now() - lastAsked >= SIGN_IN_WINDOW_LEFT_MS),
   }
   windows = new Map(windows).set(id, window)
+  projects = new Map(projects).set(input.projectId, window)
   resetIdle()
   return window
 }

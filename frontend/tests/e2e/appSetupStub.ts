@@ -67,8 +67,15 @@ export interface AppSetupStub {
   handle(route: Route, method: string, path: string): Promise<void> | null
 }
 
-/** State lives in the closure, so a sign-in changes what the next GET returns. `onAccount`: told about each account posted. */
-export function createAppSetupStub(seed: AppSetupSeed | undefined, onAccount: (body: SavedAccount) => void): AppSetupStub {
+/**
+ * State lives in the closure, so a sign-in changes what the next GET returns. `onAccount`: told about each account posted.
+ * `onClick`: told where the sign-in window's page was clicked, in the page's own pixels.
+ */
+export function createAppSetupStub(
+  seed: AppSetupSeed | undefined,
+  onAccount: (body: SavedAccount) => void,
+  onClick: (at: { x: number; y: number }) => void,
+): AppSetupStub {
   let app: Json | null = seed ? { appUrl: APP_URL, loginDomains: [], updatedAt: '2026-11-04T08:30:00.000Z' } : null
   let accounts: StubAccount[] = seed?.accounts ?? []
   let open: { id: string; accountId: string; signedIn: boolean } | null = null
@@ -113,7 +120,10 @@ export function createAppSetupStub(seed: AppSetupSeed | undefined, onAccount: (b
       })
     }
     if (action === 'done') return done(route, open)
-    if (action === 'click') open = { ...open, signedIn: true }
+    if (action === 'click') {
+      onClick(route.request().postDataJSON() as { x: number; y: number })
+      open = { ...open, signedIn: true }
+    }
     if (method === 'DELETE') open = null
     return route.fulfill({ status: 204 })
   }
