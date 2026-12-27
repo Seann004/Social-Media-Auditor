@@ -195,19 +195,26 @@ describe('WebsitesPage', () => {
       expect(api.previewAddress).not.toHaveBeenCalled()
     })
 
-    it('creates one for a website that keeps the app out, with reminders', async () => {
-      api.previewNewAddress.mockResolvedValue({ kind: 'blocked', url: NEW_PDF, reason: REFUSED })
-      api.trackNewGuideline.mockResolvedValue({ guidelineId: 'G9', check: check({ status: 'failed', detail: REFUSED }), state: state() })
+    it.each([
+      ['a new guideline', 'Open the Generator', '/generator'],
+      ['a guideline in the library', 'Upload the PDF instead', '/guidelines/G3/versions?upload=1'],
+    ])('does not add a website that keeps the app out, for %s', async (_, link, to) => {
+      const blocked = { kind: 'blocked' as const, url: NEW_PDF, problem: 'refused' as const, reason: REFUSED }
+      api.previewNewAddress.mockResolvedValue(blocked)
+      api.previewAddress.mockResolvedValue(blocked)
       const { user, dialog } = await start()
-      await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
-      await user.type(dialog.getByLabelText('Name of the guideline'), 'New Code')
+      if (to === '/generator') {
+        await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
+        await user.type(dialog.getByLabelText('Name of the guideline'), 'New Code')
+      } else await user.selectOptions(dialog.getByLabelText('Guideline'), 'G3')
       await user.click(dialog.getByRole('button', { name: 'Next' }))
       const step = within(screen.getByRole('dialog', { name: 'Track a web address' }))
       await user.type(step.getByLabelText('Web address'), NEW_PDF)
       await user.click(step.getByRole('button', { name: 'Open address' }))
-      await user.click(await step.findByRole('button', { name: 'Track with reminders' }))
-      expect(api.trackNewGuideline).toHaveBeenCalledWith('New Code', expect.objectContaining({ url: NEW_PDF, evenIfBlocked: true }))
-      expect(await screen.findByRole('status')).toHaveTextContent(`New Code is added. ${REFUSED} You will get a reminder to look at the website by hand.`)
+      expect(await step.findByRole('alert')).toHaveTextContent('It was not added')
+      expect(step.getByRole('link', { name: link })).toHaveAttribute('href', to)
+      expect(api.trackNewGuideline).not.toHaveBeenCalled()
+      expect(api.trackAddress).not.toHaveBeenCalled()
     })
 
     it('keeps the dialog open with the reason when the server refuses', async () => {

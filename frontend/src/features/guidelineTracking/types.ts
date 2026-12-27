@@ -101,33 +101,36 @@ export interface DocumentLink {
   foundOn?: { url: string; title: string }
 }
 
+/** What kept the app out of a website. */
+export type BlockedBy = 'refused' | 'unreachable'
+
 /** Both absent when the website itself answered. */
 interface FromArchive {
   /** When the Internet Archive made this copy. */
   archivedAt?: string
   /** What kept the app from the website itself. */
-  because?: 'refused' | 'unreachable'
+  because?: BlockedBy
 }
 
 export type Preview =
   | ({ kind: 'pdf'; url: string; pageCount: number } & FromArchive)
   | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[]; suggestedUrl: string | null; unopened?: number } & FromArchive)
-  /** The website keeps the app out, and the Internet Archive has no copy to use. */
-  | { kind: 'blocked'; url: string; reason: string }
+  /** The website keeps the app out, and the Internet Archive has no fresh copy. It cannot be tracked. */
+  | { kind: 'blocked'; url: string; problem: BlockedBy; reason: string }
 
 export interface TrackRequest {
   url: string
   mode: TrackingMode
   documentUrl?: string
   frequency: Frequency
-  /** Also tracks a website that keeps the app out, for the reminders. */
-  evenIfBlocked?: boolean
 }
 
 export interface UploadRequest {
   file: File
   label: string
   placement: 'newest' | 'oldest'
+  /** Saves it also when it seems to be another document. */
+  anyway?: boolean
 }
 
 export interface ChangePart {

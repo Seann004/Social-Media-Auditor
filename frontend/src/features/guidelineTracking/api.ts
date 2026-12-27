@@ -1,18 +1,34 @@
 import { BASE_URL } from '../../lib/db'
 import { useStore } from '../../store/useStore'
 import type {
+  BlockedBy,
   ChecklistDraft, ChecklistVersionList, DraftQuestionEdit, NewDraftQuestion, SavedChecklistVersion, VersionQuestion,
   GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
 } from './types'
 
+interface FailureDetails {
+  /** What kept the app out of a website. */
+  problem?: BlockedBy | null
+  /** How much of a saved version is in an uploaded PDF, from 0 to 1. */
+  share?: number | null
+  /** The upload is only saved when it is sent again with `anyway`. */
+  needsAnyway?: boolean
+}
+
 /** Every failure of the guideline tracking API. `status` is 0 when the server could not be reached. */
 export class TrackingApiError extends Error {
   readonly status: number
+  readonly problem: BlockedBy | null
+  readonly share: number | null
+  readonly needsAnyway: boolean
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, { problem = null, share = null, needsAnyway = false }: FailureDetails = {}) {
     super(message)
     this.name = 'TrackingApiError'
     this.status = status
+    this.problem = problem
+    this.share = share
+    this.needsAnyway = needsAnyway
   }
 }
 
@@ -26,14 +42,20 @@ const MESSAGE_BY_STATUS: Readonly<Record<number, string>> = {
 }
 
 /** The server's own sentence when it sent one; otherwise a plain message, never the raw reply. */
-async function failureMessage(res: Response): Promise<string> {
+async function failureOf(res: Response): Promise<TrackingApiError> {
   try {
-    const { error } = (await res.json()) as { error?: unknown }
-    if (typeof error === 'string' && error.trim() !== '') return error
+    const { error, problem, share, needsAnyway } = (await res.json()) as Record<string, unknown>
+    if (typeof error === 'string' && error.trim() !== '') {
+      return new TrackingApiError(res.status, error, {
+        problem: problem === 'refused' || problem === 'unreachable' ? problem : null,
+        share: typeof share === 'number' ? share : null,
+        needsAnyway: needsAnyway === true,
+      })
+    }
   } catch {
     // Not from our server (a proxy's page, say): use the plain message.
   }
-  return MESSAGE_BY_STATUS[res.status] ?? (res.status >= 500 ? 'Something went wrong on the server. Try again.' : 'The request failed.')
+  return new TrackingApiError(res.status, MESSAGE_BY_STATUS[res.status] ?? (res.status >= 500 ? 'Something went wrong on the server. Try again.' : 'The request failed.'))
 }
 
 interface Ask {
@@ -59,7 +81,7 @@ async function ask(path: string, { method = 'GET', json, pdf, signal }: Ask = {}
     if (signal?.aborted) throw err
     throw new TrackingApiError(0, 'Could not reach the server. Check your connection and try again.')
   }
-  if (!res.ok) throw new TrackingApiError(res.status, await failureMessage(res))
+  if (!res.ok) throw await failureOf(res)
   return res
 }
 
@@ -92,8 +114,8 @@ export const stopTracking = (guidelineId: string) => call<Changed>(`${of(guideli
 export const dismissPossible = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking/possible`, { method: 'DELETE' })
 export const checkNow = (guidelineId: string) => call<Checked>(`${of(guidelineId)}/tracking/check`, { method: 'POST' })
 
-export function uploadVersion(guidelineId: string, { file, label, placement }: UploadRequest) {
-  const query = new URLSearchParams({ fileName: file.name, label, placement })
+export function uploadVersion(guidelineId: string, { file, label, placement, anyway }: UploadRequest) {
+  const query = new URLSearchParams({ fileName: file.name, label, placement, ...(anyway ? { anyway: 'true' } : {}) })
   return call<Changed & { version: GuidelineVersion }>(`${of(guidelineId)}/versions?${query}`, { method: 'POST', pdf: file })
 }
 

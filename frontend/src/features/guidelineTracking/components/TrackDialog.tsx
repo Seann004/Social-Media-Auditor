@@ -1,10 +1,11 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import Button from '../../../components/ui/Button'
-import { messageOf } from '../api'
+import { messageOf, TrackingApiError } from '../api'
 import { FREQUENCY_LABEL } from '../format'
 import type { Frequency, GuidelineSource, KnownSource, Preview, TrackRequest } from '../types'
 import Dialog, { ErrorNote } from './Dialog'
-import Findings, { firstChoice, targetOf } from './Findings'
+import Findings, { firstChoice, targetOf, type Reachable } from './Findings'
+import RejectedWebsite, { type Rejection } from './RejectedWebsite'
 import { FIELD, LABEL } from './styles'
 
 interface TrackDialogProps {
@@ -16,6 +17,8 @@ interface TrackDialogProps {
   source: GuidelineSource | null
   /** Where the regulator publishes it, when this app knows. */
   suggested?: KnownSource
+  /** Where the PDF can be uploaded when the website keeps the app out. Null for a guideline that does not exist yet. */
+  uploadTo: string | null
   onTrack: (request: TrackRequest) => Promise<void>
   onClose: () => void
 }
@@ -30,15 +33,15 @@ const fullAddress = (typed: string): string => {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `https://${address}`
 }
 
-export default function TrackDialog({ onOpen, guidelineName, source, suggested, onTrack, onClose }: TrackDialogProps) {
+export default function TrackDialog({ onOpen, guidelineName, source, suggested, uploadTo, onTrack, onClose }: TrackDialogProps) {
   const formId = useId()
   const [address, setAddress] = useState(source?.url ?? suggested?.url ?? '')
   const [frequency, setFrequency] = useState<Frequency>(source?.frequency ?? 'weekly')
-  const [found, setFound] = useState<{ url: string; preview: Preview } | null>(null)
+  const [found, setFound] = useState<{ url: string; preview: Reachable } | null>(null)
   const [choice, setChoice] = useState('')
   const [busy, setBusy] = useState<'open' | 'track' | null>(null)
   const [error, setError] = useState<string | null>(null)
-
+  const [rejection, setRejection] = useState<Rejection | null>(null)
   const [isSlow, setIsSlow] = useState(false)
 
   useEffect(() => {
@@ -53,30 +56,39 @@ export default function TrackDialog({ onOpen, guidelineName, source, suggested, 
   async function attempt(what: 'open' | 'track', work: () => Promise<void>) {
     setBusy(what)
     setError(null)
+    setRejection(null)
     try {
       await work()
     } catch (err) {
-      setError(messageOf(err))
+      if (err instanceof TrackingApiError && err.problem) reject({ problem: err.problem, reason: err.message })
+      else setError(messageOf(err))
     } finally {
       setBusy(null)
     }
   }
 
+  function reject(why: Rejection) {
+    setFound(null)
+    setRejection(why)
+  }
+
+  function openAddress() {
+    const url = fullAddress(address)
+    void attempt('open', async () => {
+      const preview = await onOpen(url)
+      setAddress(url)
+      if (preview.kind === 'blocked') return reject(preview)
+      setFound({ url, preview })
+      setChoice(firstChoice(preview, source))
+    })
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault()
     if (busy || address.trim() === '') return
-    if (!found) {
-      const url = fullAddress(address)
-      void attempt('open', async () => {
-        const preview = await onOpen(url)
-        setAddress(url)
-        setFound({ url, preview })
-        setChoice(firstChoice(preview, source))
-      })
-      return
-    }
+    if (!found) return openAddress()
     void attempt('track', async () => {
-      await onTrack({ ...targetOf(found.url, found.preview, choice, source), frequency })
+      await onTrack({ ...targetOf(found.url, found.preview, choice), frequency })
       onClose()
     })
   }
@@ -92,13 +104,13 @@ export default function TrackDialog({ onOpen, guidelineName, source, suggested, 
         <>
           {busy && (
             <p role="status" className="w-full text-xs text-slate-600">
-              {busy === 'track' ? (found?.preview.kind === 'blocked' ? 'Saving the address.' : SAVING) : isSlow ? STILL_OPENING : OPENING}
+              {busy === 'track' ? SAVING : isSlow ? STILL_OPENING : OPENING}
             </p>
           )}
           <Button variant="secondary" size="sm" onClick={onClose} disabled={busy === 'track'}>Cancel</Button>
           {found ? (
             <Button type="submit" form={formId} size="sm" disabled={busy !== null}>
-              {busy === 'track' ? 'Saving…' : found.preview.kind === 'blocked' ? 'Track with reminders' : source ? 'Save tracking' : 'Start tracking'}
+              {busy === 'track' ? 'Saving…' : source ? 'Save tracking' : 'Start tracking'}
             </Button>
           ) : (
             <Button type="submit" form={formId} size="sm" disabled={busy !== null || address.trim() === ''} title={address.trim() === '' ? 'Enter a web address first' : undefined}>
@@ -118,6 +130,7 @@ export default function TrackDialog({ onOpen, guidelineName, source, suggested, 
             onChange={(e) => {
               setAddress(e.target.value)
               setFound(null)
+              setRejection(null)
             }}
             readOnly={busy !== null}
             inputMode="url"
@@ -143,6 +156,7 @@ export default function TrackDialog({ onOpen, guidelineName, source, suggested, 
             </select>
           </div>
         )}
+        {rejection && <RejectedWebsite {...rejection} isChange={source !== null} uploadTo={uploadTo} onRetry={openAddress} onLeave={onClose} />}
         {error && <ErrorNote>{error}</ErrorNote>}
       </form>
     </Dialog>

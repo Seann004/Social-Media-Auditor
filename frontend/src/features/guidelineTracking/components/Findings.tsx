@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArchiveIcon, CheckCircleIcon, HandPalmIcon } from '@phosphor-icons/react'
+import { ArchiveIcon, CheckCircleIcon } from '@phosphor-icons/react'
 import { shownDate } from '../format'
 import type { GuidelineSource, Preview, TrackRequest } from '../types'
 import { FOCUS, LABEL } from './styles'
@@ -9,7 +9,10 @@ const PAGE_TEXT = 'page'
 /** Up to this many PDFs from linked pages show without folding: a button that hides fewer saves nothing. */
 const FOLD_AFTER = 3
 
-export function firstChoice(preview: Preview, source: GuidelineSource | null): string {
+/** What can be tracked: a website that let the app in. */
+export type Reachable = Exclude<Preview, { kind: 'blocked' }>
+
+export function firstChoice(preview: Reachable, source: GuidelineSource | null): string {
   if (preview.kind !== 'page') return preview.url
   if (source?.mode === 'page') return PAGE_TEXT
   const current = preview.documents.find((d) => d.url === source?.documentUrl)
@@ -17,27 +20,21 @@ export function firstChoice(preview: Preview, source: GuidelineSource | null): s
 }
 
 /** What the admin chose to track at an address, without how often. */
-export function targetOf(url: string, preview: Preview, choice: string, source: GuidelineSource | null): Omit<TrackRequest, 'frequency'> {
-  if (preview.kind === 'blocked') {
-    // The same address as before keeps the document chosen then: it cannot be chosen again now.
-    const known = source?.url === url ? source : null
-    return { url, mode: known?.mode ?? 'file', ...(known?.mode === 'link' && known.documentUrl ? { documentUrl: known.documentUrl } : {}), evenIfBlocked: true }
-  }
+export function targetOf(url: string, preview: Reachable, choice: string): Omit<TrackRequest, 'frequency'> {
   if (preview.kind === 'pdf') return { url, mode: 'file' }
   return choice === PAGE_TEXT ? { url, mode: 'page' } : { url, mode: 'link', documentUrl: choice }
 }
 
 interface FindingsProps {
   formId: string
-  preview: Preview
+  preview: Reachable
   choice: string
   onChoose: (choice: string) => void
   disabled: boolean
 }
 
-/** What is at an address: a PDF, a page with documents to choose from, or a website that keeps the app out. */
+/** What is at an address: a PDF, or a page with documents to choose from. */
 export default function Findings({ formId, preview, choice, onChoose, disabled }: FindingsProps) {
-  if (preview.kind === 'blocked') return <Blocked reason={preview.reason} />
   return (
     <>
       {preview.archivedAt && (
@@ -53,18 +50,6 @@ export default function Findings({ formId, preview, choice, onChoose, disabled }
         </p>
       ) : <Documents formId={formId} preview={preview} choice={choice} onChoose={onChoose} disabled={disabled} />}
     </>
-  )
-}
-
-function Blocked({ reason }: { reason: string }) {
-  return (
-    <div className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5">
-      <HandPalmIcon size={16} weight="fill" className="shrink-0 mt-0.5 text-amber-600" aria-hidden />
-      <div className="min-w-0 space-y-1.5 break-words">
-        <p>{reason}</p>
-        <p>You can track it anyway. The app keeps trying. The admins get a reminder, at most once a month, to look at the website and upload a new edition, or to choose the document once the website opens.</p>
-      </div>
-    </div>
   )
 }
 

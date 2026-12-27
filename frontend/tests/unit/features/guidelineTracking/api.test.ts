@@ -51,6 +51,17 @@ describe('guideline tracking api', () => {
     await expect(previewAddress('G1', 'https://x.test')).rejects.toMatchObject({ status: 422, message: 'The website refused the automated visit.' })
   })
 
+  it('keeps what kept the app out, and how alike an upload was', async () => {
+    send.mockResolvedValueOnce(reply({ error: 'No.', problem: 'unreachable' }, 422))
+    await expect(previewAddress('G1', 'https://x.test')).rejects.toMatchObject({ problem: 'unreachable', share: null })
+    send.mockResolvedValueOnce(reply({ error: 'Another document?', share: 0.2, needsAnyway: true }, 409))
+    const file = new File(['%PDF-1.4'], 'a.pdf')
+    await expect(uploadVersion('G1', { file, label: '', placement: 'newest' })).rejects.toMatchObject({ share: 0.2, needsAnyway: true, problem: null })
+    send.mockResolvedValueOnce(reply({ version: { id: 'v1' }, state: {} }, 201))
+    await uploadVersion('G1', { file, label: '', placement: 'newest', anyway: true })
+    expect(send.mock.calls[2][0]).toContain('anyway=true')
+  })
+
   it('has a plain sentence for a reply that is not from our server', async () => {
     send.mockResolvedValue(reply('<html>Bad gateway</html>', 502))
     const failure = await compareVersions('G1', 'a', 'b').catch((e: unknown) => e)

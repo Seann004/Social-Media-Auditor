@@ -331,30 +331,16 @@ describe('GuidelineVersionsPage', () => {
   describe('a website that keeps the app out', () => {
     const REASON = 'The website refused the automated visit (HTTP 403).'
 
-    it('can be tracked for the reminders', async () => {
+    it('is not added, and leads to the upload', async () => {
       api.fetchTracking.mockResolvedValue(EMPTY)
-      api.previewAddress.mockResolvedValue({ kind: 'blocked', url: 'https://ico.test/code.pdf', reason: REASON })
-      api.trackAddress.mockResolvedValue({ check: check({ status: 'failed', detail: REASON }), state: state({ versions: [] }) })
+      api.previewAddress.mockResolvedValue({ kind: 'blocked', url: 'https://ico.test/code.pdf', problem: 'refused', reason: REASON })
       const user = open()
       await user.click(await screen.findByRole('button', { name: 'Track a web address' }))
       await user.type(screen.getByLabelText('Web address'), 'https://ico.test/code.pdf{Enter}')
-      const dialog = within(screen.getByRole('dialog'))
-      expect(await dialog.findByText(REASON)).toBeInTheDocument()
-      expect(dialog.getByText(/get a reminder/i)).toBeInTheDocument()
-      await user.click(dialog.getByRole('button', { name: 'Track with reminders' }))
-      expect(api.trackAddress).toHaveBeenCalledWith('G1', { url: 'https://ico.test/code.pdf', mode: 'file', frequency: 'weekly', evenIfBlocked: true })
-    })
-
-    it('keeps the document chosen earlier when only the website is down', async () => {
-      api.previewAddress.mockResolvedValue({ kind: 'blocked', url: 'https://regulator.test/guidelines', reason: REASON })
-      api.trackAddress.mockResolvedValue({ check: check(), state: state() })
-      const user = open()
-      await user.click(await screen.findByRole('button', { name: 'Change' }))
-      await user.click(screen.getByRole('button', { name: 'Open address' }))
-      await user.click(await screen.findByRole('button', { name: 'Track with reminders' }))
-      expect(api.trackAddress).toHaveBeenCalledWith('G1', {
-        url: 'https://regulator.test/guidelines', mode: 'link', documentUrl: 'https://regulator.test/code.pdf', frequency: 'weekly', evenIfBlocked: true,
-      })
+      expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent(REASON)
+      await user.click(screen.getByRole('link', { name: 'Upload the PDF instead' }))
+      expect(await screen.findByRole('button', { name: 'Upload' })).toBeInTheDocument()
+      expect(api.trackAddress).not.toHaveBeenCalled()
     })
 
     it('says when the document is a copy from the Internet Archive, before and after it is saved', async () => {

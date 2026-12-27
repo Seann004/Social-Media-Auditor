@@ -15,14 +15,11 @@ import SourceCard from '../components/SourceCard'
 import { CARD } from '../components/styles'
 import VersionDialogs, { type OpenDialog } from '../components/VersionDialogs'
 import VersionList, { type ChecklistUnderPdfs } from '../components/VersionList'
-import { checklistPath } from '../paths'
+import { checklistPath, UPLOAD_PARAM } from '../paths'
 import type { ChecklistVersionList, ChecklistVersionSummary, GuidelineCheck, GuidelineVersion, TrackingState } from '../types'
 import { exportChecklistVersion } from '../versionExcel'
 import { useKnownSources } from '../useKnownSources'
 import { useTracking } from '../useTracking'
-
-/** In the address of a reminder to look at a website by hand. */
-const UPLOAD = 'upload'
 
 interface Outcome {
   failed: boolean
@@ -91,7 +88,7 @@ function VersionsOf({ id }: { id: string }) {
 
   function close() {
     setDialog(null)
-    if (params.has(UPLOAD)) setParams({}, { replace: true })
+    if (params.has(UPLOAD_PARAM)) setParams({}, { replace: true })
   }
   const tell = (check: GuidelineCheck) => setOutcome({ failed: check.status === 'failed', text: check.detail ?? 'The check is finished.' })
 
@@ -173,7 +170,7 @@ function VersionsOf({ id }: { id: string }) {
       )}
 
       {state && (
-        <VersionDialogs dialog={dialog ?? (isAdmin && params.has(UPLOAD) ? { kind: 'upload' } : null)} guidelineId={id} state={state} suggested={suggested} onState={setState} onChecked={tell}
+        <VersionDialogs dialog={dialog ?? (isAdmin && params.has(UPLOAD_PARAM) ? { kind: 'upload' } : null)} guidelineId={id} state={state} suggested={suggested} onState={setState} onChecked={tell}
           onSaid={(text) => setOutcome(text === null ? null : { failed: false, text })} onClose={close} />
       )}
     </div>
