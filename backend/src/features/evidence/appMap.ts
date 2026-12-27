@@ -43,7 +43,7 @@ export interface AppMap {
 /** What an address of the platform's rules names, against its help centre. */
 const POLICY_ADDRESS = /polic(?:y|ies)|terms|legal|privacy|guidelines|standards|rules|transparency/i
 
-const screensOf = (memory: AuditMemory): AppStep[] => [...memory.screens.walks.flatMap((w) => w.steps), ...memory.visited].filter((s) => s.pageId !== null)
+const screensOf = (memory: AuditMemory): AppStep[] => [...memory.screens.walks.flatMap((w) => w.steps), ...memory.visited].filter((s) => s.pageId !== null && memory.outdated?.has(s.pageId) !== true)
 
 const pageOf = (summary: PageSummary | undefined, pageId: string, rest: Pick<MapPage, 'kind' | 'account' | 'passages'>): MapPage => ({
   ...rest,

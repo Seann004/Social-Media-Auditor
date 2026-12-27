@@ -49,6 +49,9 @@ export interface AuditMemory {
   passages: ReadonlyMap<string, readonly Passage[]>
   help: HelpPages | undefined
   accounts: AgentAccount[]
+  /** Saved pages that were opened again and still say the same, and those that had changed: these are no evidence any more. */
+  reopened?: ReadonlySet<string>
+  outdated?: ReadonlySet<string>
 }
 
 const walkSteps = ({ screens }: AuditMemory): AppStep[] => screens.walks.flatMap((w) => w.steps)
@@ -63,7 +66,7 @@ const helpOf = (ctx: RunCtx, appRepo: AppRepository, { runIds }: SavedScreens): 
  * The memory with a visit's steps: the screens it saved, but none of an account whose settings it changed, since they may show
  * what was put back afterwards. That all settings of an account were opened is kept once.
  */
-async function withVisit(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, itemId: string, steps: readonly AppStep[]): Promise<AuditMemory> {
+export async function withVisit(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, itemId: string, steps: readonly AppStep[]): Promise<AuditMemory> {
   const saved = memoryStepsOf(steps.filter(isScreenSaved), await changedAccountsOf(ctx, { appRepo }, itemId, steps))
   const records = [...walkSteps(memory), ...memory.visited, ...saved].filter(isFullSweep)
   const isRepeated = (step: AppStep): boolean => isFullSweep(step) && records.find((r) => r.accountId === step.accountId) !== step

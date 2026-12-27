@@ -325,6 +325,8 @@ export interface Judgement {
   backed: boolean
   /** Whether the answer may be filled in without a person (see isProvenAnswer). */
   proven: boolean
+  /** From the saved pages only: the quotes that were found, with their page. */
+  proof?: readonly { pageId: string; text: string }[]
   /** Stores the judgement as the item's one suggestion of the run. `addition` is a sentence of SafetyAudit's own, put after the AI's reason. */
   store: (addition?: string) => Promise<Suggestion | null>
   /** Takes the close-ups now, while the item's pages are still open; the judgement returned stores those later. */

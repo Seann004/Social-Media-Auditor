@@ -219,6 +219,9 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
   const round: Round = { ...asked, results }
   const isDoubted = results[0]?.secondCheckUnconfirmed === true
   const isByPicture = found.pictures.length > 0
+  const byId = new Map(selected.map((p) => [p.id, p]))
+  const isAnswered = results[0]?.suggestedResult !== null
+  const proof = results.flatMap((r) => (isAnswered ? draftQuotes(r, byId, round) : [])).flatMap((d) => (d.verified && d.passage !== undefined ? [{ pageId: d.passage.pageId, text: d.text }] : []))
   const result = results[0]?.suggestedResult ?? null
   const judgement: Judgement = {
     result,
@@ -226,6 +229,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     verifiedAnswer: !isDoubted && (hasVerifiedAnswer(round, item.id) || (isByPicture && (result === 'yes' || result === 'no'))),
     backed: !isDoubted && (hasBackedAnswer(round, item.id) || isByPicture),
     proven: isProvenAnswer(round, batch, item.id),
+    proof,
     store: async (addition) => (await storeRound(ctx, round, batch, null, addition))[0] ?? null,
     hold: async () => judgement,
   }

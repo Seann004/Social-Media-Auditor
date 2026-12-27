@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { auditMemoryOf } from '../../../../src/features/evidence/appAuditItem.js'
+import { createSessionPool, type AppSessionPool } from '../../../../src/features/evidence/appSession.js'
+import { createSignInStore } from '../../../../src/features/evidence/appSignIn.js'
+import type { AppAction, AppSource } from '../../../../src/features/evidence/appTypes.js'
+import type { AssessItem } from '../../../../src/features/evidence/assess.js'
+import { agentAccountOf } from '../../../../src/features/evidence/loginKind.js'
+import { answerWithLiveProof, type LiveAnswer } from '../../../../src/features/evidence/proofCheck.js'
+import { createMeter } from '../../../../src/features/evidence/runnerShared.js'
+import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
+import { PROJECT_ID, startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
+import { connectAccount } from '../../../fixtures/connectedAccounts.js'
+import { createJudgeKit, type JudgeKit } from '../../../fixtures/judgeKit.js'
+import { mapAi, quoteOf, replying, type MapAi } from '../../../fixtures/mapAi.js'
+import { item } from '../../../fixtures/runnerWorld.js'
+import { finishedSaving, saveHelpPage, savePages } from '../../../fixtures/savedScreens.js'
+
+/** The page an answer rests on is opened once more in the practice app before the answer is stored. */
+const NOW = 'Hide posts that contain words you choose.'
+const BEFORE = 'Posts with bad words are always hidden.'
+const WORDS: AssessItem = item('words', 'Safety', 'Can a teenager hide posts that contain certain words?')
+
+let world: AppWorld
+let kit: JudgeKit
+let saving: EvidenceRun
+let app: AppSource
+let pool: AppSessionPool
+let opened: string[]
+
+beforeEach(async () => {
+  world = await startAppWorld()
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  kit = await createJudgeKit([WORDS])
+  app = await kit.appRepo.saveAppSource(PROJECT_ID, { appUrl: `${world.social.url}/landing`, loginDomains: [] }, null)
+  await kit.appRepo.addTestAccount(world.teen)
+  await connectAccount(world, kit.appRepo, world.teen)
+  saving = await finishedSaving(kit, { app, who: [world.teen] })
+  const signIns = createSignInStore({ repo: kit.appRepo, key: world.secretKey, projectId: PROJECT_ID, app })
+  pool = createSessionPool({ browser: world.browser, baseGuard: world.baseGuard, app, accounts: [world.teen], secretKey: world.secretKey, signal: world.abort.signal, aborted: world.aborted, signIns })
+  opened = []
+  const open = pool.open.bind(pool)
+  vi.spyOn(pool, 'open').mockImplementation(async (id) => {
+    const session = await open(id)
+    return { ...session, gotoInApp: (url) => (opened.push(new URL(url).pathname), session.gotoInApp(url)) }
+  })
+})
+afterEach(async () => {
+  await pool.closeAll()
+  await world.close()
+  vi.restoreAllMocks()
+})
+
+/** An AI that quotes whichever of the two sentences the pages hold. */
+const quotingEither = (): MapAi =>
+  mapAi((q) => {
+    const quotes = [...quoteOf(q, BEFORE), ...quoteOf(q, NOW)].slice(0, 1)
+    return replying(quotes.length === 0 ? { finding: 'not_found' } : { quotes })
+  })
+
+const save = (text: string, action?: AppAction) => savePages(kit, saving.id, world.teen, [{ at: `${world.social.url}/filters`, title: 'Filters', texts: [text], action }])
+
+async function answer(ai: MapAi, { connected = true, memory }: { connected?: boolean; memory?: LiveAnswer['memory'] } = {}): Promise<LiveAnswer> {
+  const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: ai.ask } } }
+  const known = memory ?? (await auditMemoryOf(ctx, kit.appRepo, { source: app, accounts: [world.teen] }, 'The app'))
+  const setup = { appRepo: kit.appRepo, pool, source: app, agents: [agentAccountOf(world.teen)], connected: new Set(connected ? [world.teen.id] : []) }
+  return answerWithLiveProof(ctx, setup, { item: WORDS, memory: known, place: null, stoppedBy: null, meter: createMeter(), cap: 400_000 })
+}
+
+describe('the page an answer rests on', () => {
+  it('is opened again, and the answer stays as it was when it still says so', async () => {
+    await save(NOW)
+    const ai = quotingEither()
+    const { judgement, addition } = await answer(ai)
+    expect(opened).toEqual(['/filters'])
+    expect(judgement.result).toBe('yes')
+    expect(addition).toBeNull()
+    expect(ai.asked).toHaveLength(1)
+  })
+
+  it('is saved again when the words are gone, and the item is judged once more without the old page', async () => {
+    await save(BEFORE)
+    const ai = quotingEither()
+    const { judgement } = await answer(ai)
+    expect(ai.asked).toHaveLength(2)
+    expect(ai.asked[1]?.book).not.toContain(BEFORE)
+    expect((await judgement.store())?.quotes[0]).toMatchObject({ quoteText: NOW, verified: true })
+    expect(await kit.appRepo.listSteps(kit.run.id, WORDS.id)).toHaveLength(1)
+    // Read twice before its words count as gone; the page saved now isn't opened again.
+    expect(opened).toEqual(['/filters', '/filters'])
+  })
+
+  it('is not opened when no account is connected: the answer says when the page was saved', async () => {
+    await save(NOW)
+    const { judgement, addition } = await answer(quotingEither(), { connected: false })
+    expect(opened).toEqual([])
+    expect(judgement.result).toBe('yes')
+    expect(addition).toMatch(/saved on \d{1,2} \w+ \d{4}/)
+  })
+
+  it('is not opened a second time in the same run', async () => {
+    await save(NOW)
+    const first = await answer(quotingEither())
+    await answer(quotingEither(), { memory: first.memory })
+    expect(opened).toEqual(['/filters'])
+  })
+
+  it('that only shows after a click is not taken for gone', async () => {
+    await save(BEFORE, { type: 'click', ref: 'e1' })
+    const ai = quotingEither()
+    const { judgement, addition } = await answer(ai)
+    expect(ai.asked).toHaveLength(1)
+    expect(judgement.result).toBe('yes')
+    expect(addition).toMatch(/saved on/)
+  })
+
+  it('on the help centre is not opened in the app', async () => {
+    await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/words', texts: [NOW] })
+    await save('Something else.')
+    const { judgement, addition } = await answer(quotingEither())
+    expect(judgement.result).toBe('yes')
+    expect(opened).toEqual([])
+    expect(addition).toMatch(/saved on/)
+  })
+
+  it('that shows a log-in form instead is not taken for gone', async () => {
+    await save(BEFORE)
+    world.social.setMode({ expireSessions: true })
+    const ai = quotingEither()
+    const { judgement, addition } = await answer(ai)
+    expect(opened).toEqual(['/filters'])
+    expect(ai.asked).toHaveLength(1)
+    expect(judgement.result).toBe('yes')
+    expect(addition).toMatch(/saved on/)
+  })
+})

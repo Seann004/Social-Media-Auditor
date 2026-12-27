@@ -1,0 +1,158 @@
+/**
+ * Before an answer from the saved pages is stored, the page it rests on is opened once more in the app. When its words are gone,
+ * the page is saved as it is now and the item is judged once more.
+ */
+import { withVisit, type AuditMemory } from './appAuditItem.js'
+import { isLogInPage } from './appConnection.js'
+import { nextPosition } from './appCollect.js'
+import type { Judgement } from './appJudge.js'
+import { appMapOf, type AppMap, type MapPage } from './appMap.js'
+import type { CheckSetup } from './appRunSetup.js'
+import { checkAction, detectBlock } from './appSafety.js'
+import type { AppSession } from './appSession.js'
+import { appPassagesOf, pathOf, recordStep, restoreAddress } from './appSteps.js'
+import type { AgentAccount, AppStep, AppView } from './appTypes.js'
+import { answerFromMap, type MapAnswerInput } from './mapAnswer.js'
+import { isQuoteVerified } from './quotes.js'
+import { endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
+
+export type ProofSetup = Pick<CheckSetup, 'appRepo' | 'pool' | 'source' | 'agents' | 'connected'>
+
+/** An answer rarely rests on more pages; each one takes a page load. */
+const MAX_PAGES = 3
+
+export interface LiveAnswer {
+  judgement: Judgement
+  /** With what was opened for this answer. */
+  memory: AuditMemory
+  /** A sentence for the answer when a page it rests on was not opened again. */
+  addition: string | null
+}
+
+export type ProofState = 'there' | 'gone' | 'not_opened'
+
+interface Proof {
+  page: MapPage
+  quotes: readonly string[]
+}
+
+/** The saved pages the answer's quotes are from. */
+function proofsOf(judgement: Judgement, map: AppMap): Proof[] {
+  const quotes = judgement.proof ?? []
+  return map.pages
+    .filter((page) => quotes.some((q) => q.pageId === page.pageId))
+    .map((page) => ({ page, quotes: quotes.filter((q) => q.pageId === page.pageId).map((q) => q.text) }))
+}
+
+const stepOf = ({ screens, visited }: AuditMemory, pageId: string): AppStep | undefined => [...screens.walks.flatMap((w) => w.steps), ...visited].find((s) => s.pageId === pageId)
+
+const holdsAll = (view: AppView, quotes: readonly string[]): boolean => {
+  const passages = appPassagesOf('', view).slice(1)
+  return quotes.every((q) => passages.some((p) => isQuoteVerified(q, p.text)))
+}
+
+interface Seen {
+  view: AppView
+  screenshot: Buffer | null
+}
+
+/** The page as the account sees it now. Null when the app shows something else at its address. */
+async function lookAt(session: AppSession, page: MapPage): Promise<AppView | null> {
+  const { blockedReason } = await session.gotoInApp(restoreAddress(page.url))
+  if (blockedReason !== null) return null
+  const view = { ...(await session.read()), url: session.currentUrl() }
+  const isIt = pathOf(view.url) === pathOf(page.url) && detectBlock(view) === null && !isLogInPage(view)
+  return isIt ? view : null
+}
+
+/** Whether the page still says so. `seen`: the page as it is now, when it doesn't. */
+async function reopen(setup: ProofSetup, who: AgentAccount, { page, quotes }: Proof, step: AppStep): Promise<{ state: ProofState; seen: Seen | null }> {
+  const notOpened = { state: 'not_opened' as const, seen: null }
+  const { pool, source, agents } = setup
+  const address = restoreAddress(page.url)
+  if (!checkAction({ type: 'open_link', url: address }, null, { accounts: agents, currentAccount: who, appUrl: source.appUrl, loginDomains: source.loginDomains }).allowed) return notOpened
+  const session = await pool.open(who.id)
+  if (pool.stateOf(who.id).unusable !== null) return notOpened
+  const first = await lookAt(session, page)
+  if (first === null) return notOpened
+  if (holdsAll(first, quotes)) return { state: 'there', seen: null }
+  // What a click showed (a tab, a pop-up) isn't there at the address alone: that says nothing.
+  if (step.action.type !== 'open_link') return notOpened
+  // A page may have been read before all of it was drawn.
+  const second = await lookAt(session, page)
+  if (second === null) return notOpened
+  return holdsAll(second, quotes) ? { state: 'there', seen: null } : { state: 'gone', seen: { view: second, screenshot: await session.screenshot() } }
+}
+
+/** Saves the page as it is now, as a step of the item, and forgets the old one. */
+async function replaced(ctx: RunCtx, setup: ProofSetup, itemId: string, who: AgentAccount, page: MapPage, { view, screenshot }: Seen, memory: AuditMemory): Promise<AuditMemory> {
+  const { repo, screenshots } = ctx.deps
+  const position = nextPosition(await setup.appRepo.listSteps(ctx.run.id, itemId))
+  const step = await recordStep(
+    { run: { id: ctx.run.id, projectId: ctx.run.projectId }, itemId, repo, screenshots, appRepo: setup.appRepo },
+    { position, account: who, action: { type: 'open_link', url: restoreAddress(page.url) }, outcome: 'done', detail: 'The page had changed since it was saved.', refusalReason: null, view, screenshot },
+  )
+  const known = await withVisit(ctx, setup.appRepo, memory, itemId, [step])
+  return { ...known, outdated: new Set([...(known.outdated ?? []), page.pageId]) }
+}
+
+export interface ProofCheck {
+  state: ProofState
+  /** The pages that were not opened again. */
+  unopened: MapPage[]
+  memory: AuditMemory
+}
+
+/** Whether the saved pages the answer rests on still say so in the app. A page opened in this run already isn't opened again. */
+export async function proofStillThere(ctx: RunCtx, setup: ProofSetup, itemId: string, judgement: Judgement, map: AppMap, memory: AuditMemory): Promise<ProofCheck> {
+  let known = memory
+  let isGone = false
+  const unopened: MapPage[] = []
+  for (const proof of proofsOf(judgement, map).slice(0, MAX_PAGES)) {
+    const { page } = proof
+    const step = stepOf(known, page.pageId)
+    if (step?.runId === ctx.run.id || known.reopened?.has(page.pageId) === true) continue
+    const who = setup.agents.find((a) => a.id === step?.accountId && setup.connected.has(a.id))
+    if (step === undefined || who === undefined || ctx.signal.aborted) {
+      unopened.push(page)
+      continue
+    }
+    try {
+      const { state, seen } = await reopen(setup, who, proof, step)
+      if (state === 'not_opened') unopened.push(page)
+      if (state === 'there') known = { ...known, reopened: new Set([...(known.reopened ?? []), page.pageId]) }
+      if (seen !== null) {
+        known = await replaced(ctx, setup, itemId, who, page, seen, known)
+        isGone = true
+      }
+    } catch (err) {
+      await endIfRunGone(ctx)
+      logRunProblem(ctx, 'Could not open the page an answer rests on again', err)
+      unopened.push(page)
+    }
+  }
+  return { state: isGone ? 'gone' : unopened.length > 0 ? 'not_opened' : 'there', unopened, memory: known }
+}
+
+const dayOf = (iso: string): string => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+/** When the pages that weren't opened again were saved. */
+function savedOn(pages: readonly MapPage[]): string | null {
+  const days = pages.map((p) => p.savedAt).filter((at) => at !== '').sort()
+  return days.length === 0 ? null : `This rests on a page saved on ${dayOf(days[0] as string)}, which was not opened again.`
+}
+
+/** Answers the item from every saved page, and once more when the page its answer rests on has changed since. */
+export async function answerWithLiveProof(ctx: RunCtx, setup: ProofSetup, input: Omit<MapAnswerInput, 'map'>): Promise<LiveAnswer> {
+  const map = await appMapOf(ctx, input.memory)
+  const judgement = await answerFromMap(ctx, { ...input, map })
+  const check = await proofStillThere(ctx, setup, input.item.id, judgement, map, input.memory)
+  if (check.state !== 'gone') return { judgement, memory: check.memory, addition: savedOn(check.unopened) }
+  const newMap = await appMapOf(ctx, check.memory)
+  const again = await answerFromMap(ctx, { ...input, memory: check.memory, map: newMap })
+  const last = await proofStillThere(ctx, setup, input.item.id, again, newMap, check.memory)
+  // Changed again, on another page: the item isn't judged a third time.
+  return { judgement: again, memory: last.memory, addition: last.state === 'gone' ? CHANGING : savedOn(last.unopened) }
+}
+
+const CHANGING = 'Another page this rests on had changed too when it was opened again. Check this answer yourself.'
