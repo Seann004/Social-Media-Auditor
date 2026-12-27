@@ -66,7 +66,7 @@ describe('DownloadMenu', () => {
     await waitFor(() => expect(optionsOf(panel.getByLabelText('Version'))).toEqual([expect.stringMatching(/^v1\.2 · current/), expect.stringMatching(/^v1\.0 · /)]))
     await user.selectOptions(panel.getByLabelText('File'), 'Document (PDF)')
     expect(optionsOf(panel.getByLabelText('Version'))).toEqual([expect.stringContaining('Edition 2.0'), expect.stringContaining('Version 1')])
-    expect(panel.getByRole('link', { name: 'All checklist versions' })).toHaveAttribute('href', '/guidelines/G1/checklist')
+    expect(panel.getByRole('link', { name: 'All checklist versions' })).toHaveAttribute('href', '/guidelines/G1/versions')
   })
 
   it('exports the current checklist as today when it is chosen', async () => {

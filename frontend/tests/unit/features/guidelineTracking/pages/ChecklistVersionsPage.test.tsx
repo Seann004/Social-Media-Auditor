@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../../../src/features/guidelineTracking/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../src/features/guidelineTracking/api')>()),
   fetchChecklistVersions: vi.fn(),
-  fetchChecklistVersionItems: vi.fn(),
   fetchChecklistDraft: vi.fn(),
   editDraftItem: vi.fn(),
   addDraftItem: vi.fn(),
@@ -14,15 +13,12 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   bringBackDraftItem: vi.fn(),
   discardDraft: vi.fn(),
   saveDraft: vi.fn(),
-  restoreChecklistVersion: vi.fn(),
 }))
-vi.mock('../../../../../src/features/guidelines/exportExcel', () => ({ exportGuidelineToExcel: vi.fn().mockResolvedValue(undefined) }))
 
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
 import { TrackingApiError } from '../../../../../src/features/guidelineTracking/api'
 import ChecklistVersionsPage from '../../../../../src/features/guidelineTracking/pages/ChecklistVersionsPage'
 import type { ChecklistDraft, ChecklistVersionList, VersionQuestion } from '../../../../../src/features/guidelineTracking/types'
-import { exportGuidelineToExcel } from '../../../../../src/features/guidelines/exportExcel'
 import { useStore } from '../../../../../src/store/useStore'
 
 const api = vi.mocked(trackingApi)
@@ -66,8 +62,6 @@ function open(role: 'admin' | 'head_auditor' = 'admin') {
   return user
 }
 
-const versionRow = (number: string) => screen.findByRole('listitem', { name: new RegExp(`^Version ${number.replace('.', '\\.')}`) })
-
 beforeEach(() => {
   vi.clearAllMocks()
   api.fetchChecklistVersions.mockResolvedValue(list())
@@ -75,17 +69,15 @@ beforeEach(() => {
 })
 
 describe('ChecklistVersionsPage for a head auditor', () => {
-  it('shows the current number, every version and an Excel button each, and nothing to change', async () => {
+  it('shows the current number, leaves the saved versions to the Versions page, and has nothing to change', async () => {
     open('head_auditor')
-    expect(await screen.findByRole('heading', { name: 'Checklist versions' })).toBeInTheDocument()
-    expect(screen.getByText(/Children Code/)).toBeInTheDocument()
-    const current = await versionRow('1.2')
-    expect(within(current).getByText('Current')).toBeInTheDocument()
-    expect(within(current).getByText(/Made from Version 1 · Edition 1\.0/)).toBeInTheDocument()
-    expect(within(current).getByText(/1 added, 1 edited/)).toBeInTheDocument()
-    expect(within(current).getByRole('button', { name: 'Download v1.2 as Excel' })).toBeInTheDocument()
-    expect(within(await versionRow('1.0')).getByRole('button', { name: 'Download v1.0 as Excel' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Restore/ })).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Edit checklist' })).toBeInTheDocument()
+    expect(await screen.findByText(/Children Code · the library uses v1\.2/)).toBeInTheDocument()
+    expect(screen.getByText(/saved versions are listed on the/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Versions page' })).toHaveAttribute('href', '/guidelines/G1/versions')
+    expect(screen.queryByRole('heading', { name: 'Saved versions' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: /^Version 1\.0/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Restore|Download/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add question' })).not.toBeInTheDocument()
     expect(api.fetchChecklistDraft).not.toHaveBeenCalled()
   })
@@ -96,18 +88,18 @@ describe('ChecklistVersionsPage for a head auditor', () => {
     expect(screen.getByLabelText('Loading')).toBeInTheDocument()
     expect(await screen.findByText('Could not reach the server.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await versionRow('1.2')).toBeInTheDocument()
+    expect(await screen.findByText(/the library uses v1\.2/)).toBeInTheDocument()
   })
 })
 
 describe('ChecklistVersionsPage for an admin', () => {
-  it('offers Restore on older versions only, and the draft editor grouped by category', async () => {
+  it('shows the draft editor grouped by category, with no Restore', async () => {
     open()
-    expect(within(await versionRow('1.0')).getByRole('button', { name: 'Restore v1.0' })).toBeInTheDocument()
-    expect(within(await versionRow('1.2')).queryByRole('button', { name: /Restore/ })).not.toBeInTheDocument()
     const age = await screen.findByRole('region', { name: 'Age' })
     expect(within(age).getByText('Is age checked?')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Data' })).getByText('Is data minimised?')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Restore/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/saved versions are listed on the/)).not.toBeInTheDocument()
   })
 
   it('marks edited and added questions, and shows a removed one struck through with Bring back', async () => {
@@ -217,37 +209,5 @@ describe('ChecklistVersionsPage for an admin', () => {
     await user.click(within(await screen.findByRole('dialog', { name: 'Discard your changes?' })).getByRole('button', { name: 'Discard changes' }))
     expect(api.discardDraft).toHaveBeenCalledWith('G1')
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument())
-  })
-
-  it('restores an older version after confirming, and shows the new version at the top', async () => {
-    const after = list({ versions: [{ ...list().versions[1], id: 'v13', number: '1.3', restoredFrom: '1.0', changes: { added: 0, edited: 0, removed: 1 } }, ...list().versions] })
-    api.restoreChecklistVersion.mockResolvedValue({ saved: { id: 'v13', number: '1.3' }, list: after })
-    api.fetchChecklistVersions.mockResolvedValueOnce(list()).mockResolvedValue(after)
-    const user = open()
-    await user.click(within(await versionRow('1.0')).getByRole('button', { name: 'Restore v1.0' }))
-    await user.click(within(await screen.findByRole('dialog', { name: 'Restore checklist v1.0?' })).getByRole('button', { name: 'Restore as v1.3' }))
-    expect(api.restoreChecklistVersion).toHaveBeenCalledWith('G1', 'v10')
-    expect(within(await versionRow('1.3')).getByText(/Restores v1\.0/)).toBeInTheDocument()
-    expect(reloadLibraryGuideline).toHaveBeenCalledWith('G1')
-  })
-})
-
-describe('downloading a version', () => {
-  it('builds the Excel from that version\'s questions, with its number in the file name', async () => {
-    api.fetchChecklistVersionItems.mockResolvedValue({ number: '1.0', items: [question('a', 'Is age checked?', 'Age', { reference: '2.1', evidenceSource: 'documents' })] })
-    const user = open('head_auditor')
-    await user.click(within(await versionRow('1.0')).getByRole('button', { name: 'Download v1.0 as Excel' }))
-    await waitFor(() => expect(exportGuidelineToExcel).toHaveBeenCalled())
-    const [guideline, items] = vi.mocked(exportGuidelineToExcel).mock.calls[0]
-    expect(guideline).toMatchObject({ id: 'G1', version: '1.0' })
-    expect(items).toEqual([expect.objectContaining({ id: 'a', guidelineId: 'G1', text: 'Is age checked?', category: 'Age', severity: 'major', reference: '2.1', evidenceSource: 'documents' })])
-    expect(api.fetchChecklistVersionItems).toHaveBeenCalledWith('G1', 'v10')
-  })
-
-  it('says so when the version cannot be downloaded', async () => {
-    api.fetchChecklistVersionItems.mockRejectedValue(new TrackingApiError(0, 'x'))
-    const user = open('head_auditor')
-    await user.click(within(await versionRow('1.0')).getByRole('button', { name: 'Download v1.0 as Excel' }))
-    expect(await screen.findByText("Couldn't download that version. Try again.")).toBeInTheDocument()
   })
 })

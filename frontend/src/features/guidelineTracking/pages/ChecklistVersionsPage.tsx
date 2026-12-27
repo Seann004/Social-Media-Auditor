@@ -1,35 +1,26 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
 import {
-  addDraftItem, bringBackDraftItem, discardDraft, editDraftItem, messageOf, removeDraftItem, restoreChecklistVersion, saveDraft,
+  addDraftItem, bringBackDraftItem, discardDraft, editDraftItem, messageOf, removeDraftItem, saveDraft,
 } from '../api'
-import ChecklistVersionList from '../components/ChecklistVersionList'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { ErrorNote } from '../components/Dialog'
 import DraftEditor from '../components/DraftEditor'
 import DraftItemDialog from '../components/DraftItemDialog'
 import { BackLink } from '../components/PageHeader'
-import { CARD } from '../components/styles'
+import { CARD, FOCUS } from '../components/styles'
 import { questionChanges } from '../format'
 import { versionsPath } from '../paths'
-import type { ChecklistDraft, ChecklistVersionSummary, VersionQuestion } from '../types'
+import type { ChecklistDraft, VersionQuestion } from '../types'
 import { useChecklistVersions } from '../useChecklistVersions'
-import { exportChecklistVersion } from '../versionExcel'
 
 type Open =
   | { kind: 'edit'; item: VersionQuestion }
   | { kind: 'add' }
   | { kind: 'save' }
   | { kind: 'discard' }
-  | { kind: 'restore'; version: ChecklistVersionSummary }
-
-/** A restore is always saved as the next minor version, even when a newer PDF waits. */
-const nextMinor = (number: string): string => {
-  const [major, minor] = number.split('.').map(Number)
-  return `${major}.${minor + 1}`
-}
 
 /** Starts afresh for each guideline. */
 export default function ChecklistVersionsPage() {
@@ -44,7 +35,6 @@ function ChecklistOf({ id }: { id: string }) {
   const [open, setOpen] = useState<Open | null>(null)
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<{ failed: boolean; text: string } | null>(null)
-  const [downloading, setDownloading] = useState<string | null>(null)
 
   /** A draft change made on the page itself: its failure shows on the page. */
   async function change(work: () => Promise<ChecklistDraft>) {
@@ -59,7 +49,7 @@ function ChecklistOf({ id }: { id: string }) {
     }
   }
 
-  /** After a save or a restore: the library shows the new checklist. */
+  /** After a save: the library shows the new checklist. */
   async function saved(work: () => Promise<{ saved: { number: string }; list: typeof list }>, text: (n: string) => string) {
     const done = await work()
     setList(done.list)
@@ -70,28 +60,21 @@ function ChecklistOf({ id }: { id: string }) {
     void useStore.getState().reloadLibraryGuideline(id)
   }
 
-  async function download(version: ChecklistVersionSummary) {
-    if (!guideline) return
-    setDownloading(version.id)
-    setSaid(null)
-    try {
-      await exportChecklistVersion(guideline, version.id)
-    } catch {
-      setSaid({ failed: true, text: "Couldn't download that version. Try again." })
-    } finally {
-      setDownloading(null)
-    }
-  }
-
   const current = list?.versions[0] ?? null
   return (
     <div className="max-w-[1100px] mx-auto px-4 md:px-8 py-6 md:py-8">
       <BackLink to={versionsPath(id)}>Versions</BackLink>
       <div className="mt-2 mb-6 min-w-0">
-        <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Checklist versions</h1>
+        <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Edit checklist</h1>
         <p className="text-slate-500 text-sm mt-1 break-words">
           {guideline?.name ?? 'Guideline'}{current ? ` · the library uses v${current.number}` : ''}
         </p>
+        {!isAdmin && (
+          <p className="text-sm text-slate-600 mt-3">
+            Only admins edit the checklist. Its saved versions are listed on the{' '}
+            <Link to={versionsPath(id)} className={`font-semibold text-blue-600 hover:text-blue-700 underline rounded ${FOCUS}`}>Versions page</Link>.
+          </p>
+        )}
       </div>
 
       {error && (
@@ -120,15 +103,9 @@ function ChecklistOf({ id }: { id: string }) {
               </div>
             </section>
           )}
-          <section aria-labelledby="saved-title" className={CARD}>
-            <h2 id="saved-title" className="text-base font-semibold text-slate-900 px-5 md:px-6 py-4 border-b border-slate-100">Saved versions</h2>
-            {list.versions.length === 0 ? (
-              <p className="text-sm text-slate-500 px-5 md:px-6 py-8 text-center">This guideline has no checklist questions yet.</p>
-            ) : (
-              <ChecklistVersionList versions={list.versions} isAdmin={isAdmin} busy={busy} downloading={downloading}
-                onDownload={download} onRestore={(version) => setOpen({ kind: 'restore', version })} />
-            )}
-          </section>
+          {list.versions.length === 0 && (
+            <p className={`${CARD} text-sm text-slate-500 px-5 md:px-6 py-8 text-center`}>This guideline has no checklist questions yet.</p>
+          )}
           {isAdmin && draft && (
             <DraftEditor draft={draft} busy={busy}
               onAdd={() => setOpen({ kind: 'add' })}
@@ -157,12 +134,6 @@ function ChecklistOf({ id }: { id: string }) {
         <ConfirmDialog title="Discard your changes?" action="Discard changes" onClose={() => setOpen(null)}
           onConfirm={async () => setDraft(await discardDraft(id))}>
           <p>Every unsaved change to the checklist is thrown away. This cannot be undone.</p>
-        </ConfirmDialog>
-      )}
-      {open?.kind === 'restore' && (
-        <ConfirmDialog title={`Restore checklist v${open.version.number}?`} action={`Restore as v${current ? nextMinor(current.number) : ''}`} tone="primary" onClose={() => setOpen(null)}
-          onConfirm={() => saved(() => restoreChecklistVersion(id, open.version.id), (n) => `Restored v${open.version.number} as v${n}.`)}>
-          <p>Its questions become the library's checklist again, saved as a new version. Nothing is deleted: every version stays in the list.</p>
         </ConfirmDialog>
       )}
     </div>

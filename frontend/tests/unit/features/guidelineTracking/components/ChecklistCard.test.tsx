@@ -18,20 +18,21 @@ const show = (isAdmin: boolean) => render(<MemoryRouter><ChecklistCard guideline
 beforeEach(() => vi.clearAllMocks())
 
 describe('ChecklistCard', () => {
-  it('shows the current checklist version and links to the checklist versions page', async () => {
+  it('shows the current checklist version, with no link to the editor for a reader', async () => {
     api.fetchChecklistVersions.mockResolvedValue({ versions: [version], draft: { changes: { added: 1, edited: 0, removed: 0 }, updatedAt: '', madeFrom: 1 }, next: '1.3' })
     show(false)
     const card = await screen.findByRole('region', { name: 'Checklist' })
     expect(within(card).getByText(/Checklist v1\.2/)).toBeInTheDocument()
     expect(within(card).getByText(/4 questions/)).toBeInTheDocument()
-    expect(within(card).getByRole('link', { name: 'Checklist versions' })).toHaveAttribute('href', '/guidelines/G1/checklist')
+    expect(within(card).queryByRole('link')).not.toBeInTheDocument()
     expect(within(card).queryByText(/Unsaved changes/)).not.toBeInTheDocument()
   })
 
-  it('tells admins about unsaved changes', async () => {
+  it('tells admins about unsaved changes and links them to the editor', async () => {
     api.fetchChecklistVersions.mockResolvedValue({ versions: [version], draft: { changes: { added: 1, edited: 2, removed: 0 }, updatedAt: '', madeFrom: 1 }, next: '1.3' })
     show(true)
     expect(await screen.findByText('Unsaved changes: 1 added, 2 edited')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Edit checklist' })).toHaveAttribute('href', '/guidelines/G1/checklist')
   })
 
   it('is left out when the guideline has no checklist versions, or they cannot be read', async () => {
