@@ -8,3 +8,11 @@ export class TrackingError extends Error {
     this.name = 'TrackingError'
   }
 }
+
+/** An uploaded PDF that does not look like the guideline. An admin can upload it anyway. */
+export class UnlikeUploadError extends TrackingError {
+  constructor(message: string, readonly share: number) {
+    super(409, message)
+    this.name = 'UnlikeUploadError'
+  }
+}

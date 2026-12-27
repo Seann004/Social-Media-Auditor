@@ -1,7 +1,7 @@
 // In-memory stand-in for the checklist versions, the draft and the library's own checklist, with the database's rules:
 // a saved number once per guideline, one draft per guideline.
 import {
-  VersionConflict, type ChecklistVersion, type ChecklistVersionRepository, type VersionItem,
+  DraftConflict, VersionConflict, type ChecklistVersion, type ChecklistVersionRepository, type VersionItem,
 } from '../../src/features/guidelineTracking/checklistVersionRepository.js'
 
 export interface MemoryChecklistVersions {
@@ -28,8 +28,15 @@ export function createMemoryChecklistVersions(): MemoryChecklistVersions {
     listSaved: async (g) => copy(saved.filter((v) => v.guidelineId === g).sort(newestFirst)),
     getSaved: async (g, id) => copy(saved.find((v) => v.guidelineId === g && v.id === id) ?? null),
     getDraft: async (g) => copy(drafts.get(g) ?? null),
-    putDraft: async (draft) => void drafts.set(draft.guidelineId, copy(draft)),
-    deleteDraft: async (g) => void drafts.delete(g),
+    putDraft: async (draft, expected) => {
+      if ((drafts.get(draft.guidelineId)?.updatedAt ?? null) !== expected) throw new DraftConflict()
+      drafts.set(draft.guidelineId, copy(draft))
+    },
+    deleteDraft: async (g, expected) => (expected === undefined || drafts.get(g)?.updatedAt === expected) && drafts.delete(g),
+    setBasedOn: async (id, pdf) => {
+      const at = saved.findIndex((v) => v.id === id)
+      saved[at] = { ...saved[at], basedOnVersionId: pdf.id, basedOnVersionNo: pdf.versionNo, basedOnLabel: pdf.label }
+    },
     insertSaved: async (version) => {
       if (saved.some((v) => v.guidelineId === version.guidelineId && v.major === version.major && v.minor === version.minor)) throw new VersionConflict()
       saved.push(copy(version))

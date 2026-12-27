@@ -16,6 +16,7 @@ let pdfs: { id: string; versionNo: number; label: string | null }[]
 let versions: ChecklistVersions
 let clock: number
 let ids: number
+let locked: boolean
 
 function setup(items: VersionItem[] = [item('a', 'Is age checked?'), item('b', 'Is data minimised?', 'Data')], text: string | null = '1.0 (Excel Import)') {
   memory = createMemoryChecklistVersions()
@@ -26,20 +27,25 @@ function setup(items: VersionItem[] = [item('a', 'Is age checked?'), item('b', '
   pdfs = []
   clock = Date.parse('2026-12-28T10:00:00Z')
   ids = 0
+  locked = false
   versions = createChecklistVersions({
     repo: memory.repo,
     tracking: { listVersions: async () => [...pdfs].sort((a, b) => b.versionNo - a.versionNo) as never },
     now: () => new Date((clock += 1000)),
     newId: () => `id-${++ids}`,
+    guard: { assertEditable: async () => { if (locked) throw new Error('locked') } },
   })
 }
 
 const numbers = async () => (await versions.list(G)).versions.map((v) => v.number)
 const draftIds = async () => (await versions.draft(G)).items.map((i) => i.itemId)
 
-/** A change that comes from the newest PDF. */
-const fromNewPdf = (itemId: string, itemDescription: string) =>
-  versions.changeDraft(G, (d) => ({ ...d, items: d.items.map((i) => (i.itemId === itemId ? { ...i, itemDescription } : i)) }), null, { fromNewPdf: true })
+/** A finished AI update from the newest PDF: it changes one question. */
+async function fromNewPdf(itemId: string, itemDescription: string) {
+  const { id, versionNo, label } = pdfs.at(-1)!
+  const [items, categories] = [await versions.currentItems(G), await versions.currentCategories(G)]
+  await versions.fillDraft(G, { items: items.map((i) => (i.itemId === itemId ? { ...i, itemDescription } : i)), categories }, { id, versionNo, label }, ADMIN)
+}
 
 beforeEach(() => setup())
 
@@ -311,8 +317,7 @@ describe('a new PDF version number', () => {
 
   it('keeps v2.0 when the admin also edits by hand before saving', async () => {
     pdfs.push({ id: 'p2', versionNo: 2, label: null })
-    await versions.editItem(G, 'b', { itemDescription: 'Is data kept short?' }, ADMIN)
-    await versions.changeDraft(G, (d) => ({ ...d, items: d.items.filter((i) => i.itemId !== 'a') }), null, { fromNewPdf: true })
+    await fromNewPdf('a', 'Is age verified?')
     await versions.editItem(G, 'b', { itemDescription: 'Is data kept shorter?' }, ADMIN)
     expect((await versions.save(G, ADMIN)).number).toBe('2.0')
   })
@@ -326,7 +331,7 @@ describe('a new PDF version number', () => {
     expect((await versions.list(G)).versions[0].basedOn).toEqual({ versionNo: 2, label: 'Edition 2.0', deleted: false })
   })
 
-  it('an accepted change with no newer PDF stays a minor', async () => {
+  it('a second update from the same PDF stays a minor', async () => {
     await fromNewPdf('a', 'Is age verified?')
     expect((await versions.save(G, ADMIN)).number).toBe('1.1')
   })
@@ -404,20 +409,129 @@ describe('made from the PDF its questions come from', () => {
     expect((await versions.list(G)).versions[0].basedOn?.versionNo).toBe(1)
   })
 
-  it('accepting a Version 2 change into a draft started from v1.0 makes it made from Version 2 again', async () => {
-    const [, v10] = await toV20()
-    await versions.draftFrom(G, v10.id, ADMIN)
-    await fromNewPdf('b', 'Is data kept short?')
-    expect((await versions.save(G, ADMIN)).number).toBe('2.1')
-    expect((await versions.list(G)).versions[0].basedOn?.versionNo).toBe(2)
-  })
-
   it('the draft summary says which PDF the draft is made from', async () => {
     pdfs = [{ id: 'p1', versionNo: 1, label: null }]
     await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
     expect((await versions.list(G)).draft?.madeFrom).toBe(1)
+    await versions.discard(G)
     pdfs.push({ id: 'p2', versionNo: 2, label: null })
     await fromNewPdf('b', 'Is data kept short?')
     expect((await versions.list(G)).draft?.madeFrom).toBe(2)
+  })
+})
+
+describe('two people at one checklist', () => {
+  const edit = (itemId: string, itemDescription: string) => versions.editItem(G, itemId, { itemDescription }, ADMIN)
+  const conflict = { status: 409, message: 'Someone else changed this draft a moment ago. Reload to see it.' }
+
+  it.each([['the first edit makes the draft', false], ['there is a draft', true]])('keeps the first edit and tells the second to reload, when %s', async (_, hasDraft) => {
+    await versions.list(G)
+    if (hasDraft) await edit('a', 'Is age known?')
+    const results = await Promise.allSettled([edit('a', 'Is age verified?'), edit('b', 'Is data kept short?')])
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+    expect((results[1] as PromiseRejectedResult).reason).toMatchObject(conflict)
+    expect((await versions.draft(G)).items.map((i) => i.itemDescription)).toEqual(['Is age verified?', 'Is data minimised?'])
+  })
+
+  it('keeps an edit that arrives during a save as the next draft', async () => {
+    await edit('a', 'Is age verified?')
+    const applyLive = memory.repo.applyLive
+    memory.repo.applyLive = async (...args) => {
+      memory.repo.applyLive = applyLive
+      await edit('b', 'Is data kept short?')
+      await applyLive(...args)
+    }
+    expect((await versions.save(G, ADMIN)).number).toBe('1.1')
+    const view = await versions.draft(G)
+    expect(view).toMatchObject({ current: '1.1', next: '1.2', hasChanges: true, changes: { added: 0, edited: 1, removed: 0 } })
+    expect(view.items[1].itemDescription).toBe('Is data kept short?')
+  })
+
+  it('changes nothing by hand while the checklist is locked', async () => {
+    await edit('a', 'Is age verified?')
+    const v10 = (await versions.list(G)).versions[0]
+    locked = true
+    for (const work of [
+      () => edit('b', 'x?'), () => versions.addItem(G, { itemDescription: 'New?', category: 'Age', severity: 'minor', reference: null }, ADMIN),
+      () => versions.removeItem(G, 'a', ADMIN), () => versions.bringBack(G, 'a', ADMIN), () => versions.save(G, ADMIN), () => versions.discard(G),
+      () => versions.restore(G, v10.id, ADMIN), () => versions.draftFrom(G, v10.id, ADMIN),
+    ]) await expect(work()).rejects.toThrow('locked')
+    expect((await versions.draft(G)).items[0].itemDescription).toBe('Is age verified?')
+  })
+})
+
+describe('the PDF a checklist belongs to', () => {
+  const both = () => [{ id: 'p1', versionNo: 1, label: 'Edition 1.0' }, { id: 'p2', versionNo: 2, label: 'Edition 2.0' }]
+
+  it('stays the same PDF when an older edition is added before it', async () => {
+    pdfs = [{ id: 'p1', versionNo: 1, label: 'Edition 1.0' }]
+    await versions.list(G)
+    pdfs = [{ id: 'p0', versionNo: 1, label: 'Draft edition' }, { id: 'p1', versionNo: 2, label: 'Edition 1.0' }]
+    expect(await versions.madeFromOf(G)).toEqual({ id: 'p1', versionNo: 2, label: 'Edition 1.0' })
+    expect((await versions.list(G)).versions[0]).toMatchObject({ number: '1.0', basedOn: { versionNo: 2, label: 'Edition 1.0', deleted: false } })
+    const v10 = (await versions.list(G)).versions[0]
+    await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
+    expect((await versions.save(G, ADMIN)).number).toBe('1.1')
+    expect((await versions.restore(G, v10.id, ADMIN)).number).toBe('1.2')
+  })
+
+  it('is the PDF really used when one was skipped: v3.0 comes after v1.0', async () => {
+    pdfs = [...both(), { id: 'p3', versionNo: 3, label: null }]
+    await versions.list(G)
+    expect(await versions.madeFromOf(G)).toMatchObject({ id: 'p1' })
+    await fromNewPdf('a', 'Is age verified?')
+    expect((await versions.save(G, ADMIN)).number).toBe('3.0')
+    expect(await versions.madeFromOf(G)).toMatchObject({ id: 'p3', versionNo: 3 })
+  })
+
+  it('is the older one again after restoring v1.0', async () => {
+    pdfs = both()
+    await versions.list(G)
+    await fromNewPdf('a', 'Is age verified?')
+    await versions.save(G, ADMIN)
+    await versions.restore(G, (await versions.list(G)).versions[1].id, ADMIN)
+    expect(await versions.madeFromOf(G)).toMatchObject({ id: 'p1' })
+  })
+
+  it('is still named after it was deleted, and another can be chosen', async () => {
+    pdfs = both()
+    await versions.list(G)
+    memory.saved[0].basedOnVersionId = null
+    pdfs = [{ id: 'p2', versionNo: 2, label: 'Edition 2.0' }]
+    expect(await versions.madeFromOf(G)).toEqual({ id: null, versionNo: 1, label: 'Edition 1.0' })
+    await versions.setMadeFrom(G, 'p2')
+    expect(await versions.madeFromOf(G)).toEqual({ id: 'p2', versionNo: 2, label: 'Edition 2.0' })
+    await expect(versions.setMadeFrom(G, 'other')).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('is not known for a first checklist typed by hand: it starts at v1.0', async () => {
+    setup([])
+    pdfs = both()
+    await versions.addItem(G, { itemDescription: 'Is there a notice?', category: 'Privacy', severity: 'minor', reference: null }, ADMIN)
+    expect((await versions.save(G, ADMIN)).number).toBe('1.0')
+    expect(await versions.madeFromOf(G)).toBeNull()
+  })
+
+  it('numbers a first checklist made by AI from Version 2 as v2.0', async () => {
+    setup([])
+    pdfs = both()
+    await versions.fillDraft(G, { items: [item('n', 'Is there a notice?')], categories: ['Age'] }, pdfs[1], ADMIN)
+    expect((await versions.save(G, ADMIN)).number).toBe('2.0')
+  })
+
+  it('does not save a draft by itself when another PDF arrives', async () => {
+    pdfs = [both()[0]]
+    await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
+    pdfs = both()
+    expect(await versions.list(G)).toMatchObject({ next: '1.1', versions: [{ number: '1.0' }], draft: { madeFrom: 1 } })
+  })
+})
+
+describe('filling the draft with an update', () => {
+  it('never replaces unsaved changes', async () => {
+    pdfs = [{ id: 'p1', versionNo: 1, label: null }]
+    await versions.editItem(G, 'a', { itemDescription: 'Is age verified?' }, ADMIN)
+    await expect(fromNewPdf('b', 'x?')).rejects.toMatchObject({ status: 409, message: 'Save or discard your changes first.' })
+    expect((await versions.draft(G)).items[0].itemDescription).toBe('Is age verified?')
   })
 })

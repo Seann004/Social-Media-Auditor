@@ -36,6 +36,7 @@ const uploadQuery = z.object({
   fileName: z.string().trim().min(1, 'The file has no name.').max(300, 'The file name is too long.'),
   label: label.optional(),
   placement: z.enum(['newest', 'oldest']).default('newest'),
+  anyway: z.literal('true').optional(),
 })
 const editBody = z.object({ label: label.optional(), reviewed: z.boolean().optional() })
 
@@ -109,9 +110,9 @@ export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersi
 
   router.post(`${base}/versions`, admin, express.raw({ type: 'application/pdf', limit: MAX_DOCUMENT_BYTES }), handle(async (req, res) => {
     const { guidelineId } = req.params
-    const { fileName, label: name, placement } = parse(uploadQuery, req.query)
+    const { fileName, label: name, placement, anyway } = parse(uploadQuery, req.query)
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new TrackingError(400, 'Choose a PDF file to upload.')
-    const version = await tracker.upload(guidelineId, { bytes: req.body, fileName, label: name ?? null, placement }, req.user!.userId)
+    const version = await tracker.upload(guidelineId, { bytes: req.body, fileName, label: name ?? null, placement, anyway: anyway === 'true' }, req.user!.userId)
     res.status(201).json({ version: shownVersion(version), state: await stateOf(guidelineId) })
   }))
 

@@ -266,3 +266,39 @@ describe('adding a website for a new guideline', () => {
     expect((await open({ url: FILE })).status).toBe(400)
   })
 })
+
+describe('uploading another document', () => {
+  const rules = (topic: string) => Array.from({ length: 6 }, (_, i) => `${i + 1}. Every ${topic} ${'service office vessel school market library'.split(' ')[i]} must publish its own ${topic} plan with ${'names dates costs risks maps goals'.split(' ')[i]} inside.`)
+  const page = (lines: string[]) => textPage(lines)
+  const GUIDE = buildPdf([page(rules('safety'))])
+  const SHORTER = buildPdf([page(rules('safety').slice(0, 2))])
+  const OTHER = buildPdf([page(rules('fishing').map((l) => l.replace('must publish its own', 'may never sell any')))])
+  const BIGGER = buildPdf([page(rules('safety')), ...['tax', 'mining', 'farming', 'forest', 'harbour', 'railway', 'museum', 'airport'].map((t) => page(rules(t).map((l) => l.replace('must publish its own', `shall keep one ${t}`))))])
+  const saved = () => [...memory.versions.values()].length
+
+  it('asks no question for the first PDF of a guideline', async () => {
+    expect((await upload(OTHER)).status).toBe(201)
+  })
+
+  it.each([['shares less than half', OTHER, /only \d+% of the text/], ['only has the guideline in it as a small part', BIGGER, /small part/]])('asks first when it %s, and saves with "Upload anyway"', async (_, bytes, message) => {
+    await upload(GUIDE)
+    const res = await upload(bytes)
+    expect(res.status).toBe(409)
+    expect(res.body).toMatchObject({ needsAnyway: true, share: expect.any(Number), error: expect.stringMatching(message) })
+    expect(saved()).toBe(1)
+    expect((await upload(bytes, 'fileName=code.pdf&anyway=true')).status).toBe(201)
+    expect(saved()).toBe(2)
+  })
+
+  it('gives no false warning for a shorter, older edition as the earliest version', async () => {
+    await upload(GUIDE)
+    expect((await upload(SHORTER, 'fileName=old.pdf&placement=oldest')).status).toBe(201)
+  })
+
+  it('still refuses the same text, also with "Upload anyway"', async () => {
+    await upload(GUIDE)
+    const res = await upload(GUIDE, 'fileName=code.pdf&anyway=true')
+    expect(res.status).toBe(409)
+    expect(res.body.needsAnyway).toBeUndefined()
+  })
+})

@@ -9,10 +9,10 @@ import type {
   CheckStatus, DocumentStore, Frequency, GuidelineCheck, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingMode,
   TrackingRepository,
 } from './repository.js'
-import { judgeDocument, type Shares } from './sameDocument.js'
-import { TrackingError } from './trackingError.js'
+import { judgeDocument, NEW_VERSION_SHARE, type Shares } from './sameDocument.js'
+import { TrackingError, UnlikeUploadError } from './trackingError.js'
 import type { Comparison } from './types.js'
-import { createVersionShelf, type NewDocument } from './versionShelf.js'
+import { createVersionShelf, type NewDocument, type ReadDocument } from './versionShelf.js'
 import { createVisitor, type Found, type Look } from './visit.js'
 import { UPLOAD_HINT, WebsiteError, type WebsiteProblem } from './download.js'
 import type { FromArchive, WebReader } from './webDocument.js'
@@ -33,6 +33,8 @@ export interface UploadRequest {
   label: string | null
   /** 'oldest' for an edition from before the ones already saved. */
   placement?: 'newest' | 'oldest'
+  /** Also when it does not look like the saved versions. */
+  anyway?: boolean
 }
 
 export interface TrackingState {
@@ -345,6 +347,17 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     if (twin) throw new TrackingError(409, `This document has the same text as version ${twin.versionNo}.`)
   }
 
+  /** An upload that does not look like the saved versions is asked about first. */
+  async function assertAlike(guidelineId: string, document: ReadDocument, placement: 'newest' | 'oldest'): Promise<void> {
+    const versions = await repo.listVersions(guidelineId)
+    if (versions.length === 0) return
+    const shares = (await shelf.measure(versions))(document)
+    // An older edition can be much shorter: then it is in the saved version, not the other way round.
+    const share = placement === 'oldest' ? Math.max(shares.share, shares.backShare) : shares.share
+    if (share < NEW_VERSION_SHARE) throw new UnlikeUploadError(`This PDF has only ${Math.round(share * 100)}% of the text of a saved version. It may be another document.`, share)
+    if (placement === 'newest' && judgeDocument({ ...shares, isOlder: false }) === 'part') throw new UnlikeUploadError('The guideline is only a small part of this PDF. It may be a bigger file with other documents in it.', share)
+  }
+
   /** An archive copy from before the newest version is an earlier edition, not a new one. */
   function assertNewer({ asOf, because }: Seen, newest: GuidelineVersion | undefined): void {
     if (asOf === null || !newest || asOf > (newest.archivedAt ?? newest.createdAt)) return
@@ -602,6 +615,7 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       return alone(guidelineId, async () => {
         const document = await shelf.read(request.bytes)
         await assertNotSaved(guidelineId, document.textHash)
+        if (!request.anyway) await assertAlike(guidelineId, document, request.placement ?? 'newest')
         return add({
           ...document,
           guidelineId,

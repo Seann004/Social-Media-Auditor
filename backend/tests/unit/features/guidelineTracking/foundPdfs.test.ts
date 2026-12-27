@@ -97,7 +97,7 @@ describe('what a check says about each PDF it finds', () => {
   })
 
   it('compares with the saved version that is most alike, not only with the latest', async () => {
-    await tracker.upload(G, { bytes: pdfOf(...filler('tax', 10)), fileName: 'other.pdf', label: null }, 'admin-1')
+    await tracker.upload(G, { bytes: pdfOf(...filler('tax', 10)), fileName: 'other.pdf', label: null, anyway: true }, 'admin-1')
     listed(TRACKED, V3)
     pdfAt(V3, EDITION)
     await check()
