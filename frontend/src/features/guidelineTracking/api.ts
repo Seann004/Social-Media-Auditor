@@ -169,5 +169,12 @@ export const fetchChecklistUpdate = (guidelineId: string, signal?: AbortSignal) 
 export const startChecklistUpdate = (guidelineId: string, request: StartUpdateRequest) =>
   call<{ update: ChecklistUpdateJob }>(updatePath(guidelineId), { method: 'POST', json: request })
 
+type Reviewed = { update: ChecklistUpdateJob | null; draft: ChecklistDraft }
+/** Puts a question back as it was before the update. */
+export const undoUpdateChange = (guidelineId: string, itemId: string) =>
+  call<Reviewed>(`${updatePath(guidelineId)}/items/${encodeURIComponent(itemId)}/undo`, { method: 'POST' })
+export const decideRemoval = (guidelineId: string, itemId: string, decision: 'remove' | 'keep') =>
+  call<Reviewed>(`${updatePath(guidelineId)}/items/${encodeURIComponent(itemId)}/removal`, { method: 'POST', json: { decision } })
+
 /** What to show the user for any failure. */
 export const messageOf = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong. Try again.')

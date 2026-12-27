@@ -1,4 +1,4 @@
-import type { ChecklistUpdateJob, FoundPdf, GuidelineCheck, GuidelineSource, GuidelineVersion, TrackingState, VersionComparison } from '../../../../src/features/guidelineTracking/types'
+import type { ChecklistUpdateJob, EvidenceChange, FoundPdf, GuidelineCheck, GuidelineSource, GuidelineVersion, QuestionDecision, QuestionKind, TrackingState, VersionComparison, VersionQuestion } from '../../../../src/features/guidelineTracking/types'
 
 export const version = (versionNo: number, over: Partial<GuidelineVersion> = {}): GuidelineVersion => ({
   id: `v${versionNo}`,
@@ -89,3 +89,14 @@ export const updateJob = (over: Partial<ChecklistUpdateJob> = {}): ChecklistUpda
   id: 'u1', kind: 'update', status: 'running', reason: null, startedAt: '2026-12-28T09:00:00Z', finishedAt: null, costUsd: null, result: null,
   from: { id: 'v1', versionNo: 1, label: null }, to: { id: 'v2', versionNo: 2, label: null }, usage: {}, ...over,
 })
+
+export const question = (itemId: string, itemDescription: string, over: Partial<VersionQuestion> = {}): VersionQuestion => ({
+  itemId, itemDescription, category: 'Age', severity: 'major', reference: null, itemName: null, helpText: null, answerOptions: null,
+  verbatimClauseText: null, itemCode: null, rowType: null, evidenceSource: null, ...over,
+})
+
+export const evidence = (id: number, over: Partial<EvidenceChange> = {}): EvidenceChange =>
+  ({ id, before: `Old text ${id}`, after: `New text ${id}`, pageBefore: 14, pageAfter: 17, ...over })
+
+export const decision = (itemId: string, kind: QuestionKind, over: Partial<QuestionDecision> = {}): QuestionDecision =>
+  ({ itemId, kind, was: question(itemId, `${itemId}?`), now: question(itemId, `${itemId}?`), reason: null, changes: [], decision: 'applied', ...over })

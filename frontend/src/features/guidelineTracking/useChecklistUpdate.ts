@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { fetchChecklistUpdate } from './api'
 import type { ChecklistUpdateJob } from './types'
 
@@ -8,6 +8,7 @@ const LOOK_EVERY_MS = 5_000
 export function useChecklistUpdate(guidelineId: string) {
   const [job, setJob] = useState<ChecklistUpdateJob | null>(null)
   const [isLoaded, setIsLoaded] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const isRunning = job?.status === 'running'
 
   useEffect(() => {
@@ -18,7 +19,7 @@ export function useChecklistUpdate(guidelineId: string) {
       .catch(() => {})
       .finally(() => !controller.signal.aborted && setIsLoaded(true))
     return () => controller.abort()
-  }, [guidelineId])
+  }, [guidelineId, attempt])
 
   useEffect(() => {
     if (!isRunning) return
@@ -35,5 +36,6 @@ export function useChecklistUpdate(guidelineId: string) {
     }
   }, [guidelineId, isRunning])
 
-  return { job, setJob, isLoaded }
+  const reload = useCallback(() => setAttempt((n) => n + 1), [])
+  return { job, setJob, isLoaded, reload }
 }
