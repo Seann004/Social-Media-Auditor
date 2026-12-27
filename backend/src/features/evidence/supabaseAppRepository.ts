@@ -3,13 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { byLabel } from './accountOrder.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
 import type { AppChange, AppSource, AppStep, TestAccount } from './appTypes.js'
+import { readAllRows, type DbResult, type Row } from './supabaseRepository.js'
 import { dbCall, dbInsert } from './supabaseRetry.js'
 import { dbSafe } from './dbText.js'
-
-interface DbResult<T> {
-  data: T | null
-  error: { message: string; code?: string } | null
-}
 
 /** Postgres: invalid text representation, as when an id that is not a uuid is compared with a uuid column. */
 const INVALID_TEXT_REPRESENTATION = '22P02'
@@ -21,9 +17,6 @@ function labelChecked<T>(op: string, res: DbResult<T>): DbResult<T> {
   if (res.error?.code === UNIQUE_VIOLATION) throw new TestAccountLabelTakenError(op)
   return res
 }
-
-// Rows use the same camelCase names as our types; only nullable columns need mapping.
-type Row = Record<string, any>
 
 /** Throws with the operation name. A message never carries a password ciphertext sent with the call. */
 function unwrap<T>(op: string, res: DbResult<T>, secrets: string[] = []): T | null {
@@ -185,10 +178,13 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
       return toStep(row)
     },
     async listSteps(runId, itemId) {
-      let q = admin.from('Evidence_App_Step').select('*').eq('runId', runId)
-      if (itemId !== undefined) q = q.eq('itemId', itemId)
-      const rows = unwrap('listSteps', await q.order('position', { ascending: true }).order('createdAt', { ascending: true }))
-      return (rows ?? []).map(toStep)
+      // A run that saves the app's screens has more steps than one read gives back.
+      const rows = await readAllRows('listSteps', (from, to) => {
+        const steps = admin.from('Evidence_App_Step').select('*').eq('runId', runId)
+        const wanted = itemId === undefined ? steps : steps.eq('itemId', itemId)
+        return wanted.order('position', { ascending: true }).order('createdAt', { ascending: true }).order('id', { ascending: true }).range(from, to)
+      })
+      return rows.map(toStep)
     },
 
     async addChange(input) {

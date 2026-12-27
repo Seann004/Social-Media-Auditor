@@ -1,0 +1,313 @@
+/**
+ * What every run that opens the app shares: the app with its accounts in a session pool, one check in it with the help
+ * pages it leads to, and putting back what a check changed.
+ */
+import { decideStep as groqDecideStep } from './appAgent.js'
+import { runCheck, type CheckDeps, type CheckOutcome } from './appCheck.js'
+import { createPasswordGate } from './appConnection.js'
+import type { HelpLink } from './appHelpLinks.js'
+import { loadHelpPages, readHelpPages, type HelpPages } from './appHelpPages.js'
+import { searchHelp } from './appHelpSearch.js'
+import type { AppRepository } from './appRepository.js'
+import { restoreChanges } from './appRestore.js'
+import type { SafetyContext } from './appSafety.js'
+import { createSessionPool, type AppSessionPool } from './appSession.js'
+import { setupProjectOf, whyNobodyCanBeUsed, type ProjectSetup } from './appSharedSetup.js'
+import { createSignInStore } from './appSignIn.js'
+import { recordStep, SYSTEM_STEP } from './appSteps.js'
+import type { AgentAccount, AppChange, AppSource, AppStep } from './appTypes.js'
+import type { AssessItem } from './assess.js'
+import { isOwnChrome } from './browser.js'
+import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_RESTORE_GRACE_MS, SIGN_IN_WAIT_MS } from './config.js'
+import { registerLiveRun, removeLiveRun } from './liveRun.js'
+import { agentAccountOf } from './loginKind.js'
+import type { TokenMeter } from './runnerAssess.js'
+import { logRunProblem, RunFailure, updateRun, type AppRunnerDeps, type RunCtx } from './runnerShared.js'
+import type { CapturedPage } from './types.js'
+
+const NOT_CONFIGURED = "Checking inside the app isn't configured on this server."
+const SETUP_REMOVED = 'The app address or test accounts were removed before the run started.'
+const NEEDS_RECONNECTING = 'it needs reconnecting'
+const HELP_READ = 'read the help pages the app links to'
+
+/** What a run checks with: the app, its accounts and an open session pool. */
+export interface CheckSetup {
+  appRepo: AppRepository
+  checkDeps: CheckDeps
+  source: AppSource
+  agents: AgentAccount[]
+  pool: AppSessionPool
+  /** Ends the sessions: when a restore's grace runs out after the run timeout. */
+  endSessions: () => void
+  restoreGraceMs: number
+  platform: string
+  meter: TokenMeter
+  /** The run's token cap: it grows with the number of checked items (runTokenCap). */
+  runCap: number
+  /** The run's checked items: a help page deeper than the one the app links is read when its address matches them. */
+  items: AssessItem[]
+  /** The check moved to another account's session: the live view shows that one. */
+  onAccount: (accountId: string) => void
+}
+
+/** The help addresses this run has read from, and how many more help pages it may read. */
+export interface HelpState {
+  read: ReadonlySet<string>
+  pagesLeft: number
+}
+
+/**
+ * A bot check is waited out so a person can clear it: in the auditor's own Chrome window, or in website runs through
+ * the live view in the run panel. SafetyAudit never clears it itself.
+ */
+export function blockWaitSetting(): CheckDeps['blockWait'] {
+  return { maxMs: APP_BLOCK_WAIT_MS, pollMs: APP_BLOCK_POLL_MS, where: isOwnChrome() ? 'own_chrome' : 'live_view' }
+}
+
+export function configuredApp(ctx: RunCtx): AppRunnerDeps {
+  if (ctx.deps.app === null) throw new RunFailure(NOT_CONFIGURED)
+  return ctx.deps.app
+}
+
+/** The app address and accounts the run uses, which another project may hold. */
+export const setupOf = (ctx: RunCtx, appRepo: AppRepository): Promise<ProjectSetup | null> => setupProjectOf({ appRepo, audit: ctx.deps.audit }, ctx.run.projectId)
+
+async function loadAppSetup(ctx: RunCtx, appRepo: AppRepository): Promise<ProjectSetup> {
+  const setup = await setupOf(ctx, appRepo)
+  if (setup === null) throw new RunFailure(SETUP_REMOVED)
+  const why = whyNobodyCanBeUsed(setup)
+  if (why !== null) throw new RunFailure(why)
+  return setup
+}
+
+function abortedOf(signal: AbortSignal): Promise<null> {
+  if (signal.aborted) return Promise.resolve(null)
+  return new Promise((resolve) => signal.addEventListener('abort', () => resolve(null), { once: true }))
+}
+
+export interface OpenSetupInput {
+  platform: string
+  /** The checklist items the run checks. */
+  items: AssessItem[]
+  runCap: number
+  meter: TokenMeter
+}
+
+/** Opens the app for a run: its accounts in a session pool, each session loaded on first use. End it with closeCheckSetup. */
+export async function openCheckSetup(ctx: RunCtx, { platform, items, runCap, meter }: OpenSetupInput): Promise<CheckSetup> {
+  const app = configuredApp(ctx)
+  const secretKey = app.secretKey
+  if (secretKey === null) throw new RunFailure(NOT_CONFIGURED)
+  const { source, accounts } = await loadAppSetup(ctx, app.appRepo)
+  const browser = await ctx.browser()
+  // The sessions outlive the run's timeout, so that its changes can still be put back (ruling A22).
+  // They end when a restore's grace runs out, and in any case when the pool is closed.
+  const sessions = new AbortController()
+  // Each account keeps its own sealed sign-in between runs, so an app that asks a new device for a code asks once. It is
+  // sealed for the project holding the account, whichever project the run belongs to.
+  const signIns = createSignInStore({ repo: app.appRepo, key: secretKey, projectId: source.projectId, app: source })
+  const pool = createSessionPool({ browser, baseGuard: ctx.deps.guard, app: source, accounts, secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), signIns })
+  for (const account of accounts.filter((a) => a.connection === 'needs_reconnect')) pool.markUnusable(account.id, NEEDS_RECONNECTING)
+  // One gate for the whole run: a password typed in one item isn't typed again in the next.
+  const passwordGate = createPasswordGate({ appRepo: app.appRepo, onNeedsPerson: async (account, why, at) => app.notices?.tellReconnect(account, why, at) })
+  const { repo, screenshots, apiKey, model } = ctx.deps
+  // The live view: anyone on the project can watch the session in use, and clear a bot check while the run waits.
+  let liveAccountId: string | null = null
+  registerLiveRun({
+    runId: ctx.run.id,
+    projectId: ctx.run.projectId,
+    session: () => {
+      const current = liveAccountId === null ? null : pool.get(liveAccountId)
+      return current === null ? null : { page: () => current.page, livePicture: () => current.livePicture() }
+    },
+    allowProviders: (on) => pool.allowCaptchaProviders(on),
+  })
+  return {
+    appRepo: app.appRepo,
+    checkDeps: { repo, screenshots, appRepo: app.appRepo, decideStep: app.decideStep ?? groqDecideStep, apiKey, model, autoSignIn: app.autoSignIn ?? true, autoOpenSettings: app.autoOpenSettings ?? true, blockWait: app.blockWait ?? blockWaitSetting(), passwordGate, signInWaitMs: app.signInWaitMs ?? SIGN_IN_WAIT_MS, searchHelp: (text, startUrls) => searchHelp(ctx, { text, startUrls }) },
+    source,
+    agents: accounts.map(agentAccountOf),
+    pool,
+    endSessions: () => sessions.abort(),
+    restoreGraceMs: app.restoreGraceMs ?? APP_RESTORE_GRACE_MS,
+    platform,
+    meter,
+    runCap,
+    items,
+    onAccount: (accountId) => {
+      liveAccountId = accountId
+    },
+  }
+}
+
+/** Ends the live view, saves the sign-ins and closes every session. Never throws. */
+export async function closeCheckSetup(ctx: RunCtx, setup: CheckSetup): Promise<void> {
+  removeLiveRun(ctx.run.id)
+  try {
+    await setup.pool.closeAll()
+  } catch (err) {
+    logRunProblem(ctx, 'Could not close the app sessions', err)
+  }
+}
+
+export interface InAppInput {
+  item: AssessItem
+  /** Changes earlier checks could not put back. */
+  leftChanged: AppChange[]
+  /** What the run read of the app's help so far. Null: the help pages this check's pages link to aren't read. */
+  help: HelpState | null
+  /** The run memory, one line per screen (seenScreenLines). */
+  seenScreens: string[]
+  /** The settings sections opened so far, per account: the sweep goes on from there. */
+  sweptSettings: ReadonlySet<string>
+  /** Whether SafetyAudit opens every settings section of each account before the AI's first step. */
+  tour: boolean
+  /** At this meter reading the check ends as when out of steps. */
+  itemTokenLimit?: number
+}
+
+/** One check inside the app, then the help pages its pages linked to. A check that was stopped reads none. */
+export async function checkInApp(ctx: RunCtx, setup: CheckSetup, input: InAppInput): Promise<{ outcome: CheckOutcome; steps: AppStep[]; help: HelpState | null }> {
+  const { item, help } = input
+  const outcome = await runCheck(
+    {
+      run: { id: ctx.run.id, projectId: ctx.run.projectId },
+      item,
+      platform: setup.platform,
+      accounts: setup.agents,
+      app: setup.source,
+      pool: setup.pool,
+      leftChanged: input.leftChanged,
+      meter: setup.meter,
+      signal: ctx.signal,
+      onStep: async (position) => {
+        await updateRun(ctx, { currentStep: position })
+      },
+      seenScreens: input.seenScreens,
+      sweptSettings: input.sweptSettings,
+      onAccount: setup.onAccount,
+      tour: input.tour,
+    },
+    { ...setup.checkDeps, tokenCap: setup.runCap, itemTokenLimit: input.itemTokenLimit },
+  )
+  if (outcome.stop !== null || help === null) return { outcome, steps: outcome.steps, help }
+  const read = await readHelpAfter(ctx, setup, item, outcome, help)
+  return { outcome, steps: read.steps, help: read.help }
+}
+
+/**
+ * Reads the help pages the check's pages linked to and this run has not read yet, and records what was read as a SafetyAudit
+ * step of the item, after its own steps. Gives the item's steps with that step, and what is left of the run's help reading.
+ */
+async function readHelpAfter(ctx: RunCtx, setup: CheckSetup, item: AssessItem, outcome: { steps: AppStep[]; helpLinks: HelpLink[] }, help: HelpState) {
+  const reading = await readHelpPages(ctx, { links: outcome.helpLinks, appUrl: setup.source.appUrl, items: setup.items, alreadyRead: help.read, pagesLeft: help.pagesLeft })
+  const next: HelpState = { read: new Set([...help.read, ...reading.started, ...reading.read]), pagesLeft: help.pagesLeft - reading.visited }
+  if (reading.pages.length === 0) return { steps: outcome.steps, help: next }
+  const detail = reading.pages.map((p) => (p.title ? `"${p.title}" (${p.url})` : p.url)).join(', ')
+  const step = await recordStep(
+    { run: { id: ctx.run.id, projectId: ctx.run.projectId }, itemId: item.id, repo: ctx.deps.repo, screenshots: ctx.deps.screenshots, appRepo: setup.appRepo },
+    { position: outcome.steps.length + 1, account: null, action: SYSTEM_STEP, outcome: 'done', detail, refusalReason: null, view: null, screenshot: null, description: HELP_READ },
+  )
+  return { steps: [...outcome.steps, step], help: next }
+}
+
+/**
+ * The signal a restore runs under (ruling A22): it aborts `graceMs` after the run's own signal has
+ * aborted, counted from the later of the run's timeout and the start of the restore.
+ */
+function restoreDeadline(runSignal: AbortSignal, graceMs: number, onExpired: () => void): { signal: AbortSignal; stop(): void } {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const start = () => {
+    timer = setTimeout(() => {
+      controller.abort()
+      onExpired()
+    }, graceMs)
+  }
+  if (runSignal.aborted) start()
+  else runSignal.addEventListener('abort', start, { once: true })
+  return {
+    signal: controller.signal,
+    stop: () => {
+      runSignal.removeEventListener('abort', start)
+      clearTimeout(timer)
+    },
+  }
+}
+
+/** Puts back what this item's check changed, read afresh so that a check that threw is covered too. Returns what stays changed. Never throws. */
+export async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string): Promise<AppChange[]> {
+  const deadline = restoreDeadline(ctx.signal, setup.restoreGraceMs, setup.endSessions)
+  try {
+    let changes: AppChange[]
+    try {
+      changes = await setup.appRepo.listChanges(ctx.run.id, { itemId, unrestoredOnly: true })
+    } catch (err) {
+      logRunProblem(ctx, `Could not read the changes of item ${itemId}, so they were not put back`, err)
+      return []
+    }
+    const safety: SafetyContext = { accounts: setup.agents, currentAccount: null, appUrl: setup.source.appUrl, loginDomains: setup.source.loginDomains }
+    const results = await restoreChanges(setup.pool, changes, setup.appRepo, deadline.signal, safety)
+    return results.filter((c) => !c.restored)
+  } finally {
+    deadline.stop()
+  }
+}
+
+/**
+ * The help pages for the judge: those the app run whose steps are judged read itself, and those the auditor listed. A failure
+ * to load them is logged, and the items are judged without them.
+ */
+export async function helpPagesOf(ctx: RunCtx, appRepo: AppRepository): Promise<HelpPages | undefined> {
+  try {
+    return await loadHelpPages(ctx.deps.repo, appRepo, ctx.run.projectId, ctx.run.capturedInRunId)
+  } catch (err) {
+    logRunProblem(ctx, 'Could not read the help pages, so the items are judged from the app steps only', err)
+    return undefined
+  }
+}
+
+/** The stored pages of the given steps, for close-ups. Without them, the card shows the step screenshots. */
+export async function pagesOf(ctx: RunCtx, capturedInRunId: string, steps: AppStep[]): Promise<Map<string, CapturedPage>> {
+  const wanted = new Set(steps.flatMap((s) => (s.pageId === null ? [] : [s.pageId])))
+  if (wanted.size === 0) return new Map()
+  try {
+    const pages = await ctx.deps.repo.listPages(capturedInRunId)
+    return new Map(pages.filter((p) => wanted.has(p.id)).map((p) => [p.id, p]))
+  } catch (err) {
+    logRunProblem(ctx, 'Could not read the pages of the steps', err)
+    return new Map()
+  }
+}
+
+/**
+ * The run memory as the explorer reads it: one line per screen earlier items saved ("account | title | address"), each
+ * screen once, in the order first seen.
+ */
+export function seenScreenLines(steps: readonly AppStep[], pages: ReadonlyMap<string, CapturedPage>): string[] {
+  const lines = steps.flatMap((s) => {
+    const page = s.pageId === null ? undefined : pages.get(s.pageId)
+    if (page === undefined) return []
+    return [`${s.accountLabel ?? 'no account'} | ${page.title ?? ''} | ${page.finalUrl ?? page.url}`]
+  })
+  return [...new Set(lines)]
+}
+
+/**
+ * The steps of one item that go into the run memory: none of an account the item changed a setting on, since its pages may
+ * show a state that was put back afterwards. Untouched accounts are never changed, so their pages always stay.
+ */
+export function memoryStepsOf(steps: readonly AppStep[], changedAccountIds: ReadonlySet<string>): AppStep[] {
+  return steps.filter((s) => s.accountId === null || !changedAccountIds.has(s.accountId))
+}
+
+/** The accounts an item changed anything on. A failure to read the changes keeps none of the item's account pages. */
+export async function changedAccountsOf(ctx: RunCtx, setup: Pick<CheckSetup, 'appRepo'>, itemId: string, steps: readonly AppStep[], runId: string = ctx.run.id): Promise<Set<string>> {
+  try {
+    const changes = await setup.appRepo.listChanges(runId, { itemId })
+    return new Set(changes.flatMap((c) => (c.accountId === null ? [] : [c.accountId])))
+  } catch (err) {
+    logRunProblem(ctx, `Could not read the changes of item ${itemId}, so its pages are left out of the run memory`, err)
+    return new Set(steps.flatMap((s) => (s.accountId === null ? [] : [s.accountId])))
+  }
+}

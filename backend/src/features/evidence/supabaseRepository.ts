@@ -33,7 +33,7 @@ const LIST_PAGE_SIZE = 100
 const PAGE_SUMMARY_COLUMNS = 'id, url, finalUrl, httpStatus, accessStatus, accessDetail, title, screenshotPath, capturedAt'
 const REMOVE_CHUNK = 100
 
-interface DbResult<T> {
+export interface DbResult<T> {
   data: T | null
   error: { message: string; code?: string } | null
 }
@@ -60,13 +60,13 @@ function required<T>(op: string, res: DbResult<T>): NonNullable<T> {
 }
 
 // Rows use the same camelCase names as our types; only nullable columns need mapping.
-type Row = Record<string, any>
+export type Row = Record<string, any>
 
 /**
  * Every row of a read, one page at a time, because PostgREST quietly stops at its row cap. The read
  * must have a total order, or a row can fall between two pages. A page that fails fails the whole read.
  */
-async function readAllRows(op: string, readPage: (from: number, to: number) => PromiseLike<DbResult<Row[]>>): Promise<Row[]> {
+export async function readAllRows(op: string, readPage: (from: number, to: number) => PromiseLike<DbResult<Row[]>>): Promise<Row[]> {
   const rows: Row[] = []
   for (let from = 0; ; from += SUPABASE_READ_PAGE_SIZE) {
     const page = unwrap(op, await readPage(from, from + SUPABASE_READ_PAGE_SIZE - 1)) ?? []

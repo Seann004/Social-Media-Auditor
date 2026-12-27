@@ -8,6 +8,7 @@ import { createMemoryRepository } from '../../../../src/features/evidence/memory
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 import { createSupabaseRepository } from '../../../../src/features/evidence/supabaseRepository.js'
 import { createSupabaseAppRepository } from '../../../../src/features/evidence/supabaseAppRepository.js'
+import { cappedTable, newReads } from '../../../helpers/cappedTable.js'
 
 interface Harness {
   app: AppRepository
@@ -295,5 +296,17 @@ describe('supabase app repository without a database', () => {
     await expect(repo.getAppSource('p')).rejects.toThrow('getAppSource: down')
     await expect(repo.listSteps('r')).rejects.toThrow('listSteps: down')
     await expect(repo.listChanges('r')).rejects.toThrow('listChanges: down')
+  })
+
+  it('gives back all 1,250 steps of a long run, although the database serves at most 1,000 rows at a time', async () => {
+    const rows = Array.from({ length: 1_250 }, (_, i) => ({ id: `s${i}`, runId: 'r', itemId: 'i', position: i + 1, line: `Step ${i + 1}` }))
+    const reads = newReads()
+    const repo = createSupabaseAppRepository({ from: () => cappedTable(rows, reads) } as unknown as SupabaseClient)
+
+    const steps = await repo.listSteps('r')
+
+    expect(steps.map((s) => s.position)).toEqual(rows.map((row) => row.position))
+    // A total order: otherwise a step can fall between two reads.
+    expect(reads.orders.slice(0, 3)).toEqual(['position', 'createdAt', 'id'])
   })
 })

@@ -2,10 +2,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { SUPABASE_NETWORK_RETRY_DELAYS_MS, SUPABASE_READ_PAGE_SIZE } from '../../../../src/features/evidence/config.js'
 import { createSupabaseRepository, createSupabaseScreenshotStore } from '../../../../src/features/evidence/supabaseRepository.js'
+import { cappedTable, newReads } from '../../../helpers/cappedTable.js'
 
 type Row = Record<string, unknown>
-/** PostgREST's default db-max-rows. */
-const POSTGREST_CAP = 1_000
 
 /** Chainable stand-in for a query builder that resolves to a fixed result. */
 function builder(result: unknown, log: string[], name: string): any {
@@ -231,31 +230,6 @@ describe('supabase repository without a database', () => {
   })
 
   describe('reads past the row cap of PostgREST', () => {
-    /** Answers like PostgREST: never more than the cap in one reply, whatever the range asks for. */
-    function cappedTable(rows: Row[], reads: { orders: string[]; ranges: [number, number][] }, failOnRead?: number) {
-      const query = (window: [number, number]): any => ({
-        select: () => query(window),
-        eq: () => query(window),
-        in: () => query(window),
-        order: (column: string) => {
-          reads.orders.push(column)
-          return query(window)
-        },
-        range: (from: number, to: number) => {
-          reads.ranges.push([from, to])
-          return query([from, to])
-        },
-        then: (done: (v: unknown) => unknown) => {
-          const failing = failOnRead !== undefined && reads.ranges.length === failOnRead
-          const answer = failing
-            ? { data: null, error: { message: 'down' } }
-            : { data: rows.slice(window[0], Math.min(window[1] + 1, window[0] + POSTGREST_CAP)), error: null }
-          return Promise.resolve(answer).then(done)
-        },
-      })
-      return query([0, Number.MAX_SAFE_INTEGER])
-    }
-    const newReads = () => ({ orders: [] as string[], ranges: [] as [number, number][] })
     const decisions = (n: number): Row[] => Array.from({ length: n }, (_, i) => ({ id: `d${i}`, itemId: `i${i}` }))
 
     it('listDecisions returns every decision, the newest included, in order', async () => {
