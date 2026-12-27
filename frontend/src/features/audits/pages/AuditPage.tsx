@@ -2580,7 +2580,7 @@ helpText: newItemHelp.trim() || undefined,
                                       title={`View ${img.name} full size`}
                                       className="block w-full h-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600"
                                     >
-                                      <img src={img.url} alt={img.name} className="w-full h-full object-cover" />
+                                      <img src={img.url} alt={img.name} className="w-full h-full object-cover object-top" />
                                     </button>
                                     {isAuditor && !answersLocked && img.auditorId === currentUserId && (
                                       <button

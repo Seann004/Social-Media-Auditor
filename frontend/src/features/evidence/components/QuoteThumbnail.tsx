@@ -45,7 +45,7 @@ export default function QuoteThumbnail({ quoteId }: { quoteId: string }) {
               setUrl(null)
               setFailed(true)
             }}
-            className="h-full w-full object-cover"
+            className="h-full w-full object-cover object-top"
           />
         ) : (
           <span className="px-2 text-center text-[11px] text-slate-400">{failed ? 'Preview unavailable' : 'Loading…'}</span>
