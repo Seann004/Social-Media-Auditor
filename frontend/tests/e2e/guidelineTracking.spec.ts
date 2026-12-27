@@ -71,7 +71,16 @@ const update = {
 const notice = { id: 'n1', kind: 'new_version', title: `New version of ${GUIDELINE.guidelineName}`, body: '1 added, 1 reworded.\n1 checklist update waits for your decision.', link: `/guidelines/${ID}/compare?from=v1&to=v2`, readAt: null as string | null, createdAt: '2026-02-01T09:00:00Z' }
 const known = { guidelineId: ID, title: 'The online safety code', publisher: 'The Regulator', url: 'https://regulator.test/guidelines', words: ['online safety'], note: null }
 
+const question = (itemId: string, itemDescription: string) => ({
+  itemId, itemDescription, category: 'Accounts', severity: 'major', reference: '3.1', itemName: null, helpText: null, answerOptions: null,
+  verbatimClauseText: null, itemCode: null, rowType: null, evidenceSource: null,
+})
+const savedVersion = (id: string, number: string, changes: object | null) =>
+  ({ id, number, createdAt: '2026-02-01T09:00:00Z', createdBy: 'Ada Admin', basedOn: { versionNo: 1, label: null, deleted: false }, restoredFrom: null, itemCount: 1, changes })
+
 async function installTrackingStub(page: Page) {
+  let checklist = { versions: [savedVersion('c10', '1.0', null)], draft: null as object | null, next: '1.1' }
+  let draft = { current: '1.0', next: '1.1', items: [{ ...question('a1', 'Are accounts of children reviewed?'), status: 'same' }], removed: [], categories: ['Accounts'], changes: { added: 0, edited: 0, removed: 0 }, hasChanges: false }
   let updates = [update]
   let notices = [notice]
   const accepted: unknown[] = []
@@ -86,9 +95,21 @@ async function installTrackingStub(page: Page) {
       if (request.method() === 'POST') notices = notices.map((n) => ({ ...n, readAt: '2026-02-02T00:00:00Z' }))
       return json(route, { notifications: notices, unread: notices.filter((n) => n.readAt === null).length })
     }
-    const own = [`/guidelines/${ID}/versions`, `/guidelines/${ID}/compare`, `/guidelines/${ID}/checklist-updates`]
+    const own = [`/guidelines/${ID}/versions`, `/guidelines/${ID}/compare`, `/guidelines/${ID}/checklist-updates`, `/guidelines/${ID}/checklist-versions`, `/guidelines/${ID}/checklist-draft`]
     if (!path.includes('tracking') && !own.some((start) => path.startsWith(start))) return route.fallback()
     if (at === 'GET /guideline-tracking/known-sources') return json(route, [known])
+    if (at === `GET /guidelines/${ID}/checklist-versions`) return json(route, checklist)
+    if (at === `GET /guidelines/${ID}/checklist-draft`) return json(route, draft)
+    if (at === `PATCH /guidelines/${ID}/checklist-draft/items/a1`) {
+      const { itemDescription } = request.postDataJSON() as { itemDescription: string }
+      draft = { ...draft, items: [{ ...question('a1', itemDescription), status: 'edited' }], changes: { added: 0, edited: 1, removed: 0 }, hasChanges: true }
+      return json(route, draft)
+    }
+    if (at === `POST /guidelines/${ID}/checklist-draft/save`) {
+      checklist = { versions: [savedVersion('c11', '1.1', { added: 0, edited: 1, removed: 0 }), ...checklist.versions], draft: null, next: '1.2' }
+      draft = { ...draft, current: '1.1', next: '1.2', items: draft.items.map((i) => ({ ...i, status: 'same' })), changes: { added: 0, edited: 0, removed: 0 }, hasChanges: false }
+      return json(route, { saved: { id: 'c11', number: '1.1' }, list: checklist })
+    }
     if (at === `GET /guidelines/${ID}/checklist-updates`) return json(route, { suggestions: updates })
     if (at === `POST /guidelines/${ID}/checklist-updates`) return json(route, { found: updates.length, problem: null, suggestions: updates })
     if (at === `POST /guidelines/${ID}/checklist-updates/s1/accept`) {
@@ -331,8 +352,29 @@ test('a notice leads to the comparison, which explains the changes, and on to th
   await expect(card.getByLabel('New question')).toHaveValue('Are accounts of children private?')
   await card.getByLabel('New question').fill('Is every account of a child private?')
   await card.getByRole('button', { name: 'Update the checklist' }).click()
-  await expect(page.getByRole('status')).toHaveText('The checklist item is updated.')
+  await expect(page.getByRole('status')).toContainText('Added to your draft.')
   expect(stub.accepted).toEqual([{ question: 'Is every account of a child private?' }])
+})
+
+test('an admin edits a checklist question and saves it as checklist v1.1', async ({ page }) => {
+  await installCoreStub(page)
+  await installTrackingStub(page)
+  await seedCoreSession(page, ADMIN)
+  await page.goto(`/guidelines/${ID}/versions`)
+  await page.getByRole('region', { name: 'Checklist' }).getByRole('link', { name: 'Checklist versions' }).click()
+  await expect(page.getByRole('heading', { name: 'Checklist versions' })).toBeVisible()
+  await page.getByRole('listitem', { name: 'Are accounts of children reviewed?' }).getByRole('button', { name: 'Edit' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit question' })
+  await dialog.getByLabel('Question').fill('Are accounts of children private?')
+  await dialog.getByRole('button', { name: 'Save to draft' }).click()
+  const bar = page.getByRole('region', { name: 'Unsaved changes' })
+  await expect(bar).toContainText('1 edited')
+  await bar.getByRole('button', { name: 'Save as v1.1' }).click()
+  await page.getByRole('dialog', { name: 'Save checklist v1.1?' }).getByRole('button', { name: 'Save v1.1' }).click()
+  await expect(page.getByRole('status')).toHaveText('Saved checklist v1.1.')
+  const first = page.getByRole('list', { name: 'Checklist versions' }).getByRole('listitem').first()
+  await expect(first).toContainText('v1.1')
+  await expect(first).toContainText('Current')
 })
 
 for (const width of [390, 820, 1440]) {

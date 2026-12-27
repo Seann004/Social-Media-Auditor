@@ -11,6 +11,7 @@ function escapeHtml(value: string): string {
 }
 
 import { supabase } from '../config/supabase.js'
+import { newestChecklistVersionId, projectRows, saveFirstVersion, templateItems, type Clone } from './checklistTemplate.js'
 
 import { filledAnswersOf, heldAnswerFor, isFilledByAi, takeOverFilledAnswer } from './filledAnswers.js'
 import type { AuditStatus, ChecklistItemStatus, Platform, Severity, SubmissionStatus, UserRole } from '../types/index.js'
@@ -700,6 +701,8 @@ export async function syncProjectGuidelines(projectId: string, globalGuidelineId
 
       if (globalGuideline) {
         const clonedGuidelineId = crypto.randomUUID()
+        // The copy keeps the checklist version it started from, so later library changes never reach a running audit.
+        const checklistVersionId = await newestChecklistVersionId(globalGuidelineId)
         const { error: insError } = await supabase
           .from('Guideline')
           .insert({
@@ -714,6 +717,7 @@ export async function syncProjectGuidelines(projectId: string, globalGuidelineId
             userId: globalGuideline.userId,
             projectId: projectId,
             originalGuidelineId: globalGuidelineId,
+            ...(checklistVersionId ? { checklistVersionId } : {}),
             timeUpdated: new Date().toISOString()
           })
         if (insError) throw insError
@@ -964,23 +968,15 @@ export async function initializeProjectChecklists(projectId: string): Promise<vo
     if (!withChecklist.has(guidelineId)) {
       const { data: cloneInfo, error: cloneError } = await supabase
         .from('Guideline')
-        .select('originalGuidelineId')
+        .select('*')
         .eq('guidelineId', guidelineId)
         .single()
       if (cloneError) throw cloneError
 
-      const originalGuidelineId = (cloneInfo as any)?.originalGuidelineId
-      if (originalGuidelineId) {
-        const { data: globalCL, error: gclError } = await supabase
-          .from('Checklist')
-          .select('checklistId')
-          .is('projectId', null)
-          .eq('guidelineId', originalGuidelineId)
-          .limit(1)
-        if (gclError) throw gclError
-
-        if (globalCL && globalCL.length > 0) {
-          const globalChecklistId = globalCL[0].checklistId
+      const clone = cloneInfo as Clone | null
+      if (clone?.originalGuidelineId) {
+        const template = await templateItems(clone)
+        if (template) {
           const newChecklistId = crypto.randomUUID()
 
           const { error: insClError } = await supabase
@@ -997,34 +993,10 @@ export async function initializeProjectChecklists(projectId: string): Promise<vo
             throw insClError
           }
 
-          const { data: globalItems, error: itemsError } = await supabase
-            .from('Checklist_Item')
-            .select('itemId,itemDescription,category,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions,evidenceSource')
-            .order('itemId', { ascending: true })
-            .eq('checklistId', globalChecklistId)
-          if (itemsError) throw itemsError
-
-          if (globalItems && globalItems.length > 0) {
-            const newItems = globalItems.map((item: any) => ({
-              itemId: crypto.randomUUID(),
-              originalItemId: item.itemId,
-              checklistId: newChecklistId,
-              itemDescription: item.itemDescription,
-              category: item.category,
-              severity: item.severity,
-              reference: item.reference,
-              itemName: item.itemName,
-              itemCode: item.itemCode,
-              rowType: item.rowType,
-              helpText: item.helpText,
-              verbatimClauseText: item.verbatimClauseText,
-              answerOptions: item.answerOptions,
-              evidenceSource: item.evidenceSource ?? null,
-            }))
-
+          if (template.length > 0) {
             const { error: insItemsError } = await supabase
               .from('Checklist_Item')
-              .insert(newItems)
+              .insert(projectRows(template, newChecklistId))
             if (insItemsError) throw insItemsError
           }
         }
@@ -1301,55 +1273,17 @@ export async function toggleProjectChecklistCategory(projectId: string, guidelin
 
       const { data: guidelineInfo, error: giError } = await supabase
         .from('Guideline')
-        .select('originalGuidelineId')
+        .select('*')
         .eq('guidelineId', guidelineId)
         .single()
       if (giError) throw giError
 
-      const templateGuidelineId = (guidelineInfo as any).originalGuidelineId ?? guidelineId
-
-      const { data: globalCL, error: gclError } = await supabase
-        .from('Checklist')
-        .select('checklistId')
-        .is('projectId', null)
-        .eq('guidelineId', templateGuidelineId)
-        .limit(1)
-        .single()
-
-      if (gclError) throw gclError
-
-      const globalChecklistId = (globalCL as any).checklistId
-
-      const { data: globalItems, error: itemsError } = await supabase
-        .from('Checklist_Item')
-        .select('itemId,itemDescription,category,severity,reference,itemName,itemCode,rowType,helpText,verbatimClauseText,answerOptions,evidenceSource')
-        .order('itemId', { ascending: true })
-        .eq('checklistId', globalChecklistId)
-        .eq('category', category)
-
-      if (itemsError) throw itemsError
-
-      if (globalItems && globalItems.length > 0) {
-        const newItems = globalItems.map((item: any) => ({
-          itemId: crypto.randomUUID(),
-          originalItemId: item.itemId,
-          checklistId,
-          itemDescription: item.itemDescription,
-          category: item.category,
-          severity: item.severity,
-          reference: item.reference,
-          itemName: item.itemName,
-          itemCode: item.itemCode,
-          rowType: item.rowType,
-          helpText: item.helpText,
-          verbatimClauseText: item.verbatimClauseText,
-          answerOptions: item.answerOptions,
-          evidenceSource: item.evidenceSource ?? null,
-        }))
-
+      // From the checklist version the audit started with, or the library's own checklist when it has none.
+      const template = await templateItems(guidelineInfo as Clone, category)
+      if (template && template.length > 0) {
         const { error: insError } = await supabase
           .from('Checklist_Item')
-          .insert(newItems)
+          .insert(projectRows(template, checklistId))
 
         if (insError) throw insError
       }
@@ -2270,6 +2204,21 @@ export async function createGuideline(input: {
     await supabase.from('Guideline').delete().eq('guidelineId', guideline.guidelineId)
     throw err
   }
+  const snapshot = items.map((item) => ({
+    itemId: item.id,
+    itemDescription: item.text,
+    category: item.category,
+    severity: item.severity,
+    reference: item.reference || null,
+    itemName: item.itemName || null,
+    itemCode: item.itemCode || null,
+    rowType: null,
+    helpText: item.helpText || null,
+    verbatimClauseText: item.verbatimClauseText || null,
+    answerOptions: item.answerOptions || null,
+    evidenceSource: item.evidenceSource || null,
+  }))
+  await saveFirstVersion(guideline.guidelineId, snapshot, guideline.categories, userId || null)
 }
 
 

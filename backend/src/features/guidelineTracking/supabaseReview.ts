@@ -49,10 +49,10 @@ export function createSupabaseReviewRepository(db: SupabaseClient): ReviewReposi
       if (known === null) unwrap('addChecklist', await db.from('Checklist').insert({ checklistId, guidelineId, checklistSource: 'generator', timeCreated: new Date().toISOString() }))
       unwrap('addItem', await db.from(ITEMS).insert(dbSafe({ ...item, checklistId })))
     },
-    async patchItem(itemId, patch) {
+    async patchItem(_guidelineId, itemId, patch) {
       unwrap('patchItem', await db.from(ITEMS).update(dbSafe(patch)).eq('itemId', itemId))
     },
-    async deleteItem(itemId) {
+    async deleteItem(_guidelineId, itemId) {
       unwrap('deleteItem', await db.from(ITEMS).delete().eq('itemId', itemId))
     },
     async listCategories(guidelineId) {

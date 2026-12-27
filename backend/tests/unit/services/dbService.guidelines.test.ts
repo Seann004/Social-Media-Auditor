@@ -239,3 +239,80 @@ describe('fetchGuidelines and fetchGuidelineItems', () => {
     await expect(db.fetchGuidelineItems(G)).rejects.toBeTruthy()
   })
 })
+
+describe('projects copy an exact checklist version', () => {
+  const frozen = (overrides: Record<string, unknown> = {}) => ({
+    id: 'cv-11', guidelineId: G2, major: 1, minor: 1, categories: ['Privacy'],
+    items: [
+      { itemId: id(33), itemDescription: 'Profiles are private (v1.1)', category: 'Privacy', severity: 'major', reference: '3', itemName: null, itemCode: null, rowType: null, helpText: null, verbatimClauseText: null, answerOptions: null, evidenceSource: 'documents' },
+      { itemId: id(35), itemDescription: 'Deleted from the library since', category: 'Privacy', severity: 'minor', reference: '5', itemName: null, itemCode: null, rowType: null, helpText: null, verbatimClauseText: null, answerOptions: null, evidenceSource: null },
+    ],
+    ...overrides,
+  })
+  const newCloneOf = (original: string) => clonesOf(P).find((g) => g.originalGuidelineId === original)!
+  const copiedItems = (original: string) => itemsOf(tables.Checklist.find((c) => c.guidelineId === newCloneOf(original).guidelineId)!.checklistId)
+
+  beforeEach(() => {
+    // The library has moved on since v1.1: different wording, and id(35) is gone.
+    tables.Checklist_Item.push({ itemId: id(33), checklistId: 'gcl2', category: 'Privacy', itemDescription: 'Profiles are private (draft wording)', severity: 'major', reference: '3' })
+    tables.Checklist_Version = [
+      { id: 'cv-10', guidelineId: G2, major: 1, minor: 0, categories: ['Privacy'], items: [] },
+      frozen(),
+      { id: 'cv-draft', guidelineId: G2, major: null, minor: null, categories: ['Privacy'], items: [] },
+    ]
+  })
+
+  it('records the newest saved version on the project\'s copy', async () => {
+    await db.syncProjectGuidelines(P, [G, G2])
+    expect(newCloneOf(G2).checklistVersionId).toBe('cv-11')
+  })
+
+  it('copies the questions from that version\'s frozen copy, not the live checklist', async () => {
+    await db.syncProjectGuidelines(P, [G, G2])
+    expect(copiedItems(G2).map((i) => i.itemDescription)).toEqual(['Profiles are private (v1.1)', 'Deleted from the library since'])
+    expect(copiedItems(G2)[0]).toMatchObject({ severity: 'major', reference: '3', evidenceSource: 'documents' })
+  })
+
+  it('links a copied question to the library question only while that question still exists', async () => {
+    await db.syncProjectGuidelines(P, [G, G2])
+    expect(copiedItems(G2).map((i) => i.originalItemId)).toEqual([id(33), null])
+  })
+
+  it('copies from the live checklist, with no version recorded, when the guideline has no saved version', async () => {
+    tables.Checklist_Version = []
+    await db.syncProjectGuidelines(P, [G, G2])
+    expect(newCloneOf(G2).checklistVersionId).toBeUndefined()
+    expect(copiedItems(G2).map((i) => [i.originalItemId, i.itemDescription])).toEqual([[id(33), 'Profiles are private (draft wording)']])
+  })
+
+  it('switches a category back on from the project\'s own version', async () => {
+    await db.syncProjectGuidelines(P, [G, G2])
+    const clone = newCloneOf(G2)
+    const checklistId = tables.Checklist.find((c) => c.guidelineId === clone.guidelineId)!.checklistId
+    tables.Checklist_Item = tables.Checklist_Item.filter((i) => i.checklistId !== checklistId)
+    await db.toggleProjectChecklistCategory(P, clone.guidelineId, 'Privacy', true)
+    expect(itemsOf(checklistId).map((i) => [i.originalItemId, i.itemDescription])).toEqual([[id(33), 'Profiles are private (v1.1)'], [null, 'Deleted from the library since']])
+  })
+
+  it('switches a category back on from the live checklist when the copy has no version', async () => {
+    tables.Checklist_Item = tables.Checklist_Item.filter((i) => i.itemId !== PI2)
+    await db.toggleProjectChecklistCategory(P, PG, 'Privacy', true)
+    expect(itemsOf('pcl').filter((i) => i.category === 'Privacy')).toEqual([expect.objectContaining({ originalItemId: GI2 })])
+  })
+})
+
+describe('createGuideline makes the first checklist version', () => {
+  const guideline = { guidelineId: 'NEWV', guidelineName: 'New', shortName: 'N', version: '1.0 (Excel Import)', description: '', source: '', categories: ['A'], lastUpdated: '2026-01-01', userId: U.admin }
+
+  it('saves v1.0 with the new questions and categories', async () => {
+    await db.createGuideline({ guideline, items: [{ id: 'q-1', category: 'A', text: 'Check one', severity: 'minor', evidenceSource: 'product' }] })
+    const versions = (tables.Checklist_Version ?? []).filter((v) => v.guidelineId === 'NEWV')
+    expect(versions).toEqual([expect.objectContaining({ major: 1, minor: 0, categories: ['A'], createdBy: U.admin })])
+    expect(versions[0].items).toEqual([expect.objectContaining({ itemId: 'q-1', itemDescription: 'Check one', category: 'A', severity: 'minor', evidenceSource: 'product', reference: null })])
+  })
+
+  it('makes no version for a guideline with no questions', async () => {
+    await db.createGuideline({ guideline, items: [] })
+    expect((tables.Checklist_Version ?? []).filter((v) => v.guidelineId === 'NEWV')).toEqual([])
+  })
+})

@@ -63,6 +63,21 @@ describe('after a new version', () => {
     await followUp.newVersion(await secondVersion())
     expect(told()).toHaveLength(2)
   })
+  it('saves the unsaved checklist changes as their own version before the new PDF\'s suggestions are made', async () => {
+    const freezeBeforeNewPdf = vi.fn(async () => ({ id: 'cv-2', number: '1.1' }))
+    const withVersions = createFollowUp({ repo: tracking.repo, review: { compare: async (...ids) => ({ ...(await tracker.compare(...ids)), changes: [], unjudged: 0, canAsk: true }), suggest, explainAll }, people: notices.repo, notifier: createNotifier({ repo: notices.repo, mailer: null, appUrl: 'https://app.test', now: () => now }), versions: { freezeBeforeNewPdf }, now: () => now })
+    await withVersions.newVersion(await secondVersion())
+    expect(freezeBeforeNewPdf).toHaveBeenCalledWith(G)
+    expect(freezeBeforeNewPdf.mock.invocationCallOrder[0]).toBeLessThan(suggest.mock.invocationCallOrder[0])
+  })
+  it('still makes the suggestions and tells everyone when saving the unsaved changes fails, and says so in the log', async () => {
+    const freezeBeforeNewPdf = vi.fn(async () => { throw new Error('database down') })
+    const withVersions = createFollowUp({ repo: tracking.repo, review: { compare: async (...ids) => ({ ...(await tracker.compare(...ids)), changes: [], unjudged: 0, canAsk: true }), suggest, explainAll }, people: notices.repo, notifier: createNotifier({ repo: notices.repo, mailer: null, appUrl: 'https://app.test', now: () => now }), versions: { freezeBeforeNewPdf }, now: () => now })
+    await withVersions.newVersion(await secondVersion())
+    expect(suggest).toHaveBeenCalledTimes(1)
+    expect(told()).toHaveLength(2)
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/unsaved checklist changes/i), 'database down')
+  })
   it('finishes what a restart cut off, without telling anyone twice', async () => {
     const v2 = await secondVersion()
     await followUp.catchUp()

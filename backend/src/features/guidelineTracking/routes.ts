@@ -1,6 +1,8 @@
 import express, { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod'
 import { requireAuth, requireRole } from '../../middleware/auth.js'
+import { addChecklistVersionRoutes } from './checklistVersionRoutes.js'
+import type { ChecklistVersions } from './checklistVersions.js'
 import { MAX_DOCUMENT_BYTES } from './config.js'
 import { answerError, handle, parse, shownVersion } from './http.js'
 import { knownSourceFor } from './knownSources.js'
@@ -42,7 +44,7 @@ const shownState = ({ source, versions, checks }: TrackingState) => {
 }
 
 /** Admins set tracking up and change versions. Head auditors read the history and compare. */
-export function createTrackingRouter(tracker: Tracker, review: Review): Router {
+export function createTrackingRouter(tracker: Tracker, review: Review, versions?: ChecklistVersions): Router {
   const router = Router()
   const reader = [requireAuth, requireRole('admin', 'head_auditor')]
   const admin = [requireAuth, requireRole('admin')]
@@ -134,6 +136,7 @@ export function createTrackingRouter(tracker: Tracker, review: Review): Router {
   }))
 
   addReviewRoutes(router, review, { reader, admin })
+  if (versions) addChecklistVersionRoutes(router, versions, { reader, admin })
 
   // The body parser refuses an oversized upload before the handler runs.
   router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {

@@ -176,10 +176,10 @@ export function createReview({ repo, compare, ask, now = () => new Date() }: Rev
   }
 
   async function carryOut(s: Suggestion, itemId: string, final: Required<Pick<AcceptRequest, 'category' | 'severity'>> & { question: string; clauseText: string | null }): Promise<void> {
-    if (s.kind === 'remove') return repo.deleteItem(itemId)
+    if (s.kind === 'remove') return repo.deleteItem(s.guidelineId, itemId)
     await listCategory(s.guidelineId, final.category)
     const fields = { itemDescription: final.question, verbatimClauseText: final.clauseText, category: final.category, severity: final.severity }
-    if (s.kind === 'edit') return repo.patchItem(itemId, fields)
+    if (s.kind === 'edit') return repo.patchItem(s.guidelineId, itemId, fields)
     return repo.addItem(s.guidelineId, { itemId, ...fields, reference: s.reference, itemName: null, helpText: null, answerOptions: null })
   }
 

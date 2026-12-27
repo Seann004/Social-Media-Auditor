@@ -4,6 +4,7 @@ import { UploadSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
 import { checkNow, editVersion, messageOf } from '../api'
+import ChecklistCard from '../components/ChecklistCard'
 import CheckLog from '../components/CheckLog'
 import { ErrorNote } from '../components/Dialog'
 import NewVersionNotice from '../components/NewVersionNotice'
@@ -96,6 +97,7 @@ function VersionsOf({ id }: { id: string }) {
           <Notice state={state} isAdmin={isAdmin} busy={busy !== null}
             onReviewed={(v) => run('review', async () => (await editVersion(id, v.id, { reviewed: true })).state)} />
           <UpdatesCard key={`${preparing} ${state.versions[0]?.id}`} guidelineId={id} preparing={preparing} />
+          <ChecklistCard guidelineId={id} isAdmin={isAdmin} />
           <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} onCheck={check}
             onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })} />
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_24rem] gap-5 items-start">

@@ -8,12 +8,14 @@ import { createNotificationRouter } from '../notifications/routes.js'
 import { createSupabaseNotificationRepository } from '../notifications/supabaseRepository.js'
 import { createArchive, withArchive } from './archive.js'
 import { createAskGroq } from './askGroq.js'
+import { createChecklistVersions, withChecklistDraft } from './checklistVersions.js'
 import { createFollowUp } from './followUp.js'
 import { createNewsSearch } from './newsSearch.js'
 import { createNewsWatch } from './newsWatch.js'
 import { createReview } from './review.js'
 import { createTrackingRouter } from './routes.js'
 import { createScheduler, DEFAULT_TICK_MS } from './scheduler.js'
+import { createSupabaseChecklistVersions } from './supabaseChecklistVersions.js'
 import { createSupabaseDocumentStore, createSupabaseTrackingRepository } from './supabaseRepository.js'
 import { createSupabaseReviewRepository } from './supabaseReview.js'
 import { createTracker, type GuidelineLibrary, type Tracker } from './tracker.js'
@@ -61,8 +63,10 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
     // In the background: both look after their own failures.
     events: { newVersion: (version) => void followUp.newVersion(version), trouble: (trouble) => void followUp.trouble(trouble), possibleVersion: (possible) => void followUp.possibleVersion(possible) },
   })
-  const review = createReview({ repo: createSupabaseReviewRepository(db), compare: tracker.compare, ask: createAskGroq(env) })
-  const followUp = createFollowUp({ repo, review, people, notifier })
+  // Admin edits and accepted suggestions collect in a draft; the library changes only when a version is saved.
+  const versions = createChecklistVersions({ repo: createSupabaseChecklistVersions(db), tracking: repo })
+  const review = createReview({ repo: withChecklistDraft(createSupabaseReviewRepository(db), versions), compare: tracker.compare, ask: createAskGroq(env) })
+  const followUp = createFollowUp({ repo, review, people, notifier, versions })
   const newsWatch = createNewsWatch({ repo, people, notifier, search: createNewsSearch(env) })
   const scheduler = createScheduler({
     async runDue() {
@@ -75,7 +79,7 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
     },
   }, tickOf(env))
   const router = Router()
-  router.use(createNotificationRouter(people), createTrackingRouter(tracker, review))
+  router.use(createNotificationRouter(people), createTrackingRouter(tracker, review, versions))
   return {
     router,
     start: () => scheduler.start(),

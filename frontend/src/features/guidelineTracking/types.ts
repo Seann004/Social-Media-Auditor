@@ -275,3 +275,64 @@ export interface AcceptUpdate {
 }
 
 export type Side = 'before' | 'after'
+
+/** Counts of questions against the version before. */
+export interface ChecklistChangeCount { added: number; edited: number; removed: number }
+
+/** A saved version of a library guideline's checklist. */
+export interface ChecklistVersionSummary {
+  id: string
+  number: string
+  createdAt: string
+  /** The name of whoever saved it. */
+  createdBy: string | null
+  /** The PDF it was made from; `deleted` once that PDF is gone. */
+  basedOn: { versionNo: number; label: string | null; deleted: boolean } | null
+  /** The number of the version it restores. */
+  restoredFrom: string | null
+  itemCount: number
+  /** Null on the oldest. */
+  changes: ChecklistChangeCount | null
+}
+
+export interface ChecklistVersionList {
+  /** Newest first: the first is the library's checklist today. */
+  versions: ChecklistVersionSummary[]
+  draft: { changes: ChecklistChangeCount; updatedAt: string } | null
+  /** The number the next save gets. */
+  next: string
+}
+
+/** A checklist question as a version keeps it. */
+export interface VersionQuestion {
+  itemId: string
+  itemDescription: string
+  category: string
+  severity: 'critical' | 'major' | 'minor'
+  reference: string | null
+  itemName: string | null
+  helpText: string | null
+  answerOptions: string | null
+  verbatimClauseText: string | null
+  itemCode: string | null
+  rowType: string | null
+  evidenceSource: string | null
+}
+
+export type DraftStatus = 'same' | 'edited' | 'added'
+
+/** The admins' unsaved changes, laid over the newest version. */
+export interface ChecklistDraft {
+  current: string | null
+  next: string
+  items: (VersionQuestion & { status: DraftStatus })[]
+  /** In the newest version, not in the draft. */
+  removed: VersionQuestion[]
+  categories: string[]
+  changes: ChecklistChangeCount
+  hasChanges: boolean
+}
+
+export type DraftQuestionEdit = Partial<Pick<VersionQuestion, 'itemDescription' | 'category' | 'severity' | 'reference'>>
+export type NewDraftQuestion = Pick<VersionQuestion, 'itemDescription' | 'category' | 'severity'> & { reference: string | null }
+export interface SavedChecklistVersion { saved: { id: string; number: string }; list: ChecklistVersionList }

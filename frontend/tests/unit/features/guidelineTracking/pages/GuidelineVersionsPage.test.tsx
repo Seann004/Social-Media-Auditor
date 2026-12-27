@@ -18,6 +18,7 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   fetchVersionFile: vi.fn(),
   fetchUpdates: vi.fn(),
   fetchKnownSources: vi.fn(),
+  fetchChecklistVersions: vi.fn(),
 }))
 
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
@@ -59,6 +60,7 @@ beforeEach(() => {
   api.fetchTracking.mockResolvedValue(state())
   api.fetchUpdates.mockResolvedValue({ suggestions: [] })
   api.fetchKnownSources.mockResolvedValue([])
+  api.fetchChecklistVersions.mockResolvedValue({ versions: [], draft: null, next: '1.0' })
 })
 
 describe('GuidelineVersionsPage', () => {

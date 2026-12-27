@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
 import { acceptUpdate, rejectUpdate } from '../api'
@@ -8,15 +8,10 @@ import { BackLink } from '../components/PageHeader'
 import { BADGE, CARD, FOCUS } from '../components/styles'
 import UpdateCard from '../components/UpdateCard'
 import { shownDate } from '../format'
-import { versionsPath } from '../paths'
+import { checklistPath, versionsPath } from '../paths'
 import type { AcceptUpdate, ChecklistUpdate } from '../types'
 import { useUpdates } from '../useUpdates'
 
-const DONE: Readonly<Record<ChecklistUpdate['kind'], string>> = {
-  edit: 'The checklist item is updated.',
-  add: 'The item is added to the checklist.',
-  remove: 'The item is removed from the checklist.',
-}
 const DECIDED: Readonly<Record<ChecklistUpdate['kind'], string>> = { edit: 'Item changed', add: 'Item added', remove: 'Item removed' }
 const NO_CATEGORIES: readonly string[] = []
 
@@ -37,9 +32,9 @@ export default function ChecklistUpdatesPage() {
   const { notice } = (useLocation().state ?? {}) as { notice?: string }
   const guideline = useStore((s) => s.guidelines.find((g) => g.id === id))
   const isAdmin = useStore((s) => s.users.find((u) => u.id === s.currentUserId)?.role === 'admin')
-  const reloadLibrary = useStore((s) => s.reloadLibraryGuideline)
   const { updates, setUpdates, error, retry } = useUpdates(id)
-  const [done, setDone] = useState<string | null>(null)
+  /** What the last decision did. An accepted update goes into the draft. */
+  const [done, setDone] = useState<'draft' | 'kept' | null>(null)
 
   const waiting = updates?.filter((u) => u.status === 'pending').sort(byClause) ?? []
   const decided = updates?.filter((u) => u.status !== 'pending').sort((a, b) => (b.decidedAt ?? '').localeCompare(a.decidedAt ?? '')) ?? []
@@ -47,14 +42,12 @@ export default function ChecklistUpdatesPage() {
   async function accept(update: ChecklistUpdate, edit: AcceptUpdate) {
     const { suggestions } = await acceptUpdate(id, update.id, edit)
     setUpdates((now) => merged(now, suggestions))
-    // The decision is saved. Only this page's copy of the checklist can still be old.
-    const isFresh = await reloadLibrary(id).then(() => true, () => false)
-    setDone(isFresh ? DONE[update.kind] : `${DONE[update.kind]} Reload the page to see it in the library.`)
+    setDone('draft')
   }
 
   async function reject(update: ChecklistUpdate) {
     const { suggestions } = await rejectUpdate(id, update.id)
-    setDone('The checklist stays as it is.')
+    setDone('kept')
     setUpdates((now) => merged(now, suggestions))
   }
 
@@ -65,11 +58,18 @@ export default function ChecklistUpdatesPage() {
       <p className="text-slate-500 text-sm mt-1 break-words">{guideline?.name ?? 'Guideline'}</p>
       <p className="text-sm text-slate-600 mt-4 max-w-3xl">
         {isAdmin ? 'Nothing changes until you accept it. ' : 'An admin decides on each of these. '}
-        New audits use the updated checklist. Running audits keep the checklist they started with.
+        Accepted updates go into a draft; the library uses them once an admin saves the draft as a new checklist version. Running audits keep the checklist they started with.
       </p>
       <div className="space-y-5 mt-6">
         {notice && <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5">{notice}</p>}
-        {done && <p role="status" className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5">{done}</p>}
+        {done && (
+          <p role="status" className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5">
+            {done === 'kept' ? 'The checklist stays as it is.' : (
+              <>Added to your draft. Save it as a new checklist version when you are ready.{' '}
+                <Link to={checklistPath(id)} className={`font-semibold underline rounded ${FOCUS}`}>Checklist versions</Link></>
+            )}
+          </p>
+        )}
         {error && <div className="space-y-3"><ErrorNote>{error}</ErrorNote><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>}
         {!updates && !error && <div className={`${CARD} h-64 animate-pulse`} aria-label="Loading" />}
         {updates && waiting.length === 0 && (

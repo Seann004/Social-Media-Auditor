@@ -21,11 +21,11 @@ export function createMemoryReview(list: LibraryItem[] = []): MemoryReview {
   const repo: ReviewRepository = {
     listItems: async () => [...items.values()],
     addItem: async (_id, item) => void items.set(item.itemId, item),
-    patchItem: async (id, patch) => {
+    patchItem: async (_g, id, patch) => {
       const item = items.get(id)
       if (item) items.set(id, { ...item, ...patch })
     },
-    deleteItem: async (id) => void items.delete(id),
+    deleteItem: async (_g, id) => void items.delete(id),
     listCategories: async () => [...categories.list],
     saveCategories: async (_id, next) => {
       categories.list = [...next]

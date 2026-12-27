@@ -18,6 +18,7 @@ import { ErrorNote } from '../../guidelineTracking/components/Dialog'
 import VersionsLink from '../../guidelineTracking/components/VersionsLink'
 import DownloadMenu from '../../guidelineTracking/components/DownloadMenu'
 import { exportGuidelineToExcel } from '../exportExcel'
+import { versionParts } from '../versionParts'
 import { WEBSITES_PATH } from '../../guidelineTracking/paths'
 import { useOverview } from '../../guidelineTracking/useOverview'
 import { evidenceLabel } from '../evidenceSource'
@@ -325,8 +326,9 @@ export default function GuidelinesPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 min-w-0">
                         <p className="text-base font-semibold text-slate-800 truncate" title={guideline.name}>{guideline.name}</p>
-                        <span className="shrink-0 whitespace-nowrap text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-mono">
-                          v{guideline.version}
+                        <span className="shrink-0 whitespace-nowrap text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-mono"
+                          title={versionParts(guideline.version).note ? `Made from ${versionParts(guideline.version).note}` : undefined}>
+                          v{versionParts(guideline.version).number}
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5 leading-relaxed truncate" title={guideline.description}>

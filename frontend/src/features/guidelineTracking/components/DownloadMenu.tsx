@@ -1,20 +1,29 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import { DownloadSimpleIcon, FilePdfIcon, FileXlsIcon } from '@phosphor-icons/react'
-import { fetchTracking, fetchVersionFile } from '../api'
+import type { Guideline } from '../../../types'
+import { versionParts } from '../../guidelines/versionParts'
+import { fetchChecklistVersions, fetchTracking, fetchVersionFile } from '../api'
 import { fileSize, shownDate, versionTitle } from '../format'
-import type { GuidelineVersion } from '../types'
+import { checklistPath } from '../paths'
+import type { ChecklistVersionSummary, GuidelineVersion } from '../types'
+import { exportChecklistVersion } from '../versionExcel'
 import { FOCUS } from './styles'
 
 interface DownloadMenuProps {
-  guideline: { id: string; name: string }
-  /** Saved document versions. With none, the button exports the checklist straight away. */
+  guideline: Guideline
+  /** Saved document versions. With none, and the checklist still at v1.0, the button exports the checklist straight away. */
   versionCount: number
   exporting: boolean
   onExport: () => void
 }
 
 type Versions = { status: 'loading' } | { status: 'ready'; versions: GuidelineVersion[] } | { status: 'failed' }
+type Checklists = { status: 'loading' } | { status: 'ready'; versions: ChecklistVersionSummary[] } | { status: 'failed' }
+
+/** A checklist past v1.0 has older versions to download. */
+const isPastFirst = (version: string): boolean => !['', '1', '1.0'].includes(versionParts(version).number)
 
 const MENU_WIDTH = 288
 /** Room the menu needs below the button before it opens upwards instead. */
@@ -48,6 +57,7 @@ function saveFile(bytes: Uint8Array, fileName: string): void {
 export default function DownloadMenu({ guideline, versionCount, exporting, onExport }: DownloadMenuProps) {
   const [open, setOpen] = useState(false)
   const [versions, setVersions] = useState<Versions>({ status: 'loading' })
+  const [checklists, setChecklists] = useState<Checklists>({ status: 'loading' })
   const [downloading, setDownloading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -59,10 +69,14 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
     if (!open) return
     const controller = new AbortController()
     setVersions({ status: 'loading' })
+    setChecklists({ status: 'loading' })
     setError(null)
     fetchTracking(guideline.id, controller.signal)
       .then((state) => setVersions({ status: 'ready', versions: state.versions }))
       .catch(() => { if (!controller.signal.aborted) setVersions({ status: 'failed' }) })
+    fetchChecklistVersions(guideline.id, controller.signal)
+      .then((list) => setChecklists({ status: 'ready', versions: list.versions }))
+      .catch(() => { if (!controller.signal.aborted) setChecklists({ status: 'failed' }) })
     const inside = (target: EventTarget | null) =>
       target instanceof Node && Boolean(box.current?.contains(target) || menu.current?.contains(target))
     const closeOutside = (event: MouseEvent) => { if (!inside(event.target)) setOpen(false) }
@@ -82,11 +96,26 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
     }
   }, [open, guideline.id])
 
+  const hasMenu = versionCount > 0 || isPastFirst(guideline.version)
+
   function press() {
-    if (versionCount === 0) onExport()
+    if (!hasMenu) onExport()
     else {
       if (!open && button.current) setPlace(placeUnder(button.current))
       setOpen((was) => !was)
+    }
+  }
+
+  async function downloadChecklist(version: ChecklistVersionSummary) {
+    setDownloading(version.id)
+    setError(null)
+    try {
+      await exportChecklistVersion(guideline, version.id)
+      setOpen(false)
+    } catch {
+      setError("Couldn't download that version. Try again.")
+    } finally {
+      setDownloading(null)
     }
   }
 
@@ -110,11 +139,11 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
         type="button"
         onClick={press}
         disabled={exporting}
-        aria-haspopup={versionCount > 0 ? 'menu' : undefined}
-        aria-expanded={versionCount > 0 ? open : undefined}
+        aria-haspopup={hasMenu ? 'menu' : undefined}
+        aria-expanded={hasMenu ? open : undefined}
         className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 disabled:cursor-wait disabled:hover:bg-transparent disabled:hover:text-slate-400"
-        title={exporting ? 'Exporting…' : versionCount > 0 ? 'Download the checklist or a version' : 'Export to Excel'}
-        aria-label={versionCount > 0 ? `Download ${guideline.name}` : `Export ${guideline.name} to Excel`}
+        title={exporting ? 'Exporting…' : hasMenu ? 'Download the checklist or a version' : 'Export to Excel'}
+        aria-label={hasMenu ? `Download ${guideline.name}` : `Export ${guideline.name} to Excel`}
       >
         <DownloadSimpleIcon size={15} />
       </button>
@@ -127,13 +156,30 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
           style={place}
           className="z-50 max-w-[calc(100vw-1rem)] bg-white border border-slate-200 rounded-xl shadow-lg py-1"
         >
-          <button type="button" role="menuitem" className={ITEM} onClick={() => { setOpen(false); onExport() }}>
-            <FileXlsIcon size={18} className="text-emerald-600 shrink-0 mt-0.5" aria-hidden />
-            <span className="min-w-0">
-              <span className="block text-sm font-medium text-slate-800">Checklist (Excel)</span>
-              <span className="block text-2xs text-slate-500">The current checklist questions</span>
-            </span>
-          </button>
+          {checklists.status === 'ready' && checklists.versions.length > 0 ? (
+            <div className="max-h-48 overflow-y-auto">
+              {checklists.versions.map((version, i) => (
+                <button key={version.id} type="button" role="menuitem" className={ITEM} disabled={downloading !== null}
+                  onClick={() => (i === 0 ? (setOpen(false), onExport()) : void downloadChecklist(version))}>
+                  <FileXlsIcon size={18} className="text-emerald-600 shrink-0 mt-0.5" aria-hidden />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium text-slate-800">Checklist v{version.number} (Excel)</span>
+                    <span className="block text-2xs text-slate-500 truncate">
+                      {downloading === version.id ? 'Downloading…' : i === 0 ? 'Current · the questions in use' : `Saved ${shownDate(version.createdAt)}`}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <button type="button" role="menuitem" className={ITEM} onClick={() => { setOpen(false); onExport() }}>
+              <FileXlsIcon size={18} className="text-emerald-600 shrink-0 mt-0.5" aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-slate-800">Checklist (Excel)</span>
+                <span className="block text-2xs text-slate-500">The current checklist questions</span>
+              </span>
+            </button>
+          )}
 
           <p className="px-3 pt-2 pb-1 text-2xs font-semibold uppercase tracking-wide text-slate-400 border-t border-slate-100 mt-1">Document versions (PDF)</p>
           {versions.status === 'loading' && <p className="px-3 py-2 text-xs text-slate-500">Loading versions…</p>}
@@ -162,6 +208,11 @@ export default function DownloadMenu({ guideline, versionCount, exporting, onExp
             </div>
           )}
           {error && <p role="alert" className="px-3 py-2 text-xs text-rose-600 border-t border-slate-100">{error}</p>}
+          <div className="border-t border-slate-100 mt-1 px-3 pt-2 pb-1">
+            <Link to={checklistPath(guideline.id)} onClick={() => setOpen(false)} className={`text-xs font-semibold text-blue-600 hover:text-blue-700 rounded-md ${FOCUS}`}>
+              All checklist versions
+            </Link>
+          </div>
         </div>,
         document.body,
       )}

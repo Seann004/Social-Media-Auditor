@@ -21,8 +21,8 @@ export type ItemPatch = Partial<Pick<LibraryItem, 'itemDescription' | 'verbatimC
 export interface ReviewRepository {
   listItems(guidelineId: string): Promise<LibraryItem[]>
   addItem(guidelineId: string, item: LibraryItem): Promise<void>
-  patchItem(itemId: string, patch: ItemPatch): Promise<void>
-  deleteItem(itemId: string): Promise<void>
+  patchItem(guidelineId: string, itemId: string, patch: ItemPatch): Promise<void>
+  deleteItem(guidelineId: string, itemId: string): Promise<void>
   /** The library shows a guideline's items under these, in this order. */
   listCategories(guidelineId: string): Promise<string[]>
   saveCategories(guidelineId: string, categories: readonly string[]): Promise<void>
