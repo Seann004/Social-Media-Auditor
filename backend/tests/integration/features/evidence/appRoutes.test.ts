@@ -503,8 +503,8 @@ describe('app runs', () => {
     expect((await start(bare, { itemIds: ['item-1'] })).body).toEqual({ error: 'Add at least one test account before starting an app run.' })
     await storeAccount(bare, P1)
     expect((await start(bare, { itemIds: [] })).body).toEqual({ error: 'Pick at least one checklist item to check in the app.' })
-    const eleven = Array.from({ length: 11 }, (_, i) => `item-${i + 1}`)
-    expect((await start(bare, { itemIds: eleven })).body).toEqual({ error: 'Pick at most 10 items for one app run.' })
+    const six = Array.from({ length: 6 }, (_, i) => `item-${i + 1}`)
+    expect((await start(bare, { itemIds: six })).body).toEqual({ error: 'Pick at most 5 items for one app run.' })
     expect((await start(bare, { itemIds: ['item-9'] })).body).toEqual({ error: 'One of the picked items is not on this checklist.' })
     expect(bare.enqueued).toHaveLength(0)
 

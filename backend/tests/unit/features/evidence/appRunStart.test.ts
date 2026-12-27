@@ -5,6 +5,8 @@ import { unfinishedAppItems } from '../../../../src/features/evidence/appRunPlan
 import type { SharedSetupDeps } from '../../../../src/features/evidence/appSharedSetup.js'
 import type { ProjectInfo } from '../../../../src/features/evidence/auditData.js'
 import { APP_PROMPT_VERSION, MAX_RUNS_PER_PROJECT_PER_DAY, PROMPT_VERSION } from '../../../../src/features/evidence/config.js'
+import { lockReason } from '../../../../src/features/evidence/itemPlace.js'
+import type { ItemPlace } from '../../../../src/features/evidence/itemPlaceTypes.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
 import type { RunQueue } from '../../../../src/features/evidence/queue.js'
@@ -133,7 +135,7 @@ describe('startAppRun', () => {
     ['no app address', 400, 'Save the app address before starting an app run.', ['i1']],
     ['no test account', 400, 'Add at least one test account before starting an app run.', ['i1']],
     ['no item picked', 400, 'Pick at least one checklist item to check in the app.', []],
-    ['more than 10 items', 400, 'Pick at most 10 items for one app run.', Array.from({ length: 11 }, (_, i) => `x${i}`)],
+    ['more than 5 items', 400, 'Pick at most 5 items for one app run.', Array.from({ length: 6 }, (_, i) => `x${i}`)],
     ['an item not on the checklist', 400, 'One of the picked items is not on this checklist.', ['i1', 'nope']],
     ['a locked audit', 409, 'The audit has been submitted, so its answers can no longer change.', ['i1']],
     ['a deleted project', 404, 'The project no longer exists.', ['i1']],
@@ -144,6 +146,48 @@ describe('startAppRun', () => {
     if (name === 'a deleted project') submission = null
     expect(await startAppRun(deps, PROJECT, 'u1', [...picked])).toEqual({ ok: false, status, error })
     expect(queued).toEqual([])
+  })
+
+  it('starts with five items', async () => {
+    checklist = Array.from({ length: 6 }, (_, i) => item(`n${i}`, 'Privacy', `Question ${i}?`))
+    expect(await startAppRun(deps, PROJECT, 'u1', ['n0', 'n1', 'n2', 'n3', 'n4'])).toMatchObject({ ok: true })
+  })
+
+  describe('with items that are sorted by where they can be checked', () => {
+    const placed = (over: Partial<ItemPlace>): ItemPlace => ({ group: 'look', part: null, needs: [], measure: 'none', why: '', textHash: '', ...over })
+    const start = (place: ItemPlace | null) => {
+      checklist = [{ ...ITEMS[0], place }, ITEMS[1]]
+      return startAppRun(deps, PROJECT, 'u1', ['i1', 'i2'])
+    }
+
+    it.each(['documents', 'code', 'device', 'event'] as const)('refuses a locked item of the group "%s" with its reason', async (group) => {
+      const outcome = await start(placed({ group }))
+      expect(outcome).toEqual({ ok: false, status: 409, error: `"Are teen accounts private by default?" can't be checked: ${lockReason(placed({ group }))}` })
+      expect(queued).toEqual([])
+    })
+
+    it('refuses an item whose accounts are not there, and names them', async () => {
+      expect(await start(placed({ needs: ['child', 'adult'] }))).toEqual({
+        ok: false,
+        status: 409,
+        error: `"Are teen accounts private by default?" can't be checked yet: it needs a teenager's account that is connected and an adult's account.`,
+      })
+    })
+
+    it('starts once they are connected, and with an item that is not sorted yet', async () => {
+      await appRepo.updateTestAccount('acc-teen', { connection: 'connected' })
+      expect(await start(placed({ needs: ['child'] }))).toMatchObject({ ok: true })
+    })
+
+    it('starts with an item that is not sorted yet', async () => {
+      expect(await start(null)).toMatchObject({ ok: true })
+    })
+
+    it('does not hold back a check of public pages', async () => {
+      checklist = [{ ...ITEMS[0], place: placed({ group: 'documents' }) }]
+      await repo.saveSource(PROJECT, ['https://example.com/'], 'u1')
+      expect(await startRun(deps, PROJECT, 'u1')).toMatchObject({ ok: true })
+    })
   })
 
   it('is refused on a server without a Claude key', async () => {

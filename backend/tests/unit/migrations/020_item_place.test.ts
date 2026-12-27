@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-/** Migration 019 is run by hand in the Supabase SQL editor; this reads it as text. */
-const sql = readFileSync(fileURLToPath(new URL('../../../supabase/migrations/019_item_place.sql', import.meta.url)), 'utf8')
+/** Migration 020 is run by hand in the Supabase SQL editor; this reads it as text. */
+const sql = readFileSync(fileURLToPath(new URL('../../../supabase/migrations/020_item_place.sql', import.meta.url)), 'utf8')
 const code = sql.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n')
 const statements = code.split(';').map((s) => s.trim()).filter((s) => s !== '')
 
-describe('019_item_place.sql', () => {
+describe('020_item_place.sql', () => {
   it('adds one table and closes it to everybody but the backend, and nothing else', () => {
     expect(statements).toHaveLength(2)
     expect(statements[0]).toMatch(/^create table if not exists "Item_Place"/)

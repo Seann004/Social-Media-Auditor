@@ -11,9 +11,9 @@ afterEach(() => {
 })
 
 describe('maxRunsPerProjectPerDay', () => {
-  it('is 5 when EVIDENCE_MAX_RUNS_PER_DAY is not set', () => {
-    expect(DEFAULT_MAX_RUNS_PER_PROJECT_PER_DAY).toBe(5)
-    expect(maxRunsPerProjectPerDay({})).toBe(5)
+  it('is 10 when EVIDENCE_MAX_RUNS_PER_DAY is not set', () => {
+    expect(DEFAULT_MAX_RUNS_PER_PROJECT_PER_DAY).toBe(10)
+    expect(maxRunsPerProjectPerDay({})).toBe(10)
   })
 
   it('uses a whole number from the environment', () => {
@@ -21,8 +21,8 @@ describe('maxRunsPerProjectPerDay', () => {
     expect(maxRunsPerProjectPerDay({ EVIDENCE_MAX_RUNS_PER_DAY: ' 12 ' })).toBe(12)
   })
 
-  it.each(['', '0', '-3', '2.5', 'abc', '1e3', '0x10'])('falls back to 5 for the unusable value %j', (value) => {
-    expect(maxRunsPerProjectPerDay({ EVIDENCE_MAX_RUNS_PER_DAY: value })).toBe(5)
+  it.each(['', '0', '-3', '2.5', 'abc', '1e3', '0x10'])('falls back to 10 for the unusable value %j', (value) => {
+    expect(maxRunsPerProjectPerDay({ EVIDENCE_MAX_RUNS_PER_DAY: value })).toBe(10)
   })
 
   it('never goes above the ceiling, so a typo cannot remove the cost protection', () => {
@@ -53,10 +53,10 @@ describe('the daily cap on starting runs', () => {
     return { started, refusal: null }
   }
 
-  it('refuses after 5 runs by default', async () => {
+  it('refuses after 10 runs by default', async () => {
     const result = await startUntilRefused()
-    expect(result.started).toBe(5)
-    expect(result.refusal).toBe('This project has used its 5 runs for today. Try again tomorrow.')
+    expect(result.started).toBe(10)
+    expect(result.refusal).toBe('This project has used its 10 runs for today. Try again tomorrow.')
   })
 
   it('refuses after the number set in EVIDENCE_MAX_RUNS_PER_DAY, and says that number', async () => {

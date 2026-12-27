@@ -105,9 +105,9 @@ describe('starting an audit', () => {
       await account()
       world.audit.submission.set(P1, 'pending_review')
     }],
-    ['the project has used its runs', 429, 'This project has used its 5 runs for today. Try again tomorrow.', async () => {
+    ['the project has used its runs', 429, 'This project has used its 10 runs for today. Try again tomorrow.', async () => {
       await account()
-      for (let i = 0; i < 5; i += 1) await anAudit({ status: 'failed' })
+      for (let i = 0; i < 10; i += 1) await anAudit({ status: 'failed' })
     }],
     ['the checklist is empty', 409, "This project's checklist has no items.", async () => {
       await account()

@@ -15,7 +15,7 @@ export const ROBOTS_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000]
 export const RUN_TIMEOUT_MS = 900_000
 export const MAX_START_URLS = 10
 export const MAX_CONCURRENT_RUNS = 1
-export const DEFAULT_MAX_RUNS_PER_PROJECT_PER_DAY = 5
+export const DEFAULT_MAX_RUNS_PER_PROJECT_PER_DAY = 10
 /** The most EVIDENCE_MAX_RUNS_PER_DAY may be set to, so a typo cannot remove the cost protection. */
 export const MAX_RUNS_PER_PROJECT_PER_DAY_CEILING = 100
 /** The built-in limit. The running limit comes from maxRunsPerProjectPerDay. */
@@ -169,7 +169,7 @@ export const APP_RUN_MAX_USD = 2
 export const USD_PER_1000_TOKENS = 0.0036
 /** The most any one app run may use, however many items it checks. */
 export const APP_MAX_TOKENS_PER_RUN = Math.floor((APP_RUN_MAX_USD * 1_000) / USD_PER_1000_TOKENS)
-export const APP_MAX_ITEMS_PER_RUN = 10
+export const APP_MAX_ITEMS_PER_RUN = 5
 
 // Step prompt budget
 export const APP_STEP_INPUT_TOKENS = 3_000

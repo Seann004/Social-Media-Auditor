@@ -111,6 +111,7 @@ const EVIDENCE_PATHS = [
   '/projects/:id/sign-in-windows/:windowId/drag',
   '/projects/:id/sign-in-windows/:windowId/done',
   '/projects/:id/app-runs',
+  '/projects/:id/item-places',
   '/projects/:id/evidence-runs/:runId/app-changes',
   '/suggestions/:id/steps',
   '/projects/:id/audits',

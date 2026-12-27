@@ -18,6 +18,7 @@ import { insidePage, liveClickBody, liveDragBody, liveKeysBody, replayLiveInput,
 import { startAppRun } from './appRunStart.js'
 import { setupProjectOf, takeOverAddress, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
 import { INPUT_FAILED } from './appSignInLive.js'
+import { lockReason, missingSetup } from './itemPlace.js'
 import type { AgeGroup, AppStep, TestAccount, TestAccountPatch } from './appTypes.js'
 import { toAppChangeView, toAppSourceView, toAppStepView, toSavedScreensView, toSharedAccountView, toTestAccountView, type SavedScreensView, type SharedFromView } from './appViews.js'
 import type { AuditData, ProjectAccess } from './auditData.js'
@@ -300,6 +301,21 @@ export function createAppRouter(deps: AppRouterDeps): Router {
         secretKeyConfigured: deps.secretKey !== null,
         ...(await savedScreensView(req.params.id, setup)),
       })
+    }),
+  )
+
+  // Where each item can be checked, for the picker. An item that isn't sorted yet is left out.
+  router.get(
+    '/projects/:id/item-places',
+    ...common,
+    onProject(BOTH),
+    route(async (req, res) => {
+      const [items, setup] = await Promise.all([deps.audit.listChecklistItems(req.params.id), setupProjectOf(runDeps, req.params.id)])
+      const accounts = setup?.accounts ?? []
+      const views = items.flatMap(({ id, place }) =>
+        place ? [[id, { group: place.group, part: place.part, why: place.why, lock: lockReason(place), missing: missingSetup(place, accounts) }] as const] : [],
+      )
+      res.json({ places: Object.fromEntries(views) })
     }),
   )
 

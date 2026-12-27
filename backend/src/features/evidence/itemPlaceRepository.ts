@@ -4,7 +4,7 @@ import type { PlaceItem } from './itemPlace.js'
 import type { ItemPlace } from './itemPlaceTypes.js'
 import { readAllRows } from './supabaseRepository.js'
 
-/** Where the sorting of the checklist items is kept, by the fingerprint of an item's text (migration 019). */
+/** Where the sorting of the checklist items is kept, by the fingerprint of an item's text (migration 020). */
 export interface ItemPlaceRepository {
   read(hashes: readonly string[]): Promise<Map<string, ItemPlace>>
   save(places: readonly ItemPlace[], model: string): Promise<void>
