@@ -168,7 +168,6 @@ async function lookInApp(ctx: RunCtx, setup: CheckSetup, item: AssessItem, memor
 
 /** Judges the item from what the visit saw and the screens known before. */
 async function judgeVisit(ctx: RunCtx, setup: CheckSetup, known: ReturnType<typeof knownFor>, { steps, evidenceSteps, stoppedBy, stop }: CheckOutcome): Promise<Pick<Visit, 'judgement' | 'stop'>> {
-  if (ctx.signal.aborted) return { judgement: null, stop: 'timeout' }
   if (stop === 'error' || stop === 'no_account') return { judgement: null, stop: null }
   if (stop !== null && stop !== 'timeout') return { judgement: null, stop }
   const isCutOff = stop === 'timeout' || stoppedBy !== null

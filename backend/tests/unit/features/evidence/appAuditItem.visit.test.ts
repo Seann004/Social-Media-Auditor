@@ -153,6 +153,8 @@ describe('a visit', () => {
     // Only the one that wasn't, and those pages it can't open itself.
     expect(await pathsSaved()).toEqual(['/landing', '/settings', '/settings/privacy', '/settings/privacy'])
     expect([...visited.memory.swept]).toEqual(expect.arrayContaining(SECTIONS.map((path) => `acc-teen|${path}`)))
+    // The items after it are still judged from the saved screen too.
+    expect([...visited.memory.passages.values()].flat().map((p) => p.text)).toContain('Who can see your posts')
   })
 
   it('tells the AI which screens were judged for the item already: the 30 that fit it best, the best last', async () => {
@@ -189,6 +191,14 @@ describe('a visit', () => {
     expect(kit.prompts.at(-1)?.firstStep).toBe(known + 1)
   })
 
+  it('numbers the steps of each item from one', async () => {
+    kit.scripts.i2 = [switchTo('Teen 15'), openPath('/family'), FINISH]
+    kit.scripts.i1 = [switchTo('Teen 15'), openPath('/find'), FINISH]
+    const { memory } = await visit(await open())
+    await visit(memory, POSTS)
+    expect((await stepsOf('i1'))[0].position).toBe(1)
+  })
+
   it('finds and judges with the help pages it searches', async () => {
     const help = await startHelpSite({ search: true })
     try {
@@ -204,7 +214,8 @@ describe('a visit', () => {
 
   it('keeps the sign-ins as the app renewed them, should the server stop right after it', async () => {
     world.social.setMode({ renewSessions: true })
-    kit.scripts.i2 = [switchTo('Teen 15'), openPath('/family'), FINISH, switchTo('Teen 15'), openPath('/family'), FINISH]
+    // The last page of the visit renews the sign-in once more.
+    kit.scripts.i2 = [switchTo('Teen 15'), openPath('/family'), openPath('/landing'), FINISH, switchTo('Teen 15'), openPath('/family'), FINISH]
     const { memory } = await visit(await open())
     const typed = world.social.state().loginAttempts.length
     // A server that starts anew knows only what was stored.
@@ -224,7 +235,7 @@ describe('an account a visit is stopped on', () => {
     expect(visited.setAside).toEqual([{ accountId: 'acc-teen', why: `Teen 15: ${BOT_CHECK}`, for: 'audit' }])
     expect(visited.stop).toBeNull()
     expect(kit.judged).toHaveLength(1)
-    expect(visited.judgement).not.toBeNull()
+    expect((await visited.judgement?.store())?.flags.map((f) => f.type)).toContain('inaccessible')
     expect((await stepsOf('i1')).map((s) => s.line).join('\n')).not.toMatch(/waiting/i)
     expect(await pathsKept(visited.memory)).toEqual(expect.arrayContaining(['/landing', '/settings/privacy']))
   })
@@ -327,6 +338,7 @@ describe('what a visit changed in the app', () => {
     expect(first.leftChanged).toEqual([OTHER, expect.objectContaining({ itemId: 'i2', control: 'Private account', restored: false })])
     expect(isPutBack()).toBe(false)
     const second = await visit(first.memory, FAMILY, { leftChanged: first.leftChanged })
+    expect(kit.prompts.at(-1)?.leftChanged.join('\n')).toContain('"Private account"')
     expect(second.leftChanged).toEqual([OTHER])
     expect(isPutBack()).toBe(true)
   })
@@ -349,11 +361,14 @@ describe('what a visit changed in the app', () => {
         happens()
         return openPath('/family')
       },
+      openPath('/find'),
     ]
     const visited = await visit(await open())
     expect(visited).toMatchObject({ judgement: null, stop })
     expect(kit.judged).toEqual([])
     expect(isPutBack()).toBe(true)
+    // Nothing more was looked at after that.
+    expect(await pathsSaved()).not.toContain('/find')
   })
 
   it('is put back when the database fails in the middle, and the audit is told of that failure', async () => {

@@ -21,7 +21,7 @@ const ASKS = 'The app asks this account to log in.'
 const STILL_ASKS = 'The app still asks this account to log in after its login name and password were typed.'
 const TYPED_TODAY = 'The app asks this account to log in again, and SafetyAudit types a password at most once a day.'
 const CODE = 'The page asks for a 2-factor or login code.'
-const FINISH = { type: 'finish', observations: 'Seen.', evidenceSteps: [] } as const
+const FINISH: ScriptEntry = { type: 'finish', observations: 'Seen.', evidenceSteps: [] }
 const PASSWORDS: Record<string, string> = { 'acc-teen': TEEN_PASSWORD, 'acc-adult': ADULT_PASSWORD }
 
 let world: AppWorld
@@ -255,7 +255,7 @@ describe('runCheck for accounts that must be signed in', () => {
     // Signed out while a page is open that looks the same to everybody, so only the start page can tell.
     const onStep = async (): Promise<void> => {
       const last = (await kit.appRepo.listSteps(RUN.id)).at(-1)?.action
-      if (last?.type === 'open_link' && last.url.endsWith('/settings/about')) signOutEverywhere()
+      if (last?.type === 'open_link' && last.url?.endsWith('/settings/about')) signOutEverywhere()
     }
     const { outcome } = await walk({ onStep })
     const lines = outcome.steps.map((s) => s.line.replace(/^Step \d+ · /, ''))
@@ -429,6 +429,17 @@ describe('runCheck for a check of picked items', () => {
     expect(agent.prompts.length).toBeGreaterThan(2)
     expect(outcome.steps[0].pageId).not.toBeNull()
     expect((await stored()).connection).toBe('connected')
+  })
+
+  it("asks only the start page whether such an account is signed in, not every page the AI opens", async () => {
+    await useAccounts([world.teen], '/blank')
+    await connect(world.teen)
+    const before = typedPasswords()
+    // This page has a "Log in" for everybody, signed in or not.
+    const { outcome } = await check([OPEN_TEEN, openPath('/settings/about'), FINISH, FINISH])
+    expect(outcome.steps.map((s) => s.line.replace(/^Step \d+ · /, '')).slice(0, 2)).toEqual(['Teen 15 · switched to Teen 15 → page /blank opened', 'Teen 15 · opened /settings/about → page /settings/about opened'])
+    expect(outcome.steps.filter((s) => s.line.includes('Log in'))).toEqual([])
+    expect(typedPasswords()).toBe(before)
   })
 
   it("isn't misled by a log-in the AI opened for another account: the start page tells, and nothing is typed", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AssessedItem } from '../../../../src/features/evidence/assess.js'
-import { draftQuotes, type Round } from '../../../../src/features/evidence/runnerAssess.js'
+import { draftQuotes, isProvenAnswer, type Round } from '../../../../src/features/evidence/runnerAssess.js'
 import type { Passage } from '../../../../src/features/evidence/types.js'
 
 /** A quote counts against the slice the AI names, or failing that another slice of the same page; never another page. */
@@ -50,5 +50,27 @@ describe('draftQuotes', () => {
   it('still verifies a quote in the slice it names', () => {
     const [draft] = draftQuotes(result('p2'), sentOf(SLICE_1, SLICE_2), ROUND)
     expect(draft).toMatchObject({ verified: true, passage: SLICE_2 })
+  })
+})
+
+/** Only a proven answer may be filled in without a person. */
+describe('isProvenAnswer', () => {
+  const roundWith = (over: Partial<AssessedItem>): Round => ({
+    selected: [SLICE_2],
+    found: new Map([['i1', 1]]),
+    results: [{ ...result('p2'), suggestedResult: 'yes', evidenceSufficient: true, secondCheckAgreed: true, ...over }],
+  })
+  const isProven = (over: Partial<AssessedItem>): boolean => isProvenAnswer(roundWith(over), { platform: 'TikTok', pages: new Map(), failedPages: [], source: 'app' }, 'i1')
+
+  it.each<[string, Partial<AssessedItem>, boolean]>([
+    ['a yes whose quote was found', {}, true],
+    ['a no whose quote was found', { suggestedResult: 'no' }, true],
+    ['a partially, though a second check agreed', { suggestedResult: 'partially' }, false],
+    ['an item that does not apply', { suggestedResult: 'not_applicable' }, false],
+    ['a yes without a quote', { quotes: [] }, false],
+    ['a yes with one quote that was not found', { quotes: [{ passageId: 'p2', text: QUOTE }, { passageId: 'p2', text: 'Not on any page.' }] }, false],
+    ['a yes nobody checked again', { secondCheckAgreed: undefined }, false],
+  ])('%s: %#', (_what, over, expected) => {
+    expect(isProven(over)).toBe(expected)
   })
 })
