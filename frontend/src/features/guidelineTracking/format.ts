@@ -1,4 +1,4 @@
-import type { ChangeCounts, ChangeType, CheckStatus, Frequency, GuidelineVersion } from './types'
+import type { ChangeCounts, ChangeType, CheckStatus, FoundPdf, Frequency, GuidelineVersion } from './types'
 
 export const CHANGE_ORDER: readonly ChangeType[] = ['added', 'removed', 'modified', 'moved']
 
@@ -24,6 +24,20 @@ export const FREQUENCY_LABEL: Readonly<Record<Frequency, string>> = {
   weekly: 'Every week',
   monthly: 'Every month',
   manual: 'Only when I check',
+}
+
+const FOUND_FLAG: Readonly<Record<NonNullable<FoundPdf['flag']>, { label: string; badge: string }>> = {
+  likely: { label: 'Likely a new version', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
+  older: { label: 'Maybe an older edition', badge: 'bg-blue-50 text-blue-700 ring-blue-200' },
+  part: { label: 'Part of a bigger file', badge: 'bg-amber-50 text-amber-700 ring-amber-200' },
+  unsure: { label: 'Not sure', badge: 'bg-amber-50 text-amber-700 ring-amber-200' },
+  different: { label: 'Different document', badge: 'bg-slate-50 text-slate-600 ring-slate-200' },
+}
+
+/** What a found PDF seems to be. */
+export function foundTone({ flag, problem }: Pick<FoundPdf, 'flag' | 'problem'>): { label: string; badge: string } {
+  if (flag) return FOUND_FLAG[flag]
+  return problem ? { label: 'Could not be read', badge: 'bg-rose-50 text-rose-700 ring-rose-200' } : { label: 'Not read yet', badge: 'bg-slate-50 text-slate-600 ring-slate-200' }
 }
 
 /** Why the frequency cannot be changed during a check. */

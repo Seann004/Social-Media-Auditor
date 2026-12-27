@@ -23,7 +23,9 @@ interface RejectedWebsiteProps extends Rejection {
 /** Why a website was not added: its first check did not work, so later checks would not either. */
 export default function RejectedWebsite({ problem, reason, isChange, uploadTo, onRetry, onLeave }: RejectedWebsiteProps) {
   const box = useRef<HTMLDivElement>(null)
-  useEffect(() => box.current?.scrollIntoView({ block: 'nearest' }), [reason])
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: 'nearest' })
+  }, [reason])
   return (
     <div ref={box} role="alert" className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-3">
       <HandPalmIcon size={16} weight="fill" className="shrink-0 mt-0.5 text-amber-600" aria-hidden />

@@ -1,4 +1,4 @@
-import type { GuidelineCheck, GuidelineSource, GuidelineVersion, TrackingState, VersionComparison } from '../../../../src/features/guidelineTracking/types'
+import type { FoundPdf, GuidelineCheck, GuidelineSource, GuidelineVersion, TrackingState, VersionComparison } from '../../../../src/features/guidelineTracking/types'
 
 export const version = (versionNo: number, over: Partial<GuidelineVersion> = {}): GuidelineVersion => ({
   id: `v${versionNo}`,
@@ -78,4 +78,9 @@ export const comparison = (over: Partial<VersionComparison> = {}): VersionCompar
     },
   ],
   ...over,
+})
+
+export const foundPdf = (id: string, over: Partial<FoundPdf> = {}): FoundPdf => ({
+  id, url: `https://regulator.test/${id}.pdf`, label: `PDF ${id}`, share: 0.6, backShare: 0.6, flag: 'likely', problem: null, tries: 0,
+  status: 'waiting', foundAt: '2026-03-01T09:00:00Z', readAt: '2026-03-01T09:00:00Z', decidedAt: null, ...over,
 })

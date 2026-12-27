@@ -70,17 +70,29 @@ export interface GuidelineOverview {
   lastDetail: string | null
   lastCheckedAt: string | null
   unreviewed: boolean
-  /** A PDF a check found that may be the next edition, waiting for an admin. */
-  possible: PossibleVersion | null
+  /** PDFs that checks found on the website and that wait for an admin. */
+  waitingPdfs: number
 }
 
-/** Its text is only partly like the saved version, so an admin decides. */
-export interface PossibleVersion {
+/** A PDF that the tracked page links to, besides the one that is followed. */
+export interface FoundPdf {
+  id: string
   url: string
   label: string
-  /** How much of the current version's text it keeps, from 0 to 1. */
-  share: number
+  /** How much of the most alike saved version is in it, from 0 to 1. Null while unread. */
+  share: number | null
+  /** How much of it is in that version. */
+  backShare: number | null
+  /** What it seems to be. Null while unread. */
+  flag: 'likely' | 'older' | 'part' | 'unsure' | 'different' | null
+  /** Why it could not be read. */
+  problem: string | null
+  tries: number
+  /** seen_before: it was on the page before the app listed what it finds. used: its text is a saved version. */
+  status: 'waiting' | 'dismissed' | 'used' | 'seen_before'
   foundAt: string
+  readAt: string | null
+  decidedAt: string | null
 }
 
 /** Where a regulator publishes a guideline this app knows. */

@@ -14,7 +14,6 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   previewNewAddress: vi.fn(),
   trackNewGuideline: vi.fn(),
   uploadVersion: vi.fn(),
-  dismissPossible: vi.fn(),
 }))
 
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
@@ -27,7 +26,7 @@ const api = vi.mocked(trackingApi)
 const guideline = (id: string, name: string, over = {}) => ({ id, name, shortName: id, version: '1', description: '', source: '', categories: [], itemCount: 3, lastUpdated: '', ...over })
 const overview = (guidelineId: string, over: Partial<GuidelineOverview> = {}): GuidelineOverview => ({
   guidelineId, versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: `https://www.${guidelineId.toLowerCase()}.test/code`, frequency: 'weekly',
-  nextCheckAt: '2030-03-08T09:00:00Z', lastStatus: 'unchanged', lastDetail: 'No change since the last version.', lastCheckedAt: '2026-03-01T09:00:00Z', unreviewed: false, waitingPdfs: 0, possible: null, ...over,
+  nextCheckAt: '2030-03-08T09:00:00Z', lastStatus: 'unchanged', lastDetail: 'No change since the last version.', lastCheckedAt: '2026-03-01T09:00:00Z', unreviewed: false, waitingPdfs: 0, ...over,
 })
 const known = { guidelineId: 'G3', title: 'The Risk Code', publisher: 'The Commission', url: 'https://commission.test/risk.pdf', words: ['risk mitigation code'], note: null }
 
@@ -301,64 +300,23 @@ describe('WebsitesPage', () => {
     expect(await within(await row('Children Code')).findByText('New version')).toBeInTheDocument()
   })
 
-  describe('a possible new version', () => {
-    const possible = { url: 'https://www.g2.test/code-v3-draft.pdf', label: 'Privacy Code version 3 draft', share: 0.32, foundAt: '2026-12-26T08:00:00Z' }
+  describe('PDFs that wait for a decision', () => {
     beforeEach(() => {
-      api.fetchOverview.mockResolvedValue([overview('G1'), overview('G2', { possible })])
+      api.fetchOverview.mockResolvedValue([overview('G1'), overview('G2', { waitingPdfs: 3 })])
     })
 
-    it('is shown on its website, with the PDF and how much it keeps, and counts as needing a look', async () => {
-      open()
-      const it2 = await row('Privacy Code')
-      expect(await within(it2).findByText('Possible new version')).toBeInTheDocument()
-      expect(within(it2).getByRole('link', { name: /Privacy Code version 3 draft/ })).toHaveAttribute('href', possible.url)
-      expect(within(it2).getByRole('link', { name: /Privacy Code version 3 draft/ })).toHaveAttribute('target', '_blank')
-      expect(it2).toHaveTextContent("keeps 32% of the current version's text")
-      expect(await row('Children Code')).not.toHaveTextContent('Possible new version')
-      expect(within(screen.getByRole('group', { name: 'Which websites' })).getByRole('button', { name: /^Needs a look 1/ })).toBeInTheDocument()
+    it.each(['admin', 'head_auditor'] as const)('are counted on their website, with the way to them (%s)', async (role) => {
+      open(role)
+      const link = await within(await row('Privacy Code')).findByRole('link', { name: '3 PDFs to look at' })
+      expect(link).toHaveAttribute('href', '/guidelines/G2/versions')
+      expect(await row('Children Code')).not.toHaveTextContent('to look at')
     })
 
-    it('Accept follows that PDF through the tracking, says what was found, and the box goes', async () => {
-      api.trackAddress.mockResolvedValue({ check: check({ status: 'new_version', detail: 'The document changed. A new version was saved.' }), state: state() })
+    it('make the website one that needs a look', async () => {
       const user = open()
-      const it2 = await row('Privacy Code')
-      api.fetchOverview.mockResolvedValue([overview('G1'), overview('G2')])
-      await user.click(await within(it2).findByRole('button', { name: 'Accept' }))
-      expect(api.trackAddress).toHaveBeenCalledWith('G2', { url: 'https://www.g2.test/code', mode: 'link', documentUrl: possible.url, frequency: 'weekly' })
-      expect(await screen.findByRole('status')).toHaveTextContent('Privacy Code: The document changed. A new version was saved.')
-      await waitFor(() => expect(screen.queryByText('Possible new version')).not.toBeInTheDocument())
-    })
-
-    it('Not this one forgets it, and the box goes', async () => {
-      api.dismissPossible.mockResolvedValue({ state: state() })
-      const user = open()
-      const it2 = await row('Privacy Code')
-      api.fetchOverview.mockResolvedValue([overview('G1'), overview('G2')])
-      await user.click(await within(it2).findByRole('button', { name: 'Not this one' }))
-      expect(api.dismissPossible).toHaveBeenCalledWith('G2')
-      await waitFor(() => expect(screen.queryByText('Possible new version')).not.toBeInTheDocument())
-    })
-
-    it('says why when a button fails, and keeps the box', async () => {
-      api.dismissPossible.mockRejectedValue(new Error('The server did not answer.'))
-      const user = open()
-      await user.click(await within(await row('Privacy Code')).findByRole('button', { name: 'Not this one' }))
-      expect(await screen.findByRole('status')).toHaveTextContent('Privacy Code: The server did not answer.')
-      expect(screen.getByText('Possible new version')).toBeInTheDocument()
-    })
-
-    it('is shown to a head auditor without the buttons', async () => {
-      open('head_auditor')
-      const it2 = await row('Privacy Code')
-      expect(await within(it2).findByText('Possible new version')).toBeInTheDocument()
-      expect(within(it2).queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
-      expect(within(it2).queryByRole('button', { name: 'Not this one' })).not.toBeInTheDocument()
-    })
-
-    it('lets its buttons wrap under the text on a narrow screen', async () => {
-      open()
-      const box = await within(await row('Privacy Code')).findByRole('group', { name: 'Possible new version' })
-      expect(box.className).toMatch(/flex-wrap/)
+      await within(await row('Privacy Code')).findByText('3 PDFs to look at')
+      await user.click(screen.getByRole('button', { name: /^Needs a look 1/ }))
+      expect(screen.getAllByRole('listitem').map((r) => r.getAttribute('aria-label'))).toEqual(['Privacy Code'])
     })
   })
 })

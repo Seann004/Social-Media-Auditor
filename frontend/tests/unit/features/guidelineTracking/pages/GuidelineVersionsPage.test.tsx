@@ -18,13 +18,14 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   deleteVersion: vi.fn(),
   fetchVersionFile: vi.fn(),
   fetchKnownSources: vi.fn(),
+  fetchFoundPdfs: vi.fn(),
   fetchChecklistVersions: vi.fn(),
 }))
 
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
 import GuidelineVersionsPage from '../../../../../src/features/guidelineTracking/pages/GuidelineVersionsPage'
 import { useStore } from '../../../../../src/store/useStore'
-import { check, EMPTY, source, state, version } from '../sample'
+import { check, EMPTY, foundPdf, source, state, version } from '../sample'
 
 const api = vi.mocked(trackingApi)
 
@@ -59,6 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.fetchTracking.mockResolvedValue(state())
   api.fetchKnownSources.mockResolvedValue([])
+  api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [] })
   api.fetchChecklistVersions.mockResolvedValue({ versions: [], draft: null, next: '1.0' })
 })
 
@@ -66,7 +68,7 @@ describe('GuidelineVersionsPage', () => {
   it('shows the tracked address, how often it is checked and the last result', async () => {
     open()
     expect(await screen.findByRole('heading', { name: 'Children Code' })).toBeInTheDocument()
-    const card = await screen.findByRole('region', { name: 'Official source' })
+    const card = await screen.findByRole('region', { name: 'Tracking settings' })
     expect(within(card).getByRole('link', { name: /regulator\.test\/guidelines/ })).toHaveAttribute('href', 'https://regulator.test/guidelines')
     expect(within(card).getByText('The code (PDF)')).toBeInTheDocument()
     expect(within(card).getByText('Every week')).toBeInTheDocument()
@@ -248,7 +250,7 @@ describe('GuidelineVersionsPage', () => {
     const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockReturnValue(Promise.resolve() as never)
     api.previewAddress.mockRejectedValue(new trackingApi.TrackingApiError(422, 'This address was not found.'))
     const user = open()
-    await user.click(await screen.findByRole('button', { name: 'Change' }))
+    await user.click(await screen.findByRole('button', { name: 'Change website' }))
     await user.click(screen.getByRole('button', { name: 'Open address' }))
     const alert = await within(screen.getByRole('dialog')).findByRole('alert')
     expect(scrolled.mock.contexts).toContain(alert)
@@ -261,7 +263,7 @@ describe('GuidelineVersionsPage', () => {
   it('can be closed while a slow website is opening, because nothing is saved yet', async () => {
     api.previewAddress.mockReturnValue(new Promise(() => {}))
     const user = open()
-    await user.click(await screen.findByRole('button', { name: 'Change' }))
+    await user.click(await screen.findByRole('button', { name: 'Change website' }))
     await user.click(screen.getByRole('button', { name: 'Open address' }))
     expect(within(screen.getByRole('dialog')).getByRole('status')).toHaveTextContent(/can take a minute/i)
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -281,7 +283,7 @@ describe('GuidelineVersionsPage', () => {
   it('uploads an earlier edition', async () => {
     api.uploadVersion.mockResolvedValue({ version: version(1), state: state() })
     const user = open()
-    await user.click(await screen.findByRole('button', { name: 'Upload a version' }))
+    await user.click(await screen.findByRole('button', { name: 'Upload new version' }))
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByRole('button', { name: 'Upload' })).toBeDisabled()
     const file = new File(['%PDF-1.4'], '2020.pdf', { type: 'application/pdf' })
@@ -292,10 +294,49 @@ describe('GuidelineVersionsPage', () => {
     expect(api.uploadVersion).toHaveBeenCalledWith('G1', { file, label: '2020 edition', placement: 'oldest' })
   })
 
+  it('keeps the upload with the version history, apart from the tracking settings', async () => {
+    api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [foundPdf('p1', { label: 'Code, version 3' })] })
+    open()
+    const history = await screen.findByRole('region', { name: 'Version history' })
+    expect(within(history).getByRole('button', { name: 'Upload new version' })).toBeInTheDocument()
+    const settings = screen.getByRole('region', { name: 'Tracking settings' })
+    expect(within(settings).queryByRole('button', { name: /Upload/ })).not.toBeInTheDocument()
+    expect(await within(settings).findByRole('listitem', { name: 'Code, version 3' })).toBeInTheDocument()
+  })
+
+  it('asks before it saves an upload that seems to be another document', async () => {
+    api.uploadVersion
+      .mockRejectedValueOnce(new trackingApi.TrackingApiError(409, 'This PDF has only 12% of the text of a saved version. It may be another document.', { share: 0.12, needsAnyway: true }))
+      .mockResolvedValueOnce({ version: version(3), state: state({ versions: [version(3), version(2), version(1)] }) })
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Upload new version' }))
+    const dialog = within(screen.getByRole('dialog'))
+    const file = new File(['%PDF-1.4'], 'other.pdf', { type: 'application/pdf' })
+    await user.upload(dialog.getByLabelText(/PDF file/), file)
+    await user.click(dialog.getByRole('button', { name: 'Upload' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('only 12% of the text')
+    await user.click(dialog.getByRole('button', { name: 'Upload anyway' }))
+    expect(api.uploadVersion).toHaveBeenLastCalledWith('G1', { file, label: '', placement: 'newest', anyway: true })
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved as version 3.')
+  })
+
+  it('asks again from the start when another file is chosen after the warning', async () => {
+    api.uploadVersion.mockRejectedValue(new trackingApi.TrackingApiError(409, 'It may be another document.', { share: 0.12, needsAnyway: true }))
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Upload new version' }))
+    const dialog = within(screen.getByRole('dialog'))
+    await user.upload(dialog.getByLabelText(/PDF file/), new File(['a'], 'a.pdf', { type: 'application/pdf' }))
+    await user.click(dialog.getByRole('button', { name: 'Upload' }))
+    await dialog.findByRole('button', { name: 'Upload anyway' })
+    await user.upload(dialog.getByLabelText(/PDF file/), new File(['b'], 'b.pdf', { type: 'application/pdf' }))
+    expect(dialog.getByRole('button', { name: 'Upload' })).toBeEnabled()
+    expect(dialog.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('refuses a file that is not a PDF before sending it', async () => {
     const user = userEvent.setup({ applyAccept: false })
     open()
-    await user.click(await screen.findByRole('button', { name: 'Upload a version' }))
+    await user.click(await screen.findByRole('button', { name: 'Upload new version' }))
     await user.upload(screen.getByLabelText(/PDF file/), new File(['x'], 'notes.docx'))
     expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent(/notes\.docx.*not a PDF/)
     expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled()
@@ -374,7 +415,7 @@ describe('GuidelineVersionsPage', () => {
 
     it('opens the upload from a reminder, with the official address to look at', async () => {
       const user = open('admin', '?upload=1')
-      const dialog = within(await screen.findByRole('dialog', { name: 'Upload a version' }))
+      const dialog = within(await screen.findByRole('dialog', { name: 'Upload new version' }))
       expect(dialog.getByRole('link', { name: /regulator\.test\/guidelines/ })).toHaveAttribute('href', 'https://regulator.test/guidelines')
       await user.click(dialog.getByRole('button', { name: 'Cancel' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -387,7 +428,7 @@ describe('GuidelineVersionsPage', () => {
       await user.click(await screen.findByRole('button', { name: 'Check now' }))
       expect(await screen.findByRole('status')).toBeInTheDocument()
       await user.click(screen.getByRole('link', { name: 'Reminder about another' }))
-      expect(await screen.findByRole('dialog', { name: 'Upload a version' })).toBeInTheDocument()
+      expect(await screen.findByRole('dialog', { name: 'Upload new version' })).toBeInTheDocument()
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
       expect(api.fetchTracking).toHaveBeenLastCalledWith('G2', expect.anything())
     })

@@ -423,5 +423,5 @@ test('a link from an email opens after the sign-in', async ({ page }) => {
   await page.getByLabel('Email').fill(ADMIN.userEmail)
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: /sign in/i }).click()
-  await expect(page.getByRole('dialog', { name: 'Upload a version' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Upload new version' })).toBeVisible()
 })

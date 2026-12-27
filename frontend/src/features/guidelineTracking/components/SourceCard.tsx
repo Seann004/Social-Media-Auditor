@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ArrowSquareOutIcon, ArrowsClockwiseIcon, GlobeIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { checkTone, FREQUENCY_LABEL, shownTime, WAIT_FOR_CHECK } from '../format'
@@ -15,6 +16,8 @@ interface SourceCardProps {
   onFrequency: (frequency: Frequency) => Promise<void>
   onSetUp: () => void
   onStop: () => void
+  /** The PDFs that checks found, below the settings. */
+  children?: ReactNode
 }
 
 const isDue = (source: GuidelineSource): boolean => source.nextCheckAt !== null && new Date(source.nextCheckAt).getTime() <= Date.now()
@@ -24,7 +27,7 @@ function nextCheckText(source: GuidelineSource): string {
   return isDue(source) ? 'Within a few minutes' : shownTime(source.nextCheckAt)
 }
 
-function Fact({ name, children }: { name: string; children: React.ReactNode }) {
+function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-2xs text-slate-500">{name}</dt>
@@ -34,17 +37,17 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
 }
 
 /** Where the official document is, how often it is checked, and how the last check went. */
-export default function SourceCard({ source, publisher, isAdmin, checking, onCheck, onFrequency, onSetUp, onStop }: SourceCardProps) {
+export default function SourceCard({ source, publisher, isAdmin, checking, onCheck, onFrequency, onSetUp, onStop, children }: SourceCardProps) {
   return (
     <section aria-labelledby="source-title" className={`${CARD} p-5 md:p-6`}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h2 id="source-title" className="flex items-center gap-2 text-base font-semibold text-slate-900">
-          <GlobeIcon size={18} className="text-blue-600" aria-hidden />Official source
+          <GlobeIcon size={18} className="text-blue-600" aria-hidden />Tracking settings
         </h2>
         {isAdmin && source && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="ghost" size="xs" onClick={onStop} disabled={checking}>Stop tracking</Button>
-            <Button variant="secondary" size="xs" onClick={onSetUp} disabled={checking}>Change</Button>
+            <Button variant="secondary" size="xs" onClick={onSetUp} disabled={checking}>Change website</Button>
             <Button size="xs" onClick={onCheck} disabled={checking}>
               <ArrowsClockwiseIcon size={14} weight="bold" className={checking ? 'animate-spin' : ''} aria-hidden />
               {checking ? 'Checking…' : 'Check now'}
@@ -53,6 +56,7 @@ export default function SourceCard({ source, publisher, isAdmin, checking, onChe
         )}
       </div>
       {source ? <Tracked source={source} isAdmin={isAdmin} checking={checking} onFrequency={onFrequency} /> : <Untracked publisher={publisher} isAdmin={isAdmin} onSetUp={onSetUp} />}
+      {source && children}
     </section>
   )
 }

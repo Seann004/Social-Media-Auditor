@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
@@ -9,6 +9,7 @@ import ChecklistVersionDialog from '../components/ChecklistVersionDialog'
 import ChecklistVersionGroup from '../components/ChecklistVersionGroup'
 import CheckLog from '../components/CheckLog'
 import { ErrorNote } from '../components/Dialog'
+import FoundPdfs from '../components/FoundPdfs'
 import NewVersionNotice from '../components/NewVersionNotice'
 import { BackLink } from '../components/PageHeader'
 import SourceCard from '../components/SourceCard'
@@ -39,7 +40,7 @@ function VersionsOf({ id }: { id: string }) {
   const [params, setParams] = useSearchParams()
   const suggested = useKnownSources(isAdmin).get(id)
   const [dialog, setDialog] = useState<OpenDialog | null>(null)
-  const [busy, setBusy] = useState<'check' | 'review' | null>(null)
+  const [busy, setBusy] = useState<'check' | 'review' | 'found' | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [checklist, setChecklist] = useState<ChecklistVersionList | null>(null)
   const [viewing, setViewing] = useState<ChecklistVersionSummary | null>(null)
@@ -105,6 +106,8 @@ function VersionsOf({ id }: { id: string }) {
     }
   }
 
+  const onFoundWorking = useCallback((isWorking: boolean) => setBusy(isWorking ? 'found' : null), [])
+
   const check = () => run('check', async () => {
     const done = await checkNow(id)
     tell(done.check)
@@ -119,11 +122,6 @@ function VersionsOf({ id }: { id: string }) {
           <h1 className="text-2xl font-semibold text-slate-900 tracking-tight break-words">{guideline?.name ?? 'Guideline'}</h1>
           <p className="text-slate-500 text-sm mt-1">The official document, its versions and what changed between them</p>
         </div>
-        {isAdmin && state && (
-          <Button variant="secondary" onClick={() => setDialog({ kind: 'upload' })} disabled={busy !== null}>
-            <UploadSimpleIcon size={16} aria-hidden />Upload a version
-          </Button>
-        )}
       </div>
 
       {error && (
@@ -143,10 +141,20 @@ function VersionsOf({ id }: { id: string }) {
           <ChecklistCard guidelineId={id} isAdmin={isAdmin} />
           <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} onCheck={check}
             onFrequency={async (frequency) => setState((await setFrequency(id, frequency)).state)}
-            onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })} />
+            onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })}>
+            <FoundPdfs guidelineId={id} isAdmin={isAdmin} disabled={busy !== null} checkId={state.checks[0]?.id ?? null} onWorking={onFoundWorking}
+              onSaved={(after, text) => { setState(after); setOutcome({ failed: false, text }) }} />
+          </SourceCard>
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_24rem] gap-5 items-start">
             <section aria-labelledby="history-title" className={CARD}>
-              <h2 id="history-title" className="text-base font-semibold text-slate-900 px-5 md:px-6 py-4 border-b border-slate-100">Version history</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 md:px-6 py-4 border-b border-slate-100">
+                <h2 id="history-title" className="text-base font-semibold text-slate-900">Version history</h2>
+                {isAdmin && (
+                  <Button variant="secondary" size="xs" onClick={() => setDialog({ kind: 'upload' })} disabled={busy !== null}>
+                    <UploadSimpleIcon size={14} aria-hidden />Upload new version
+                  </Button>
+                )}
+              </div>
               {state.versions.length === 0 ? (
                 <p className="text-sm text-slate-500 px-5 md:px-6 py-8 text-center">
                   No PDF version is saved yet. {isAdmin ? 'Track the web address above, or upload the PDF.' : 'An admin can track its web address or upload the PDF.'}

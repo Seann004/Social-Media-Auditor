@@ -1,7 +1,7 @@
 import { BASE_URL } from '../../lib/db'
 import { useStore } from '../../store/useStore'
 import type {
-  BlockedBy, Frequency,
+  BlockedBy, FoundPdf, Frequency,
   ChecklistDraft, ChecklistVersionList, DraftQuestionEdit, NewDraftQuestion, SavedChecklistVersion, VersionQuestion,
   GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
 } from './types'
@@ -112,8 +112,16 @@ export const trackNewGuideline = (name: string, request: TrackRequest) =>
   call<Checked & { guidelineId: string }>('/guideline-tracking/guidelines', { method: 'POST', json: { name, ...request } })
 export const setFrequency = (guidelineId: string, frequency: Frequency) => call<Changed>(`${of(guidelineId)}/tracking`, { method: 'PATCH', json: { frequency } })
 export const stopTracking = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking`, { method: 'DELETE' })
-export const dismissPossible = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking/possible`, { method: 'DELETE' })
 export const checkNow = (guidelineId: string) => call<Checked>(`${of(guidelineId)}/tracking/check`, { method: 'POST' })
+
+type Found = { foundPdfs: FoundPdf[] }
+const foundPath = (guidelineId: string, foundId: string) => `${of(guidelineId)}/found-pdfs/${encodeURIComponent(foundId)}`
+export const fetchFoundPdfs = (guidelineId: string, signal?: AbortSignal) => call<Found>(`${of(guidelineId)}/found-pdfs`, { signal })
+/** Saves a found PDF as the newest or as the earliest version. */
+export const acceptFoundPdf = (guidelineId: string, foundId: string, as: UploadRequest['placement']) =>
+  call<Found & Changed>(`${foundPath(guidelineId, foundId)}/use`, { method: 'POST', json: { as } })
+export const dismissFoundPdf = (guidelineId: string, foundId: string) => call<Found>(`${foundPath(guidelineId, foundId)}/dismiss`, { method: 'POST' })
+export const bringBackFoundPdf = (guidelineId: string, foundId: string) => call<Found>(`${foundPath(guidelineId, foundId)}/back`, { method: 'POST' })
 
 export function uploadVersion(guidelineId: string, { file, label, placement, anyway }: UploadRequest) {
   const query = new URLSearchParams({ fileName: file.name, label, placement, ...(anyway ? { anyway: 'true' } : {}) })

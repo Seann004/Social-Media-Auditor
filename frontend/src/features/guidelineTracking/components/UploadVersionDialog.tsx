@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import Button from '../../../components/ui/Button'
 import { guidelineFileTypeError } from '../../generator/fileType'
-import { messageOf } from '../api'
+import { messageOf, TrackingApiError } from '../api'
 import { fileSize } from '../format'
 import type { UploadRequest } from '../types'
 import Dialog, { ErrorNote } from './Dialog'
@@ -29,11 +29,14 @@ export default function UploadVersionDialog({ hasVersions, sourceUrl, onUpload, 
   const [placement, setPlacement] = useState<UploadRequest['placement']>('newest')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** It seems to be another document: only a second yes saves it. */
+  const [warning, setWarning] = useState<string | null>(null)
 
   function choose(chosen: File | undefined) {
     const problem = chosen ? problemWith(chosen) : null
     setFile(chosen && !problem ? chosen : null)
     setError(problem)
+    setWarning(null)
   }
 
   async function upload(e: FormEvent) {
@@ -42,24 +45,25 @@ export default function UploadVersionDialog({ hasVersions, sourceUrl, onUpload, 
     setBusy(true)
     setError(null)
     try {
-      await onUpload({ file, label: label.trim(), placement })
+      await onUpload({ file, label: label.trim(), placement, ...(warning ? { anyway: true } : {}) })
       onClose()
     } catch (err) {
-      setError(messageOf(err))
+      if (err instanceof TrackingApiError && err.needsAnyway) setWarning(err.message)
+      else setError(messageOf(err))
       setBusy(false)
     }
   }
 
   return (
     <Dialog
-      title="Upload a version"
+      title="Upload new version"
       onClose={onClose}
       busy={busy}
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button type="submit" form={formId} size="sm" disabled={!file || busy} title={file ? undefined : 'Choose a PDF file first'}>
-            {busy ? 'Reading the document…' : 'Upload'}
+            {busy ? 'Reading the document…' : warning ? 'Upload anyway' : 'Upload'}
           </Button>
         </>
       }
@@ -97,12 +101,18 @@ export default function UploadVersionDialog({ hasVersions, sourceUrl, onUpload, 
                 ['oldest', 'Earlier than every version here', 'It becomes version 1, so later versions can be compared with it.'],
               ] as const).map(([value, title, hint]) => (
                 <label key={value} className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer">
-                  <input type="radio" name={`${formId}-place`} checked={placement === value} onChange={() => setPlacement(value)} className="mt-1.5 accent-blue-600" />
+                  <input type="radio" name={`${formId}-place`} checked={placement === value} onChange={() => { setPlacement(value); setWarning(null) }} className="mt-1.5 accent-blue-600" />
                   <span>{title}<span className="block text-2xs text-slate-500">{hint}</span></span>
                 </label>
               ))}
             </div>
           </fieldset>
+        )}
+        {warning && (
+          <div role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5">
+            <p className="font-semibold">Is this the right document?</p>
+            <p className="mt-1 break-words">{warning}</p>
+          </div>
         )}
         {error && <ErrorNote>{error}</ErrorNote>}
       </form>
