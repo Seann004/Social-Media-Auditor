@@ -124,6 +124,18 @@ describe('starting a job', () => {
     expect(jobs.start).toHaveBeenCalledWith(U.admin, { text: 'Article 5. Providers must verify age.', platform: 'Gaming' })
   })
 
+  it('starts without a platform when none is sent', async () => {
+    const { app, jobs } = appWith(KEY_ENV)
+    expect((await start(app, { text: 'Article 5.' })).status).toBe(202)
+    expect(jobs.start).toHaveBeenCalledWith(U.admin, { text: 'Article 5.' })
+  })
+
+  it('starts without a platform when a blank one is sent', async () => {
+    const { app, jobs } = appWith(KEY_ENV)
+    expect((await start(app, { text: 'Article 5.', platform: '   ' })).status).toBe(202)
+    expect(jobs.start).toHaveBeenCalledWith(U.admin, { text: 'Article 5.' })
+  })
+
   it('returns the running job with 200 when the admin starts again', async () => {
     const jobs = fakeJobs()
     jobs.start.mockReturnValue({ jobId: 'job-1', alreadyRunning: true })

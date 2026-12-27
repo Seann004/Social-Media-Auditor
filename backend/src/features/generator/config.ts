@@ -15,3 +15,8 @@ export function costUsd(inputTokens: number, outputTokens: number): number {
     (inputTokens * WHOLE_DOCUMENT_PRICES.inputPerMTok + outputTokens * WHOLE_DOCUMENT_PRICES.outputPerMTok) / 1_000_000
   return Math.round(usd * 10_000) / 10_000
 }
+
+/** The review pass: a second request that checks the draft checks against the definition. */
+export const REVIEW_EFFORT = 'medium' as const
+export const REVIEW_MAX_TOKENS = 64_000
+export const REVIEW_TIMEOUT_MS = 15 * 60_000

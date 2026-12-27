@@ -21,6 +21,7 @@ const RESULT: WholeDocumentResult = {
     categories: { total: 0, oneItem: [] },
     severity: { critical: 0, major: 0, minor: 0 },
   },
+  review: { status: 'reviewed', answeredBy: null, checked: 0, split: 0, splitInto: 0, severitiesChanged: 0, ignored: 0 },
 }
 const INPUT = { text: 'Article 5. Providers must verify the age of every user.', platform: 'Social media' }
 

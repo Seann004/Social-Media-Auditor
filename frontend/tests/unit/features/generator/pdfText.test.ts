@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanPdfText, pageLines } from '../../../../src/features/generator/pdfText'
+import { cleanPdfText, pageLines, sizedPageLines, type PdfLine } from '../../../../src/features/generator/pdfText'
 
 /** The PDF text keeps its lines and loses page furniture before it is sent for extraction. */
 const at = (str: string, y: number) => ({ str, hasEOL: false, transform: [1, 0, 0, 1, 72, y] })
@@ -83,5 +83,59 @@ describe('cleanPdfText', () => {
 
   it('separates pages with a blank line and leaves out empty pages', () => {
     expect(cleanPdfText([['Page one.'], [], ['Page three.']])).toBe('Page one.\n\nPage three.')
+  })
+})
+
+/** A piece of text in a given type size (points), on a given height of the page. */
+const sized = (str: string, size: number, y: number) => ({ str, hasEOL: false, transform: [size, 0, 0, size, 72, y] })
+const body = (text: string): PdfLine => ({ text, size: 11 })
+const small = (text: string): PdfLine => ({ text, size: 9 })
+
+describe('sizedPageLines', () => {
+  it('gives a line the size of most of its characters', () => {
+    const lines = sizedPageLines([sized('Providers must verify', 11, 700), sized('35', 7, 700), sized('the age of users.', 11, 700)])
+    expect(lines).toEqual([{ text: 'Providers must verify 35 the age of users.', size: 11 }])
+  })
+
+  it('gives the same texts as pageLines', () => {
+    const runs = [sized('First', 11, 700), sized('line', 11, 700), sized('Second line', 9, 680)]
+    expect(sizedPageLines(runs).map((line) => line.text)).toEqual(pageLines(runs))
+  })
+})
+
+describe('cleanPdfText: footnotes', () => {
+  it('drops a footnote marker set in small type, and keeps a number in body type', () => {
+    expect(cleanPdfText([[body('Providers must verify'), small('35'), body('the age of users.')]])).toBe('Providers must verify\nthe age of users.')
+    expect(cleanPdfText([[body('Providers must verify'), body('35'), body('the age of users.')]])).toBe('Providers must verify\n35\nthe age of users.')
+  })
+
+  it('moves a footnote block at the foot of a page after all pages, so a passage runs on across the page break', () => {
+    const pages = [
+      [body('Providers must verify'), small('35 Art. 8.'), small('36 Rec. 38.')],
+      [body('the age of every user.'), small('37 Art. 12.')],
+    ]
+    expect(cleanPdfText(pages)).toBe(
+      'Providers must verify\n\nthe age of every user.\n\nFootnotes\n35 Art. 8.\n36 Rec. 38.\n37 Art. 12.',
+    )
+  })
+
+  it('drops a small-type running footer as page furniture instead of moving it to the footnotes', () => {
+    const pages = [1, 2, 3, 4].map((n) => [body(`Rule ${letter(n)} one is long enough.`), body(`Rule ${letter(n)} two is long enough.`), small(`Guidelines 03/2022 | page ${n}`)])
+    expect(cleanPdfText(pages)).not.toContain('Guidelines 03/2022')
+    expect(cleanPdfText(pages)).not.toContain('Footnotes')
+  })
+
+  it('keeps a page set entirely in small type where it is', () => {
+    const pages = [[body('Rule one.')], [small('Table: age band'), small('Under 13')], [body('Rule two.')]]
+    expect(cleanPdfText(pages)).toBe('Rule one.\n\nTable: age band\nUnder 13\n\nRule two.')
+  })
+
+  it('keeps small lines that come before body text at the foot of a page', () => {
+    expect(cleanPdfText([[body('Rule one.'), small('A small note.'), body('Rule two.')]])).toBe('Rule one.\nA small note.\nRule two.')
+  })
+
+  it('gives the same text as plain lines when nothing is set in smaller type', () => {
+    const texts = [['Rule a one.', 'Rule a two.'], ['Rule b one.', '12']]
+    expect(cleanPdfText(texts.map((page) => page.map(body)))).toBe(cleanPdfText(texts))
   })
 })

@@ -55,12 +55,12 @@ export function useWholeDocumentJob(pollMs = 3000) {
   )
 
   const start = useCallback(
-    async (text: string, platform: string) => {
+    async (text: string) => {
       stop()
       const gen = generation.current
       setState({ kind: 'running', startedAt: Date.now() })
       try {
-        const { jobId } = await startWholeDocument(text, platform)
+        const { jobId } = await startWholeDocument(text)
         if (gen === generation.current) poll(jobId, gen)
       } catch (err) {
         if (gen === generation.current) setState(failedFrom(err))

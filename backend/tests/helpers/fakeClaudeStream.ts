@@ -28,6 +28,8 @@ export interface FakeClaude {
   baseURL: string
   bodies: Record<string, unknown>[]
   answer: (next: FakeAnswer) => void
+  /** Answers for the next requests, in order; after them every request gets the `answer` default. */
+  queue: (...answers: FakeAnswer[]) => void
   close: () => Promise<void>
 }
 
@@ -77,18 +79,20 @@ function writeStream(res: ServerResponse, reply: StreamReply, model: string): vo
 export async function startFakeClaude(): Promise<FakeClaude> {
   const bodies: Record<string, unknown>[] = []
   let next: FakeAnswer = streamReply('{"items":[]}')
+  const queued: FakeAnswer[] = []
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     let raw = ''
     req.on('data', (chunk) => (raw += chunk))
     req.on('end', () => {
       const body = JSON.parse(raw || '{}') as Record<string, unknown>
       bodies.push(body)
-      if (next.kind === 'error') {
-        res.writeHead(next.status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ type: 'error', error: { type: next.type, message: next.message } }))
+      const reply = queued.shift() ?? next
+      if (reply.kind === 'error') {
+        res.writeHead(reply.status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ type: 'error', error: { type: reply.type, message: reply.message } }))
         return
       }
-      writeStream(res, next, String(body.model ?? 'claude-sonnet-5-5'))
+      writeStream(res, reply, String(body.model ?? 'claude-sonnet-5-5'))
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -97,6 +101,9 @@ export async function startFakeClaude(): Promise<FakeClaude> {
     bodies,
     answer: (a) => {
       next = a
+    },
+    queue: (...answers) => {
+      queued.push(...answers)
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }

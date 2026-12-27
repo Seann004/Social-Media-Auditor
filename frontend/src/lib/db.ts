@@ -484,7 +484,7 @@ export async function createUser(user: {
   })
 }
 
-export async function processTextChunk(textChunk: string, platform: string): Promise<{
+export async function processTextChunk(textChunk: string, platform?: string): Promise<{
   items: any[]
   _aiUsed: boolean
   _fallbackReason?: string
@@ -495,7 +495,7 @@ export async function processTextChunk(textChunk: string, platform: string): Pro
   })
 }
 
-export async function mergeChecklistItems(items: any[], platform: string): Promise<{
+export async function mergeChecklistItems(items: any[], platform?: string): Promise<{
   name: string
   shortName: string
   categories: string[]

@@ -549,14 +549,14 @@ describe('GeneratorPage Excel import (other layouts)', () => {
 describe('GeneratorPage PDF import (Quick draft, no Claude key)', () => {
   beforeEach(() => { vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockResolvedValue(NO_KEY) })
 
-  it('reads every page, sends each chunk to the AI with the platform, merges, and shows the result', async () => {
+  it('reads every page, sends each chunk to the AI without a platform, merges, and shows the result', async () => {
     getDocument.mockReturnValue(pdfOf([['Children must', 'verify age.'], ['Profiles are private.']]))
     const { container } = mount()
     await uploadPdfQuick(container)
     expect(await screen.findByText('1. Ask for age at sign-up')).toBeInTheDocument()
     expect(db.processTextChunk).toHaveBeenCalledTimes(1)
-    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.\n\nProfiles are private.', 'TikTok')
-    expect(db.mergeChecklistItems).toHaveBeenCalledWith([{ text: 'raw' }], 'TikTok')
+    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.\n\nProfiles are private.')
+    expect(db.mergeChecklistItems).toHaveBeenCalledWith([{ text: 'raw' }])
     expect(screen.getByText('KIDS-CODE-20')).toBeInTheDocument()
     expect(screen.getByText('v1.0 (Llama PDF)')).toBeInTheDocument()
     expect(screen.getByText('Compliance guidelines synthesized from PDF file Kids Code 2024.pdf.')).toBeInTheDocument()
@@ -777,7 +777,7 @@ describe('GeneratorPage Full document (Claude)', () => {
     expect(wholeDocumentApi.startWholeDocument).not.toHaveBeenCalled()
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'running', startedAt: STARTED })
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(wholeDocumentApi.startWholeDocument).toHaveBeenCalledWith(FULL_TEXT, 'TikTok')
+    expect(wholeDocumentApi.startWholeDocument).toHaveBeenCalledWith(FULL_TEXT)
     expect(await screen.findByText(/Reading the whole document/)).toBeInTheDocument()
     expect(db.processTextChunk).not.toHaveBeenCalled()
     expect(db.mergeChecklistItems).not.toHaveBeenCalled()
@@ -829,6 +829,17 @@ describe('GeneratorPage Full document (Claude)', () => {
     expect(cost.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(panel.compareDocumentPosition(screen.getByText('1. Does the service verify the age of every user?')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(panel).getByText('1 pair (1.1/2.1)')).toBeInTheDocument()
+  })
+
+  it("shows the review's row at the top of the quality checks", async () => {
+    const review = { status: 'reviewed' as const, answeredBy: 'claude-sonnet-5-5', checked: 2, split: 1, splitInto: 2, severitiesChanged: 0, ignored: 0 }
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: { ...RESULT, review } })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    const panel = await screen.findByRole('region', { name: 'Quality checks' }, { timeout: 5000 })
+    const rows = within(panel).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Review')
+    expect(rows[0]).toHaveTextContent('1 check split into 2')
   })
 
   it('puts a chip on each flagged item, and none on the others', async () => {
@@ -946,7 +957,7 @@ describe('GeneratorPage PDF: Claude first, Groq only when Claude cannot be reach
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue(failedJob(reason, 'Claude said no.'))
     await uploadAndStart()
     expect(await screen.findByText('1. Ask for age at sign-up', {}, { timeout: 5000 })).toBeInTheDocument()
-    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.', 'TikTok')
+    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.')
     expect(screen.getByText(new RegExp(`Claude couldn't be reached \\(${label}\\), so the free Quick draft \\(Groq\\) was used`))).toBeInTheDocument()
     expect(screen.queryByText('Claude said no.')).toBeNull()
   })

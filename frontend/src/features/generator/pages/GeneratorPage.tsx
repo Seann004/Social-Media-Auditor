@@ -21,7 +21,7 @@ import {
 import { useStore } from '../../../store/useStore'
 import SeverityBadge from '../../audits/components/SeverityBadge'
 import * as db from '../../../lib/db'
-import type { Guideline, ChecklistItem, Platform, Severity } from '../../../types'
+import type { Guideline, ChecklistItem, Severity } from '../../../types'
 import { useIsOpen } from '../../../hooks/useIsOpen'
 import { guidelineFileTypeError } from '../fileType'
 import { keepOriginal } from '../../guidelineTracking/keepOriginal'
@@ -30,12 +30,12 @@ import { FALLBACK_REASONS, useWholeDocumentJob, type JobFailureReason } from '..
 
 const QUICK_DRAFT_NOTE = 'the free Quick draft (Groq) was used. It reads about 100,000 characters and gives up to 12 items.'
 const FALLBACK_LABELS: Partial<Record<JobFailureReason, string>> = { credit: 'credit used up', rate: 'too many requests', failed: 'no answer' }
-import { estimateWholeDocumentCost, getWholeDocumentInfo, type QualityReport as QualityReportData, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
+import { estimateWholeDocumentCost, getWholeDocumentInfo, type QualityReport as QualityReportData, type ReviewSummary, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
 import QualityReport from '../components/QualityReport'
 import { qualityFlags, type FlagItem } from '../qualityFlags'
 import { formatAnswerOptions } from '../../audits/answerOptions'
 import { evidenceLabel } from '../../guidelines/evidenceSource'
-import { cleanPdfText, pageLines } from '../pdfText'
+import { cleanPdfText, sizedPageLines, type PdfLine } from '../pdfText'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
@@ -155,8 +155,6 @@ export default function GeneratorPage() {
 
   const [activeTab, setActiveTab] = useState<'excel' | 'pdf'>('excel')
 
-  const [platform] = useState<Platform>('TikTok')
-
   const [excelFile, setExcelFile] = useState<File | null>(null)
   const [excelError, setExcelError] = useState('')
 
@@ -183,6 +181,8 @@ export default function GeneratorPage() {
     answeredBy: string | null
     /** The run's quality report, or null when the server sends none. */
     quality: QualityReportData | null
+    /** What the review pass did, or null when the server sends none. */
+    review: ReviewSummary | null
     /** The result's items as the report names them (result ids, with their numbers and categories). */
     resultItems: readonly FlagItem[]
     /** The chips for each flagged item, keyed by the page's item ids. */
@@ -241,6 +241,7 @@ export default function GeneratorPage() {
       unfoundIds: new Set(items.filter((_, idx) => !result.items[idx].quoteFound).map((item) => item.id)),
       answeredBy: result.answeredBy || null,
       quality: result.quality ?? null,
+      review: result.review ?? null,
       resultItems,
       // The page gives each item a new id, so the chips move across by position.
       flags: new Map(items.flatMap((item, idx) => {
@@ -810,11 +811,11 @@ export default function GeneratorPage() {
       const pdf = await loadingTask.promise
       
       // Each page as lines; running headers, page numbers and split words are then cleaned up.
-      const pages: string[][] = []
+      const pages: PdfLine[][] = []
       for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
         const page = await pdf.getPage(pageNum)
         const textContent = await page.getTextContent()
-        pages.push(pageLines(textContent.items))
+        pages.push(sizedPageLines(textContent.items))
       }
       const fullText = cleanPdfText(pages)
 
@@ -840,7 +841,7 @@ export default function GeneratorPage() {
 
       for (let i = 0; i < chunks.length; i++) {
         setCurrentChunkIdx(i)
-        const chunkResult = await db.processTextChunk(chunks[i], platform)
+        const chunkResult = await db.processTextChunk(chunks[i])
         allItems = allItems.concat(chunkResult.items || [])
         if (!chunkResult._aiUsed) anyFallbackUsed = true
       }
@@ -851,7 +852,7 @@ export default function GeneratorPage() {
 
       setPdfStep(3)
 
-      const mergeResult = await db.mergeChecklistItems(allItems, platform)
+      const mergeResult = await db.mergeChecklistItems(allItems)
 
       const guidelineId = window.crypto.randomUUID()
       const cleanFileName = fileName.replace(/\.[^/.]+$/, "")
@@ -1203,7 +1204,7 @@ export default function GeneratorPage() {
                     estimateUsd={estimateWholeDocumentCost(pendingFull.text.length, wholeInfo ?? { inputPerMTok: 2, outputPerMTok: 10 })}
                     mode={claudeReady ? 'claude' : 'quick'}
                     onStart={() => {
-                      if (claudeReady) void wholeJob.start(pendingFull.text, platform)
+                      if (claudeReady) void wholeJob.start(pendingFull.text)
                       else runQuickDraft(`No Claude key is set on the server, so ${QUICK_DRAFT_NOTE}`)
                     }}
                     busy={false}
@@ -1246,7 +1247,7 @@ export default function GeneratorPage() {
                     </div>
 
                     {wholeSummary?.quality && (
-                      <QualityReport report={wholeSummary.quality} items={wholeSummary.resultItems} />
+                      <QualityReport report={wholeSummary.quality} items={wholeSummary.resultItems} review={wholeSummary.review ?? undefined} />
                     )}
 
                     <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">

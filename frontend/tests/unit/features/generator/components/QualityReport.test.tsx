@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import QualityReport from '../../../../../src/features/generator/components/QualityReport'
-import type { QualityReport as QualityReportData } from '../../../../../src/features/generator/wholeDocumentApi'
+import type { QualityReport as QualityReportData, ReviewSummary } from '../../../../../src/features/generator/wholeDocumentApi'
 
 const CLEAN: QualityReportData = {
   quotes: { found: 186, total: 186 },
@@ -98,5 +98,61 @@ describe('QualityReport', () => {
     expect(within(row('Severity')).getByText('critical 31 · major 120 · minor 35')).toBeInTheDocument()
     expect(hasTick('Severity')).toBe(false)
     expect(hasWarning('Severity')).toBe(false)
+  })
+})
+
+describe('QualityReport: the Review row', () => {
+  const reviewed = (over: Partial<Extract<ReviewSummary, { status: 'reviewed' }>> = {}): ReviewSummary => ({
+    status: 'reviewed',
+    answeredBy: 'claude-sonnet-5-5',
+    checked: 150,
+    split: 0,
+    splitInto: 0,
+    severitiesChanged: 0,
+    ignored: 0,
+    ...over,
+  })
+  const showReview = (review?: ReviewSummary) => render(<QualityReport report={CLEAN} items={ITEMS} review={review} />)
+  const firstRow = () => screen.getAllByRole('listitem')[0]
+
+  it('comes first and says what the review changed', () => {
+    showReview(reviewed({ split: 38, splitInto: 91, severitiesChanged: 9 }))
+    expect(firstRow()).toHaveTextContent('Review')
+    expect(within(row('Review')).getByText('38 checks split into 91 · 9 severities changed')).toBeInTheDocument()
+    expect(hasTick('Review')).toBe(true)
+  })
+
+  it('uses the singular and counts changes not applied', () => {
+    showReview(reviewed({ split: 1, splitInto: 2, severitiesChanged: 1, ignored: 2 }))
+    expect(within(row('Review')).getByText('1 check split into 2 · 1 severity changed · 2 changes not applied')).toBeInTheDocument()
+  })
+
+  it('says no changes when the review changed nothing', () => {
+    showReview(reviewed())
+    expect(within(row('Review')).getByText('no changes')).toBeInTheDocument()
+  })
+
+  it('warns in amber when the review did not run, and says the first draft is shown', () => {
+    showReview({ status: 'not_reviewed', reason: 'credit' })
+    const value = within(row('Review')).getByText('Not reviewed: credit used up. The first draft is shown.')
+    expect(value.className).toContain('text-amber')
+    expect(hasWarning('Review')).toBe(true)
+  })
+
+  it.each([
+    ['rate', 'Claude was busy'],
+    ['declined', 'Claude declined'],
+    ['cut_short', 'the reply was cut short'],
+    ['unreadable', 'the reply could not be read'],
+    ['failed', 'Claude could not be reached'],
+  ] as const)('names the reason %s in plain words', (reason, words) => {
+    showReview({ status: 'not_reviewed', reason })
+    expect(within(row('Review')).getByText(`Not reviewed: ${words}. The first draft is shown.`)).toBeInTheDocument()
+  })
+
+  it('has no Review row for a result without a review', () => {
+    showReview(undefined)
+    expect(screen.queryByText('Review')).toBeNull()
+    expect(firstRow()).toHaveTextContent('Quotes found')
   })
 })
