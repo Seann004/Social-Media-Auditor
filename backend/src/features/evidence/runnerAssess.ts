@@ -8,7 +8,7 @@ import { searchForItem } from './passageSearch.js'
 import { isQuoteVerified } from './quotes.js'
 import { highlightKey, takeHighlights } from './runnerHighlights.js'
 import { abortable, endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
-import type { AccessStatus, CapturedPage, Passage, Suggestion } from './types.js'
+import type { AccessStatus, CapturedPage, Passage, ReviewFlag, Suggestion } from './types.js'
 
 const NO_PASSAGES_REASON = 'No captured page has text that matches this item.'
 
@@ -153,16 +153,78 @@ export interface Round {
   defaultItem?: (itemId: string) => boolean
 }
 
+interface Answer {
+  result: AssessedItem
+  drafts: QuoteDraft[]
+}
+
+/** The round's answer to the item, with its quotes looked up in the passages sent, as storeRound does it. Null when it has none. */
+function answerOf(round: Round, itemId: string): Answer | null {
+  const result = round.results.find((r) => r.itemId === itemId)
+  if (result === undefined || result.suggestedResult === null) return null
+  return { result, drafts: draftQuotes(result, new Map(round.selected.map((p) => [p.id, p])), round) }
+}
+
+/** The same for a "yes" or "no". Null for any other answer. */
+function yesOrNoOf(round: Round, itemId: string): Answer | null {
+  const answer = answerOf(round, itemId)
+  return answer?.result.suggestedResult === 'yes' || answer?.result.suggestedResult === 'no' ? answer : null
+}
+
+/** Whether the round answers the item, whatever the answer, with at least one quote found in a passage it sent. */
+export function hasBackedAnswer(round: Round, itemId: string): boolean {
+  return answerOf(round, itemId)?.drafts.some((d) => d.verified) ?? false
+}
+
 /** Whether the round answers the item "yes" or "no" with at least one quote found in a passage it sent, as storeRound checks quotes. */
 export function hasVerifiedAnswer(round: Round, itemId: string): boolean {
-  const result = round.results.find((r) => r.itemId === itemId)
-  if (result === undefined || (result.suggestedResult !== 'yes' && result.suggestedResult !== 'no')) return false
-  const sent = new Map(round.selected.map((p) => [p.id, p]))
-  return draftQuotes(result, sent, round).some((d) => d.verified)
+  return yesOrNoOf(round, itemId)?.drafts.some((d) => d.verified) ?? false
+}
+
+/**
+ * Whether the round's answer to the item is proven: a "yes" or "no" whose every quote was found, that a second check agreed with, and
+ * that would be stored without a single mark. Only such an answer may be filled in without a person.
+ */
+export function isProvenAnswer(round: Round, batch: BatchContext, itemId: string): boolean {
+  const answer = yesOrNoOf(round, itemId)
+  if (answer === null || answer.result.secondCheckAgreed !== true) return false
+  const { result, drafts } = answer
+  return drafts.length > 0 && drafts.every((d) => d.verified) && flagsOf(round, batch, result, drafts).length === 0
 }
 
 function verifiedQuotes(drafts: QuoteDraft[]): { text: string; passage: Passage }[] {
   return drafts.flatMap((d) => (d.verified && d.passage !== undefined ? [{ text: d.text, passage: d.passage }] : []))
+}
+
+/** The marks a result of the round is stored with. */
+function flagsOf(round: Round, batch: BatchContext, result: AssessedItem, drafts: QuoteDraft[]): ReviewFlag[] {
+  return computeFlags({
+    suggestedResult: result.suggestedResult,
+    evidenceSufficient: result.evidenceSufficient,
+    conflicting: result.conflicting,
+    webAssessable: result.webAssessable,
+    confidence: result.confidence,
+    aiReason: result.reason,
+    passagesFound: round.found.get(result.itemId) ?? 0,
+    quotes: drafts.map((d) => ({ text: d.text, verified: d.verified })),
+    failedPages: batch.failedPages,
+    source: batch.source,
+    stoppedBy: batch.stoppedBy?.get(result.itemId) ?? null,
+    commentsOnly: round.commentsOnly?.(verifiedQuotes(drafts)) ?? false,
+    aboutDefault: round.defaultItem?.(result.itemId) ?? false,
+    notFoundAfterSearch: result.notFoundAfterSearch,
+    secondCheckUnconfirmed: result.secondCheckUnconfirmed === true,
+  })
+}
+
+const ENDS_A_SENTENCE = /[.!?\u2026\u3002]["'\u2019\u201d)\]]?$/u
+
+/** The AI's reason, then a sentence of SafetyAudit's own, when there is one. */
+export function withAddition(reason: string, addition: string | undefined): string {
+  if (addition === undefined) return reason
+  const own = reason.trim()
+  if (own === '') return addition
+  return `${ENDS_A_SENTENCE.test(own) ? own : `${own}.`} ${addition}`
 }
 
 async function closeUps(ctx: RunCtx, highlighter: Highlighter | null, quotesByPage: Map<string, string[]>): Promise<Map<string, string>> {
@@ -184,9 +246,9 @@ export async function takeCloseUps(ctx: RunCtx, round: Round, highlighter: Highl
 
 /**
  * Quote check, close-ups, flags, then the rows, so that a quote row is never edited afterwards.
- * A null highlighter takes no close-ups and opens no browser.
+ * A null highlighter takes no close-ups and opens no browser. `addition` is a sentence of SafetyAudit's own, put after the AI's reason.
  */
-export async function storeRound(ctx: RunCtx, round: Round, batch: BatchContext, highlighter: Highlighter | null): Promise<Suggestion[]> {
+export async function storeRound(ctx: RunCtx, round: Round, batch: BatchContext, highlighter: Highlighter | null, addition?: string): Promise<Suggestion[]> {
   const sent = new Map(round.selected.map((p) => [p.id, p]))
   const passageIdsSent = round.selected.map((p) => p.id)
   const drafted = round.results.map((r) => draftQuotes(r, sent, round))
@@ -209,25 +271,9 @@ export async function storeRound(ctx: RunCtx, round: Round, batch: BatchContext,
       projectId: ctx.run.projectId,
       itemId: result.itemId,
       suggestedResult: result.suggestedResult,
-      reason: result.reason,
+      reason: withAddition(result.reason, addition),
       confidence: result.confidence,
-      flags: computeFlags({
-        suggestedResult: result.suggestedResult,
-        evidenceSufficient: result.evidenceSufficient,
-        conflicting: result.conflicting,
-        webAssessable: result.webAssessable,
-        confidence: result.confidence,
-        aiReason: result.reason,
-        passagesFound: round.found.get(result.itemId) ?? 0,
-        quotes: drafts.map((d) => ({ text: d.text, verified: d.verified })),
-        failedPages: batch.failedPages,
-        source: batch.source,
-        stoppedBy: batch.stoppedBy?.get(result.itemId) ?? null,
-        commentsOnly: round.commentsOnly?.(verifiedQuotes(drafts)) ?? false,
-        aboutDefault: round.defaultItem?.(result.itemId) ?? false,
-        notFoundAfterSearch: result.notFoundAfterSearch,
-        secondCheckUnconfirmed: result.secondCheckUnconfirmed === true,
-      }),
+      flags: flagsOf(round, batch, result, drafts),
       passageIdsSent,
       source: batch.source,
       quotes,

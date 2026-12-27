@@ -331,6 +331,51 @@ describe('runCheck for accounts that must be signed in', () => {
     expect(told).toEqual([])
   })
 
+  it("leaves the only account alone whose pages can't be read any more while the AI looks", async () => {
+    await useAccounts([world.teen])
+    await connect(world.teen)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const session = await kit.pool.open('acc-teen')
+    const { read } = session
+    let isGone = false
+    session.read = async () => {
+      if (isGone) throw new Error('The page is gone.')
+      return read()
+    }
+    const goesAway: ScriptEntry = () => {
+      isGone = true
+      return openPath('/settings/privacy')
+    }
+    const { outcome } = await kit.check([{ type: 'switch_account', account: 'Teen 15' }, goesAway], { mustBeSignedIn: true }, signedInOnly())
+    expect(outcome.stop).toBe('error')
+    expect(kit.pool.stateOf('acc-teen').unusable).toBe('its pages could not be loaded on this server')
+    expect((await stored()).connection).toBe('connected')
+    expect(told).toEqual([])
+  })
+
+  const CLEARS_BY_ITSELF: Partial<CheckDeps> = { blockWait: { maxMs: 10_000, pollMs: 100, where: 'nobody' } }
+  const TEEN_THEN_PRIVACY: ScriptEntry[] = [{ type: 'switch_account', account: 'Teen 15' }, openPath('/settings/privacy'), FINISH, FINISH]
+
+  it("keeps an account's pages after a bot check on its first one has cleared by itself", async () => {
+    world.social.setMode({ landingDraws: 'check_first' })
+    await useAccounts([world.teen])
+    await connect(world.teen)
+    const before = typedPasswords()
+    await kit.check(TEEN_THEN_PRIVACY, { mustBeSignedIn: true }, { ...signedInOnly(), ...CLEARS_BY_ITSELF })
+    expect(await savedPaths()).toEqual(['/landing', '/settings/privacy'])
+    expect(kit.pool.isSignedIn('acc-teen')).toBe(true)
+    expect(typedPasswords()).toBe(before)
+  })
+
+  it('signs one in whose sign-in ran out, when that shows only behind such a bot check', async () => {
+    world.social.setMode({ landingDraws: 'check_first' })
+    await useAccounts([world.teen])
+    const { agent } = await kit.check(TEEN_THEN_PRIVACY, { mustBeSignedIn: true }, { ...signedInOnly(), ...CLEARS_BY_ITSELF })
+    expect(typedPasswords()).toBe(1)
+    expect(agent.prompts[1].view?.url).toBe(`${world.social.url}/home`)
+    expect(await savedPaths()).toEqual(['/home', '/settings/privacy'])
+  })
+
   it('signs an account in before the AI sees it, and takes none of its steps for that', async () => {
     await useAccounts([world.teen])
     const script: ScriptEntry[] = [{ type: 'switch_account', account: 'Teen 15' }, openPath('/settings/privacy'), FINISH, FINISH]

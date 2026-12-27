@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { collectStateOf, executeCollect } from '../../../../src/features/evidence/appCollect.js'
 import { savedScreensOf } from '../../../../src/features/evidence/appLibrary.js'
 import type { ConfirmedSignIn } from '../../../../src/features/evidence/appConnectionCheck.js'
-import { createSignInStore, sealSignIn } from '../../../../src/features/evidence/appSignIn.js'
+import { createSignInStore } from '../../../../src/features/evidence/appSignIn.js'
 import { closeAllSignInWindows, openSignInWindow, SIGN_IN_WINDOW_LEFT_MS, type SignInWindow } from '../../../../src/features/evidence/appSignInLive.js'
 import { isFullSweep } from '../../../../src/features/evidence/appSteps.js'
 import type { AppStep, NewAppStep, TestAccount } from '../../../../src/features/evidence/appTypes.js'
@@ -13,8 +13,9 @@ import { abandonRun, runEvidenceJob } from '../../../../src/features/evidence/ru
 import type { ResolvedDeps, RunnerDeps } from '../../../../src/features/evidence/runnerShared.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { createAppRunKit, type AppRunKit } from '../../../fixtures/appRunWorld.js'
-import { ADULT_PASSWORD, makeAccount, PROJECT_ID, startAppWorld, TEEN_PASSWORD, type AppWorld } from '../../../fixtures/appWorld.js'
+import { makeAccount, PROJECT_ID, startAppWorld, TEEN_PASSWORD, type AppWorld } from '../../../fixtures/appWorld.js'
 import { pixelsAt } from '../../../fixtures/checkWorld.js'
+import { connectAccount } from '../../../fixtures/connectedAccounts.js'
 import { HELP_TEEN_TEXT, startHelpSite, type HelpSite } from '../../../fixtures/helpSite.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 
@@ -79,16 +80,7 @@ afterAll(async () => {
   await closeBrowser()
 })
 
-/** The account as Connect leaves it: a person signed it in, and its sign-in is kept. */
-async function connect(account: TestAccount): Promise<void> {
-  const password = account.ageGroup === 'adult' ? ADULT_PASSWORD : TEEN_PASSWORD
-  const answer = await fetch(`${world.social.url}/login`, { method: 'POST', body: new URLSearchParams({ username: account.loginName, password }), redirect: 'manual' })
-  const value = /sid=([0-9a-f]+)/.exec(answer.headers.get('set-cookie') ?? '')?.[1]
-  if (value === undefined) throw new Error(`${account.label} could not sign in`)
-  const signIn = { cookies: [{ name: 'sid', value, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' as const }], origins: [] }
-  await kit.appRepo.setSavedSignIn(account.id, sealSignIn(signIn, world.secretKey, PROJECT_ID, account.id))
-  await kit.appRepo.updateTestAccount(account.id, { connection: 'connected', connectionCheckedAt: new Date().toISOString() })
-}
+const connect = (account: TestAccount): Promise<void> => connectAccount(world, kit.appRepo, account)
 
 const newCollect = (): Promise<EvidenceRun> => kit.repo.createRun({ projectId: PROJECT_ID, startedBy: 'u1', scope: 'all', source: 'app', kind: 'collect' })
 

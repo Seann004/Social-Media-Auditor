@@ -10,7 +10,7 @@ import { isInAppScope } from './appGuard.js'
 import { isHelpName, type HelpLink } from './appHelpLinks.js'
 import { readHelpPages } from './appHelpPages.js'
 import type { AppRepository } from './appRepository.js'
-import { checkInApp, closeCheckSetup, configuredApp, openCheckSetup, putBack, recordHelpRead, setupOf, type CheckSetup } from './appRunSetup.js'
+import { checkInApp, closeCheckSetup, configuredApp, openCheckSetup, putBack, recordHelpRead, setupOf, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
 import { addressOpens, DESTRUCTIVE_ACTION, GENERIC_LINK, SWEEP_SKIP } from './appSafety.js'
 import { decodeSafely, handleName, mentionsOf, parseUrl, plain } from './appSafetyText.js'
 import { LOGIN_PATH } from './appSafetyWords.js'
@@ -21,7 +21,6 @@ import type { AppElement, AppSource, AppStep, AppView, TestAccount } from './app
 import type { AssessItem } from './assess.js'
 import {
   APP_MAX_TOKENS_PER_RUN,
-  COLLECT_BLOCK_WAIT_MS,
   COLLECT_MAX_HELP_PAGES,
   COLLECT_MAX_MAIN_PAGES,
   COLLECT_MAX_SECTIONS,
@@ -152,7 +151,7 @@ async function saveState(ctx: RunCtx, state: CollectState): Promise<CollectState
 
 const stepsOf = (ctx: RunCtx, appRepo: AppRepository): Promise<AppStep[]> => appRepo.listSteps(ctx.run.id)
 /** Positions go on over all accounts and turns of the run. `steps`: in position order. */
-const nextPosition = (steps: readonly AppStep[]): number => (steps.at(-1)?.position ?? 0) + 1
+export const nextPosition = (steps: readonly AppStep[]): number => (steps.at(-1)?.position ?? 0) + 1
 /** Whether the step shows a page of the app, and not one that stopped the walk. */
 export const isScreenSaved = (step: AppStep): boolean => step.pageId !== null && step.outcome === 'done'
 
@@ -167,13 +166,12 @@ async function nextAccount(ctx: RunCtx, appRepo: AppRepository, { walked }: Coll
 
 /** The set-up as one account's walk uses it. Nobody is waited for at a bot check. */
 function setupFor(setup: CheckSetup, who: TestAccount): CheckSetup {
-  const { blockWait } = setup.checkDeps
-  const waits = blockWait && { ...blockWait, maxMs: Math.min(blockWait.maxMs, COLLECT_BLOCK_WAIT_MS), where: 'nobody' as const }
+  const unwatched = withNobodyWaiting(setup)
   return {
-    ...setup,
+    ...unwatched,
     agents: [agentAccountOf(who)],
     connected: new Set([who.id]),
-    checkDeps: { ...setup.checkDeps, tourMaxSections: COLLECT_MAX_SECTIONS, blockWait: waits },
+    checkDeps: { ...unwatched.checkDeps, tourMaxSections: COLLECT_MAX_SECTIONS },
   }
 }
 

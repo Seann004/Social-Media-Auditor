@@ -2,7 +2,7 @@
  * The AI token budget of an app run. The run's cap grows with the number of items it checks, up to a ceiling, and each item's
  * check may use only an equal share of what is left, so one item that keeps going cannot leave the later items unchecked.
  */
-import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_STEP_INPUT_TOKENS, APP_STEP_OUTPUT_TOKENS, APP_TOKENS_PER_ITEM } from './config.js'
+import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_STEP_INPUT_TOKENS, APP_STEP_OUTPUT_TOKENS, APP_TOKENS_PER_ITEM, AUDIT_VISIT_TOKENS } from './config.js'
 
 /** A check ends at its share before asking the AI, so it can pass it by one step: that much is kept back for the judge. */
 export const ONE_STEP_TOKENS = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
@@ -29,4 +29,9 @@ export function itemTokenLimit({ used, runCap, itemsLeft, reserve = ONE_STEP_TOK
   const items = Math.max(1, itemsLeft)
   const left = Math.max(0, runCap - reserve - items * judgeReserve - used)
   return used + Math.floor(left / items)
+}
+
+/** The meter reading at which a visit of an audit ends: each visit gets the same, and near the cap only what leaves its judge room. */
+export function visitTokenLimit({ used, cap }: { used: number; cap: number }): number {
+  return Math.min(used + AUDIT_VISIT_TOKENS, cap - ONE_STEP_TOKENS - APP_JUDGE_TOKENS)
 }

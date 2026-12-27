@@ -13,12 +13,12 @@ import { estimateTokens, type AssessedItem, type AssessItem, type PassageSource 
 import { APP_JUDGE_TOKENS, APP_RUN_MEMORY_PAGES, MAX_INPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
 import { normaliseForMatch } from './quotes.js'
-import { hasVerifiedAnswer, queryOf, storeRound, takeCloseUps, storeSuggestion, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
+import { hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, queryOf, storeRound, takeCloseUps, storeSuggestion, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
 import { isFullSweep } from './appSteps.js'
 import { unconfirmedClaim, type AccountQuote, type QuoteAccount } from './claimCheck.js'
 import { abortable, isGroqLimit, logRunProblem, type RunCtx } from './runnerShared.js'
-import type { CapturedPage, Passage, SuggestedResult, Suggestion } from './types.js'
+import type { PageSummary, Passage, SuggestedResult, Suggestion } from './types.js'
 
 export const APP_NO_STEPS_REASON = 'The check ended before any page of the app could be recorded.'
 const SEARCH_INCOMPLETE = 'The search was not complete, so no answer is suggested.'
@@ -51,6 +51,8 @@ export interface JudgeInput {
   accounts?: readonly AgentAccount[]
   /** Steps earlier items of this run recorded (the run memory): their pages are judged with the item's own. */
   earlierSteps?: readonly AppStep[]
+  /** More steps of the run, whose pages are not sent: a text the AI typed in them is its own words too, on whatever page it shows. */
+  otherSteps?: readonly AppStep[]
   /** The run's token cap: a reply that left the item out is asked again only if one more judge call still fits. */
   maxTokens?: number
 }
@@ -233,7 +235,7 @@ function withoutRepeats<T extends { pageId: string; accountKey: string; passages
   return pages.filter((page) => page.passages.length === 0 || newestOf.get(contentKey(page.accountKey, page.passages)) === page.pageId)
 }
 
-function groupByPage(passages: Passage[]): Map<string, Passage[]> {
+export function groupByPage(passages: readonly Passage[]): Map<string, Passage[]> {
   const byPage = new Map<string, Passage[]>()
   for (const p of passages) byPage.set(p.pageId, [...(byPage.get(p.pageId) ?? []), p])
   return byPage
@@ -289,7 +291,8 @@ async function confirmClaims(
         ctx.signal,
       )
       meter.add(verdict.tokensUsed)
-      checked.push(verdict.supported ? r : unconfirmedClaim(r))
+      if (!verdict.supported) checked.push(unconfirmedClaim(r))
+      else checked.push(verdict.isUnread === true ? r : { ...r, secondCheckAgreed: true })
     } catch (err) {
       if (ctx.signal.aborted || isGroqLimit(err)) throw err
       logRunProblem(ctx, 'Could not run the second check of a claim, so the first answer stands', err)
@@ -314,8 +317,12 @@ export interface Judgement {
   result: SuggestedResult | null
   /** A "yes" or "no" with at least one quote found in a passage sent, and not doubted by the second check. */
   verifiedAnswer: boolean
-  /** Stores the judgement as the item's one suggestion of the run. */
-  store: () => Promise<Suggestion | null>
+  /** Any answer, a "partially" too, with at least one quote found in a passage sent, and not doubted by the second check. */
+  backed: boolean
+  /** Whether the answer may be filled in without a person (see isProvenAnswer). */
+  proven: boolean
+  /** Stores the judgement as the item's one suggestion of the run. `addition` is a sentence of SafetyAudit's own, put after the AI's reason. */
+  store: (addition?: string) => Promise<Suggestion | null>
   /** Takes the close-ups now, while the item's pages are still open; the judgement returned stores those later. */
   hold: () => Promise<Judgement>
 }
@@ -341,7 +348,8 @@ export async function judgeRound(ctx: RunCtx, input: JudgeInput): Promise<Judgem
   const stepPages = [...earlier, ...ownPages]
   const allSteps = [...(input.earlierSteps ?? []), ...input.steps]
   if (stepPages.length === 0) {
-    const empty: Judgement = { result: null, verifiedAnswer: false, store: () => storeSuggestion(ctx, withoutEvidence(ctx, item, batch, APP_NO_STEPS_REASON)), hold: async () => empty }
+    const store = (addition?: string) => storeSuggestion(ctx, { ...withoutEvidence(ctx, item, batch, APP_NO_STEPS_REASON), reason: withAddition(APP_NO_STEPS_REASON, addition) })
+    const empty: Judgement = { result: null, verifiedAnswer: false, backed: false, proven: false, store, hold: async () => empty }
     return empty
   }
 
@@ -401,7 +409,7 @@ export async function judgeRound(ctx: RunCtx, input: JudgeInput): Promise<Judgem
     selected,
     found: new Map([[item.id, selected.length]]),
     results,
-    isUnproven: unprovenRule(allSteps),
+    isUnproven: unprovenRule([...(input.otherSteps ?? []), ...allSteps]),
     // A step line is SafetyAudit's own words, never on the page: close-ups are for page text.
     takesCloseUp: (p) => p.position !== STEP_LINE_POSITION,
     defaultItem: (itemId) => itemId === item.id && isAboutDefault(`${item.name ?? ''} ${item.text}`),
@@ -410,7 +418,9 @@ export async function judgeRound(ctx: RunCtx, input: JudgeInput): Promise<Judgem
   const judgement = (highlighter: Highlighter | null): Judgement => ({
     result: mine?.suggestedResult ?? null,
     verifiedAnswer: mine?.secondCheckUnconfirmed !== true && hasVerifiedAnswer(round, item.id),
-    store: async () => (await storeRound(ctx, round, batch, highlighter))[0] ?? null,
+    backed: mine?.secondCheckUnconfirmed !== true && hasBackedAnswer(round, item.id),
+    proven: isProvenAnswer(round, batch, item.id),
+    store: async (addition) => (await storeRound(ctx, round, batch, highlighter, addition))[0] ?? null,
     hold: async () => {
       const paths = await takeCloseUps(ctx, round, highlighter)
       return judgement(async () => paths)
@@ -487,7 +497,7 @@ export function liveHighlighter(
   ctx: RunCtx,
   pool: AppSessionPool,
   steps: AppStep[],
-  pages: ReadonlyMap<string, CapturedPage>,
+  pages: ReadonlyMap<string, PageSummary>,
 ): Highlighter {
   const accountOfPage = newestPageOfEach(steps)
   return async (quotesByPage) => {

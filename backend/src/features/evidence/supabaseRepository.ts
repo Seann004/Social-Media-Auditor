@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { PROMPT_VERSION, SUPABASE_READ_PAGE_SIZE } from './config.js'
+import { PROMPT_VERSION, SUPABASE_IDS_PER_READ, SUPABASE_READ_PAGE_SIZE } from './config.js'
 import type {
   EvidencePermission,
   EvidenceRepository,
@@ -73,6 +73,13 @@ export async function readAllRows(op: string, readPage: (from: number, to: numbe
     rows.push(...page)
     if (page.length < SUPABASE_READ_PAGE_SIZE) return rows
   }
+}
+
+/** The rows of these ids, a group of ids at a time. A group that fails fails the whole read. */
+async function readByIds(op: string, ids: readonly string[], readGroup: (group: string[]) => PromiseLike<DbResult<Row[]>>): Promise<Row[]> {
+  const wanted = [...new Set(ids)]
+  const groups = Array.from({ length: Math.ceil(wanted.length / SUPABASE_IDS_PER_READ) }, (_, i) => wanted.slice(i * SUPABASE_IDS_PER_READ, (i + 1) * SUPABASE_IDS_PER_READ))
+  return (await Promise.all(groups.map(async (group) => unwrap(op, await readGroup(group)) ?? []))).flat()
 }
 
 const byId = (a: Row, b: Row): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -363,9 +370,8 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
         .sort((a, b) => (rank.get(a.pageId) ?? 0) - (rank.get(b.pageId) ?? 0) || a.position - b.position)
     },
     async getPageSummaries(ids) {
-      if (ids.length === 0) return []
-      const rows = unwrap('getPageSummaries', await admin.from('Evidence_Page').select(PAGE_SUMMARY_COLUMNS).in('id', ids))
-      return (rows ?? []) as PageSummary[]
+      const rows = await readByIds('getPageSummaries', ids, (group) => admin.from('Evidence_Page').select(PAGE_SUMMARY_COLUMNS).in('id', group))
+      return rows as PageSummary[]
     },
     async searchPassages(capturedInRunId, query, limit) {
       const rows = unwrap(

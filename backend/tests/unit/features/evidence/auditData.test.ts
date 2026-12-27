@@ -72,6 +72,14 @@ describe('createAuditData', () => {
     ])
   })
 
+  it("tells which items the product shows and which need the provider's documents, and nothing where that isn't known", async () => {
+    const [known] = await db.fetchProjectChecklistItems('p1')
+    const items = ['product', 'documents', null, undefined, 'something else'].map((evidenceSource) => ({ ...known, evidenceSource }))
+    const audit = createAuditData({ db: async () => ({ ...db, fetchProjectChecklistItems: async () => items }), client: () => fakeClient({}) })
+
+    expect((await audit.listChecklistItems('p1')).map((i) => i.evidenceSource)).toEqual(['product', 'documents', undefined, undefined, undefined])
+  })
+
   it('reads access: the head auditor of the project, an assigned auditor, and nobody else', async () => {
     const audit = createAuditData({
       db: async () => db,

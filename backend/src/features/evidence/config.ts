@@ -77,6 +77,8 @@ export const SESSION_HOURS = 12
 // Reading from Supabase
 /** Rows asked for at a time by reads with no natural limit. Below PostgREST's default cap of 1 000, so a short page always means the end. */
 export const SUPABASE_READ_PAGE_SIZE = 500
+/** How many rows one read may ask for by id: the ids go into its address, and a database refuses an address that is too long. */
+export const SUPABASE_IDS_PER_READ = 50
 /** Waits before each extra try at a Supabase call that failed on the network. Errors Postgres returned are never retried. */
 export const SUPABASE_NETWORK_RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000]
 
@@ -244,8 +246,8 @@ export const COLLECT_MAX_HELP_PAGES = 60
 export const COLLECT_WINDOW_HEIGHT = 2_000
 /** How often an account's walk is started before the account is left: one that is cut off each time would never end. */
 export const COLLECT_MAX_TRIES = 2
-/** Nobody is waited for at a bot check while screens are saved, but one that clears by itself gets this long. */
-export const COLLECT_BLOCK_WAIT_MS = 15_000
+/** While screens are saved, and on an audit's visits, nobody is waited for at a bot check, but one that clears by itself gets this long. */
+export const UNWATCHED_BLOCK_WAIT_MS = 15_000
 
 // Reading the saved screens back
 /** Saved screens older than this are saved again before an audit reads them. */
@@ -254,6 +256,14 @@ export const SCREENS_FRESH_MS = 604_800_000
 export const SCREENS_RETRY_MS = 86_400_000
 /** How many of a project's newest savings are looked through for the last complete walk of each account. */
 export const COLLECT_RUNS_READ = 20
+
+// Visits: what the saved screens don't show is looked for in the app, one item at a time
+/** What one visit may use for its steps: as much as a checked item may (APP_TOKENS_PER_ITEM), less what is kept for its judge. */
+export const AUDIT_VISIT_TOKENS = APP_TOKENS_PER_ITEM - APP_JUDGE_TOKENS
+/** How long one visit may take. */
+export const AUDIT_VISIT_TIMEOUT_MS = 600_000
+/** An item's visit that comes to nothing is made once more, and not again. */
+export const AUDIT_MAX_VISITS = 2
 
 // Long jobs work in turns, so that other runs get theirs
 /** The longest turn. The browser's memory is freed after it. */

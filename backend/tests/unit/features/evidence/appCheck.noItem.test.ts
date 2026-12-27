@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildStepPrompt } from '../../../../src/features/evidence/appAgent.js'
 import { unfinishedAppItems } from '../../../../src/features/evidence/appRunPlan.js'
 import { putBack, type CheckSetup } from '../../../../src/features/evidence/appRunSetup.js'
 import { isFullSweep } from '../../../../src/features/evidence/appSteps.js'
@@ -227,7 +228,7 @@ describe('runCheck for an item that goes on from a later position', () => {
     const ends = { type: 'finish', observations: 'Seen.', evidenceSteps: [3, 42, 90] } as const
     // Asked three times: the first finish comes too early, and before the second counts the settings left are opened.
     const { agent, outcome } = await kit.check([{ type: 'switch_account', account: 'Adult 30' }, openPath('/settings'), ends, ends, ends], { firstPosition: 41 }, BY_ITSELF)
-    expect(agent.prompts[1].history[0]).toMatch(/^Step 41 · /)
+    expect(JSON.parse(buildStepPrompt(agent.prompts[1]).user).steps[0]).toMatch(/^41\. Step 41 · /)
     expect(outcome.evidenceSteps).toEqual([42])
   })
 })

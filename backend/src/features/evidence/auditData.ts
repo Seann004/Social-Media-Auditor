@@ -146,6 +146,11 @@ interface ProjectRow {
   headAuditorId: string | null
 }
 
+/** Only the two values the generator writes; an item from before that, or with anything else, says nothing. */
+function evidenceSourceOf(value: string | null | undefined): AssessItem['evidenceSource'] {
+  return value === 'product' || value === 'documents' ? value : undefined
+}
+
 const PROJECT_INFO = 'projectId, projectTitle, smPlatform, headAuditorId'
 const platformKey = (name: string): string => name.trim().toLowerCase()
 
@@ -178,6 +183,7 @@ export function createAuditData(opts: AuditDataOptions = {}): AuditData {
         name: i.itemName,
         text: i.itemDescription,
         helpText: i.helpText,
+        evidenceSource: evidenceSourceOf(i.evidenceSource),
       }))
     },
 

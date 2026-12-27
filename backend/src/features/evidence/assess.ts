@@ -17,6 +17,8 @@ export interface AssessItem {
   name: string | null
   text: string
   helpText: string | null
+  /** Where the guideline says the item's evidence is: in the product, or in the provider's own documents. Missing when it doesn't say. */
+  evidenceSource?: 'product' | 'documents'
 }
 
 export interface AssessedItem {
@@ -33,6 +35,8 @@ export interface AssessedItem {
   notFoundAfterSearch: boolean
   /** App checks only: a second check did not confirm the answer from its quotes; the answer is kept, flagged. */
   secondCheckUnconfirmed?: boolean
+  /** App checks only: a second check ran and agreed with the answer. */
+  secondCheckAgreed?: boolean
 }
 
 export interface AssessInput {

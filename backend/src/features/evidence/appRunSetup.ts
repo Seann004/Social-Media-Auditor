@@ -7,7 +7,7 @@ import { runCheck, type CheckDeps, type CheckInput, type CheckOutcome } from './
 import { createPasswordGate } from './appConnection.js'
 import { createVisitorPage } from './appConnectionCheck.js'
 import type { HelpLink } from './appHelpLinks.js'
-import { loadHelpPages, readHelpPages, type HelpPages, type HelpReadResult } from './appHelpPages.js'
+import { helpPagesOfRuns, readHelpPages, type HelpPages, type HelpReadResult } from './appHelpPages.js'
 import { searchHelp } from './appHelpSearch.js'
 import type { AppRepository } from './appRepository.js'
 import { restoreChanges } from './appRestore.js'
@@ -19,12 +19,12 @@ import { recordStep, SYSTEM_STEP } from './appSteps.js'
 import type { AgentAccount, AppChange, AppSource, AppStep } from './appTypes.js'
 import type { AssessItem } from './assess.js'
 import { isOwnChrome } from './browser.js'
-import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_RESTORE_GRACE_MS, SIGN_IN_WAIT_MS } from './config.js'
+import { APP_BLOCK_POLL_MS, APP_BLOCK_WAIT_MS, APP_RESTORE_GRACE_MS, SIGN_IN_WAIT_MS, UNWATCHED_BLOCK_WAIT_MS } from './config.js'
 import { registerLiveRun, removeLiveRun } from './liveRun.js'
 import { agentAccountOf } from './loginKind.js'
 import type { TokenMeter } from './runnerAssess.js'
 import { logRunProblem, RunFailure, updateRun, type AppRunnerDeps, type RunCtx } from './runnerShared.js'
-import type { CapturedPage } from './types.js'
+import type { PageSummary } from './types.js'
 
 const NOT_CONFIGURED = "Checking inside the app isn't configured on this server."
 const SETUP_REMOVED = 'The app address or test accounts were removed before the run started.'
@@ -148,6 +148,13 @@ export async function openCheckSetup(ctx: RunCtx, { platform, items, runCap, met
   }
 }
 
+/** The set-up as a run uses it that nobody watches: at a bot check no person is waited for, only one that clears by itself. */
+export function withNobodyWaiting(setup: CheckSetup): CheckSetup {
+  const { blockWait } = setup.checkDeps
+  const waits = blockWait && { ...blockWait, maxMs: Math.min(blockWait.maxMs, UNWATCHED_BLOCK_WAIT_MS), where: 'nobody' as const }
+  return { ...setup, checkDeps: { ...setup.checkDeps, blockWait: waits } }
+}
+
 /** Ends the live view, saves the sign-ins and closes every session. Never throws. */
 export async function closeCheckSetup(ctx: RunCtx, setup: CheckSetup): Promise<void> {
   removeLiveRun(ctx.run.id)
@@ -158,7 +165,7 @@ export async function closeCheckSetup(ctx: RunCtx, setup: CheckSetup): Promise<v
   }
 }
 
-export interface InAppInput extends Pick<CheckInput, 'firstPosition' | 'onView' | 'mustBeSignedIn' | 'pagesAfterWalk'> {
+export interface InAppInput extends Pick<CheckInput, 'firstPosition' | 'onView' | 'mustBeSignedIn' | 'pagesAfterWalk' | 'seenAreJudged'> {
   /** Null: the settings walk alone, which belongs to no checklist item. No help page is read after it. */
   item: AssessItem | null
   /** Changes earlier checks could not put back. */
@@ -194,6 +201,7 @@ export async function checkInApp(ctx: RunCtx, setup: CheckSetup, input: InAppInp
       },
       connected: setup.connected,
       seenScreens: input.seenScreens,
+      seenAreJudged: input.seenAreJudged,
       sweptSettings: input.sweptSettings,
       onAccount: setup.onAccount,
       tour: input.tour,
@@ -278,25 +286,24 @@ export async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string | n
 }
 
 /**
- * The help pages for the judge: those the app run whose steps are judged read itself, and those the auditor listed. A failure
- * to load them is logged, and the items are judged without them.
+ * The help pages for the judge: those these app runs read themselves (by default the one whose steps are judged), and those the
+ * auditor listed. A failure to load them is logged, and the items are judged without them.
  */
-export async function helpPagesOf(ctx: RunCtx, appRepo: AppRepository): Promise<HelpPages | undefined> {
+export async function helpPagesOf(ctx: RunCtx, appRepo: AppRepository, runIds: readonly string[] = [ctx.run.capturedInRunId]): Promise<HelpPages | undefined> {
   try {
-    return await loadHelpPages(ctx.deps.repo, appRepo, ctx.run.projectId, ctx.run.capturedInRunId)
+    return await helpPagesOfRuns(ctx.deps.repo, appRepo, ctx.run.projectId, runIds)
   } catch (err) {
     logRunProblem(ctx, 'Could not read the help pages, so the items are judged from the app steps only', err)
     return undefined
   }
 }
 
-/** The stored pages of the given steps, for close-ups. Without them, the card shows the step screenshots. */
-export async function pagesOf(ctx: RunCtx, capturedInRunId: string, steps: AppStep[]): Promise<Map<string, CapturedPage>> {
-  const wanted = new Set(steps.flatMap((s) => (s.pageId === null ? [] : [s.pageId])))
-  if (wanted.size === 0) return new Map()
+/** The pages of the given steps, without their text, for close-ups. Without them, the card shows the step screenshots. */
+export async function pagesOf(ctx: RunCtx, steps: readonly AppStep[]): Promise<Map<string, PageSummary>> {
+  const wanted = steps.flatMap((s) => s.pageId ?? [])
+  if (wanted.length === 0) return new Map()
   try {
-    const pages = await ctx.deps.repo.listPages(capturedInRunId)
-    return new Map(pages.filter((p) => wanted.has(p.id)).map((p) => [p.id, p]))
+    return new Map((await ctx.deps.repo.getPageSummaries(wanted)).map((p) => [p.id, p]))
   } catch (err) {
     logRunProblem(ctx, 'Could not read the pages of the steps', err)
     return new Map()
@@ -307,7 +314,7 @@ export async function pagesOf(ctx: RunCtx, capturedInRunId: string, steps: AppSt
  * The run memory as the explorer reads it: one line per screen earlier items saved ("account | title | address"), each
  * screen once, in the order first seen.
  */
-export function seenScreenLines(steps: readonly AppStep[], pages: ReadonlyMap<string, CapturedPage>): string[] {
+export function seenScreenLines(steps: readonly AppStep[], pages: ReadonlyMap<string, PageSummary>): string[] {
   const lines = steps.flatMap((s) => {
     const page = s.pageId === null ? undefined : pages.get(s.pageId)
     if (page === undefined) return []

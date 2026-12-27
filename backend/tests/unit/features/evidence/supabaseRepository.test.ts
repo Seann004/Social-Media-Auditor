@@ -213,6 +213,26 @@ describe('supabase repository without a database', () => {
     expect(selected[0]).toContain('screenshotPath')
   })
 
+  it("getPageSummaries reads many pages in groups, since their ids go into the read's address", async () => {
+    const asked: string[][] = []
+    const admin = {
+      from: () => ({
+        select: () => ({
+          in: async (_column: string, ids: string[]) => {
+            asked.push(ids)
+            return { data: ids.map((id) => ({ id })), error: null }
+          },
+        }),
+      }),
+    } as unknown as SupabaseClient
+    const ids = Array.from({ length: 120 }, (_, i) => `p${i}`)
+    const repo = createSupabaseRepository(admin)
+    expect((await repo.getPageSummaries([...ids, 'p0'])).map((p) => p.id)).toEqual(ids)
+    expect(asked.map((group) => group.length)).toEqual([50, 50, 20])
+    expect(await repo.getPageSummaries([])).toEqual([])
+    expect(asked).toHaveLength(3)
+  })
+
   it('stores where a copy came from, and null for a suggestion with no origin', async () => {
     const inserted: Record<string, unknown>[] = []
     const admin = {

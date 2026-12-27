@@ -139,6 +139,13 @@ describe('buildStepPrompt', () => {
     expect(data.steps.at(-1)).toBe(`${total}. done ${total}`)
     expect(data.steps).toHaveLength(APP_HISTORY_LINES)
   })
+  it('numbers the steps from the first position of a check that goes on from an earlier one', () => {
+    const history = Array.from({ length: APP_HISTORY_LINES + 5 }, (_, i) => `done ${41 + i}`)
+    const data = parsedUser(promptWith({ history, firstStep: 41 }))
+    expect(data.stepsLeftOut).toBe(5)
+    expect(data.steps[0]).toBe('46. done 46')
+    expect(data.steps.at(-1)).toBe(`${40 + history.length}. done ${40 + history.length}`)
+  })
   it('tells the AI to explore before finishing: the setting page, both accounts for contact items, and when to finish', () => {
     const { system } = buildStepPrompt(promptWith())
     expect(system).toMatch(/before finishing/i)
@@ -377,6 +384,21 @@ describe('buildStepPrompt: the run memory', () => {
     const { system } = buildStepPrompt(promptWith())
     expect(system).toMatch(/alreadySeen/)
     expect(system).toMatch(/finish at once/i)
+  })
+
+  it('tells the explorer of an audit instead that those screens were judged already and leave the item open', () => {
+    const { system } = buildStepPrompt(promptWith({ seenScreens: ['Teen 15 | Privacy | /settings/privacy'], seenAreJudged: true }))
+    expect(system).toContain('The judge has read them for this item, and they do not settle it')
+    expect(system).toContain('places not in the list')
+    expect(system).not.toMatch(/finish at once/i)
+    expect(system).not.toContain('unless "alreadySeen" is present')
+    expect(system).toContain('A finish that comes too early is refused once.')
+  })
+
+  it.each([undefined, true])('stays within its budget with a long page and many seen screens (seenAreJudged: %s)', (seenAreJudged) => {
+    const lines = Array.from({ length: 30 }, (_, i) => `Teen 15 | ${'Screen '.repeat(20)}${i} | http://app.test/s${i}`)
+    const { system, user } = buildStepPrompt(promptWith({ text: 'Long page text. '.repeat(1_000), elementCount: 120, seenScreens: lines, seenAreJudged }))
+    expect(system.length + user.length).toBeLessThanOrEqual(APP_STEP_INPUT_TOKENS * 4)
   })
 })
 

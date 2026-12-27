@@ -34,6 +34,8 @@ export interface ClaimCheckInput {
 export interface ClaimCheckResult {
   /** False only when the quotes clearly do not show the claim. An unreadable reply counts as supported: the first answer stands. */
   supported: boolean
+  /** Set when the reply could not be read: the first answer stands, but nobody agreed with it. */
+  isUnread?: true
   tokensUsed: number
 }
 
@@ -73,7 +75,8 @@ export const verifyClaim: VerifyClaim = async ({ item, claim, quotes, notFound, 
     ...(signal === undefined ? {} : { signal }),
   })
   const parsed = replySchema.safeParse(content)
-  return { supported: !parsed.success || parsed.data.verdict === 'supports', tokensUsed: tokens }
+  if (!parsed.success) return { supported: true, isUnread: true, tokensUsed: tokens }
+  return { supported: parsed.data.verdict === 'supports', tokensUsed: tokens }
 }
 
 /** What an unconfirmed claim becomes: the same answer, at low confidence, marked so the auditor sees the doubt. */

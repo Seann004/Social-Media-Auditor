@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { itemTokenLimit, ONE_STEP_TOKENS, runTokenCap } from '../../../../src/features/evidence/appBudget.js'
-import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM } from '../../../../src/features/evidence/config.js'
+import { itemTokenLimit, ONE_STEP_TOKENS, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
+import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM, AUDIT_VISIT_TOKENS } from '../../../../src/features/evidence/config.js'
 
 describe('runTokenCap', () => {
   it('gives each checked item its own allowance', () => {
@@ -39,5 +39,18 @@ describe('itemTokenLimit', () => {
 
   it('keeps one step back, so a check that passes its share by one step leaves its judge under the cap', () => {
     expect(itemTokenLimit({ used: 0, runCap: 300_000, itemsLeft: 1, judgeReserve: 0 })).toBe(300_000 - ONE_STEP_TOKENS)
+  })
+})
+
+describe('visitTokenLimit', () => {
+  it('gives each visit of an audit the same, whatever was used before', () => {
+    expect(visitTokenLimit({ used: 0, cap: 4_000_000 })).toBe(AUDIT_VISIT_TOKENS)
+    expect(visitTokenLimit({ used: 2_000_000, cap: 4_000_000 })).toBe(2_000_000 + AUDIT_VISIT_TOKENS)
+  })
+
+  it('gives less near the cap, so that what a visit saw can still be judged under it', () => {
+    const limit = visitTokenLimit({ used: 970_000, cap: 1_000_000 })
+    expect(limit).toBeLessThan(970_000 + AUDIT_VISIT_TOKENS)
+    expect(limit + ONE_STEP_TOKENS + APP_JUDGE_TOKENS).toBe(1_000_000)
   })
 })

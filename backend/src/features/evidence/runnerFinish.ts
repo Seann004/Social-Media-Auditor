@@ -1,5 +1,6 @@
 import type { AssessItem } from './assess.js'
 import { LOCKED_SUBMISSION_STATUSES } from './config.js'
+import type { NewSuggestion } from './repository.js'
 import { categoryKey, endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
 import { toAnswerStatus, type Suggestion } from './types.js'
 
@@ -20,6 +21,23 @@ export function partialSummary(stop: StopReason | null, unassessed: number, notK
     return `The suggestions of ${plural(notKept)} from the earlier run could not be kept; use Re-assess to bring them back`
   }
   return `${plural(unassessed)} could not be assessed`
+}
+
+/** An earlier run's suggestion as this run stores it: as it was, naming the suggestion first assessed. */
+export function copyOf(ctx: RunCtx, old: Suggestion): NewSuggestion {
+  return {
+    runId: ctx.run.id,
+    projectId: ctx.run.projectId,
+    itemId: old.itemId,
+    suggestedResult: old.suggestedResult,
+    reason: old.reason,
+    confidence: old.confidence,
+    flags: old.flags,
+    passageIdsSent: old.passageIdsSent,
+    originSuggestionId: old.originSuggestionId ?? old.id,
+    source: old.source,
+    quotes: old.quotes.map(({ id: _id, ...quote }) => quote),
+  }
 }
 
 /**
@@ -59,19 +77,7 @@ export async function carryForward(
   for (const old of earlier) {
     if (!keyOf.has(old.itemId) || ownItemIds.has(old.itemId)) continue
     try {
-      await repo.addSuggestion({
-        runId: ctx.run.id,
-        projectId: ctx.run.projectId,
-        itemId: old.itemId,
-        suggestedResult: old.suggestedResult,
-        reason: old.reason,
-        confidence: old.confidence,
-        flags: old.flags,
-        passageIdsSent: old.passageIdsSent,
-        originSuggestionId: old.originSuggestionId ?? old.id,
-        source: old.source,
-        quotes: old.quotes.map(({ id: _id, ...quote }) => quote),
-      })
+      await repo.addSuggestion(copyOf(ctx, old))
     } catch (err) {
       await endIfRunGone(ctx)
       logRunProblem(ctx, `Could not carry forward the suggestion for item ${old.itemId}`, err)

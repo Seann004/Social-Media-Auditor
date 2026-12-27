@@ -83,6 +83,8 @@ export interface CheckInput {
   mustBeSignedIn?: boolean
   /** The run memory: screens earlier items of this run saved, one line each, for the explorer. */
   seenScreens?: string[]
+  /** Those screens were judged for this item already, and left it open: a finish that comes before the check has looked anywhere is refused once. */
+  seenAreJudged?: boolean
   /** The settings sections and pages earlier items of this run opened (keyed per account): the sweep goes on from there. */
   sweptSettings?: ReadonlySet<string>
   /** Called when the check starts using another test account's session: the live view follows it. */
@@ -610,7 +612,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   function finishRefusal(): string | null {
     if (earlyFinishRefused || stepsUsed() + 1 >= maxSteps) return null
     // Earlier items of the run saved screens the judge reads too: the AI may finish at once when they answer the item.
-    if ((input.seenScreens ?? []).length > 0) return null
+    if (input.seenAreJudged !== true && (input.seenScreens ?? []).length > 0) return null
     if (doneSinceLanding < DONE_STEPS_BEFORE_FINISH || !leftLanding()) {
       earlyFinishRefused = true
       return FINISHED_TOO_EARLY
@@ -776,6 +778,16 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     signInSteps += 1
   }
 
+  /** Waits at a bot check, as passBlock does. Only the page behind one tells whether the account is signed in: it is looked at then. */
+  async function passBlockAndArrive(): Promise<void> {
+    const wasBlocked = view !== null && detectBlock(view) !== null
+    await passBlock()
+    if (!wasBlocked || signal.aborted || view === null || detectBlock(view) !== null) return
+    if (account === null || !shouldBeSignedIn(account) || isSignedInNow()) return
+    await arrive()
+    await passBlock()
+  }
+
   /** Asks the app's start page whether the account is still signed in, after a page that asked to log in. */
   async function openStartPage(): Promise<void> {
     await act({ type: 'open_link', url: input.app.appUrl })
@@ -822,6 +834,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       stepsLeft: maxSteps - stepsUsed(),
       lookFirst,
       seenScreens: input.seenScreens ?? [],
+      seenAreJudged: input.seenAreJudged,
+      firstStep: firstPosition,
     }
   }
 
@@ -1106,6 +1120,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       const who = reading
       const otherUsable = input.accounts.some((a) => a.id !== who.id && pool.stateOf(a.id).unusable === null)
       if (!otherUsable) {
+        leaveAlone(who, PAGES_UNREADABLE_REASON)
         await record({ action: NO_ACTION, outcome: 'failed', detail: PAGE_UNREADABLE, refusalReason: null, view: null, screenshot: null, description: READ_PAGE })
         return outcome({ stop: 'error' })
       }
@@ -1118,7 +1133,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       view = null
     }
     if (view !== null) noteSettingsLinks(view)
-    await passBlock()
+    await passBlockAndArrive()
     if (signal.aborted) return outcome({ stop: 'timeout' })
     if (await stoppedByBlock()) return outcome({ stoppedBy: blockedAt })
     // What was seen before the last account was set aside is still judged; without any, there is nothing to judge.

@@ -2,11 +2,9 @@
  * A store that reads the text of each saved page once. An audit judges item after item from the same pages, and a page never
  * changes once it is stored.
  */
+import { SUPABASE_IDS_PER_READ } from './config.js'
 import type { EvidenceRepository } from './repository.js'
 import type { Passage } from './types.js'
-
-/** How many pages one read asks for: their ids go into its address, and a database refuses an address that is too long. */
-const PAGES_PER_READ = 50
 
 type PageTexts = Promise<readonly Passage[]>
 
@@ -26,7 +24,7 @@ export function withPassageCache(repo: EvidenceRepository): EvidenceRepository {
   const listPassagesOfPages = async (pageIds: string[]): Promise<Passage[]> => {
     const wanted = [...new Set(pageIds)]
     const missing = wanted.filter((id) => !known.has(id))
-    for (let from = 0; from < missing.length; from += PAGES_PER_READ) read(missing.slice(from, from + PAGES_PER_READ))
+    for (let from = 0; from < missing.length; from += SUPABASE_IDS_PER_READ) read(missing.slice(from, from + SUPABASE_IDS_PER_READ))
     return (await Promise.all(wanted.map((id) => known.get(id) ?? []))).flat()
   }
 

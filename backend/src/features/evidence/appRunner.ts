@@ -42,7 +42,7 @@ import {
   updateRun,
   type RunCtx,
 } from './runnerShared.js'
-import type { CapturedPage, Suggestion } from './types.js'
+import type { PageSummary, Suggestion } from './types.js'
 
 export { blockWaitSetting, memoryStepsOf, seenScreenLines } from './appRunSetup.js'
 export { appPartialSummary, itemIdsOfLostCategories } from './itemRun.js'
@@ -61,11 +61,11 @@ async function checkOne(
   tour: boolean,
 ): Promise<{ result: ItemResult; help: HelpState; steps: AppStep[]; swept: ReadonlySet<string>; waiting: Waiting | null }> {
   const itemLimit = itemTokenLimit({ used: setup.meter.used(), runCap: setup.runCap, itemsLeft })
-  const seenScreens = seenScreenLines(memory, await pagesOf(ctx, ctx.run.id, [...memory]))
+  const seenScreens = seenScreenLines(memory, await pagesOf(ctx, memory))
   const checked = await checkInApp(ctx, setup, { item, leftChanged, help, seenScreens, sweptSettings: swept, tour, itemTokenLimit: itemLimit })
   const { outcome, steps } = checked
   if (outcome.stop !== null) return { result: { created: null, stop: outcome.stop === 'error' ? null : outcome.stop }, help, steps, swept: outcome.sweptSettings, waiting: null }
-  const pages = await pagesOf(ctx, ctx.run.id, outcome.steps)
+  const pages = await pagesOf(ctx, outcome.steps)
   const helpPages = await helpPagesOf(ctx, setup.appRepo)
   const input: JudgeInput = {
     item,
@@ -219,7 +219,7 @@ function evidenceStepsOf(steps: AppStep[]): number[] {
 }
 
 /** The page that stopped the check, from its blocked step. */
-function stoppedByOf(steps: AppStep[], pages: ReadonlyMap<string, CapturedPage>): StoppedBy | null {
+function stoppedByOf(steps: AppStep[], pages: ReadonlyMap<string, PageSummary>): StoppedBy | null {
   const blocked = steps.find((s) => s.outcome === 'blocked' && s.pageId !== null)
   const page = blocked?.pageId ? pages.get(blocked.pageId) : undefined
   return page === undefined ? null : { url: page.finalUrl ?? page.url, detail: page.accessDetail ?? '' }
@@ -248,7 +248,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
   const targets = await reassessTargets(ctx, appRepo, checked, withSteps)
   await updateRun(ctx, { categoriesTotal: targets.size })
 
-  const pages = await pagesOf(ctx, ctx.run.capturedInRunId, steps.filter((s) => s.outcome === 'blocked'))
+  const pages = await pagesOf(ctx, steps.filter((s) => s.outcome === 'blocked'))
   const meter = createMeter()
   const runCap = runTokenCap(targets.size)
   const helpPages = await helpPagesOf(ctx, appRepo)

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { markOf, type CollectState } from '../../../../src/features/evidence/appCollect.js'
+import type { CollectState } from '../../../../src/features/evidence/appCollect.js'
 import { areFresh, pickSavedScreens, savedScreensOf, type SavedScreens } from '../../../../src/features/evidence/appLibrary.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 import type { AppSource, AppStep, TestAccount } from '../../../../src/features/evidence/appTypes.js'
@@ -9,7 +9,7 @@ import { createMemoryRepository } from '../../../../src/features/evidence/memory
 import type { RunPatch } from '../../../../src/features/evidence/repository.js'
 import type { EvidenceRun, Passage } from '../../../../src/features/evidence/types.js'
 import { makeAccount, PROJECT_ID } from '../../../fixtures/appWorld.js'
-import { SAVED_APP, savePages, saveSweep, type SavedStores } from '../../../fixtures/savedScreens.js'
+import { finishedSaving, SAVED_APP, savePages, saveSweep, type SavedStores } from '../../../fixtures/savedScreens.js'
 
 /** Which screens an audit reads: per account its newest complete walk, and of those the ones that fit an item. */
 const DAY = 86_400_000
@@ -38,11 +38,9 @@ afterEach(() => {
 })
 
 /** A run that saved screens so many days ago: `walked` ended its walks, `notes` says why one ended early. */
-async function aSaving(days: number, state: Partial<CollectState> = {}, { who = [TEEN, ADULT], app = APP, project = PROJECT_ID, ...patch }: RunPatch & { who?: TestAccount[]; app?: AppSource; project?: string } = {}): Promise<EvidenceRun> {
+async function aSaving(days: number, state: Partial<CollectState> = {}, { who = [TEEN, ADULT], app = APP, project, ...patch }: RunPatch & { who?: TestAccount[]; app?: AppSource; project?: string } = {}): Promise<EvidenceRun> {
   vi.setSystemTime(daysAgo(days))
-  const run = await stores.repo.createRun({ projectId: project, startedBy: null, scope: 'all', source: 'app', kind: 'collect', server: 'local:test' })
-  const kept: CollectState = { walked: [], walking: null, tries: {}, swept: [], helpLinks: [], helpRead: true, notes: {}, marks: Object.fromEntries(who.map((a) => [a.id, markOf(a, app)])), ...state }
-  return stores.repo.updateRun(run.id, { status: 'completed', jobState: { ...kept }, ...patch })
+  return finishedSaving(stores, { app, who, project, state: { walked: [], ...state }, patch })
 }
 
 const read = async (accounts: TestAccount[] = [TEEN, ADULT], source: AppSource = APP): Promise<SavedScreens> => {

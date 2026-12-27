@@ -24,8 +24,8 @@ export interface Progress {
   created: Suggestion[]
 }
 
-export interface ItemResult {
-  created: Suggestion | null
+export interface ItemResult<T = Suggestion> {
+  created: T | null
   stop: StopReason | null
 }
 
@@ -62,11 +62,11 @@ export async function stopForJudgeFailure(ctx: RunCtx, err: unknown, what = 'An 
 }
 
 /** Judges one item unless the run's time or token budget (`maxTokens`) is spent first. */
-export async function judgeOrStop(
+export async function judgeOrStop<T = Suggestion>(
   ctx: RunCtx,
   budget: { meter: TokenMeter; maxTokens: number },
-  judge: () => Promise<Suggestion | null>,
-): Promise<ItemResult> {
+  judge: () => Promise<T | null>,
+): Promise<ItemResult<T>> {
   if (ctx.signal.aborted) return { created: null, stop: 'timeout' }
   if (budget.meter.used() >= budget.maxTokens) return { created: null, stop: 'tokens' }
   try {

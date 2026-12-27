@@ -35,6 +35,11 @@ describe('verifyClaim', () => {
     expect((await run()).supported).toBe(true)
   })
 
+  it('says that the reply was unreadable, as that is no agreement', async () => {
+    fetchMock.mockResolvedValueOnce(reply({ something: 'else' }))
+    expect(await run()).toEqual({ supported: true, isUnread: true, tokensUsed: 42 })
+  })
+
   it('sends only the claim and quotes, with a small reply cap', async () => {
     fetchMock.mockResolvedValueOnce(reply({ verdict: 'supports' }))
     await run()

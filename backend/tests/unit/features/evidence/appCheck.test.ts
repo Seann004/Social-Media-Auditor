@@ -873,4 +873,10 @@ describe('runCheck: an early finish when earlier items already saw screens', () 
     const { outcome } = await kit.check([...signIn('Teen 15'), FINISH, FINISH], { seenScreens: [] })
     expect(outcome.steps.some((s) => s.refusalReason === TOO_EARLY)).toBe(true)
   })
+
+  it("refuses it too when the seen screens were judged already: they didn't settle the item", async () => {
+    const { outcome, agent } = await kit.check([...signIn('Teen 15'), FINISH, FINISH], { seenScreens: ['Teen 15 | Settings | /settings'], seenAreJudged: true })
+    expect(outcome.steps.some((s) => s.refusalReason === TOO_EARLY)).toBe(true)
+    expect(agent.prompts[0].seenAreJudged).toBe(true)
+  })
 })
