@@ -115,7 +115,7 @@ describe('EvidenceBar', () => {
   it('keeps the suggestions-only note reachable from the bar', async () => {
     render(<Harness />)
     const info = await within(bar()).findByRole('button', { name: 'About AI suggestions' })
-    expect(info).toHaveAccessibleDescription('Suggestions only. Nothing changes your answers or the score until you accept or override it.')
+    expect(info).toHaveAccessibleDescription('In a whole-checklist audit, answers with proof are filled in and marked. Everything else changes nothing until you accept or override it.')
   })
 
   it('offers no Run shortcut on the bar', async () => {
@@ -145,7 +145,7 @@ describe('EvidenceDrawer', () => {
     expect(openButton()).toHaveAttribute('aria-expanded', 'true')
     expect(openButton()).toHaveAttribute('aria-controls', dialog.id)
     await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
-    expect(within(dialog).getByText('Suggestions only. Nothing changes your answers or the score until you accept or override it.')).toBeInTheDocument()
+    expect(within(dialog).getByText('In a whole-checklist audit, answers with proof are filled in and marked. Everything else changes nothing until you accept or override it.')).toBeInTheDocument()
     // The old panel content lives inside the drawer.
     expect(within(dialog).getByRole('radio', { name: 'App (test accounts)' })).toBeChecked()
   })

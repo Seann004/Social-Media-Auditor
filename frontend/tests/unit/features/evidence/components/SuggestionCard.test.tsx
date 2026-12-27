@@ -77,6 +77,42 @@ describe('SuggestionCard', () => {
     expect(props.onAccept).toHaveBeenCalledOnce()
   })
 
+  describe('on an answer the AI filled in', () => {
+    const mark = makeDecision({ userId: null, origin: 'auto_fill' })
+    const filled = { decision: mark, currentStatus: 'compliant' as const, filledOn: '2026-12-26' }
+
+    it('says so with the day, and offers Keep and Change', async () => {
+      const props = renderCard(filled)
+      expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
+      expect(screen.getByText('Yes')).toBeInTheDocument()
+      expect(screen.getByText(/We verify age at sign-up\./)).toBeInTheDocument()
+      expect(screen.queryByText('Accepted')).toBeNull()
+      expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(expect.arrayContaining(['Keep', 'Change']))
+      expect(screen.queryByRole('button', { name: /Accept|Override/ })).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: 'Keep' }))
+      expect(props.onAccept).toHaveBeenCalledOnce()
+      await userEvent.click(screen.getByRole('button', { name: 'Change' }))
+      expect(props.onOverride).toHaveBeenCalledOnce()
+    })
+
+    it('has no buttons for someone who only reads', () => {
+      renderCard({ ...filled, canDecide: false })
+      expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Keep|Change/ })).toBeNull()
+    })
+
+    it('has no buttons when there is no suggestion left to decide on', () => {
+      renderCard({ ...filled, decision: null, suggestion: makeSuggestion({ id: 's-2', suggestedResult: null }) })
+      expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Keep|Change/ })).toBeNull()
+    })
+
+    it('can still be kept when the newest suggestion has no result', () => {
+      renderCard({ ...filled, suggestion: makeSuggestion({ id: 's-2', suggestedResult: null }) })
+      expect(screen.getByRole('button', { name: 'Keep' })).toBeInTheDocument()
+    })
+  })
+
   it('does not show the review chip on an unflagged suggestion', () => {
     renderCard()
     expect(screen.queryByText('Needs human review')).not.toBeInTheDocument()

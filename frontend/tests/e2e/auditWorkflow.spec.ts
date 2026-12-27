@@ -37,6 +37,91 @@ async function expectOnDashboard(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible()
 }
 
+const FILLED = [
+  { key: 'a1', result: 'compliant', reason: 'New accounts of a 15-year-old start private.', quote: 'Private account: on' },
+  { key: 'a2', result: 'non_compliant', reason: 'Anyone can send a message request.', quote: 'Who can message you: Everyone' },
+] as const
+const MARK = 'Filled in by AI · 26 Dec'
+
+test.describe('Answers the AI filled in', () => {
+  test('the auditor keeps one, changes one, finds them with the filter and submits', async ({ page }) => {
+    const stub = await installCoreStub(page, { project: 'in_progress', filled: FILLED })
+    await seedCoreSession(page, AUDITOR)
+    await page.goto(`/projects/${SEEDED_PROJECT.id}`)
+    await expect(row(page, 0).getByText(MARK)).toBeVisible()
+    await expect(answer(page, 0, 'Yes')).toHaveAttribute('aria-pressed', 'true')
+    await expect(row(page, 0).getByRole('textbox')).toHaveValue(FILLED[0].reason)
+
+    // The filter lists what nobody has looked at.
+    const filter = page.getByRole('button', { name: /^Filled in by AI: \d to check$/ })
+    await filter.click()
+    await expect(filter).toHaveText('Filled in by AI: 2 to check')
+    await expect(row(page, 2)).toHaveCount(0)
+    for (const width of [375, 768]) {
+      await page.setViewportSize({ width, height: 900 })
+      const card = row(page, 0)
+      await expect(card.getByRole('button', { name: 'Keep' })).toBeVisible()
+      // Nothing is wider than the screen: neither the row, its buttons nor the two filters.
+      const flagged = page.getByRole('button', { name: 'Flagged by AI only' })
+      for (const part of [card, card.getByRole('button', { name: 'Change' }), card.getByText(MARK), filter, flagged]) {
+        const box = (await part.boundingBox())!
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+      }
+      // The filters don't cover the name of the category.
+      const heading = page.getByRole('heading', { name: GUIDELINE.categories[0], level: 2 })
+      const name = await heading.evaluate((h) => {
+        const range = document.createRange()
+        range.selectNodeContents(h)
+        const { left, right, top, bottom } = range.getBoundingClientRect()
+        return { left, right, top, bottom }
+      })
+      const button = (await filter.boundingBox())!
+      expect(button.y >= name.bottom || button.x >= name.right, `the filter covers the heading at ${width} px`).toBe(true)
+      if (process.env.E2E_SHOTS) {
+        await page.waitForTimeout(500)
+        await page.screenshot({ path: `${process.env.E2E_SHOTS}/filled-${width}.png` })
+        await card.screenshot({ path: `${process.env.E2E_SHOTS}/filled-card-${width}.png` })
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 })
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/filled-1280.png` })
+    await filter.click()
+
+    // Keep: the answer and its reason stay, and are the auditor's now.
+    await row(page, 0).getByRole('button', { name: 'Keep' }).click()
+    await expect(row(page, 0).getByText('Accepted', { exact: true })).toBeVisible()
+    await expect(row(page, 0).getByText(MARK)).toHaveCount(0)
+    expect(stub.answers(SEEDED_PROJECT.id).filter((a) => a.itemId.endsWith('a1'))).toMatchObject([{ userId: AUDITOR.userId, result: 'compliant' }])
+    await expect(filter).toHaveText('Filled in by AI: 1 to check')
+
+    // The rest by hand, then submit with one that nobody looked at.
+    await answer(page, 2, 'Yes').click()
+    await answer(page, 3, 'Yes').click()
+    await page.getByRole('button', { name: /Submit for Review/i }).click()
+    const box = page.getByRole('dialog', { name: 'Submit for review?' })
+    await expect(box.getByText('2 filled in by AI, 1 nobody has looked at yet')).toBeVisible()
+    if (process.env.E2E_SHOTS) await box.screenshot({ path: `${process.env.E2E_SHOTS}/filled-submit.png` })
+    await box.getByRole('button', { name: 'Cancel' }).click()
+
+    // Change: another answer asks for the reason, and the AI's own reason goes.
+    await answer(page, 1, 'Yes').click()
+    const dialog = page.getByRole('dialog', { name: 'Override AI suggestion' })
+    await dialog.getByLabel('Reason').fill('Off for everyone under 16 since December.')
+    await dialog.getByRole('button', { name: 'Confirm override' }).click()
+    await expect(row(page, 1).getByText('Overridden to Yes')).toBeVisible()
+    await expect(row(page, 1).getByRole('textbox')).toHaveValue('')
+    await expect(filter).toHaveCount(0)
+
+    await page.getByRole('button', { name: /Submit for Review/i }).click()
+    await expect(box.getByText('2 filled in by AI, all looked at')).toBeVisible()
+    await box.getByRole('button', { name: 'Submit' }).click()
+    await expect.poll(() => stub.submits).toEqual([SEEDED_PROJECT.id])
+    expect(stub.decisions.map((d) => d.decision)).toEqual(['accepted', 'overridden'])
+    expect(stub.violations).toEqual([])
+  })
+})
+
 test.describe('Core audit workflow', () => {
   test('sign in: a wrong password is refused and the right one opens the dashboard', async ({ page }) => {
     const stub = await installCoreStub(page)

@@ -10,11 +10,13 @@ export type CardState =
   | 'accepted'
   | 'overridden'
   | 'new_differs'
+  | 'filled'
 
 export type ResponseAction = { action: 'save' | 'accept' | 'ask_reason'; suggestionId?: string }
 
 export type Provenance =
   | { kind: 'manual' }
+  | { kind: 'filled'; on: string }
   | { kind: 'accepted'; suggested: SuggestedResult | null }
   | { kind: 'overridden'; suggested: SuggestedResult | null; final: AnswerStatus; reason: string }
 
@@ -43,12 +45,36 @@ function answerOf(status: CurrentStatus): AnswerStatus | undefined {
   return status === undefined || status === 'needs_review' || status === 'not_started' ? undefined : status
 }
 
+/** True while the AI's answer is the only one: nobody has kept, changed or added to it. */
+export function isFilledByAi(rows: readonly { filledByAi?: boolean }[]): boolean {
+  return rows.length > 0 && rows.every((r) => r.filledByAi === true)
+}
+
+/** `on`: the day of the answer, as "2026-12-26" or a full time. */
+export function filledText(on: string): string {
+  const date = new Date(on.length === 10 ? `${on}T00:00:00` : on)
+  return `Filled in by AI · ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+}
+
+/** The AI's own mark isn't a person's decision. Once the answer is a person's, it says nothing about it. */
+const byAPerson = (decision: DecisionView | null): DecisionView | null => (decision?.origin === 'auto_fill' ? null : decision)
+
+/** The suggestion a decision is made on: the current one when it has a result, else the one an earlier decision was made on. */
+export function decisionTarget(suggestion: SuggestionRef | null, decision: DecisionView | null): SuggestionRef | null {
+  if (suggestion && suggestion.suggestedResult !== null) return suggestion
+  return decision ? { id: decision.suggestionId, suggestedResult: decision.suggestedResult } : null
+}
+
 export function suggestionState(input: {
   suggestion: SuggestionRef | null
   decision: DecisionView | null
   currentStatus: CurrentStatus
+  /** The answer is the AI's own. */
+  isFilled?: boolean
 }): CardState {
-  const { suggestion, decision } = input
+  if (input.isFilled) return 'filled'
+  const { suggestion } = input
+  const decision = byAPerson(input.decision)
   if (!suggestion || suggestion.suggestedResult === null) return 'no_suggestion'
   const answer = answerOf(input.currentStatus)
   const ownDecision = decision !== null && decision.suggestionId === suggestion.id
@@ -65,27 +91,29 @@ export function responseAction(input: {
   decision: DecisionView | null
   currentStatus: CurrentStatus
   clicked: ChecklistItemStatus
+  /** The answer is the AI's own: clicking it keeps it. */
+  isFilled?: boolean
 }): ResponseAction {
   const { suggestion, decision, clicked } = input
   if (clicked === 'needs_review' || clicked === 'not_started') return { action: 'save' }
 
-  // The suggestion in play: the current one when it has a result, else the one an earlier decision was made on.
-  const target: { id: string; result: SuggestedResult | null } | null =
-    suggestion && suggestion.suggestedResult !== null
-      ? { id: suggestion.id, result: suggestion.suggestedResult }
-      : decision
-        ? { id: decision.suggestionId, result: decision.suggestedResult }
-        : null
+  const target = decisionTarget(suggestion, decision)
   if (!target) return { action: 'save' }
 
-  if (clicked === answerOf(input.currentStatus)) return { action: 'save' }
+  if (clicked === answerOf(input.currentStatus) && !input.isFilled) return { action: 'save' }
   // The backend refuses an override to the suggestion's own result (422), so that click is an accept.
-  if (target.result !== null && clicked === toAnswerStatus(target.result)) return { action: 'accept', suggestionId: target.id }
+  if (target.suggestedResult !== null && clicked === toAnswerStatus(target.suggestedResult)) return { action: 'accept', suggestionId: target.id }
   return { action: 'ask_reason', suggestionId: target.id }
 }
 
-export function provenance(input: { decision: DecisionView | null; currentStatus: CurrentStatus }): Provenance {
-  const { decision } = input
+export function provenance(input: {
+  decision: DecisionView | null
+  currentStatus: CurrentStatus
+  /** The day the AI filled the answer in, while it is still the AI's. */
+  filledOn?: string | null
+}): Provenance {
+  if (input.filledOn) return { kind: 'filled', on: input.filledOn }
+  const decision = byAPerson(input.decision)
   if (!decision || decision.finalResult !== answerOf(input.currentStatus)) return { kind: 'manual' }
   if (decision.decision === 'accepted') return { kind: 'accepted', suggested: decision.suggestedResult }
   return {

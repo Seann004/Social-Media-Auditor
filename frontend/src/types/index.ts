@@ -95,6 +95,8 @@ export interface AuditResponse {
   auditorId: string
   updatedAt: string
   disputedRating?: number
+  /** An audit filled it in, and nobody has kept or changed it yet. It is held in the head auditor's name. */
+  filledByAi?: boolean
 }
 
 export interface ProjectScore {

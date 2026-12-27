@@ -27,7 +27,7 @@ import {
   PlusIcon as Plus,
   LinkSimpleIcon as LinkSimple,
 } from '@phosphor-icons/react'
-import { useStore, calcScore, reconcileResponse } from '../../../store/useStore'
+import { useStore, calcScore, reconcileResponse, answerFor } from '../../../store/useStore'
 import { useProjectData } from '../../../hooks/useProjectData'
 import {
   saveEvidenceImages, fetchEvidenceForItems, fetchProjectReliability, type ProjectReliability,
@@ -48,8 +48,9 @@ import { useItemKinds } from '../../evidence/useItemKinds'
 import SimilarItemsNotice from '../components/SimilarItemsNotice'
 import OverrideDialog from '../../evidence/components/OverrideDialog'
 import FlaggedFilterToggle from '../../evidence/components/FlaggedFilterToggle'
+import AiFilledToggle from '../../evidence/components/AiFilledToggle'
 import ProvenanceBadge from '../../evidence/components/ProvenanceBadge'
-import { categoryKey, flaggedCountsByCategory, isFlagged } from '../../evidence/state'
+import { categoryKey, flaggedCountsByCategory, isFilledByAi, isFlagged } from '../../evidence/state'
 import { pageUpdateAfterDecision } from '../../evidence/decidedAnswer'
 import type { AppliedAnswer } from '../../evidence/types'
 import { useResponseFlow } from '../../evidence/useResponseFlow'
@@ -421,7 +422,7 @@ function AuditPageContent() {
     () => checklistItems.filter((ci) => responses[`${id}__${ci.id}`]?.status === 'needs_review'),
     [checklistItems, responses, id],
   )
-  const [onlyFlaggedByAi, setOnlyFlaggedByAi] = useState(false)
+  const [aiFilter, setAiFilter] = useState<'flagged' | 'filled' | null>(null)
   const flaggedByAiCounts = useMemo(
     () => flaggedCountsByCategory(aiEvidence.suggestionsByItem.values(), checklistItems),
     [aiEvidence.suggestionsByItem, checklistItems],
@@ -429,15 +430,24 @@ function AuditPageContent() {
   const flaggedByAiIn = (guidelineId: string, category: string) => flaggedByAiCounts.get(categoryKey(guidelineId, category)) ?? 0
   const hasSuggestions = aiEvidence.suggestionsByItem.size > 0
   // The AI-review filter only narrows what is listed; scores, progress and Submit do not use it
-  const filteringByAi = onlyFlaggedByAi && hasSuggestions
+  const filteringByAi = aiFilter === 'flagged' && hasSuggestions
+  /** The day the AI filled the item's answer in; null once somebody kept, changed or resolved it. */
+  function filledOn(itemId: string): string | null {
+    const key = `${id}__${itemId}`
+    const rows = allResponses[key] ?? []
+    return isFilledByAi(rows) && !resolutions[key] ? rows[0].updatedAt : null
+  }
+  const uncheckedFills = checklistItems.filter((ci) => filledOn(ci.id) !== null)
+  const filteringByFill = aiFilter === 'filled'
+  const fillCount = checklistItems.filter((ci) => filledOn(ci.id) !== null || aiEvidence.filledItemIds.has(ci.id)).length
   const [showFlaggedList, setShowFlaggedList] = useState(false)
   const [flaggedNavTarget, setFlaggedNavTarget] = useState<{ itemId: string; guidelineId: string; category: string } | null>(null)
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null)
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
-  function goToItem(item: ChecklistItem) {
+  function goToItem(item: ChecklistItem, { keepFilter = false } = {}) {
     setShowFlaggedList(false)
-    setOnlyFlaggedByAi(false) // the target may not be one the AI flagged
+    if (!keepFilter) setAiFilter(null) // the target may not be one the filter shows
     setActiveTab('checklist')
     setFlaggedNavTarget({ itemId: item.id, guidelineId: item.guidelineId, category: item.category })
     if (item.guidelineId !== activeGuidelineTab) {
@@ -492,6 +502,24 @@ function AuditPageContent() {
     }).catch(() => { if (!cancelled) setEvidenceError("Couldn't load evidence images for this category.") })
     return () => { cancelled = true }
   }, [id, selectedCategory, checklistItems])
+
+  // A whole-checklist audit fills answers in while it runs. Each time its results are read, the answers are too.
+  const reloadAnswers = useStore((s) => s.reloadAnswers)
+  const isWholeAudit = aiEvidence.run?.kind === 'audit'
+  useEffect(() => {
+    if (!id || loading || !isWholeAudit) return
+    reloadAnswers(id).catch((err) => console.error('[AuditPage] Could not read the answers the audit filled in:', err))
+  }, [id, loading, isWholeAudit, aiEvidence.suggestionsByItem, reloadAnswers])
+
+  // The pictures of answers that were filled in since the category was opened.
+  const seenFills = useRef<ReadonlySet<string>>(new Set())
+  const fillKey = uncheckedFills.map((ci) => ci.id).join(',')
+  useEffect(() => {
+    const now = new Set(uncheckedFills.map((ci) => ci.id))
+    const added = uncheckedFills.filter((ci) => ci.category === selectedCategory && !seenFills.current.has(ci.id))
+    seenFills.current = now
+    if (added.length > 0) reloadEvidence(added.map((ci) => ci.id))
+  }, [fillKey])
 
   const [suggestions, setSuggestions] = useState<Record<string, AnswerSuggestion>>({})
   const [showSuggestionList, setShowSuggestionList] = useState(false)
@@ -654,6 +682,7 @@ function AuditPageContent() {
     projectId: id ?? '',
     canDecide: isAuditor && !auditLocked,
     evidence: aiEvidence,
+    isFilled: (itemId) => filledOn(itemId) !== null,
     getUnsavedFindings: (itemId) => {
       const typed = findingsValues[itemId]
       return typed !== undefined && typed !== (responses[`${id}__${itemId}`]?.findings ?? '') ? typed : undefined
@@ -679,15 +708,19 @@ function AuditPageContent() {
     const { findings, images } = update
     if (findings !== undefined) setFindingsValues((prev) => ({ ...prev, [itemId]: findings }))
     // Photos are shown per auditor, so read the item's rows back instead of using the merged list the server returned.
-    if (images !== undefined) reloadItemEvidence(itemId)
+    // The AI's own pictures leave with its answer.
+    const hadTheAis = (evidence[itemId] ?? []).some((img) => img.auditorId === project?.headAuditorId)
+    if (images !== undefined || hadTheAis) reloadEvidence([itemId])
   }
 
-  function reloadItemEvidence(itemId: string) {
+  function reloadEvidence(itemIds: string[]) {
     if (!id) return
-    fetchEvidenceForItems(id, [itemId]).then((rows) => {
+    fetchEvidenceForItems(id, itemIds).then((rows) => {
       setEvidence((prev) => ({
         ...prev,
-        [itemId]: rows.filter((row) => row.itemId === itemId).flatMap((row) => row.images.map((img) => ({ auditorId: row.userId, ...img }))),
+        ...Object.fromEntries(itemIds.map((itemId) => [
+          itemId, rows.filter((row) => row.itemId === itemId).flatMap((row) => row.images.map((img) => ({ auditorId: row.userId, ...img }))),
+        ])),
       }))
     }).catch(() => setEvidenceError("Couldn't reload the photos for this item."))
   }
@@ -731,8 +764,12 @@ function AuditPageContent() {
     setEvidenceError(null)
 
     const previousForItem = evidence[itemId] ?? []
-    const previousMine = previousForItem.filter((img) => img.auditorId === currentUserId)
-    const others = previousForItem.filter((img) => img.auditorId !== currentUserId)
+    // A photo added to an answer the AI filled in makes it the auditor's, with the AI's pictures.
+    const isTheAis = filledOn(itemId) !== null
+    const previousMine = isTheAis
+      ? previousForItem.map((img) => ({ ...img, auditorId: currentUserId }))
+      : previousForItem.filter((img) => img.auditorId === currentUserId)
+    const others = isTheAis ? [] : previousForItem.filter((img) => img.auditorId !== currentUserId)
     try {
       const newEntries = await Promise.all(
         files.map(async (file) => ({ auditorId: currentUserId, url: await readFileAsDataURL(file), name: file.name }))
@@ -741,6 +778,7 @@ function AuditPageContent() {
       setEvidence((prev) => ({ ...prev, [itemId]: [...others, ...myUpdated] }))
       if (currentUserId) {
         await saveEvidenceImages(id!, itemId, currentUserId, myUpdated.map(({ url, name }) => ({ url, name })))
+        useStore.getState().takeOverAnswer(id!, itemId)
       }
     } catch (err) {
       setEvidence((prev) => ({ ...prev, [itemId]: previousForItem }))
@@ -804,7 +842,9 @@ function AuditPageContent() {
         const suggestion = aiEvidence.suggestionsByItem.get(ci.id)
         return suggestion !== undefined && isFlagged(suggestion)
       })
-    : itemsInCategory
+    : filteringByFill
+      ? itemsInCategory.filter((ci) => filledOn(ci.id) !== null)
+      : itemsInCategory
 
   const projectOriginalGuidelineIds = (project.guidelineIds ?? []).map((gid) => {
     const g = guidelines.find((x) => x.id === gid)
@@ -833,7 +873,8 @@ function AuditPageContent() {
 
   function getResponse(itemId: string) { return responses[`${id}__${itemId}`] }
   function getAllResponses(itemId: string): AuditResponse[] { return allResponses[`${id}__${itemId}`] ?? [] }
-  function getMyResponse(itemId: string) { return getAllResponses(itemId).find((r) => r.auditorId === currentUserId) }
+  /** The auditor's own answer, or the one the AI filled in while they have none. */
+  function getMyResponse(itemId: string) { return answerFor(getAllResponses(itemId), currentUserId) }
 
   /** Items the server filled in as the same requirement appear like any answer, and the suggestion list is refreshed. */
   function showFilledIn(filledIn: AcceptedAnswer[] | undefined) {
@@ -856,7 +897,8 @@ function AuditPageContent() {
     const nextResponses = { ...before.responses }
     for (const link of links) {
       const key = `${id}__${link.itemId}`
-      const mine = (before.allResponses[key] ?? []).find((r) => r.auditorId === currentUserId)
+      const mine = answerFor(before.allResponses[key] ?? [], currentUserId)
+      if (mine?.filledByAi) continue // the server leaves the AI's answer there too
       const answered = !!mine && mine.status !== 'not_started'
       const follows = !answered || mine!.status === previous || (mine!.notes ?? '').startsWith('Filled in from')
       if (!follows || mine?.status === status) continue
@@ -928,6 +970,7 @@ function AuditPageContent() {
     const current = getMyResponse(itemId)
     const notes = textOnBlur(noteValues[itemId], current?.notes)
     if (!current || current.status === 'not_started') return
+    if (current.filledByAi && notes.trim() === '') return // only looked at: it stays the AI's
     const key = `${itemId}__notes`
     setFieldSaveState((prev) => ({ ...prev, [key]: 'saving' }))
     setFieldSaveError((prev) => ({ ...prev, [key]: '' }))
@@ -942,7 +985,13 @@ function AuditPageContent() {
 
   async function handleFindingsBlur(itemId: string) {
     if (answersLocked) return
-    const findings = textOnBlur(findingsValues[itemId], getMyResponse(itemId)?.findings)
+    const current = getMyResponse(itemId)
+    const findings = textOnBlur(findingsValues[itemId], current?.findings)
+    if (current?.filledByAi && ['', current.findings?.trim()].includes(findings.trim())) {
+      // Only looked at: it stays the AI's, and the box shows its reason again.
+      setFindingsValues(({ [itemId]: _typed, ...rest }) => rest)
+      return
+    }
     const key = `${itemId}__findings`
     setFieldSaveState((prev) => ({ ...prev, [key]: 'saving' }))
     setFieldSaveError((prev) => ({ ...prev, [key]: '' }))
@@ -1928,16 +1977,19 @@ helpText: newItemHelp.trim() || undefined,
             <AnimatePresence mode="wait">
               <motion.div key={selectedCategory} variants={container} initial="hidden" animate="show" className="px-8 py-8 max-w-4xl">
                 <div className="mb-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <h2 className="text-base font-semibold text-slate-800 leading-snug min-w-0 flex-1">
+                  <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+                    <h2 className="text-base font-semibold text-slate-800 leading-snug min-w-48 flex-1">
                       {selectedCategory
                         ? selectedCategory.includes(' > ')
                           ? selectedCategory.split(' > ').slice(1).join(' > ')
                           : selectedCategory
                         : 'Select a category'}
                     </h2>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {hasSuggestions && <FlaggedFilterToggle active={filteringByAi} onToggle={() => setOnlyFlaggedByAi((on) => !on)} />}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(uncheckedFills.length > 0 || filteringByFill) && (
+                        <AiFilledToggle active={filteringByFill} count={uncheckedFills.length} onToggle={() => setAiFilter(filteringByFill ? null : 'filled')} />
+                      )}
+                      {hasSuggestions && <FlaggedFilterToggle active={filteringByAi} onToggle={() => setAiFilter(filteringByAi ? null : 'flagged')} />}
                       <span className="text-xs text-slate-400 font-sans tabular-nums">{itemsInCategory.length} item{itemsInCategory.length !== 1 ? 's' : ''}</span>
                       {isHeadAuditor && !answersLocked && selectedCategory && (
                         <Button variant="primary" size="xs" onClick={() => { setAddItemError(null); setShowAddItemModal(true) }}>
@@ -2013,8 +2065,20 @@ helpText: newItemHelp.trim() || undefined,
                 ) : categoryItems.length === 0 && filteringByAi && itemsInCategory.length > 0 ? (
                   <div className="py-12 text-center">
                     <p className="text-slate-500 text-sm">No flagged suggestions in this category.</p>
-                    <button type="button" onClick={() => setOnlyFlaggedByAi(false)}
+                    <button type="button" onClick={() => setAiFilter(null)}
                       className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-700">Show all items</button>
+                  </div>
+                ) : categoryItems.length === 0 && filteringByFill && itemsInCategory.length > 0 ? (
+                  <div className="py-12 text-center">
+                    <p className="text-slate-500 text-sm">Every answer the AI filled in here has been checked.</p>
+                    <div className="mt-2 flex justify-center gap-4">
+                      {uncheckedFills.length > 0 && (
+                        <button type="button" onClick={() => goToItem(uncheckedFills[0], { keepFilter: true })}
+                          className="text-xs font-medium text-blue-600 hover:text-blue-700">Go to the next one</button>
+                      )}
+                      <button type="button" onClick={() => setAiFilter(null)}
+                        className="text-xs font-medium text-blue-600 hover:text-blue-700">Show all items</button>
+                    </div>
                   </div>
                 ) : categoryItems.length === 0 ? (
                   <div className="py-12 text-center">
@@ -2146,7 +2210,7 @@ helpText: newItemHelp.trim() || undefined,
                                           key={r.auditorId}
                                           className={`text-2xs ${isMe ? 'font-semibold text-slate-600' : 'text-slate-400'}`}
                                         >
-                                          {isMe ? 'You' : rUser?.name ?? 'Auditor'}: {STATUS_LABELS[r.status]}
+                                          {r.filledByAi ? 'Filled in by AI' : isMe ? 'You' : rUser?.name ?? 'Auditor'}: {STATUS_LABELS[r.status]}
                                         </span>
                                       )
                                     })}
@@ -2275,6 +2339,7 @@ helpText: newItemHelp.trim() || undefined,
                               currentStatus={resp?.status}
                               kind={itemKinds.kinds.get(ci.id)}
                               resultRun={aiEvidence.resultRun}
+                              filledOn={filledOn(ci.id)}
                             />
                           )}
 
@@ -2439,7 +2504,8 @@ helpText: newItemHelp.trim() || undefined,
                                 {groupStatus === 'needs_review' && <Flag size={12} weight="fill" />}
                                 {STATUS_LABELS[groupStatus]}
                               </span>
-                              <ProvenanceBadge decision={aiEvidence.decisionsByItem.get(ci.id) ?? null} currentStatus={groupStatus} />
+                              {/* The item's card, just above, carries the mark of an answer the AI filled in. */}
+                              {filledOn(ci.id) === null && <ProvenanceBadge decision={aiEvidence.decisionsByItem.get(ci.id) ?? null} currentStatus={groupStatus} />}
                             </div>
                           )}
 
@@ -2615,6 +2681,11 @@ helpText: newItemHelp.trim() || undefined,
               </li>
             )
           })}
+          {fillCount > 0 && (
+            <li className="px-3 py-2 text-sm text-slate-700">
+              {fillCount} filled in by AI, {uncheckedFills.length === 0 ? 'all looked at' : `${uncheckedFills.length} nobody has looked at yet`}
+            </li>
+          )}
         </ul>
         <div className="flex gap-3">
           <Button variant="neutral" size="md" fullWidth onClick={() => setConfirmSubmit(false)}>

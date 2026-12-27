@@ -20,6 +20,7 @@ import type { DbAuditReport, DbComplianceScore, DbAuditResult, DbChecklistItem, 
 import ScoreRing from '../../audits/components/ScoreRing'
 import StatusBadge from '../../audits/components/StatusBadge'
 import ProvenanceBadge from '../../evidence/components/ProvenanceBadge'
+import { isFilledByAi } from '../../evidence/state'
 import { useReportDecisions } from '../../evidence/useReportDecisions'
 import Button from '../../../components/ui/Button'
 import Modal from '../../../components/ui/Modal'
@@ -175,7 +176,7 @@ export default function ReportsPage() {
     }
     const resolutionByItem = new Map(resolutions.map((r) => [r.itemId, r]))
 
-    const out: { resultId: string; itemId: string; result: DbAuditResult['result']; findings: string | null; notes: string | null }[] = []
+    const out: { resultId: string; itemId: string; result: DbAuditResult['result']; findings: string | null; notes: string | null; filledOn: string | null }[] = []
     for (const [itemId, rows] of byItem) {
       const resolution = resolutionByItem.get(itemId)
       const distinct = new Set(rows.map((r) => r.result))
@@ -189,6 +190,7 @@ export default function ReportsPage() {
         // Resolutions are saved with notes '' by default; don't let an empty note hide the findings.
         findings: resolution?.notes || latest.findings,
         notes: latest.notes,
+        filledOn: !resolution && isFilledByAi(rows) ? latest.timeSubmitted : null,
       })
     }
     return out
@@ -486,7 +488,7 @@ export default function ReportsPage() {
                                     {item?.category}{r.result === 'partially' ? ' · Partially compliant' : ' · Non-compliant'}
                                   </p>
                                   {r.findings && <p className="text-2xs text-rose-600 mt-1 leading-relaxed">{r.findings}</p>}
-                                  {decisionsByItem && <div className="mt-1"><ProvenanceBadge decision={decisionsByItem.get(r.itemId) ?? null} currentStatus={r.result} /></div>}
+                                  {(decisionsByItem || r.filledOn) && <div className="mt-1"><ProvenanceBadge decision={decisionsByItem?.get(r.itemId) ?? null} currentStatus={r.result} filledOn={r.filledOn} /></div>}
                                 </li>
                               )
                             })}
@@ -621,7 +623,7 @@ export default function ReportsPage() {
                           <p className="font-medium text-slate-800">{item?.itemName || item?.itemDescription || 'Checklist item'}</p>
                           <p className="text-slate-500">{item?.category}{r.result === 'partially' ? ' · Partially compliant' : ' · Non-compliant'}</p>
                           {r.findings && <p className="text-rose-600 mt-0.5">{r.findings}</p>}
-                          {decisionsByItem && <div className="mt-0.5"><ProvenanceBadge decision={decisionsByItem.get(r.itemId) ?? null} currentStatus={r.result} /></div>}
+                          {(decisionsByItem || r.filledOn) && <div className="mt-0.5"><ProvenanceBadge decision={decisionsByItem?.get(r.itemId) ?? null} currentStatus={r.result} filledOn={r.filledOn} /></div>}
                         </li>
                       )
                     })}

@@ -66,6 +66,24 @@ describe('ReportsPage provenance badges', () => {
     expect(getSuggestions).toHaveBeenCalledWith('p1')
   })
 
+  it('marks an answer the AI filled in, also when the suggestions cannot be read', async () => {
+    vi.mocked(db.fetchAuditResults).mockResolvedValue([{ ...result('i1', 'non_compliant'), timeSubmitted: '2026-12-26T10:00:00Z', filledByAi: true }] as never)
+    getSuggestions.mockRejectedValue(new Error('down'))
+    render(<MemoryRouter><ReportsPage /></MemoryRouter>)
+    await userEvent.click(await screen.findByRole('button', { name: /Proj/ }))
+    expect(await screen.findAllByText('Filled in by AI · 26 Dec')).toHaveLength(2)
+  })
+
+  it('no longer marks it once the head auditor has settled the item', async () => {
+    vi.mocked(db.fetchAuditResults).mockResolvedValue([{ ...result('i1', 'non_compliant'), timeSubmitted: '2026-12-26T10:00:00Z', filledByAi: true }] as never)
+    vi.mocked(db.fetchResolutions).mockResolvedValue([{ itemId: 'i1', resolvedStatus: 'non_compliant', notes: '' }] as never)
+    getSuggestions.mockResolvedValue(reply([]))
+    render(<MemoryRouter><ReportsPage /></MemoryRouter>)
+    await userEvent.click(await screen.findByRole('button', { name: /Proj/ }))
+    expect(await screen.findAllByText('Manual')).toHaveLength(2)
+    expect(screen.queryByText(/Filled in by AI/)).toBeNull()
+  })
+
   it('renders the report before the badges arrive, then adds them', async () => {
     let resolve!: (v: never) => void
     getSuggestions.mockReturnValue(new Promise<never>((r) => { resolve = r }))

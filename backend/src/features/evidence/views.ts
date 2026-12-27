@@ -154,6 +154,11 @@ function summariesWithin(current: readonly Suggestion[]): Map<string, Suggestion
   return known
 }
 
+/** Every item an audit filled in, also those a person has decided on since. */
+export async function filledItemIdsOf(repo: Pick<EvidenceRepository, 'listDecisions'>, projectId: string): Promise<string[]> {
+  return [...new Set((await repo.listDecisions(projectId)).filter((d) => d.origin === 'auto_fill').map((d) => d.itemId))]
+}
+
 /**
  * The latest decision for each item. A decision made on an earlier copy of the current suggestion
  * counts as made on the current one, so it is given the current id. On a suggestion that was really

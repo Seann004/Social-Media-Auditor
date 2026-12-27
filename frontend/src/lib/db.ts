@@ -58,6 +58,8 @@ export interface DbAuditResult {
   notes: string | null
   findings: string | null
   timeSubmitted: string
+  /** An audit filled it in, and no auditor has kept or changed it yet. */
+  filledByAi?: boolean
 }
 
 export interface ItemEvidence {

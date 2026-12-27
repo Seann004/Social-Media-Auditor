@@ -288,7 +288,7 @@ On the audit page the feature takes one slim bar: the source, a status (*Needs s
 
 ### What it does and does not do
 
-- **A suggestion never changes an answer or the compliance score.** Only an auditor pressing **Accept** or **Override** does. Accepting writes the AI's answer, uses its reason as the findings when the auditor has written none, and adds the captured screenshot to the photos. Nothing the auditor already wrote or attached is replaced. Overriding asks for a reason and takes the auditor's own answer. The Head Auditor sees on each item, and in Reports, whether an answer was accepted from the AI, overridden, or entered by hand.
+- **A suggestion never changes an answer or the compliance score.** Only an auditor pressing **Accept** or **Override** does. The one exception is a whole-checklist audit in the app: it fills in the answers it can prove (see [Checking inside the app](#checking-inside-the-app-test-accounts)). Accepting writes the AI's answer, uses its reason as the findings when the auditor has written none, and adds the captured screenshot to the photos. Nothing the auditor already wrote or attached is replaced. Overriding asks for a reason and takes the auditor's own answer. The Head Auditor sees on each item, and in Reports, whether an answer was accepted from the AI, overridden, or entered by hand.
 - Suggestions the AI is unsure about carry a blue **Needs human review** chip with its reason. This is separate from the auditor's own amber **Flag**. **Flagged by AI only** narrows the list to those items.
 - **If the AI fails, nothing is guessed.** A category the AI could not assess is listed as "not assessed", and **Re-assess unfinished** runs just those again.
 - `robots.txt` is respected. Only a Head Auditor can record that the platform gave permission to skip it (a tick box and a note on the panel).
@@ -305,6 +305,7 @@ All set in `backend/src/features/evidence/config.ts`:
 | Start links per project | 10 |
 | Time per page / per whole run | 30 s / 15 min |
 | Runs per project per day | 5 by default. Change it with `EVIDENCE_MAX_RUNS_PER_DAY` in `backend/.env` (1 to 100). |
+| Cost of one whole-checklist audit | It stops at $15. Change it with `EVIDENCE_AUDIT_MAX_USD` in `backend/.env`. |
 | Runs at the same time | 1 (others wait in a queue) |
 | AI tokens per run | 80 000 |
 
@@ -353,7 +354,7 @@ All set in `backend/src/features/evidence/config.ts`:
 
 On the same panel there is a second source, **App (test accounts)**. Here the AI does not read public web pages. It uses a platform's web app, signed in as test accounts that the auditor makes for this purpose (for example a 15-year-old and a 30-year-old). It clicks and types like a person, one checklist item at a time, and takes a screenshot after every step. Then it suggests an answer, with the steps as proof.
 
-**The auditor still decides.** An app run only gives suggestions. Nothing changes an answer or the compliance score until an auditor presses Accept or Override, the same as for page runs. Each app suggestion has a **Replay steps** button. It shows every step in order, with its screenshot and a plain sentence about what was done. It also shows actions that were refused and any setting that was left changed (or put back).
+**The auditor still decides.** A check of picked items only gives suggestions, the same as for page runs. **Audit this checklist** also fills in answers, and those count in the score. It fills in a Yes or No only when every quote was found on a saved screen, a second check agreed, nothing asks for a person, and nobody has answered or written anything on the item. Such an answer is marked **Filled in by AI** until an auditor presses **Keep** or **Change**. Everything else stays a suggestion. Each app suggestion has a **Replay steps** button. It shows every step in order, with its screenshot and a plain sentence about what was done. It also shows actions that were refused and any setting that was left changed (or put back).
 
 **Answers about defaults are flagged.** A test account shows only its current settings, which may have been changed since it was made. So when an item is about a default (for example "private by default") and an app check answers Yes, No or Partially, the card shows a **Check the default** flag. Confirm the default yourself, for example with a newly created account.
 

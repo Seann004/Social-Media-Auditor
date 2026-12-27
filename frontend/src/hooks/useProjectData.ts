@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { useStore, reconcileResponse, type ResolutionInfo } from '../store/useStore'
+import { useStore, reconcileResponse, toAuditResponse, type ResolutionInfo } from '../store/useStore'
 import * as db from '../lib/db'
 import type { AuditResponse, ChecklistItem } from '../types'
 
@@ -71,18 +71,8 @@ export function useProjectData(projectId: string | undefined): ProjectData {
       const grouped = new Map<string, AuditResponse[]>()
       for (const r of dbResults) {
         const key = `${projectId}__${r.itemId}`
-        const resp: AuditResponse = {
-          id: r.resultId,
-          projectId: r.projectId,
-          checklistItemId: r.itemId,
-          status: r.result,
-          notes: r.notes ?? '',
-          findings: r.findings ?? undefined,
-          auditorId: r.userId,
-          updatedAt: r.timeSubmitted?.split('T')[0] ?? '',
-        }
         if (!grouped.has(key)) grouped.set(key, [])
-        grouped.get(key)!.push(resp)
+        grouped.get(key)!.push(toAuditResponse(r))
       }
 
       const respMap: Record<string, AuditResponse> = {}

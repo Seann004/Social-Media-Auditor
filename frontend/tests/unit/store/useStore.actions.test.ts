@@ -27,11 +27,13 @@ vi.mock('../../../src/lib/db', async (orig) => ({
   saveAuditFindings: vi.fn(),
   resolveDisagreement: vi.fn(),
   createUser: vi.fn(),
+  fetchAuditResults: vi.fn(),
+  upsertAuditResult: vi.fn(),
 }))
 vi.mock('../../../src/lib/crypto', () => ({ hashPassword: vi.fn(async () => 'hashed') }))
 
 // The store first: lib/db imports the store, so loading the store first gives it the mocked lib/db.
-import { calcScore, reconcileResponse, useStore } from '../../../src/store/useStore'
+import { answerFor, calcScore, reconcileResponse, useStore } from '../../../src/store/useStore'
 import * as db from '../../../src/lib/db'
 import type { AuditProject, AuditResponse, ChecklistItem, Guideline } from '../../../src/types'
 
@@ -349,6 +351,147 @@ describe('checklist and guideline actions', () => {
     m(db.createGuideline).mockRejectedValue(new Error('db'))
     await expect(useStore.getState().addSyntheticGuideline(guideline('g9'), [])).rejects.toThrow('db')
     expect(useStore.getState().guidelines.map((g) => g.id)).toEqual(['g1', 'g2'])
+  })
+})
+
+describe('answers the AI filled in', () => {
+  const filled = (itemId: string, over: Partial<AuditResponse> = {}) => resp(itemId, 'compliant', { auditorId: 'head', findings: 'AI reason', filledByAi: true, ...over })
+  const row = (itemId: string, over: Record<string, unknown> = {}) => ({
+    resultId: `r-${itemId}`, projectId: 'p1', itemId, userId: 'head', guidelineId: 'g1', result: 'compliant', notes: null, findings: 'AI reason',
+    timeSubmitted: '2026-12-26T10:00:00Z', filledByAi: true, ...over,
+  })
+  const put = (...rows: AuditResponse[]) => useStore.setState({
+    allResponses: Object.fromEntries(rows.map((r) => [`p1__${r.checklistItemId}`, [r]])),
+    responses: Object.fromEntries(rows.map((r) => [`p1__${r.checklistItemId}`, r])),
+  })
+  const rowsOf = (itemId: string) => useStore.getState().allResponses[`p1__${itemId}`]
+
+  beforeEach(() => {
+    m(db.upsertAuditResult).mockResolvedValue([])
+    m(db.saveAuditFindings).mockResolvedValue(undefined as never)
+    m(db.fetchProjectComplianceSummary).mockResolvedValue({} as never)
+  })
+
+  it('reloadAnswers brings them in, takes back the ones that are gone, and leaves other projects alone', async () => {
+    put(filled('old'))
+    useStore.setState((s) => ({ responses: { ...s.responses, p2__x: resp('x', 'compliant') }, allResponses: { ...s.allResponses, p2__x: [resp('x', 'compliant')] } }))
+    m(db.fetchAuditResults).mockResolvedValue([row('i1')] as never)
+    await useStore.getState().reloadAnswers('p1')
+    expect(rowsOf('i1')).toEqual([expect.objectContaining({ status: 'compliant', findings: 'AI reason', filledByAi: true, updatedAt: '2026-12-26' })])
+    expect(useStore.getState().responses.p1__i1.status).toBe('compliant')
+    expect(rowsOf('old')).toBeUndefined()
+    expect(useStore.getState().responses.p1__old).toBeUndefined()
+    expect(rowsOf('x')).toBeUndefined()
+    expect(useStore.getState().allResponses.p2__x).toHaveLength(1)
+    expect(useStore.getState().responses.p2__x.status).toBe('compliant')
+  })
+
+  it('reloadAnswers never replaces an answer of the reader\'s own: theirs may still be on its way to the server', async () => {
+    put(resp('i1', 'non_compliant'))
+    m(db.fetchAuditResults).mockResolvedValue([row('i1')] as never)
+    await useStore.getState().reloadAnswers('p1')
+    expect(useStore.getState().responses.p1__i1.status).toBe('non_compliant')
+    expect(rowsOf('i1')).toEqual([expect.objectContaining({ auditorId: 'u1', status: 'non_compliant' })])
+  })
+
+  it('reloadAnswers keeps what is shown for an answer of the reader\'s own', async () => {
+    const mine = resp('i1', 'compliant')
+    useStore.setState({ allResponses: { p1__i1: [mine] }, responses: { p1__i1: { ...mine, findings: 'just saved' } } })
+    m(db.fetchAuditResults).mockResolvedValue([] as never)
+    await useStore.getState().reloadAnswers('p1')
+    expect(useStore.getState().responses.p1__i1.findings).toBe('just saved')
+  })
+
+  it('reloadAnswers shows the head auditor\'s resolution', async () => {
+    useStore.setState({ resolutions: { p1__i1: { status: 'non_compliant', resolvedBy: 'head', notes: '' } } as never })
+    m(db.fetchAuditResults).mockResolvedValue([row('i1')] as never)
+    await useStore.getState().reloadAnswers('p1')
+    expect(useStore.getState().responses.p1__i1.status).toBe('non_compliant')
+  })
+
+  it('reloadAnswers takes an answer back also for the head auditor, in whose name it stands', async () => {
+    useStore.setState({ currentUserId: 'head' })
+    put(filled('i1'))
+    m(db.fetchAuditResults).mockResolvedValue([] as never)
+    await useStore.getState().reloadAnswers('p1')
+    expect(rowsOf('i1')).toBeUndefined()
+  })
+
+  it('an auditor works on their own answer when both are there', () => {
+    const mine = resp('i1', 'non_compliant')
+    expect(answerFor([filled('i1'), mine], 'u1')).toBe(mine)
+    expect(answerFor([filled('i1')], 'u1')).toEqual(filled('i1'))
+  })
+
+  it('reloadAnswers drops an older reply that arrives after a newer one', async () => {
+    let late!: (rows: never) => void
+    m(db.fetchAuditResults).mockReturnValueOnce(new Promise((r) => { late = r }) as never).mockResolvedValueOnce([row('i1')] as never)
+    const first = useStore.getState().reloadAnswers('p1')
+    await useStore.getState().reloadAnswers('p1')
+    late([] as never)
+    await first
+    expect(rowsOf('i1')).toHaveLength(1)
+  })
+
+  it('reloadAnswers drops a reply that arrives after somebody else signed in', async () => {
+    let reply!: (rows: never) => void
+    m(db.fetchAuditResults).mockReturnValueOnce(new Promise((r) => { reply = r }) as never)
+    const loading = useStore.getState().reloadAnswers('p1')
+    useStore.setState({ currentUserId: 'u7' })
+    reply([row('i1')] as never)
+    await loading
+    expect(rowsOf('i1')).toBeUndefined()
+  })
+
+  it('a note makes the answer the auditor\'s, with the AI\'s reason, and one row stays', async () => {
+    put(filled('i1'))
+    await useStore.getState().setResponse('p1', 'i1', 'g1', 'compliant', 'my note')
+    expect(rowsOf('i1')).toEqual([expect.objectContaining({ auditorId: 'u1', notes: 'my note', findings: 'AI reason' })])
+    expect(rowsOf('i1')[0].filledByAi).toBeUndefined()
+  })
+
+  it('another answer drops the AI\'s reason, and a failed save puts the AI\'s answer back', async () => {
+    put(filled('i1'))
+    m(db.upsertAuditResult).mockRejectedValueOnce(new Error('offline'))
+    await expect(useStore.getState().setResponse('p1', 'i1', 'g1', 'non_compliant')).rejects.toThrow('offline')
+    expect(rowsOf('i1')).toEqual([filled('i1')])
+    await useStore.getState().setResponse('p1', 'i1', 'g1', 'non_compliant')
+    expect(rowsOf('i1')).toEqual([expect.objectContaining({ auditorId: 'u1', status: 'non_compliant' })])
+    expect(rowsOf('i1')[0].findings).toBeUndefined()
+  })
+
+  it('a finding makes the answer the auditor\'s', async () => {
+    put(filled('i1'))
+    await useStore.getState().saveFindings('p1', 'i1', 'AI reason, and more')
+    expect(rowsOf('i1')).toEqual([expect.objectContaining({ auditorId: 'u1', status: 'compliant', findings: 'AI reason, and more' })])
+    expect(rowsOf('i1')[0].filledByAi).toBeUndefined()
+    expect(useStore.getState().responses.p1__i1).toMatchObject({ auditorId: 'u1', findings: 'AI reason, and more' })
+  })
+
+  it('takeOverAnswer changes nothing about an answer that is the auditor\'s already', () => {
+    put(resp('i1', 'compliant'))
+    const before = useStore.getState().allResponses
+    useStore.getState().takeOverAnswer('p1', 'i1')
+    expect(useStore.getState().allResponses).toBe(before)
+  })
+
+  it('takeOverAnswer makes it the auditor\'s as it is, and touches no other answer', () => {
+    put(filled('i1'), resp('i2', 'compliant', { auditorId: 'u5' }))
+    useStore.getState().takeOverAnswer('p1', 'i1')
+    useStore.getState().takeOverAnswer('p1', 'i2')
+    expect(rowsOf('i1')).toEqual([expect.objectContaining({ auditorId: 'u1', findings: 'AI reason' })])
+    expect(rowsOf('i1')[0].filledByAi).toBeUndefined()
+    expect(rowsOf('i2')[0].auditorId).toBe('u5')
+  })
+
+  it('Keep leaves one answer, and Change leaves none of the AI\'s reason', () => {
+    put(filled('i1'), filled('i2'))
+    useStore.getState().applyServerAnswer('p1', 'i1', { status: 'compliant', findings: null })
+    useStore.getState().applyServerAnswer('p1', 'i2', { status: 'non_compliant', findings: null })
+    expect(rowsOf('i1')).toEqual([expect.objectContaining({ auditorId: 'u1', findings: 'AI reason' })])
+    expect(rowsOf('i1')[0].filledByAi).toBeUndefined()
+    expect(rowsOf('i2')).toHaveLength(1)
+    expect(rowsOf('i2')[0].findings).toBeUndefined()
   })
 })
 

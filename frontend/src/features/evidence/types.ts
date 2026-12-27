@@ -128,7 +128,8 @@ export interface DecisionView {
   decision: 'accepted' | 'overridden'
   finalResult: AnswerStatus
   overrideReason: string | null
-  origin: 'card' | 'answer_button' | 'auto_match'
+  /** 'auto_fill': an audit filled the answer in. It counts only while nobody has an answer of their own. */
+  origin: 'card' | 'answer_button' | 'auto_match' | 'auto_fill'
   decidedAt: string
   suggestedResult: SuggestedResult | null
 }
@@ -181,6 +182,8 @@ export interface SuggestionsResponse {
   run: RunView | null
   suggestions: SuggestionView[]
   decisions: DecisionView[]
+  /** Every item an audit filled in, also those a person has decided on since. An older server doesn't send it. */
+  filledItemIds?: string[]
 }
 export interface DecisionRequest {
   decision: 'accepted' | 'overridden'

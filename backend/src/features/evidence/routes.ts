@@ -23,7 +23,7 @@ import { createProjectLock, jsonErrorHandler, projectGate, route, sessionOf, use
 import { startReassess, startRun, sweepStaleRuns, type RunStartDeps, type StartOutcome } from './runStart.js'
 import type { CapturedPage, EvidenceRun, PageSummary, Suggestion } from './types.js'
 import type { UrlGuard } from './urlGuard.js'
-import { latestDecisionViews, toDecisionView, toPageView, toRunView, toSuggestionView } from './views.js'
+import { filledItemIdsOf, latestDecisionViews, toDecisionView, toPageView, toRunView, toSuggestionView } from './views.js'
 
 export interface EvidenceRouterDeps {
   repo: EvidenceRepository
@@ -227,8 +227,12 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
       const pageIds = [...new Set(found.flatMap((s) => s.quotes.map((q) => q.pageId)).filter((id): id is string => id !== null))]
       const summaries = pageIds.length > 0 ? await repo.getPageSummaries(pageIds) : []
       const pages = new Map<string, PageSummary>(summaries.map((p) => [p.id, p]))
-      const [decisions, repoInfo] = await Promise.all([latestDecisionViews(repo, req.params.id, found), repoInfoOrNone(run.id, found)])
-      res.json({ run: toRunView(run), suggestions: found.map((s) => toSuggestionView(s, pages, repoInfo.get(s.id))), decisions })
+      const [decisions, repoInfo, filledItemIds] = await Promise.all([
+        latestDecisionViews(repo, req.params.id, found),
+        repoInfoOrNone(run.id, found),
+        filledItemIdsOf(repo, req.params.id),
+      ])
+      res.json({ run: toRunView(run), suggestions: found.map((s) => toSuggestionView(s, pages, repoInfo.get(s.id))), decisions, filledItemIds })
     }),
   )
 

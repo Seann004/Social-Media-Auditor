@@ -28,7 +28,8 @@ export interface BarInput {
 }
 
 /** Shown on the bar (behind an info button) and at the top of the drawer. */
-export const SUGGESTIONS_NOTE = 'Suggestions only. Nothing changes your answers or the score until you accept or override it.'
+export const SUGGESTIONS_NOTE =
+  'In a whole-checklist audit, answers with proof are filled in and marked. Everything else changes nothing until you accept or override it.'
 
 /** The short name of each source, as the bar shows it. */
 export const SOURCE_LABEL: Record<RunSource, string> = { app: 'App', repo: 'Code repository', pages: 'Public pages' }

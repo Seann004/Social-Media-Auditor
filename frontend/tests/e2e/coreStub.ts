@@ -3,6 +3,7 @@
 // Shapes follow src/lib/db.ts and the handlers in backend/src/server.ts. Nothing here talks to a real server.
 import type { Page, Route } from '@playwright/test'
 import { APP_ORIGIN, AUDITOR, HEAD, type TestUser } from './stubApi'
+import { createFilledAnswersStub, type FilledItem } from './filledAnswersStub'
 
 const API_ORIGIN = 'http://127.0.0.1:5198'
 const SESSION_KEY = 'safetyaudit-session'
@@ -77,14 +78,20 @@ export interface StoredAnswer {
   result: Result
   notes: string
   findings: string | null
+  /** An audit filled it in, and nobody has kept or changed it: it is held in the head auditor's name. */
+  filledByAi?: boolean
 }
 
 export interface CoreSeed {
   /** No project, one in progress with nothing answered, or one fully answered and waiting for review. */
   project: 'none' | 'in_progress' | 'pending_review'
+  /** Answers a whole-checklist audit filled in, by the key of the item. */
+  filled?: readonly (Omit<FilledItem, 'itemId'> & { key: string })[]
 }
 
 export interface CoreStub {
+  /** Decisions posted on the AI's answers. */
+  decisions: Json[]
   /** Requests that tried to leave the machine, or hit a path nobody stubbed. */
   violations: string[]
   /** Sign-in bodies as posted: the password is whatever the page sent. */
@@ -191,10 +198,21 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
   const projects = new Map<string, ProjectState>()
   const first = seededProject(seed.project)
   if (first) projects.set(first.projectId, first)
-  let answers: StoredAnswer[] = seededAnswers(seed.project)
+  const filled = (seed.filled ?? []).map(({ key, ...f }) => ({ ...f, itemId: cloneId(SEEDED_PROJECT.id, key) }))
+  let answers: StoredAnswer[] = [
+    ...seededAnswers(seed.project).filter((a) => !filled.some((f) => f.itemId === a.itemId)),
+    ...filled.map((f) => ({ projectId: SEEDED_PROJECT.id, itemId: f.itemId, userId: HEAD.userId, result: f.result, notes: '', findings: f.reason, filledByAi: true })),
+  ]
+  const audit = createFilledAnswersStub(SEEDED_PROJECT.id, filled, AUDITOR.userId, ({ itemId, result, findings }) => {
+    answers = [
+      ...answers.filter((a) => a.itemId !== itemId),
+      { projectId: SEEDED_PROJECT.id, itemId, userId: AUDITOR.userId, result: result as Result, notes: '', findings },
+    ]
+  })
   let createdCount = 0
 
   const stub: CoreStub = {
+    decisions: audit.posted,
     violations: [],
     logins: [],
     registrations: [],
@@ -347,12 +365,14 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
           result: a.result,
           notes: a.notes,
           findings: a.findings,
-          timeSubmitted: '2026-11-04T10:00:00.000Z',
+          timeSubmitted: a.filledByAi ? '2026-12-26T10:00:00.000Z' : '2026-11-04T10:00:00.000Z',
+          filledByAi: a.filledByAi ?? false,
         })))
       case 'POST /results': {
         if (locked) return json(route, { error: 'This audit is locked while it is under review or approved.' }, 403)
         const body = route.request().postDataJSON() as { itemId: string; result: Result; notes?: string }
-        const before = answers.find((a) => a.projectId === id && a.itemId === body.itemId && a.userId === user.userId)
+        // An answer the AI filled in becomes the auditor's, as the server does it.
+        const before = answers.find((a) => a.projectId === id && a.itemId === body.itemId && (a.userId === user.userId || a.filledByAi))
         const next: StoredAnswer = { projectId: id, itemId: body.itemId, userId: user.userId, result: body.result, notes: body.notes ?? '', findings: before?.findings ?? null }
         answers = [...answers.filter((a) => a !== before), next]
         return json(route, { success: true, filledIn: [] })
@@ -371,6 +391,8 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
           notApplicableItems: s.notApplicable,
           weightedCompliant: s.weighted,
           scorePercentage: s.percentage,
+          kappa: null,
+          kappaSharedItems: 0,
           timeCalculated: '2026-11-04T10:00:00.000Z',
         })))
       }
@@ -457,6 +479,8 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
     }
     const method = request.method()
     const path = url.pathname.replace(/^\/api/, '')
+    const ofTheAudit = filled.length > 0 ? audit.handle(route, method, path) : null
+    if (ofTheAudit) return ofTheAudit
     if (EVIDENCE_PATH.test(path)) return json(route, { error: 'AI evidence assessment is not set up on this server.' }, 503)
     const unauthenticated = open(route, method, path)
     if (unauthenticated) return unauthenticated

@@ -347,6 +347,35 @@ test.describe('Review, score and reports', () => {
     })
   })
 
+  test('an answer the AI filled in says so for the head auditor and in the report, without a name', async ({ page, baseURL }) => {
+    const stub = await installStub(page, baseURL, {
+      project: 'pending_review',
+      filled: [{ key: 'a2', result: 'non_compliant', reason: 'Anyone can send a message request.', quote: 'Who can message you: Everyone' }],
+    })
+    await seedCoreSession(page, HEAD)
+    await page.goto(`/projects/${SEEDED_PROJECT.id}`)
+    await expect(row(page, 1).getByText('Filled in by AI · 26 Dec')).toHaveCount(1)
+    await expect(row(page, 1).getByText(HEAD.userName)).toHaveCount(0)
+
+    await page.goto('/reports')
+    await reportButton(page, SEEDED_PROJECT.title).click()
+    // The report also holds a print copy of each line, hidden on screen.
+    const mark = page.getByText('Filled in by AI · 26 Dec').and(page.locator(':visible'))
+    for (const width of [375, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect(mark).toHaveCount(1)
+      await mark.scrollIntoViewIfNeeded()
+      const box = (await mark.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(width)
+      if (process.env.E2E_SHOTS) {
+        await page.waitForTimeout(500)
+        await page.screenshot({ path: `${process.env.E2E_SHOTS}/report-${width}.png` })
+      }
+    }
+    expect(stub.violations).toEqual([])
+  })
+
   test('TC-66 (FR-043): Print on an open report opens the browser print dialog', async ({ page, baseURL }) => {
     await page.addInitScript(() => {
       const calls: number[] = []

@@ -28,6 +28,18 @@ describe('ProvenanceBadge', () => {
     expect(screen.getByText(text)).toBeInTheDocument()
   })
 
+  it('names the AI, and the day, for an answer it filled in', () => {
+    const mark = makeDecision({ userId: null, origin: 'auto_fill' })
+    render(<ProvenanceBadge decision={mark} currentStatus="compliant" filledOn="2026-12-26" />)
+    expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
+    expect(screen.queryByText(/accepted|Manual/)).toBeNull()
+  })
+
+  it('names the AI without the decisions too', () => {
+    render(<ProvenanceBadge decision={null} currentStatus="compliant" filledOn="2026-12-26" />)
+    expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
+  })
+
   it('renders Manual for an answered item with no decision', () => {
     render(<ProvenanceBadge decision={null} currentStatus="compliant" />)
     expect(screen.getByText('Manual')).toBeInTheDocument()

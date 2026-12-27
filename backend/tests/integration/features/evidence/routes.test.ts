@@ -266,6 +266,16 @@ describe('what the browser is shown', () => {
     expect(res.body).toEqual({ run: null, suggestions: [], decisions: [] })
   })
 
+  it('names every item an audit filled in, also after a person decided on it', async () => {
+    const { world, seeded } = await setup()
+    const mark = { suggestionId: seeded.suggestionId, projectId: P1, userId: null, decision: 'accepted' as const, finalResult: 'compliant' as const, overrideReason: null }
+    await world.repo.addDecision({ ...mark, itemId: 'item-1', origin: 'auto_fill' })
+    await world.repo.addDecision({ ...mark, itemId: 'item-1', userId: 'u-aud', origin: 'card' })
+    await world.repo.addDecision({ ...mark, itemId: 'another-item', origin: 'auto_match' })
+    const res = await request(world.app).get(`/api/projects/${P1}/ai-suggestions`).set(world.auth(USERS.auditor))
+    expect(res.body.filledItemIds).toEqual(['item-1'])
+  })
+
   it('adds the page and highlight to each quote and sends no storage path anywhere', async () => {
     const { world, seeded } = await setup()
     const res = await request(world.app).get(`/api/projects/${P1}/ai-suggestions`).set(world.auth(USERS.auditor))

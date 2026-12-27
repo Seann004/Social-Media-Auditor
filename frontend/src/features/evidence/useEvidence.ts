@@ -30,6 +30,8 @@ export interface UseEvidenceResult {
   resultRun: RunView | null
   suggestionsByItem: Map<string, SuggestionView>
   decisionsByItem: Map<string, DecisionView>
+  /** Every item an audit filled in, also those a person has decided on since. */
+  filledItemIds: ReadonlySet<string>
   loading: boolean
   error: EvidenceApiError | null
   refresh(): Promise<void>
@@ -42,6 +44,7 @@ interface Snapshot {
   resultRun: RunView | null
   suggestionsByItem: Map<string, SuggestionView>
   decisionsByItem: Map<string, DecisionView>
+  filledItemIds: ReadonlySet<string>
 }
 
 const emptySnapshot = (projectId: string): Snapshot => ({
@@ -51,6 +54,7 @@ const emptySnapshot = (projectId: string): Snapshot => ({
   resultRun: null,
   suggestionsByItem: new Map(),
   decisionsByItem: new Map(),
+  filledItemIds: new Set(),
 })
 
 const isActive = (run: RunView | null): boolean => run !== null && ACTIVE_STATUSES.includes(run.status)
@@ -103,6 +107,7 @@ export function useEvidence(projectId: string, options: { enabled: boolean }): U
         resultRun: res.run,
         suggestionsByItem: new Map(res.suggestions.map((s) => [s.itemId, s])),
         decisionsByItem: new Map(res.decisions.map((d) => [d.itemId, d])),
+        filledItemIds: new Set(res.filledItemIds),
       }))
     }
 
@@ -222,6 +227,7 @@ export function useEvidence(projectId: string, options: { enabled: boolean }): U
     resultRun: current.resultRun,
     suggestionsByItem: current.suggestionsByItem,
     decisionsByItem: current.decisionsByItem,
+    filledItemIds: current.filledItemIds,
     loading: enabled && loadedFor !== projectId,
     error: enabled ? error : null,
     refresh,

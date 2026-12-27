@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { provenance, responseAction, suggestionState, toAnswerStatus } from '../../../../src/features/evidence/state'
+import { filledText, isFilledByAi, provenance, responseAction, suggestionState, toAnswerStatus } from '../../../../src/features/evidence/state'
 import type { DecisionView, SuggestedResult } from '../../../../src/features/evidence/types'
 
 const suggestion = (id: string, suggestedResult: SuggestedResult | null) => ({ id, suggestedResult })
@@ -16,6 +16,19 @@ const decision = (over: Partial<DecisionView> = {}): DecisionView => ({
   decidedAt: '2026-11-04T00:00:00Z',
   suggestedResult: 'yes',
   ...over,
+})
+
+describe('filledText', () => {
+  it.each(['America/New_York', 'Asia/Kuala_Lumpur'])('names the day itself in %s', (zone) => {
+    const before = process.env.TZ
+    process.env.TZ = zone
+    try {
+      expect(filledText('2026-12-26')).toBe('Filled in by AI · 26 Dec')
+    } finally {
+      if (before === undefined) delete process.env.TZ
+      else process.env.TZ = before
+    }
+  })
 })
 
 describe('toAnswerStatus', () => {
@@ -120,6 +133,41 @@ describe('responseAction', () => {
     const copy = structuredClone(input)
     responseAction(input)
     expect(input).toEqual(copy)
+  })
+})
+
+describe('an answer the AI filled in', () => {
+  const s = suggestion('s1', 'yes')
+  const mark = decision({ userId: null, origin: 'auto_fill' })
+  const base = { suggestion: s, decision: mark, currentStatus: 'compliant' as const }
+
+  it('is one that nobody has an answer of their own beside', () => {
+    expect(isFilledByAi([{ filledByAi: true }])).toBe(true)
+    expect(isFilledByAi([{ filledByAi: true }, {}])).toBe(false)
+    expect(isFilledByAi([{}])).toBe(false)
+    expect(isFilledByAi([])).toBe(false)
+  })
+
+  it('is neither pending nor accepted: it waits to be kept or changed', () => {
+    expect(suggestionState({ ...base, isFilled: true })).toBe('filled')
+    expect(suggestionState({ ...base, suggestion: suggestion('s2', null), isFilled: true })).toBe('filled')
+  })
+
+  it('stops counting as decided once the answer is a person\'s', () => {
+    expect(suggestionState(base)).toBe('agrees')
+    expect(suggestionState({ ...base, currentStatus: 'non_compliant' })).toBe('disagrees')
+    expect(provenance(base)).toEqual({ kind: 'manual' })
+  })
+
+  it('is kept by clicking the same answer, and asks for a reason for another', () => {
+    expect(responseAction({ ...base, isFilled: true, clicked: 'compliant' })).toEqual({ action: 'accept', suggestionId: 's1' })
+    expect(responseAction({ ...base, isFilled: true, clicked: 'partially' })).toEqual({ action: 'ask_reason', suggestionId: 's1' })
+    expect(responseAction({ ...base, isFilled: true, clicked: 'needs_review' })).toEqual({ action: 'save' })
+  })
+
+  it('is kept through the suggestion it came from when the newest one has no result', () => {
+    const newest = suggestion('s2', null)
+    expect(responseAction({ ...base, suggestion: newest, isFilled: true, clicked: 'compliant' })).toEqual({ action: 'accept', suggestionId: 's1' })
   })
 })
 

@@ -46,11 +46,41 @@ function serializeByKey<T>(key: string, work: () => Promise<T>): Promise<T> {
 }
 
 const complianceRequestGen: Record<string, number> = {}
+const answersRequestGen: Record<string, number> = {}
 let initFromDbGen = 0
 
 const guidelineItemsCache = new Map<string, ChecklistItem[]>()
 
 const STATUS_RATING: Partial<Record<ChecklistItemStatus, number>> = { compliant: 1, partially: 0.5, non_compliant: 0 }
+
+export function toAuditResponse(r: db.DbAuditResult): AuditResponse {
+  return {
+    id: r.resultId,
+    projectId: r.projectId,
+    checklistItemId: r.itemId,
+    status: r.result,
+    notes: r.notes ?? '',
+    findings: r.findings ?? undefined,
+    auditorId: r.userId,
+    updatedAt: r.timeSubmitted?.split('T')[0] ?? '',
+    ...(r.filledByAi ? { filledByAi: true } : {}),
+  }
+}
+
+const isOwn = (row: AuditResponse, userId: string): boolean => row.auditorId === userId && !row.filledByAi
+
+/** The answer an auditor works on: their own, or the one the AI filled in while they have none. */
+export function answerFor(rows: readonly AuditResponse[], userId: string): AuditResponse | undefined {
+  return rows.find((r) => isOwn(r, userId)) ?? rows.find((r) => r.filledByAi)
+}
+
+/** The other auditors' answers: without the reader's own, and without the AI's, which theirs replaces. */
+const othersThan = (rows: readonly AuditResponse[], userId: string): AuditResponse[] => rows.filter((r) => !r.filledByAi && r.auditorId !== userId)
+
+/** An answer the AI filled in, as the auditor's own: with the AI's reason. */
+function takenOver({ filledByAi: _mark, ...row }: AuditResponse, userId: string): AuditResponse {
+  return { ...row, auditorId: userId }
+}
 
 export function reconcileResponse(rows: AuditResponse[], resolvedStatus?: ChecklistItemStatus): AuditResponse | undefined {
   if (rows.length === 0) return undefined
@@ -167,6 +197,10 @@ interface StoreState {
   logout: () => void
   /** The server no longer accepts the session. Unlike a sign-out, the page is remembered for after the sign-in. */
   endSession: () => void
+  /** Reads the project's answers again, for those an audit filled in meanwhile. The reader's own stay as they are. */
+  reloadAnswers: (projectId: string) => Promise<void>
+  /** An auditor added something to an answer the AI filled in: it is theirs now, with the AI's reason. */
+  takeOverAnswer: (projectId: string, itemId: string) => void
   /** Puts an answer the server applied into `responses`. Null findings keep what is stored. */
   applyServerAnswer: (
     projectId: string,
@@ -274,12 +308,54 @@ export const useStore = create<StoreState>()(
 
   logout: () => set({ isAuthenticated: false, authToken: null, currentUserId: '', projects: [], responses: {}, allResponses: {}, resolutions: {}, checklistItems: [], complianceMap: {}, projectItemCounts: {}, dbError: null }),
 
+  reloadAnswers: async (projectId) => {
+    const myGen = (answersRequestGen[projectId] ?? 0) + 1
+    answersRequestGen[projectId] = myGen
+    const { currentUserId } = get()
+    const results = await db.fetchAuditResults(projectId)
+    if (answersRequestGen[projectId] !== myGen || get().currentUserId !== currentUserId) return
+    set((state) => {
+      const isElsewhere = ([key]: [string, unknown]): boolean => !key.startsWith(rkey(projectId, ''))
+      const loaded: Record<string, AuditResponse[]> = {}
+      for (const r of results) loaded[rkey(projectId, r.itemId)] = [...(loaded[rkey(projectId, r.itemId)] ?? []), toAuditResponse(r)]
+      // An own answer may be newer than what was read: it is shown before the server has it.
+      const own = Object.entries(state.allResponses).filter((entry) => !isElsewhere(entry) && entry[1].some((r) => isOwn(r, currentUserId)))
+      const rowsByKey = { ...loaded, ...Object.fromEntries(own) }
+      const shown = Object.entries(rowsByKey).flatMap(([key, rows]) => {
+        const reconciled = reconcileResponse(rows, state.resolutions[key]?.status)
+        return reconciled ? [[key, reconciled] as const] : []
+      })
+      const ownShown = own.flatMap(([key]) => (state.responses[key] ? [[key, state.responses[key]] as const] : []))
+      return {
+        allResponses: { ...Object.fromEntries(Object.entries(state.allResponses).filter(isElsewhere)), ...rowsByKey },
+        responses: { ...Object.fromEntries(Object.entries(state.responses).filter(isElsewhere)), ...Object.fromEntries(shown), ...Object.fromEntries(ownShown) },
+      }
+    })
+  },
+
+  takeOverAnswer: (projectId, itemId) =>
+    set((state) => {
+      const key = rkey(projectId, itemId)
+      const rows = state.allResponses[key] ?? []
+      const filled = answerFor(rows, state.currentUserId)
+      if (!filled?.filledByAi) return state
+      const next = [...othersThan(rows, state.currentUserId), takenOver(filled, state.currentUserId)]
+      const reconciled = reconcileResponse(next, state.resolutions[key]?.status)
+      return {
+        allResponses: { ...state.allResponses, [key]: next },
+        responses: reconciled ? { ...state.responses, [key]: reconciled } : state.responses,
+      }
+    }),
+
   applyServerAnswer: (projectId, itemId, answer) =>
     set((state) => {
       const key = rkey(projectId, itemId)
       const { currentUserId } = state
       const existingRows = state.allResponses[key] ?? []
-      const mine = existingRows.find((r) => r.auditorId === currentUserId)
+      const standing = answerFor(existingRows, currentUserId)
+      // The AI's reason belongs to the AI's answer: it stays with the same one, and goes with another.
+      const kept = standing?.filledByAi && standing.status === answer.status ? takenOver(standing, currentUserId) : undefined
+      const mine = standing?.filledByAi ? kept : standing
       const shown = state.responses[key]
       // The server puts the result on every auditor's row of the item; the findings it returns are the deciding auditor's.
       const base: AuditResponse | undefined = mine ?? (existingRows.length === 0 ? shown : undefined)
@@ -294,8 +370,7 @@ export const useStore = create<StoreState>()(
             auditorId: currentUserId,
             updatedAt: new Date().toISOString().split('T')[0],
           }
-      const others = existingRows
-        .filter((r) => r.auditorId !== currentUserId)
+      const others = othersThan(existingRows, currentUserId)
         .map((r) => ({ ...r, status: answer.status }))
       // Mine first, so that it is the row shown when the dates tie.
       const rows = [myRow, ...others]
@@ -626,11 +701,17 @@ export const useStore = create<StoreState>()(
   saveFindings: async (projectId, itemId, findings) => {
     const { currentUserId } = get()
     await db.saveAuditFindings(projectId, itemId, currentUserId, findings)
+    const isTheAis = answerFor(get().allResponses[rkey(projectId, itemId)] ?? [], currentUserId)?.filledByAi === true
+    get().takeOverAnswer(projectId, itemId)
     set((state) => {
       const key = rkey(projectId, itemId)
       const existing = state.responses[key]
       if (!existing) return state
-      return { responses: { ...state.responses, [key]: { ...existing, findings } } }
+      const rows = state.allResponses[key]
+      return {
+        responses: { ...state.responses, [key]: { ...existing, findings } },
+        ...(isTheAis && rows ? { allResponses: { ...state.allResponses, [key]: rows.map((r) => (isOwn(r, currentUserId) ? { ...r, findings } : r)) } } : {}),
+      }
     })
   },
 
@@ -669,7 +750,9 @@ export const useStore = create<StoreState>()(
     const previousResponse = get().responses[key]
     set((state) => {
       const existingRows = state.allResponses[key] ?? []
-      const myExisting = existingRows.find((r) => r.auditorId === currentUserId)
+      const standing = answerFor(existingRows, currentUserId)
+      // The AI's reason stays with its own answer, and goes with another one.
+      const myExisting = standing?.filledByAi && standing.status !== status ? undefined : standing
       const myRow: AuditResponse = {
         id: myExisting?.id ?? `r_${Date.now()}`,
         projectId, checklistItemId: itemId,
@@ -678,7 +761,7 @@ export const useStore = create<StoreState>()(
         auditorId: currentUserId,
         updatedAt: new Date().toISOString().split('T')[0],
       }
-      const updatedRows = [...existingRows.filter((r) => r.auditorId !== currentUserId), myRow]
+      const updatedRows = [...othersThan(existingRows, currentUserId), myRow]
       const reconciled = reconcileResponse(updatedRows, state.resolutions[key]?.status)
       return {
         allResponses: { ...state.allResponses, [key]: updatedRows },

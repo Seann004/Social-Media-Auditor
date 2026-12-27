@@ -3,7 +3,7 @@ import { useStore } from '../../store/useStore'
 import type { ChecklistItemStatus } from '../../types'
 import { EvidenceApiError, postDecision } from './api'
 import { RESULT_LABEL, type OverrideDialogProps } from './components/OverrideDialog'
-import { responseAction, toAnswerStatus } from './state'
+import { decisionTarget, responseAction, toAnswerStatus } from './state'
 import type { AnswerStatus, AppliedAnswer, DecisionRequest, DecisionView, SuggestedResult, SuggestionView } from './types'
 import type { UseEvidenceResult } from './useEvidence'
 
@@ -14,6 +14,8 @@ export interface ResponseFlowOptions {
   /** True for an auditor on an audit that is not locked. Everyone else keeps the plain save path. */
   canDecide: boolean
   evidence: Pick<UseEvidenceResult, 'suggestionsByItem' | 'decisionsByItem' | 'refresh'>
+  /** True while the item's answer is one the AI filled in. */
+  isFilled?: (itemId: string) => boolean
   /** Text typed in the findings box and not yet saved, or undefined. */
   getUnsavedFindings: (itemId: string) => string | undefined
   /** Text typed in the notes box and not yet saved, or undefined. */
@@ -51,7 +53,7 @@ function messageOf(err: unknown): string {
 }
 
 export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
-  const { projectId, canDecide, evidence, getUnsavedFindings, getUnsavedNotes, settleSaves, onDecided } = options
+  const { projectId, canDecide, evidence, isFilled, getUnsavedFindings, getUnsavedNotes, settleSaves, onDecided } = options
   const responses = useStore((s) => s.responses)
   const [busyItems, setBusyItems] = useState<ReadonlySet<string>>(new Set())
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({})
@@ -62,6 +64,9 @@ export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
   const statusOf = (itemId: string): ChecklistItemStatus | undefined => responses[`${projectId}__${itemId}`]?.status
   const suggestionOf = (itemId: string): SuggestionView | null => evidence.suggestionsByItem.get(itemId) ?? null
   const decisionOf = (itemId: string): DecisionView | null => evidence.decisionsByItem.get(itemId) ?? null
+
+  /** What the card's buttons decide on: an answer the AI filled in can stand on an older suggestion than the card's. */
+  const cardTarget = (itemId: string) => decisionTarget(suggestionOf(itemId), decisionOf(itemId))
 
   const setError = (itemId: string, message: string | null): void =>
     setErrors((prev) => {
@@ -118,7 +123,7 @@ export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
     if (inFlight.current.has(itemId)) return true // a decision is posting: this click is not a new answer
     const suggestion = suggestionOf(itemId)
     const decision = decisionOf(itemId)
-    const next = responseAction({ suggestion, decision, currentStatus: statusOf(itemId), clicked })
+    const next = responseAction({ suggestion, decision, currentStatus: statusOf(itemId), clicked, isFilled: isFilled?.(itemId) })
     if (next.action === 'save' || !next.suggestionId) return false
     if (next.action === 'accept') {
       await submit(itemId, next.suggestionId, { decision: 'accepted', origin: 'answer_button' })
@@ -129,29 +134,29 @@ export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
       itemId,
       suggestionId: next.suggestionId,
       origin: 'answer_button',
-      suggestedResult: suggestionResultFor(next.suggestionId, suggestion, decision),
+      suggestedResult: decisionTarget(suggestion, decision)?.suggestedResult ?? null,
       presetResult: clicked as AnswerStatus,
     })
     return true
   }
 
   const accept = async (itemId: string): Promise<void> => {
-    const suggestion = suggestionOf(itemId)
-    if (!canDecide || !suggestion || suggestion.suggestedResult === null) return
-    await submit(itemId, suggestion.id, { decision: 'accepted', origin: 'card' })
+    const target = cardTarget(itemId)
+    if (!canDecide || !target) return
+    await submit(itemId, target.id, { decision: 'accepted', origin: 'card' })
   }
 
   const openOverride = (itemId: string, mode: 'override' | 'keep' = 'override'): void => {
-    const suggestion = suggestionOf(itemId)
-    if (!canDecide || inFlight.current.has(itemId) || !suggestion || suggestion.suggestedResult === null) return
+    const target = cardTarget(itemId)
+    if (!canDecide || inFlight.current.has(itemId) || !target) return
     const current = statusOf(itemId)
     const keep = mode === 'keep' && current !== undefined && current !== 'needs_review' && current !== 'not_started'
     setError(itemId, null)
     setDialog({
       itemId,
-      suggestionId: suggestion.id,
+      suggestionId: target.id,
       origin: 'card',
-      suggestedResult: suggestion.suggestedResult,
+      suggestedResult: target.suggestedResult,
       presetResult: keep ? (current as AnswerStatus) : undefined,
     })
   }
@@ -188,8 +193,3 @@ export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
   }
 }
 
-/** The AI result of the suggestion a decision will be posted against (it may be an older one than the card's). */
-function suggestionResultFor(suggestionId: string, suggestion: SuggestionView | null, decision: DecisionView | null): SuggestedResult | null {
-  if (suggestion && suggestion.id === suggestionId) return suggestion.suggestedResult
-  return decision && decision.suggestionId === suggestionId ? decision.suggestedResult : null
-}

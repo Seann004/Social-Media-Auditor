@@ -35,6 +35,7 @@ interface HarnessProps {
   canDecide?: boolean
   suggestion?: SuggestionView
   decision?: DecisionView | null
+  filledOn?: string
   unsaved?: string
   unsavedNotes?: string
   settleSaves?: () => Promise<void>
@@ -43,7 +44,7 @@ interface HarnessProps {
   onSave?: (status: ChecklistItemStatus) => void
 }
 
-function Harness({ canDecide = true, suggestion, decision = null, unsaved, unsavedNotes, settleSaves, onDecided = () => {}, refresh = () => Promise.resolve(), onSave }: HarnessProps) {
+function Harness({ canDecide = true, suggestion, decision = null, filledOn, unsaved, unsavedNotes, settleSaves, onDecided = () => {}, refresh = () => Promise.resolve(), onSave }: HarnessProps) {
   const status = useStore((s) => s.responses[KEY]?.status)
   const suggestionsByItem = new Map(suggestion ? [[ITEM, suggestion]] : [])
   const decisionsByItem = new Map(decision ? [[ITEM, decision]] : [])
@@ -51,6 +52,7 @@ function Harness({ canDecide = true, suggestion, decision = null, unsaved, unsav
     projectId: 'p1',
     canDecide,
     evidence: { suggestionsByItem, decisionsByItem, refresh },
+    isFilled: () => filledOn !== undefined,
     getUnsavedFindings: () => unsaved,
     getUnsavedNotes: () => unsavedNotes,
     settleSaves,
@@ -80,7 +82,7 @@ function Harness({ canDecide = true, suggestion, decision = null, unsaved, unsav
         </button>
       ))}
       <output data-testid="status">{status ?? 'none'}</output>
-      <ItemSuggestion itemId={ITEM} flow={flow} suggestion={suggestion} decision={decision} currentStatus={status} />
+      <ItemSuggestion itemId={ITEM} flow={flow} suggestion={suggestion} decision={decision} currentStatus={status} filledOn={filledOn} />
       {flow.dialogProps && <OverrideDialog {...flow.dialogProps} />}
     </>
   )
@@ -115,6 +117,39 @@ beforeEach(() => {
     complianceMap: {},
     projectItemCounts: {},
     projects: [{ id: 'p1', status: 'in_progress' } as unknown as Project],
+  })
+})
+
+describe('an answer the AI filled in', () => {
+  const mark = makeDecision({ userId: null, origin: 'auto_fill' })
+  const filled = { decision: mark, filledOn: '2026-12-26' }
+  beforeEach(() => setStatus('compliant'))
+
+  it('clicking the same answer keeps it', async () => {
+    postDecision.mockResolvedValue(accepted())
+    render(<Harness suggestion={makeSuggestion()} {...filled} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
+    await waitFor(() => expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'answer_button' }))
+    expect(db.upsertAuditResult).not.toHaveBeenCalled()
+  })
+
+  it('Keep and Change work on the suggestion it came from when the newest one has no result', async () => {
+    postDecision.mockResolvedValue(overridden('partially'))
+    render(<Harness suggestion={makeSuggestion({ id: 's-2', suggestedResult: null })} {...filled} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    await waitFor(() => expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'card' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Yes')
+    await userEvent.click(screen.getByRole('radio', { name: 'Partially' }))
+    await userEvent.type(screen.getByLabelText(/reason/i), 'Only for teens')
+    await userEvent.click(screen.getByRole('button', { name: /confirm/i }))
+    await waitFor(() => expect(postDecision).toHaveBeenLastCalledWith('s-1', { decision: 'overridden', origin: 'card', finalResult: 'partially', overrideReason: 'Only for teens' }))
+  })
+
+  it('is marked also when its suggestion cannot be shown', () => {
+    render(<Harness {...filled} />)
+    expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
   })
 })
 
