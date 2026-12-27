@@ -345,16 +345,18 @@ describe('what a visit changed in the app', () => {
     expect(isPutBack()).toBe(true)
   })
 
-  it.each<[string, () => void, 'timeout' | 'limit']>([
-    ['the audit is stopped', () => stopRun.abort(), 'timeout'],
+  // The step the AI had chosen by then is still done, and nothing after it.
+  it.each<[string, () => void, 'timeout' | 'limit', string]>([
+    ['the audit is stopped', () => stopRun.abort(), 'timeout', 'opened /family'],
     [
       "the AI's limit is reached",
       () => {
         throw new GroqLimitError(3_600)
       },
       'limit',
+      'toggled switch "Private account"',
     ],
-  ])('is put back when %s, which ends the visit without a judgement', async (_what, happens, stop) => {
+  ])('is put back when %s, which ends the visit without a judgement', async (_what, happens, stop, lastStep) => {
     kit.scripts.i2 = [
       switchTo('Teen 15'),
       openPath('/settings'),
@@ -369,8 +371,7 @@ describe('what a visit changed in the app', () => {
     expect(visited).toMatchObject({ judgement: null, stop })
     expect(kit.judged).toEqual([])
     expect(isPutBack()).toBe(true)
-    // Nothing more was opened after that.
-    expect((await stepsOf('i2')).at(-1)?.line).toContain('opened /family')
+    expect((await stepsOf('i2')).at(-1)?.line).toContain(lastStep)
   })
 
   it('is put back when the database fails in the middle, and the audit is told of that failure', async () => {
