@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { CaretDownIcon as CaretDown, InfoIcon as Info } from '@phosphor-icons/react'
 import SeverityBadge from '../../audits/components/SeverityBadge'
 import { useStore } from '../../../store/useStore'
@@ -28,7 +28,7 @@ const SMALL_BUTTON =
   'rounded-md px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent'
 
 /**
- * Tickboxes grouped under their guideline and then by category, each category folding away. Once `limit` are picked the rest are
+ * Tickboxes grouped under their guideline and then by category, each guideline and each category folding away. Once `limit` are picked the rest are
  * disabled. Each box is named by its item text alone; the code, the AI's suggested source (when known) and the severity sit beside it.
  */
 export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP_ITEMS, verb = 'app', guidelines, source, kinds }: Props) {
@@ -40,6 +40,8 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
   const positions = useMemo(() => new Map(sections.flatMap((section) => section.groups).map((group, index) => [group.key, index])), [sections])
   const names = useMemo(() => new Map((guidelines ?? storeGuidelines).map((g) => [g.id, g])), [guidelines, storeGuidelines])
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set())
+  /** The guidelines that were opened or closed since the start. */
+  const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set())
 
   const toggle = (id: string): void => {
     const next = new Set(picked)
@@ -69,6 +71,10 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
     }
     onChange(next)
   }
+  /** Several guidelines start folded, so that all of them can be seen at once. */
+  const startFolded = sections.filter((section) => names.has(section.guidelineId)).length > 1
+  const toggleGuideline = (id: string): void =>
+    setFlipped((before) => new Set(before.has(id) ? [...before].filter((other) => other !== id) : [...before, id]))
   const fold = (key: string): void => {
     const next = new Set(folded)
     if (next.has(key)) next.delete(key)
@@ -99,13 +105,14 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
       {sections.map((section) => {
         const guideline = names.get(section.guidelineId)
         return (
-          <section key={section.guidelineId} className="space-y-2">
-            {guideline ? (
-              <div className="flex items-baseline justify-between gap-2">
-                <h4 className="min-w-0 text-xs font-semibold text-slate-900">{guidelineTitle(guideline)}</h4>
-                <span className="shrink-0 text-2xs tabular-nums text-slate-500">{section.itemCount} {section.itemCount === 1 ? 'item' : 'items'}</span>
-              </div>
-            ) : null}
+          <GuidelineSection
+            key={section.guidelineId}
+            title={guideline ? guidelineTitle(guideline) : null}
+            open={flipped.has(section.guidelineId) === startFolded}
+            onToggle={() => toggleGuideline(section.guidelineId)}
+            picked={section.groups.reduce((sum, group) => sum + group.items.filter((item) => picked.has(item.id)).length, 0)}
+            count={section.itemCount}
+          >
             {section.groups.map((group) => {
               const open = !folded.has(group.key)
               // Category names hold spaces, so the list id uses the position.
@@ -185,10 +192,48 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
                 </div>
               )
             })}
-          </section>
+          </GuidelineSection>
         )
       })}
       {full ? <p id={noteId} className="text-xs text-slate-500">Up to {limit} items per {verb} run.</p> : null}
     </div>
+  )
+}
+
+interface GuidelineSectionProps {
+  /** Null when the guideline's name is not known: its items then show without a line, always open. */
+  title: string | null
+  open: boolean
+  onToggle: () => void
+  picked: number
+  count: number
+  children: ReactNode
+}
+
+/** One guideline's items under a line that opens and closes them. */
+function GuidelineSection({ title, open, onToggle, picked, count, children }: GuidelineSectionProps) {
+  const contentId = useId()
+  if (title === null) return <section className="space-y-2">{children}</section>
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center gap-2">
+        <h4 className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-controls={contentId}
+            className="flex w-full items-center gap-2 rounded-md py-1.5 text-left text-xs font-semibold text-slate-900 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <CaretDown size={12} weight="bold" aria-hidden="true" className={`shrink-0 text-slate-500 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
+            <span className="min-w-0">{title}</span>
+          </button>
+        </h4>
+        <span className="shrink-0 text-2xs tabular-nums text-slate-500">
+          {picked > 0 ? `${picked} picked · ` : ''}{count} {count === 1 ? 'item' : 'items'}
+        </span>
+      </div>
+      <div id={contentId} className="space-y-2">{open ? children : null}</div>
+    </section>
   )
 }
