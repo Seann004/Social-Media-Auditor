@@ -54,18 +54,18 @@ export function applyMerge<T extends { id: string; verbatimClauseText: string }>
   return { kept, merged: entries.length - kept.length }
 }
 
-export interface MergeResult {
-  requirements: Requirement[]
+export interface MergeResult<T extends Requirement = Requirement> {
+  requirements: T[]
   merged: number
   inputTokens: number
   outputTokens: number
 }
 
-export async function mergeDuplicates(
-  input: { apiKey: string; model: string; requirements: readonly Requirement[]; signal?: AbortSignal },
+export async function mergeDuplicates<T extends Requirement>(
+  input: { apiKey: string; model: string; requirements: readonly T[]; signal?: AbortSignal },
   deps: ClaudeCallDeps = {},
-): Promise<MergeResult> {
-  const unchanged: MergeResult = { requirements: [...input.requirements], merged: 0, inputTokens: 0, outputTokens: 0 }
+): Promise<MergeResult<T>> {
+  const unchanged: MergeResult<T> = { requirements: [...input.requirements], merged: 0, inputTokens: 0, outputTokens: 0 }
   const list = input.requirements.map((r) => ({ id: r.id, section: r.section, statement: r.statement }))
   let reply
   try {

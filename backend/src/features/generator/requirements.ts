@@ -18,6 +18,7 @@ import {
 } from './config.js'
 import { FACT_DEFINITIONS } from './definition.js'
 import { WholeDocumentError } from './failure.js'
+import { inOrder } from './inOrder.js'
 import { mergeDuplicates } from './merge.js'
 import { locateSections, splitBySize, splitIntoParts, type Part, type SectionStart } from './parts.js'
 import { sendStep } from './send.js'
@@ -175,27 +176,6 @@ function partLine(index: number, count: number, section: string): string {
   if (count === 1) return ''
   const where = section === '' ? '' : `; it starts in the section: ${section}`
   return `This is part ${index + 1} of ${count} of the document${where}.\n\n`
-}
-
-/** Runs fn over items with at most `limit` running at once, keeping the items' order; the first failure fails it all. */
-async function inOrder<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array<R>(items.length)
-  let next = 0
-  let failed = false
-  const worker = async (): Promise<void> => {
-    while (!failed && next < items.length) {
-      const index = next
-      next += 1
-      try {
-        results[index] = await fn(items[index], index)
-      } catch (err) {
-        failed = true
-        throw err
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
 }
 
 export async function listRequirements(input: StepInput, deps: ClaudeCallDeps = {}): Promise<RequirementsResult> {

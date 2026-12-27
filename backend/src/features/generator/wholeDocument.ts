@@ -147,7 +147,7 @@ const NAME_WORDS = 8
 const isListCheck = (raw: unknown): boolean => typeof raw === 'string' && /^\s*list\b/i.test(raw)
 
 /** One draft check with its severity worked out from the facts; the section is grouped and numbered afterwards. */
-function shapeItem(raw: DraftCheck): ShapedItem {
+export function shapeItem(raw: DraftCheck): ShapedItem {
   const level = readLevel(raw.level)
   const directHarm = readHarm(raw.directHarm)
   return {
@@ -203,6 +203,27 @@ function readChecks(content: unknown, requirements: readonly Requirement[]): { d
   return { drafts, dropped: list.length - drafts.length }
 }
 
+/** Step two: one check per requirement, from the list alone. */
+export async function writeChecks(
+  input: { apiKey: string; model: string; requirements: readonly Requirement[]; platform?: string; signal?: AbortSignal },
+  deps: ClaudeCallDeps = {},
+): Promise<{ drafts: DraftCheck[]; dropped: number; inputTokens: number; outputTokens: number; answeredBy: string }> {
+  const { text, ...reply } = await sendStep(
+    {
+      apiKey: input.apiKey,
+      model: input.model,
+      system: buildWholeDocumentPrompt(input.platform),
+      user: `${input.platform ? `Platform: ${input.platform}\n\n` : ''}${requirementsText(input.requirements)}`,
+      maxTokens: WHOLE_DOCUMENT_MAX_TOKENS,
+      effort: WHOLE_DOCUMENT_EFFORT,
+      timeoutMs: WHOLE_DOCUMENT_TIMEOUT_MS,
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    },
+    deps,
+  )
+  return { ...readChecks(parseJsonReply(text), input.requirements), ...reply }
+}
+
 export async function extractWholeDocument(
   input: { apiKey: string; text: string; platform?: string; model?: string; signal?: AbortSignal },
   deps: ClaudeCallDeps = {},
@@ -213,20 +234,8 @@ export async function extractWholeDocument(
   const listed = await listRequirements({ apiKey: input.apiKey, text: input.text, model, ...signal }, deps)
   if (listed.requirements.length === 0) throw new WholeDocumentError('unreadable')
 
-  const written = await sendStep(
-    {
-      apiKey: input.apiKey,
-      model,
-      system: buildWholeDocumentPrompt(input.platform),
-      user: `${input.platform ? `Platform: ${input.platform}\n\n` : ''}${requirementsText(listed.requirements)}`,
-      maxTokens: WHOLE_DOCUMENT_MAX_TOKENS,
-      effort: WHOLE_DOCUMENT_EFFORT,
-      timeoutMs: WHOLE_DOCUMENT_TIMEOUT_MS,
-      ...signal,
-    },
-    deps,
-  )
-  const { drafts, dropped } = readChecks(parseJsonReply(written.text), listed.requirements)
+  const written = await writeChecks({ apiKey: input.apiKey, model, requirements: listed.requirements, ...(input.platform ? { platform: input.platform } : {}), ...signal }, deps)
+  const { drafts, dropped } = written
 
   const review = await reviewDrafts({ apiKey: input.apiKey, model, drafts, ...signal }, deps)
   const inputTokens = listed.inputTokens + written.inputTokens + review.inputTokens
