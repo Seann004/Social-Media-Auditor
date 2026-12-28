@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 /** Migration 019 is run by hand in the Supabase SQL editor; this reads it as text. */
 const sql = readFileSync(fileURLToPath(new URL('../../../supabase/migrations/019_found_pdfs_and_checklist_updates.sql', import.meta.url)), 'utf8')
-const code = sql.split('\n').map((line) => line.replace(/--.*$/, '')).join('\n')
+const code = sql.split(/\r?\n/).map((line) => line.replace(/--.*$/, '')).join('\n')
 
 describe('019_found_pdfs_and_checklist_updates.sql', () => {
   it('only adds two tables and their indexes, so the old server keeps working', () => {
