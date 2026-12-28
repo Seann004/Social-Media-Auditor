@@ -45,18 +45,29 @@ function answeredWithError(session: AppSession, view: AppView): SignInCheck | nu
   return unsure(`The app answered with an error (${openedStatus}), so SafetyAudit can't tell.`)
 }
 
-/** Both pages are looked at a second time, because an app may draw its log-in late, or take it away once it knows the account. */
-async function comparePages(pools: Pools, accountId: string, secondLookMs: number): Promise<SignInCheck> {
+/**
+ * Both pages are looked at a second time, because an app may draw its log-in late, or take it away once it knows the account.
+ * One after the other: together with the sign-in window, an app's three pages were too much for a small server. The sign-in is
+ * read before its page closes, as the app left it.
+ */
+async function comparePages(pools: Pools, accountId: string, secondLookMs: number): Promise<ConfirmedSignIn> {
   const own = await pools.own.open(accountId)
   if (showsSignInForm(await own.read())) {
     await sleep(secondLookMs)
-    if (showsSignInForm(await own.read())) return SIGNED_OUT
+    if (showsSignInForm(await own.read())) return { ...SIGNED_OUT, signIn: null }
   }
-  const visitor = await pools.visitors.open(accountId)
   await sleep(secondLookMs)
   const ownView = await own.read()
+  const ownError = answeredWithError(own, ownView)
+  const signIn = await pools.own.signInOf(accountId)
+  await pools.own.closeAll()
+  if (ownError !== null) return { ...ownError, signIn }
+
+  const visitor = await pools.visitors.open(accountId)
+  await sleep(secondLookMs)
   const visitorView = await visitor.read()
-  return answeredWithError(own, ownView) ?? answeredWithError(visitor, visitorView) ?? looksSignedIn(visitorView, ownView)
+  const seen = answeredWithError(visitor, visitorView) ?? looksSignedIn(visitorView, ownView)
+  return { ...seen, signIn: seen.state === 'signed_out' ? null : signIn }
 }
 
 /** Opens the app with this sign-in and says whether the account is signed in. Never throws: what goes wrong is `unsure`. */
@@ -82,7 +93,7 @@ export async function confirmSignedIn(input: ConfirmInput): Promise<ConfirmedSig
   const pools: Pools = { own: poolWith({ load: async () => signIn, save: async () => false }), visitors: poolWith() }
   const check = async (): Promise<ConfirmedSignIn> => {
     const seen = await comparePages(pools, account.id, input.secondLookMs ?? SECOND_LOOK_MS)
-    return { ...seen, signIn: seen.state === 'signed_out' ? null : ((await pools.own.signInOf(account.id)) ?? signIn) }
+    return seen.state === 'signed_out' ? seen : { ...seen, signIn: seen.signIn ?? signIn }
   }
   try {
     return await withinTimeout(check(), input.timeoutMs ?? CONNECTION_CHECK_TIMEOUT_MS, 'Checking the sign-in')

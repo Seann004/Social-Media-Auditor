@@ -151,6 +151,18 @@ describe('confirmSignedIn', () => {
     expect(opened).toHaveBeenCalledTimes(1)
   })
 
+  it("never has the account's page and the visitor's page open at once: together they were too much for a small server", async () => {
+    const signIn = await goodSignIn()
+    const newContext = world.browser.newContext.bind(world.browser)
+    const openBefore: number[] = []
+    vi.spyOn(world.browser, 'newContext').mockImplementation((opts) => {
+      openBefore.push(world.browser.contexts().length)
+      return newContext(opts)
+    })
+    expect(await check(signIn, '/start')).toMatchObject({ state: 'connected' })
+    expect(openBefore).toEqual([0, 0])
+  })
+
   it('closes both sessions afterwards', async () => {
     const signIn = await goodSignIn()
     const opened = vi.spyOn(world.browser, 'newContext')

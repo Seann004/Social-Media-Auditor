@@ -464,6 +464,7 @@ export async function createGuardedContext(browser: Browser, guard: UrlGuard, op
     ...(opts.windowHeight === undefined ? {} : { viewport: { width: WINDOW_WIDTH, height: opts.windowHeight } }),
   })
   if (ownBrowser) ownBrowserContexts.add(context)
+  await context.addInitScript(pauseMedia)
   const { violations } = await putGuardOn(context, guard, { ...opts, ownBrowser })
   return { context, violations }
 }
@@ -523,6 +524,17 @@ async function putGuardOn(context: BrowserContext, guard: UrlGuard, opts: Guarde
       await context.unroute('**/*', handler)
     },
   }
+}
+
+/**
+ * Pauses every video and sound as soon as it starts. Nothing here watches them, and playing one takes most of a small server's
+ * power. Refusing media requests isn't enough: many apps fetch a video in pieces, as ordinary data.
+ */
+const pauseMedia = (): void => {
+  const pause = (event: Event): void => {
+    if (event.target instanceof HTMLMediaElement) event.target.pause()
+  }
+  for (const started of ['play', 'playing']) document.addEventListener(started, pause, true)
 }
 
 /** What gotoGuarded has set up on a page. It stays in force for as long as the page is open. */
