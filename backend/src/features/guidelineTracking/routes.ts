@@ -1,13 +1,15 @@
 import express, { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod'
 import { requireAuth, requireRole } from '../../middleware/auth.js'
+import type { UpdateJobs } from '../checklistUpdate/jobs.js'
+import { addChecklistUpdateRoutes } from '../checklistUpdate/routes.js'
 import { addChecklistVersionRoutes } from './checklistVersionRoutes.js'
 import type { ChecklistVersions } from './checklistVersions.js'
+import { addCompareRoutes } from './compareRoutes.js'
 import { MAX_DOCUMENT_BYTES } from './config.js'
+import { addFoundPdfRoutes } from './foundPdfRoutes.js'
 import { answerError, handle, parse, shownVersion } from './http.js'
 import { knownSourceFor } from './knownSources.js'
-import type { Review } from './review.js'
-import { addReviewRoutes } from './reviewRoutes.js'
 import { TrackingError, type Tracker, type TrackingState } from './tracker.js'
 
 const MAX_URL_CHARS = 2000
@@ -22,19 +24,22 @@ const label = z.string().trim().max(MAX_LABEL_CHARS, `The name can have at most 
 
 const previewBody = z.object({ url: webAddress })
 const guidelineName = z.string('Give the guideline a name.')
+const frequency = z.enum(['daily', 'weekly', 'monthly', 'manual'], 'Choose how often to check.')
+const frequencyBody = z.object({ frequency })
 const trackBody = z
   .object({
     url: webAddress,
     mode: z.enum(['file', 'link', 'page'], 'Choose what to track.'),
     documentUrl: webAddress.optional(),
-    frequency: z.enum(['daily', 'weekly', 'monthly', 'manual'], 'Choose how often to check.'),
-    evenIfBlocked: z.boolean().optional(),
+    frequency,
   })
   .refine((b) => b.mode !== 'link' || b.documentUrl !== undefined, 'Choose which document on the page to track.')
 const uploadQuery = z.object({
   fileName: z.string().trim().min(1, 'The file has no name.').max(300, 'The file name is too long.'),
   label: label.optional(),
   placement: z.enum(['newest', 'oldest']).default('newest'),
+  anyway: z.literal('true').optional(),
+  madeChecklist: z.literal('true').optional(),
 })
 const editBody = z.object({ label: label.optional(), reviewed: z.boolean().optional() })
 
@@ -44,7 +49,7 @@ const shownState = ({ source, versions, checks }: TrackingState) => {
 }
 
 /** Admins set tracking up and change versions. Head auditors read the history and compare. */
-export function createTrackingRouter(tracker: Tracker, review: Review, versions?: ChecklistVersions): Router {
+export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersions, updates?: UpdateJobs): Router {
   const router = Router()
   const reader = [requireAuth, requireRole('admin', 'head_auditor')]
   const admin = [requireAuth, requireRole('admin')]
@@ -52,8 +57,7 @@ export function createTrackingRouter(tracker: Tracker, review: Review, versions?
   const stateOf = async (guidelineId: string) => shownState(await tracker.state(guidelineId))
 
   router.get('/guideline-tracking', reader, handle(async (_req, res) => {
-    const [overview, pending] = await Promise.all([tracker.overview(), review.countPending()])
-    res.json(overview.map((g) => ({ ...g, pendingUpdates: pending.get(g.guidelineId) ?? 0 })))
+    res.json(await tracker.overview())
   }))
 
   // Where the regulators publish the guidelines this app knows, for the ones that have no version yet.
@@ -68,7 +72,7 @@ export function createTrackingRouter(tracker: Tracker, review: Review, versions?
   // A website for a guideline that is not in the library yet: the guideline is made once its address works.
   router.post('/guideline-tracking/preview', admin, handle(async (req, res) => {
     const { name, url } = parse(z.object({ name: guidelineName, url: webAddress }), req.body)
-    res.json(await tracker.previewNew(name, url, `new:${req.user!.userId}`))
+    res.json(await tracker.previewNew(name, url))
   }))
 
   router.post('/guideline-tracking/guidelines', admin, handle(async (req, res) => {
@@ -91,13 +95,13 @@ export function createTrackingRouter(tracker: Tracker, review: Review, versions?
     res.json({ check, state: await stateOf(guidelineId) })
   }))
 
-  router.delete(`${base}/tracking`, admin, handle(async (req, res) => {
-    await tracker.untrack(req.params.guidelineId)
+  router.patch(`${base}/tracking`, admin, handle(async (req, res) => {
+    await tracker.setFrequency(req.params.guidelineId, parse(frequencyBody, req.body).frequency)
     res.json({ state: await stateOf(req.params.guidelineId) })
   }))
 
-  router.delete(`${base}/tracking/possible`, admin, handle(async (req, res) => {
-    await tracker.dismissPossible(req.params.guidelineId)
+  router.delete(`${base}/tracking`, admin, handle(async (req, res) => {
+    await tracker.untrack(req.params.guidelineId)
     res.json({ state: await stateOf(req.params.guidelineId) })
   }))
 
@@ -109,9 +113,10 @@ export function createTrackingRouter(tracker: Tracker, review: Review, versions?
 
   router.post(`${base}/versions`, admin, express.raw({ type: 'application/pdf', limit: MAX_DOCUMENT_BYTES }), handle(async (req, res) => {
     const { guidelineId } = req.params
-    const { fileName, label: name, placement } = parse(uploadQuery, req.query)
+    const { fileName, label: name, placement, anyway, madeChecklist } = parse(uploadQuery, req.query)
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new TrackingError(400, 'Choose a PDF file to upload.')
-    const version = await tracker.upload(guidelineId, { bytes: req.body, fileName, label: name ?? null, placement }, req.user!.userId)
+    const version = await tracker.upload(guidelineId, { bytes: req.body, fileName, label: name ?? null, placement, anyway: anyway === 'true' }, req.user!.userId)
+    if (madeChecklist) await versions?.setMadeFrom(guidelineId, version.id)
     res.status(201).json({ version: shownVersion(version), state: await stateOf(guidelineId) })
   }))
 
@@ -135,8 +140,10 @@ export function createTrackingRouter(tracker: Tracker, review: Review, versions?
     res.end(bytes)
   }))
 
-  addReviewRoutes(router, review, { reader, admin })
-  if (versions) addChecklistVersionRoutes(router, versions, { reader, admin })
+  addFoundPdfRoutes(router, tracker, { reader, admin }, stateOf)
+  addCompareRoutes(router, tracker.compare, reader)
+  if (versions) addChecklistVersionRoutes(router, versions, { reader, admin }, updates?.finishReview)
+  if (versions && updates) addChecklistUpdateRoutes(router, updates, versions, { reader, admin })
 
   // The body parser refuses an oversized upload before the handler runs.
   router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {

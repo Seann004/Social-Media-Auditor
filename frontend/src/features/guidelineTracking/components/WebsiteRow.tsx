@@ -2,17 +2,17 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowsClockwiseIcon, ArrowSquareOutIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
-import { checkTone, FREQUENCY_LABEL, shownTime, versionTitle } from '../format'
-import { updatesPath, versionsPath } from '../paths'
-import type { GuidelineOverview } from '../types'
-import PossibleVersion from './PossibleVersion'
+import { checkTone, FREQUENCY_LABEL, shownTime, versionTitle, WAIT_FOR_CHECK } from '../format'
+import { versionsPath } from '../paths'
+import type { Frequency, GuidelineOverview } from '../types'
+import FrequencySelect from './FrequencySelect'
 import { BADGE, FOCUS } from './styles'
 
 interface WebsiteRowProps {
   guideline: { id: string; name: string }
   overview: GuidelineOverview | undefined
   /** Null for someone who can only look. */
-  actions: { onCheck: () => void; isChecking: boolean; disabled: boolean; onAccept: () => void; onDismiss: () => void } | null
+  actions: { onCheck: () => void; onFrequency: (frequency: Frequency) => Promise<void>; isChecking: boolean; disabled: boolean } | null
 }
 
 const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).host : url)
@@ -42,7 +42,11 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
         <p className="flex flex-wrap items-center gap-2">
           <Link to={versionsPath(guideline.id)} className={`text-sm font-semibold text-slate-900 hover:text-blue-700 break-words min-w-0 rounded-sm ${FOCUS}`}>{guideline.name}</Link>
           <span className={`${BADGE} ${badge}`}>{label}</span>
-          {overview?.possible && <span className={`${BADGE} bg-amber-50 text-amber-700 ring-amber-200`}>Possible new version</span>}
+          {overview !== undefined && overview.waitingPdfs > 0 && (
+            <Link to={versionsPath(guideline.id)} className={`${BADGE} bg-amber-50 text-amber-700 ring-amber-200 hover:bg-amber-100 ${FOCUS}`}>
+              {overview.waitingPdfs} {overview.waitingPdfs === 1 ? 'PDF' : 'PDFs'} to look at
+            </Link>
+          )}
         </p>
         {overview?.url && (
           <a href={overview.url} target="_blank" rel="noreferrer" title={overview.url} className={`inline-flex items-center gap-1 max-w-full text-xs text-blue-600 hover:text-blue-700 mt-1 rounded-sm ${FOCUS}`}>
@@ -53,15 +57,13 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
       </div>
       <Fact name="Latest version">
         {latest ?? <span className="text-slate-500">No version yet</span>}
-        {overview && overview.pendingUpdates > 0 && (
-          <Link to={updatesPath(guideline.id)} className={`block w-fit text-xs font-semibold text-blue-600 hover:text-blue-700 rounded-sm ${FOCUS}`}>
-            {overview.pendingUpdates} checklist {overview.pendingUpdates === 1 ? 'update' : 'updates'}
-          </Link>
-        )}
       </Fact>
-      <Fact name={overview?.frequency ? FREQUENCY_LABEL[overview.frequency] : 'Checks'}>
+      <Fact name="Checks">
         {overview?.tracked
-          ? <><span className="block text-xs text-slate-600">Last: {overview.lastCheckedAt ? shownTime(overview.lastCheckedAt) : 'not yet'}</span>
+          ? <>{overview.frequency && (actions
+                ? <FrequencySelect label={`How often ${guideline.name} is checked`} value={overview.frequency} disabledReason={actions.isChecking ? WAIT_FOR_CHECK : null} onChange={actions.onFrequency} />
+                : <span className="block">{FREQUENCY_LABEL[overview.frequency]}</span>)}
+              <span className="block text-xs text-slate-600 mt-1">Last: {overview.lastCheckedAt ? shownTime(overview.lastCheckedAt) : 'not yet'}</span>
               {overview.nextCheckAt && <span className="block text-xs text-slate-600">Next: {shownTime(overview.nextCheckAt)}</span>}</>
           : <span className="text-slate-500">None</span>}
       </Fact>
@@ -70,12 +72,6 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
           <Button variant="secondary" size="xs" onClick={actions.onCheck} disabled={actions.disabled} aria-label={`Check ${guideline.name} now`}>
             <ArrowsClockwiseIcon size={14} className={actions.isChecking ? 'animate-spin' : ''} aria-hidden />{actions.isChecking ? 'Checking…' : 'Check now'}
           </Button>
-        </div>
-      )}
-      {overview?.possible && (
-        <div className="col-span-full">
-          <PossibleVersion possible={overview.possible}
-            actions={actions ? { onAccept: actions.onAccept, onDismiss: actions.onDismiss, busy: actions.disabled } : null} />
         </div>
       )}
     </li>

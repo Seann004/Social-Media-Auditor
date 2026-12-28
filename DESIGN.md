@@ -266,7 +266,7 @@ content area. Desktop-first; this is an internal audit tool, not a consumer app.
   (`rounded-2xl`, `shadow-2xl`) rather than signing out immediately; don't regress it
   back to an instant sign-out.
 - **Notification bell** (`features/notifications/`): only news with something behind it: a new
-  guideline version, a website to look at by hand. Unread count in rose on the bell, rows with
+  guideline version, a found PDF to look at. Unread count in rose on the bell, rows with
   a blue dot and a pale blue ground while unread. Below `sm` the panel spans the screen's width.
 - **No search**: leave it out until there is a real feature behind it.
 - **Print**: sidebar and top bar are `print:hidden`.
@@ -288,7 +288,7 @@ for project-scoped routes, a project-membership check (`requireProjectAccess` /
 | `/projects/new` | `CreateProjectPage` | `head_auditor` only |
 | `/guidelines` | `GuidelinesPage` | `head_auditor`, `admin` |
 | `/guidelines/websites` | `WebsitesPage` | `head_auditor` (read only), `admin` |
-| `/guidelines/:id/versions`, `/guidelines/:id/compare`, `/guidelines/:id/updates` | `GuidelineVersionsPage`, `ComparePage`, `ChecklistUpdatesPage` | `head_auditor` (read only), `admin` |
+| `/guidelines/:id/versions`, `/guidelines/:id/compare`, `/guidelines/:id/checklist` | `GuidelineVersionsPage`, `ComparePage`, `ChecklistVersionsPage` | `head_auditor` (read only), `admin` |
 | `/generator` | `GeneratorPage` | `admin` only |
 
 Within a project, access is further scoped to **that project's** head auditor + assigned

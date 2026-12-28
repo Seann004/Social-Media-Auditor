@@ -22,7 +22,8 @@ import { exportGuidelineToExcel } from '../exportExcel'
 import { versionParts } from '../versionParts'
 import { WEBSITES_PATH, checklistPath } from '../../guidelineTracking/paths'
 import { useOverview } from '../../guidelineTracking/useOverview'
-import { evidenceLabel } from '../evidenceSource'
+import CategoryRow, { type ItemTab } from '../components/CategoryRow'
+import { librarySections, type LibraryRow } from '../librarySections'
 
 const container = {
   hidden: { opacity: 0 },
@@ -66,7 +67,7 @@ export default function GuidelinesPage() {
   const [expandedCat, setExpandedCat] = useState<Set<string>>(new Set())
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [selectedItemForModal, setSelectedItemForModal] = useState<ChecklistItem | null>(null)
-  const [itemModalTab, setItemModalTab] = useState<'help' | 'traceability'>('help')
+  const [itemModalTab, setItemModalTab] = useState<ItemTab>('help')
   const [search, setSearch] = useState('')
   const [view, setView] = useState<'frameworks' | 'links'>('frameworks')
   const [exportingIds, setExportingIds] = useState<Set<string>>(new Set())
@@ -153,6 +154,11 @@ export default function GuidelinesPage() {
       else next.add(id)
       return next
     })
+  }
+
+  function openItem(item: ChecklistItem, tab: ItemTab) {
+    setSelectedItemForModal(item)
+    setItemModalTab(tab)
   }
 
   function toggleCat(key: string) {
@@ -306,6 +312,20 @@ export default function GuidelinesPage() {
             const visibleCategories = searchResults
               ? guideline.categories.filter((cat) => searchResults.categoryKeys.has(`${guideline.id}_${cat}`))
               : guideline.categories
+            const rowOf = ({ category, label }: LibraryRow) => {
+              const catKey = `${guideline.id}_${category}`
+              const allCatItems = items.filter((ci) => ci.category === category)
+              return (
+                <CategoryRow
+                  key={category}
+                  label={label}
+                  items={searchResults ? allCatItems.filter((ci) => searchResults.itemIds.has(ci.id)) : allCatItems}
+                  open={searchResults ? true : expandedCat.has(catKey)}
+                  onToggle={() => toggleCat(catKey)}
+                  onOpenItem={openItem}
+                />
+              )
+            }
 
             return (
               <motion.div
@@ -435,98 +455,22 @@ export default function GuidelinesPage() {
                         </p>
 
                         <div className="space-y-6">
-                          {Object.entries(
-                            visibleCategories.reduce<Record<string, string[]>>((acc, cat) => {
-                              const section = cat.split(' > ')[0]
-                              if (!acc[section]) acc[section] = []
-                              acc[section].push(cat)
-                              return acc
-                            }, {})
-                          ).map(([section, cats], sIdx) => (
-                            <div key={section} className="space-y-2">
-                              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wide mt-4 mb-2 px-1">
-                                {sIdx + 1}. {section}
-                              </h4>
-                              <div className="space-y-2 pl-3 border-l border-slate-100">
-                                {cats.map((cat, subIdx) => {
-                                  const catKey = `${guideline.id}_${cat}`
-                                  const allCatItems = items.filter((ci) => ci.category === cat)
-                                  const catItems = searchResults
-                                    ? allCatItems.filter((ci) => searchResults.itemIds.has(ci.id))
-                                    : allCatItems
-                                  const catOpen = searchResults ? true : expandedCat.has(catKey)
-                                  const displayName = cat.includes(' > ') ? cat.split(' > ').slice(1).join(' → ') : cat
-
-                                  return (
-                                    <div key={cat} className="border border-slate-100 rounded-lg overflow-hidden bg-white">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleCat(catKey)}
-                                        aria-expanded={catOpen}
-                                        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600"
-                                      >
-                                        <p className="flex-1 text-xs font-semibold text-slate-700">{sIdx + 1}.{subIdx + 1} {displayName}</p>
-                                        <div className="flex items-center gap-3">
-                                          <span className="text-2xs text-slate-400 font-mono">
-                                            {catItems.length} item{catItems.length !== 1 ? 's' : ''}
-                                          </span>
-                                          <motion.div
-                                            animate={{ rotate: catOpen ? 180 : 0 }}
-                                            transition={{ type: 'spring', stiffness: 200, damping: 24 }}
-                                          >
-                                            <CaretDown size={12} className="text-slate-400" />
-                                          </motion.div>
-                                        </div>
-                                      </button>
-
-                                      <AnimatePresence>
-                                        {catOpen && (
-                                          <motion.div
-                                            initial={{ height: 0 }}
-                                            animate={{ height: 'auto' }}
-                                            exit={{ height: 0 }}
-                                            transition={{ type: 'spring', stiffness: 200, damping: 28 }}
-                                            className="overflow-hidden"
-                                          >
-                                            <div className="divide-y divide-slate-50 border-t border-slate-100">
-                                              {catItems.map((ci, itemIdx) => (
-                                                <div key={ci.id} className="flex items-start gap-3 px-4 py-3 bg-slate-50/50">
-                                                  <p className="flex-1 text-xs text-slate-700 leading-relaxed">
-                                                    {ci.itemCode ? '' : `${itemIdx + 1}. `}{ci.text}
-                                                  </p>
-                                                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 ml-2">
-                                                    {evidenceLabel(ci.evidenceSource) && (
-                                                      <span className="text-2xs text-slate-500 bg-slate-100 border border-slate-200/60 px-2 py-0.5 rounded-md">
-                                                        {evidenceLabel(ci.evidenceSource)}
-                                                      </span>
-                                                    )}
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => { setSelectedItemForModal(ci); setItemModalTab('help'); }}
-                                                      className="text-2xs text-blue-600 bg-blue-50 border border-blue-100 hover:bg-blue-100 px-2 py-0.5 rounded-md transition-colors cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                                                    >
-                                                      Help
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => { setSelectedItemForModal(ci); setItemModalTab('traceability'); }}
-                                                      className="text-2xs text-slate-500 bg-slate-100 hover:bg-slate-200 border border-slate-200/60 font-mono px-2 py-0.5 rounded-md transition-colors cursor-pointer shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                                                    >
-                                                      {ci.reference || 'N/A'}
-                                                    </button>
-                                                  </div>
-                                                </div>
-                                              ))}
-                                            </div>
-                                          </motion.div>
-                                        )}
-                                      </AnimatePresence>
-                                    </div>
-                                  )
-                                })}
+                          {librarySections(visibleCategories).map((block) =>
+                            block.kind === 'rows' ? (
+                              <div key={`rows-${block.rows[0].category}`} className="space-y-2">
+                                {block.rows.map(rowOf)}
                               </div>
-                            </div>
-                          ))}
+                            ) : (
+                              <div key={block.title} className="space-y-2">
+                                <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wide mt-4 mb-2 px-1">
+                                  {block.title}
+                                </h4>
+                                <div className="space-y-2 pl-3 border-l border-slate-100">
+                                  {block.rows.map(rowOf)}
+                                </div>
+                              </div>
+                            ),
+                          )}
                         </div>
                       </div>
                     </motion.div>

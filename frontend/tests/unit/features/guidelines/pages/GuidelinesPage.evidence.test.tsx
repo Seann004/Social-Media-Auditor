@@ -29,7 +29,7 @@ describe('where the evidence is, in the guideline library', () => {
     )
     const user = userEvent.setup()
     await user.click(screen.getByText('Children Code'))
-    await user.click(await screen.findByRole('button', { name: /1\.1 Age/ }))
+    await user.click(await screen.findByRole('button', { name: /^1\. Age/ }))
     const row = (id: string) => screen.getByText(new RegExp(`Question ${id}\\?$`)).parentElement as HTMLElement
     expect(within(row('a')).getByText('On the product')).toBeInTheDocument()
     expect(within(row('b')).getByText('Needs company documents')).toBeInTheDocument()

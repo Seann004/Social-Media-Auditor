@@ -9,7 +9,8 @@ import { WholeDocumentError, type FailureReason, type WholeDocumentResult } from
 
 export interface JobInput {
   text: string
-  platform: string
+  /** Left out when none was given; the instructions then name no platform. */
+  platform?: string
 }
 
 export type JobView =

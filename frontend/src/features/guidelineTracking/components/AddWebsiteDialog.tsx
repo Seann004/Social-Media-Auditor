@@ -1,7 +1,8 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import Button from '../../../components/ui/Button'
 import { previewAddress, previewNewAddress, trackAddress, trackNewGuideline } from '../api'
-import type { GuidelineCheck, KnownSource, TrackRequest } from '../types'
+import { uploadPath } from '../paths'
+import type { KnownSource } from '../types'
 import Dialog, { ErrorNote } from './Dialog'
 import TrackDialog from './TrackDialog'
 import { FIELD, LABEL } from './styles'
@@ -24,12 +25,6 @@ interface AddWebsiteDialogProps {
 }
 
 const cleanName = (name: string): string => name.replace(/\s+/g, ' ').trim()
-const REMINDER = 'You will get a reminder to look at the website by hand.'
-
-function addedText(name: string, check: GuidelineCheck, request: TrackRequest): string {
-  const detail = check.detail ?? 'It is tracked now.'
-  return [`${name} is added.`, detail, ...(request.evenIfBlocked && check.status === 'failed' ? [REMINDER] : [])].join(' ')
-}
 
 /** Adds a website to track: first which guideline it is for, then its address. */
 export default function AddWebsiteDialog({ library, untracked, known, onAdded, onClose }: AddWebsiteDialogProps) {
@@ -57,14 +52,14 @@ export default function AddWebsiteDialog({ library, untracked, known, onAdded, o
   if (target?.kind === 'library') {
     const { id, name: shown } = target.guideline
     return (
-      <TrackDialog onOpen={(url) => previewAddress(id, url)} guidelineName={shown} source={null} suggested={known.get(id)} onClose={onClose}
+      <TrackDialog onOpen={(url) => previewAddress(id, url)} guidelineName={shown} source={null} suggested={known.get(id)} uploadTo={uploadPath(id)} onClose={onClose}
         onTrack={async (request) => onAdded(`${shown}: ${(await trackAddress(id, request)).check.detail ?? 'It is tracked now.'}`, false)} />
     )
   }
   if (target?.kind === 'own') {
     return (
-      <TrackDialog onOpen={(url) => previewNewAddress(target.name, url)} guidelineName={target.name} source={null} onClose={onClose}
-        onTrack={async (request) => onAdded(addedText(target.name, (await trackNewGuideline(target.name, request)).check, request), true)} />
+      <TrackDialog onOpen={(url) => previewNewAddress(target.name, url)} guidelineName={target.name} source={null} uploadTo={null} onClose={onClose}
+        onTrack={async (request) => onAdded(`${target.name} is added. ${(await trackNewGuideline(target.name, request)).check.detail ?? 'It is tracked now.'}`, true)} />
     )
   }
 

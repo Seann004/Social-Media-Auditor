@@ -10,6 +10,7 @@ describe('WholeDocumentStart', () => {
     expect(screen.getByText('EDPB 2.0.pdf')).toBeInTheDocument()
     expect(screen.getByText(/64 pages/)).toBeInTheDocument()
     expect(screen.getByText('Estimated cost: about $0.38')).toBeInTheDocument()
+    expect(screen.getByText("Claude lists the document's requirements, then writes and reviews one check for each. This can take several minutes.")).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalledTimes(1)
   })

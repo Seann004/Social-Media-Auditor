@@ -14,8 +14,9 @@ interface PdfPageProps {
   width: number
   height: number
   marks: readonly Mark[]
-  selectedId: number | null
+  activeId: number | null
   onSelect?: (changeId: number) => void
+  onHover?: (changeId: number | null) => void
 }
 
 /** `started` gets the drawing as it begins and says whether to go on with it. */
@@ -27,7 +28,7 @@ async function draw(document: PDFDocumentProxy, index: number, width: number, ca
   canvas.getContext('2d')?.drawImage(sheet, 0, 0)
 }
 
-function PdfPage({ document, index, width, height, marks, selectedId, onSelect }: PdfPageProps) {
+function PdfPage({ document, index, width, height, marks, activeId, onSelect, onHover }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const isDrawn = useRef(false)
   const lastDrawing = useRef<Promise<void>>(Promise.resolve())
@@ -67,7 +68,7 @@ function PdfPage({ document, index, width, height, marks, selectedId, onSelect }
       <canvas ref={canvasRef} className="block w-full h-full" aria-label={`Page ${index + 1}`} role="img" />
       {status === 'drawing' && <p className="absolute inset-0 flex items-center justify-center text-xs text-slate-400">Page {index + 1}</p>}
       {status === 'failed' && <p className="absolute inset-0 flex items-center justify-center text-xs text-rose-600">Page {index + 1} could not be drawn.</p>}
-      <PageMarks marks={marks} selectedId={selectedId} onSelect={onSelect} />
+      <PageMarks marks={marks} activeId={activeId} onSelect={onSelect} onHover={onHover} />
     </div>
   )
 }

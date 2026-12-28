@@ -103,25 +103,24 @@ function nameLikeness(a: DocumentLink, b: DocumentLink): number {
 
 const SAME_DOCUMENT = 0.5
 
-function mostAlike(documents: readonly DocumentLink[], tracked: DocumentLink): DocumentLink | null {
-  const candidates = documents.filter((doc) => !areNumberedApart(doc, tracked))
-  const scored = candidates.map((doc) => ({ doc, score: nameLikeness(doc, tracked) })).filter((s) => s.score >= SAME_DOCUMENT)
-  return scored.length === 0 ? null : scored.reduce((best, s) => (s.score > best.score ? s : best)).doc
-}
-
-/** Which edition a link seems to be, the most telling part first: the final text, its version, its year, and the folder it was put in. */
-function editionOf({ url, label }: DocumentLink): readonly number[] {
+/** What a link says about its edition: the version, the latest year, and the month of the folder it was put in. Null for what it does not say. */
+export function editionParts({ url, label }: DocumentLink): { isDraft: boolean; version: readonly [number, number] | null; year: number | null; folder: number | null } {
   const name = `${label} ${fileNameOf(url)}`.toLowerCase()
   const version = /(?<![a-z])(?:v|version|edition)[\s._-]*(\d{1,3})(?:\.(\d{1,3}))?(?!\d)/.exec(name)
   const years = [...name.matchAll(/(?<![\d/])20\d{2}(?!\d)/g)].map((m) => Number(m[0]))
   const folder = /\/(20\d{2})[-/](0[1-9]|1[0-2])\//.exec(new URL(url).pathname)
-  return [
-    /(?<![a-z])draft(?![a-z])/.test(name) ? 0 : 1,
-    Number(version?.[1] ?? 0),
-    Number(version?.[2] ?? 0),
-    Math.max(0, ...years),
-    folder ? Number(folder[1] + folder[2]) : 0,
-  ]
+  return {
+    isDraft: /(?<![a-z])draft(?![a-z])/.test(name),
+    version: version ? [Number(version[1]), Number(version[2] ?? 0)] : null,
+    year: years.length > 0 ? Math.max(...years) : null,
+    folder: folder ? Number(folder[1] + folder[2]) : null,
+  }
+}
+
+/** The edition as numbers to compare, the most telling part first: the final text, its version, its year, its folder. */
+function editionOf(link: DocumentLink): readonly number[] {
+  const { isDraft, version, year, folder } = editionParts(link)
+  return [isDraft ? 0 : 1, version?.[0] ?? 0, version?.[1] ?? 0, year ?? 0, folder ?? 0]
 }
 
 function isNewer(a: DocumentLink, b: DocumentLink): boolean {
@@ -143,40 +142,26 @@ export function suggestDocument(documents: readonly DocumentLink[], names: reado
   return scored.reduce((best, s) => (s.score > best.score || (s.score === best.score && isNewer(s.doc, best.doc)) ? s : best)).doc
 }
 
-const sameText = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
-
-/** For names that say nothing, such as "Download PDF" to /a81f.pdf: the only new link, when it reads like the one that is gone. */
-function successorOf(fresh: readonly DocumentLink[], tracked: DocumentLink): DocumentLink | null {
-  return fresh.length === 1 && tracked.label !== '' && sameText(fresh[0].label, tracked.label) ? fresh[0] : null
-}
-
-/** What a check does with a page's documents: the one it follows now, and the new ones that may be its next edition. */
+/** What a check does with a page's documents. */
 export interface DocumentChoices {
-  /** The tracked document, or the one most like it among those seen before. Null when the page lists neither. */
+  /** The tracked document. Null when the page does not list it any more. */
   current: DocumentLink | null
-  /** Links never there before, named like the tracked document, the most alike first. Their text decides: see sameDocument.ts. */
-  candidates: DocumentLink[]
+  /** All others, the most alike name first. Their text decides what they are: see sameDocument.ts. */
+  others: DocumentLink[]
+  /** When the tracked one is gone: the one named most like it. */
+  replacement: DocumentLink | null
 }
 
-/**
- * Sorts a page's documents, on the typed page and on the pages it links to alike. A name alone does not make a new
- * edition: a letter about a guideline is named like it too, so each candidate is opened and compared before it is followed.
- */
-export function rankDocuments(documents: readonly DocumentLink[], tracked: DocumentLink, knownUrls: readonly string[]): DocumentChoices {
-  const known = new Set(knownUrls.map(stableAddress))
+/** Sorts a page's documents, on the typed page and on the pages it links to alike. */
+export function rankDocuments(documents: readonly DocumentLink[], tracked: DocumentLink): DocumentChoices {
   const trackedAt = stableAddress(tracked.url)
-  const isFresh = (d: DocumentLink) => !known.has(stableAddress(d.url))
-  const fresh = documents.filter(isFresh)
-  const listed = documents.find((d) => stableAddress(d.url) === trackedAt)
-  const current = listed ?? mostAlike(documents.filter((d) => !isFresh(d)), tracked)
-  const alike = fresh
-    .filter((doc) => !areNumberedApart(doc, tracked))
-    .map((doc) => ({ doc, score: nameLikeness(doc, tracked) }))
-    .filter((s) => s.score >= SAME_DOCUMENT)
+  const current = documents.find((d) => stableAddress(d.url) === trackedAt) ?? null
+  const scored = documents
+    .filter((d) => d !== current)
+    .map((doc) => ({ doc, score: areNumberedApart(doc, tracked) ? -1 : nameLikeness(doc, tracked) }))
     .sort((a, b) => b.score - a.score)
-    .map((s) => s.doc)
-  const successor = alike.length === 0 && !current ? successorOf(fresh, tracked) : null
-  return { current, candidates: successor ? [successor] : alike }
+  const isGone = current === null && scored.length > 0 && scored[0].score >= SAME_DOCUMENT
+  return { current, others: scored.map(({ doc }) => doc), replacement: isGone ? scored[0].doc : null }
 }
 
 const isWebAddress = (url: string): boolean => /^https?:$/.test(new URL(url).protocol)

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { readRule, type Duty, type Quantity } from './ruleWords.js'
 import type { Change } from './types.js'
 
@@ -44,15 +43,10 @@ const OR_OVER = /^\s*(?:years? (?:old|of age))?\s*(?:or|and) (?:over|older|above
 const ADMITS = /\b(only|may|allowed|permitted)\b/
 /** A line in capitals without a full stop, such as "3. AGE VERIFICATION". */
 const IN_CAPITALS = /^(?=(?:.*\p{Lu}){3})[^\p{Ll}]{4,120}(?<![.;:,])$/u
-const ITEM_NUMBER = /^\s*(?:\(?[\dA-Za-z]{1,3}(?:\.\d+)*[.)]\s*|\d+(?:\.\d+)*\s+)/
+const ITEM_NUMBER = /^\s*(?:\(?[\dA-Za-z]{1,3}(?:\.\d+)*[.)](?!\d)\s*|\d+(?:\.\d+)*\s+)/
 const SAYS_SOMETHING = /\b(?:not|no|only|never|except|ban|banned|prohibited)\b/i
 
 const verdict = (direction: Direction, reason: string): Verdict => ({ direction, reason })
-
-/** The fixed name of a change's texts, so that what was found out about it can be kept. */
-export function changeKey({ type, before, after }: Judged): string {
-  return createHash('sha256').update(JSON.stringify([type, before?.text ?? null, after?.text ?? null])).digest('hex').slice(0, 40)
-}
 
 function weighDuty(old: Duty, now: Duty): Verdict {
   const said = `"${old.text}" became "${now.text}"`
@@ -145,10 +139,16 @@ function weighPassage(text: string, isNew: boolean): Verdict | null {
   return isNew ? verdict('stricter', `A new ${what} was added.`) : verdict('looser', `A ${what} was deleted.`)
 }
 
-/** What a change means, when fixed rules can tell. Null when it takes reading: see meaningAi.ts. */
+/** Moved text can be reworded too. Its printed number is no part of what it says. */
+function weighMoved(before: string, after: string): Verdict | null {
+  const [old, now] = [before, after].map((text) => text.replace(ITEM_NUMBER, ''))
+  return isSameLetters(old, now) ? verdict('same', 'The text moved. Its words did not change.') : weighRewording(old, now)
+}
+
+/** What a change means, when fixed rules can tell. Null when it takes reading. */
 export function meaningByRules({ type, before, after }: Judged): Meaning | null {
   const found =
-    type === 'moved' ? verdict('same', 'The text moved. Its words did not change.')
+    type === 'moved' && before && after ? weighMoved(before.text, after.text)
     : before && after ? weighRewording(before.text, after.text)
     : weighPassage((after ?? before)?.text ?? '', after !== null)
   return found && { ...found, by: 'rules' }

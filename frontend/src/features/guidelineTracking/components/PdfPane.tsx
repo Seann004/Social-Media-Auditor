@@ -1,8 +1,10 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Mark, PageMarks } from '../marks'
+import { spotIn, type Mark, type PageMarks } from '../marks'
 import { GAP, layoutPages, pagesInView, placeAt, READING_LINE, yOf } from '../pageLayout'
 import type { LoadedPdf } from '../pdfFile'
+import { useOffScreen } from '../useOffScreen'
 import { useSize } from '../useSize'
+import OffScreenNote from './OffScreenNote'
 import PdfPage from './PdfPage'
 
 const NOTHING: readonly Mark[] = []
@@ -18,14 +20,20 @@ export interface PdfPaneProps {
   /** 1 fills the pane's width. */
   zoom: number
   marks: PageMarks
-  selectedId?: number | null
+  /** The change pointed at, or else the one picked. */
+  activeId?: number | null
+  /** The change pointed at, here or in the other document. A note says where it is while it is off screen. */
+  hoveredId?: number | null
   onSelect?: (changeId: number) => void
+  onHover?: (changeId: number | null) => void
+  /** The note was clicked: bring the change here. */
+  onGo?: (changeId: number) => void
   /** The reader scrolled to this place. */
   onPlace?: (place: number) => void
 }
 
 /** A scrolling document with its changes marked. Only the pages near the screen are drawn. */
-const PdfPane = forwardRef<PdfPaneHandle, PdfPaneProps>(function PdfPane({ label, pdf, zoom, marks, selectedId = null, onSelect, onPlace }, ref) {
+const PdfPane = forwardRef<PdfPaneHandle, PdfPaneProps>(function PdfPane({ label, pdf, zoom, marks, activeId = null, hoveredId = null, onSelect, onHover, onGo, onPlace }, ref) {
   const box = useRef<HTMLDivElement>(null)
   const size = useSize(box)
   const pageWidth = Math.max(0, Math.floor((size.width - 2 * GAP) * zoom))
@@ -57,6 +65,9 @@ const PdfPane = forwardRef<PdfPaneHandle, PdfPaneProps>(function PdfPane({ label
   useLayoutEffect(() => show(place.current), [show])
   useEffect(look, [look, size.height])
 
+  const spot = useMemo(() => (hoveredId === null ? null : spotIn(marks, hoveredId)), [marks, hoveredId])
+  const note = useOffScreen(box, spot && pageWidth > 0 ? { changeId: hoveredId!, page: spot.page, top: yOf(layout, spot.from), bottom: yOf(layout, spot.to) } : null)
+
   function scrolled() {
     const element = box.current
     if (!element || pageWidth === 0) return
@@ -75,11 +86,12 @@ const PdfPane = forwardRef<PdfPaneHandle, PdfPaneProps>(function PdfPane({ label
           {layout.pages.slice(view.first, view.last + 1).map((page, i) => (
             <div key={view.first + i} className="absolute" style={{ top: page.top, left: GAP }}>
               <PdfPage document={pdf.document} index={view.first + i} width={page.width} height={page.height}
-                marks={marks.get(view.first + i + 1) ?? NOTHING} selectedId={selectedId} onSelect={onSelect} />
+                marks={marks.get(view.first + i + 1) ?? NOTHING} activeId={activeId} onSelect={onSelect} onHover={onHover} />
             </div>
           ))}
         </div>
       </div>
+      {note && onHover && onGo && <OffScreenNote note={note} onHover={onHover} onGo={onGo} />}
       <p className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-2xs font-semibold tabular-nums pointer-events-none">
         Page {view.page} of {pdf.sizes.length}
       </p>

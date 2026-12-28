@@ -253,6 +253,11 @@ export async function readPdf(bytes: Uint8Array): Promise<PdfText> {
   }
 }
 
+/** The text as a person reads it, one printed line per line. */
+export function readableText(doc: PdfText): string {
+  return doc.lines.map((l) => l.words.map((w) => w.text).join(' ')).join('\n')
+}
+
 /** The document's words alone, to tell whether two files say the same thing. */
 export function plainText(doc: PdfText): string {
   return doc.lines.flatMap((l) => l.words.map((w) => w.key)).join(' ')

@@ -9,11 +9,9 @@ interface VersionsLinkProps {
   overview: GuidelineOverview | undefined
 }
 
-const updatesText = (count: number) => ({ long: `${count} ${count === 1 ? 'update' : 'updates'}`, short: String(count) })
-
 /** Opens a guideline's version history from the library. */
 export default function VersionsLink({ guideline, overview }: VersionsLinkProps) {
-  const news = overview?.unreviewed ? { long: 'New version', short: 'New' } : overview?.pendingUpdates ? updatesText(overview.pendingUpdates) : null
+  const news = overview?.unreviewed ? { long: 'New version', short: 'New' } : null
   return (
     <Link
       to={versionsPath(guideline.id)}

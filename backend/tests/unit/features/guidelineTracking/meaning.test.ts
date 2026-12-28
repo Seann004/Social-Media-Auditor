@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeKey, meaningByRules } from '../../../../src/features/guidelineTracking/meaning.js'
+import { meaningByRules } from '../../../../src/features/guidelineTracking/meaning.js'
 import type { ChangeType } from '../../../../src/features/guidelineTracking/types.js'
 
 const side = (text: string | null) => (text === null ? null : { page: 1, text, rects: [] })
@@ -116,19 +116,20 @@ describe('text that came, went or moved', () => {
     })
   it('sees no new meaning in a move, or in punctuation and capitals', () => {
     expect(meaningByRules(change('moved', 'Accounts are private.', 'Accounts are private.'))?.direction).toBe('same')
+    expect(meaningByRules(change('moved', '4.2 Accounts are private.', '9.2 Accounts are private.'))).toMatchObject({ direction: 'same', reason: expect.stringContaining('moved') })
     expect(direction('Services must verify, age', 'services must verify age.')).toBe('same')
+  })
+
+  it('weighs moved text whose words changed too', () => {
+    const [old, now] = ['4.2 Services must keep reports for at least 12 months.', '9.2 Services must keep reports for at least 24 months.']
+    expect(meaningByRules(change('moved', old, now))?.direction).toBe('stricter')
+    expect(meaningByRules(change('moved', old, '9.2 Services may delete reports when a parent asks.'))).toBeNull()
   })
 })
 
-describe('changeKey', () => {
+describe('split words', () => {
   it('sees no new meaning in a word that is only split or joined differently', () => {
     expect(direction('Services should follow the recom- mendations on sign-up.', 'Services should follow the recommendations on sign up.')).toBe('same')
     expect(direction('Users under 1 8 are asked first by the provider.', 'Users under 18 are asked first by the provider.')).not.toBe('same')
-  })
-  it('stays the same for the same texts and differs otherwise', () => {
-    const a = changeKey(change('modified', 'A.', 'B.'))
-    expect(changeKey(change('modified', 'A.', 'B.'))).toBe(a)
-    expect(changeKey(change('modified', 'A.', 'C.'))).not.toBe(a)
-    expect(changeKey(change('removed', 'A.B.', null))).not.toBe(changeKey(change('added', null, 'A.B.')))
   })
 })

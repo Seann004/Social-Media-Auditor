@@ -83,7 +83,8 @@ describe('looking one level deeper', () => {
     await track()
     deeperPage(GUIDANCE, 'Regulatory guidance', [{ url: FILE, label: LABEL }, { url: FILE_2026, label: `${LABEL} (updated February 2026)` }])
     pdfAt(FILE_2026, V2)
-    expect((await tracker.check(G, 'manual')).status).toBe('new_version')
+    expect((await tracker.check(G, 'manual')).status).toBe('unchanged')
+    expect(await tracker.foundPdfs(G)).toEqual([expect.objectContaining({ url: FILE_2026, status: 'waiting' })])
   })
 
   it('fails the check as before when the document is gone from everywhere', async () => {

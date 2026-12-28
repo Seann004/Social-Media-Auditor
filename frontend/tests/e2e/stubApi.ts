@@ -58,6 +58,8 @@ export interface StubOptions {
   appSetup?: AppSetupSeed
   /** Start with this audit of the whole checklist, and answer with this offer. */
   audit?: Parameters<typeof createAuditStub>[0]
+  /** The last item belongs to a second guideline. */
+  twoGuidelines?: boolean
 }
 
 export interface Stub {
@@ -304,7 +306,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     timeCreated: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     memberIds: [HEAD.userId, AUDITOR.userId],
-    guidelineIds: ['g1'],
+    guidelineIds: guidelines.map((g) => g.guidelineId),
   })
   const guideline = {
     guidelineId: 'g1',
@@ -318,9 +320,10 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     itemCount: ITEMS.length,
     isDeleted: false,
   }
+  const guidelines = options.twoGuidelines ? [guideline, { ...guideline, guidelineId: 'g2', guidelineName: 'Reporting Code', shortName: 'RC', itemCount: 1 }] : [guideline]
   const items = (options.checklist?.items ?? ITEMS).map((it, i) => ({
     itemId: it.itemId,
-    guidelineId: 'g1',
+    guidelineId: options.twoGuidelines && i === ITEMS.length - 1 ? 'g2' : 'g1',
     category: 'Privacy',
     itemDescription: it.text,
     severity: 'major',
@@ -501,7 +504,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     if (handled) return handled
 
     if (method === 'GET' && path === '/users') return json(route, [AUDITOR, HEAD])
-    if (method === 'GET' && path === '/guidelines') return json(route, options.checklist ? [] : [guideline])
+    if (method === 'GET' && path === '/guidelines') return json(route, options.checklist ? [] : guidelines)
     if (method === 'GET' && path === '/notifications') return json(route, { notifications: [], unread: 0 })
     if (method === 'GET' && (path === '/guidelines/items' || path === '/guidelines/g1/items')) return json(route, items)
     if (method === 'GET' && path === '/projects') return json(route, [project()])
@@ -512,7 +515,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
       return json(route, {
         project: project(),
         members: [HEAD, AUDITOR].map((u) => ({ userId: u.userId, userName: u.userName, role: u.role })),
-        guidelines: [guideline],
+        guidelines,
         scope: [],
       })
     }

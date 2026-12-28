@@ -1,14 +1,17 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import type { Mark, PageMarks } from '../marks'
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react'
+import { spotIn, type Mark, type PageMarks } from '../marks'
 import { createPageImages } from '../pageImages'
 import { GAP } from '../pageLayout'
 import type { LoadedPdf } from '../pdfFile'
-import { DIVIDER, layoutRows, type Gap } from '../rowLayout'
-import type { Side, VersionComparison } from '../types'
+import { DIVIDER, layoutRows, rowOfChange, type Gap, type RowLayout } from '../rowLayout'
+import type { Change, Side, VersionComparison } from '../types'
 import { useLinedUpView } from '../useLinedUpView'
+import { useOffScreen } from '../useOffScreen'
 import { usePdf } from '../usePdf'
 import { useSize } from '../useSize'
 import { ErrorNote } from './Dialog'
+import OffScreenNote from './OffScreenNote'
+import { pointing } from './PageMarks'
 import PageSlice from './PageSlice'
 
 const NOTHING: readonly Mark[] = []
@@ -19,8 +22,10 @@ const WIDE = '(min-width: 768px)'
 const LABEL_ROOM = 22
 
 export interface LinedUpHandle {
-  /** Brings a change to the reading line. */
-  show: (changeId: number) => void
+  /** Brings a change to the reading line, where one side has it when that is given: text that moved is in two places. */
+  show: (changeId: number, side?: Side) => void
+  /** Brings a place of one side (page from 0, plus how far down it) to the reading line. */
+  showPlace: (side: Side, place: number) => void
 }
 
 export interface LinedUpPaneProps {
@@ -30,8 +35,14 @@ export interface LinedUpPaneProps {
   /** 1 fills the pane's width. */
   zoom: number
   marks: Record<Side, PageMarks>
-  selectedId: number | null
+  /** The change pointed at, or else the one picked. */
+  activeId: number | null
+  /** The change pointed at. A note says where a side has it while that is off screen. */
+  hoveredId?: number | null
   onSelect: (changeId: number) => void
+  onHover: (changeId: number | null) => void
+  /** A note was clicked: bring the change of that side here. */
+  onGo: (changeId: number, side: Side) => void
   /** On a phone only this side is shown. */
   side: Side
 }
@@ -45,18 +56,22 @@ const LinedUpPane = forwardRef<LinedUpHandle, LinedUpPaneProps>(function LinedUp
   const after = usePdf(guidelineId, versionIds.after)
   const rows = useRef<LinedUpHandle>(null)
   /** Asked for before the documents were open. */
-  const waiting = useRef<number | null>(null)
+  const waiting = useRef<((view: LinedUpHandle) => void) | null>(null)
 
-  useImperativeHandle(ref, () => ({
-    show(changeId) {
-      if (rows.current) rows.current.show(changeId)
-      else waiting.current = changeId
-    },
-  }), [])
+  useImperativeHandle(ref, () => {
+    const once = (work: (view: LinedUpHandle) => void) => {
+      if (rows.current) work(rows.current)
+      else waiting.current = work
+    }
+    return {
+      show: (changeId, side) => once((view) => view.show(changeId, side)),
+      showPlace: (side, place) => once((view) => view.showPlace(side, place)),
+    }
+  }, [])
   const isReady = Boolean(before.pdf && after.pdf && isLinedUp(comparison))
   useEffect(() => {
-    if (!isReady || waiting.current === null) return
-    rows.current?.show(waiting.current)
+    if (!isReady || !waiting.current || !rows.current) return
+    waiting.current(rows.current)
     waiting.current = null
   }, [isReady])
 
@@ -91,7 +106,7 @@ interface RowsProps extends Omit<LinedUpPaneProps, 'guidelineId' | 'versionIds' 
 }
 
 /** The open documents in rows. Only the rows near the screen are drawn. */
-const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparison, zoom, marks, selectedId, onSelect, side }, ref) {
+const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparison, zoom, marks, activeId, hoveredId = null, onSelect, onHover, onGo, side }, ref) {
   const box = useRef<HTMLDivElement>(null)
   const size = useSize(box)
   const isWide = useIsWide()
@@ -103,8 +118,11 @@ const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparis
     () => layoutRows(comparison.rows, comparison.textBoxes, { before: pdfs.before.sizes, after: pdfs.after.sizes }, pageWidth, types),
     [comparison.rows, comparison.textBoxes, pdfs.before.sizes, pdfs.after.sizes, pageWidth, types],
   )
-  const { view, show, scrolled } = useLinedUpView(box, layout, pageWidth, comparison.changes, size.height)
-  useImperativeHandle(ref, () => ({ show }), [show])
+  const { view, show, showPlace, scrolled } = useLinedUpView(box, layout, pageWidth, comparison.changes, size.height)
+  // One side alone, as on a phone, shows where that side has the change: moved text is in two places.
+  const shownSide = isWide ? undefined : side
+  useImperativeHandle(ref, () => ({ show: (changeId, at = shownSide) => show(changeId, at), showPlace }), [show, showPlace, shownSide])
+  const hovered = useMemo(() => comparison.changes.find((c) => c.id === hoveredId) ?? null, [comparison.changes, hoveredId])
 
   const width = sides.length * pageWidth + (sides.length + 1) * GAP
   // A long row, such as a passage of many pages, draws only its pages near the screen. Hidden, as on a phone showing the
@@ -124,15 +142,22 @@ const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparis
                   {row[s].strips.filter((strip) => isNear(row.top + strip.top, strip.height)).map((strip) => (
                     <div key={`${strip.page} ${strip.from}`} className="absolute inset-x-0" style={{ top: strip.top }}>
                       <PageSlice images={images[s]} index={strip.page} from={strip.from} to={strip.to} width={pageWidth}
-                        pageHeight={layout.pageHeights[s][strip.page]} marks={marks[s].get(strip.page + 1) ?? NOTHING} selectedId={selectedId} onSelect={onSelect} />
+                        pageHeight={layout.pageHeights[s][strip.page]} marks={marks[s].get(strip.page + 1) ?? NOTHING} activeId={activeId} onSelect={onSelect} onHover={onHover} />
                     </div>
                   ))}
-                  {row[s].gap && <GapFill gap={row[s].gap} changeId={row.changeId} onSelect={onSelect} />}
+                  {row[s].gap && <GapFill gap={row[s].gap} changeId={row.changeId} isActive={row.changeId === activeId} onSelect={onSelect} onHover={onHover} />}
                 </div>
               ))}
             </div>
           ))}
         </div>
+      </div>
+      <div className="pointer-events-none absolute inset-0 flex">
+        {sides.map((s) => (
+          <div key={s} className="relative flex-1">
+            <SideNote box={box} side={s} change={hovered} marks={marks[s]} layout={layout} isReady={pageWidth > 0} onHover={onHover} onGo={onGo} />
+          </div>
+        ))}
       </div>
       <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-around">
         {sides.map((s) => (
@@ -144,6 +169,29 @@ const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparis
     </div>
   )
 })
+
+interface SideNoteProps extends Pick<RowsProps, 'onHover' | 'onGo'> {
+  box: RefObject<HTMLDivElement>
+  side: Side
+  /** The change pointed at. */
+  change: Change | null
+  marks: PageMarks
+  layout: RowLayout
+  isReady: boolean
+}
+
+/** Where one side has the change pointed at, while that is off screen. */
+function SideNote({ box, side, change, marks, layout, isReady, onHover, onGo }: SideNoteProps) {
+  const stretch = useMemo(() => {
+    const spot = change && isReady ? spotIn(marks, change.id) : null
+    const start = spot && change ? rowOfChange(layout, change, side) : null
+    if (!spot || !start || !change) return null
+    const top = GAP + start.y
+    return { changeId: change.id, page: spot.page, top, bottom: top + (spot.to - spot.from) * layout.pageHeights[side][spot.page - 1] }
+  }, [change, isReady, marks, layout, side])
+  const note = useOffScreen(box, stretch)
+  return note && <OffScreenNote note={note} onHover={onHover} onGo={(changeId) => onGo(changeId, side)} />
+}
 
 /** The line where a new page begins, with its number. */
 function PageDivider({ page, top }: { page: number; top: number }) {
@@ -166,12 +214,12 @@ const STRIPES = {
  * What fills the shorter side of a row. Opposite text only the other version has: stripes that say so, and pick the change when clicked.
  * Elsewhere the page just goes on.
  */
-function GapFill({ gap, changeId, onSelect }: { gap: Gap; changeId: number | null; onSelect: (changeId: number) => void }) {
+function GapFill({ gap, changeId, isActive, ...mouse }: Pick<RowsProps, 'onSelect' | 'onHover'> & { gap: Gap; changeId: number | null; isActive: boolean }) {
   const box = { top: gap.top, height: gap.height }
   if (gap.kind === 'plain' || changeId === null) return <div aria-hidden data-gap="plain" className="absolute inset-x-0 bg-white" style={box} />
   return (
-    <div aria-hidden data-gap={gap.kind} title={MEANING[gap.kind]} onClick={() => onSelect(changeId)}
-      className={`absolute inset-x-0 flex items-center justify-center overflow-hidden cursor-pointer border-y ${STRIPES[gap.kind]}`} style={box}>
+    <div aria-hidden data-gap={gap.kind} data-active={isActive || undefined} title={MEANING[gap.kind]} {...pointing(changeId, mouse)}
+      className={`absolute inset-x-0 flex items-center justify-center overflow-hidden cursor-pointer border-y ${STRIPES[gap.kind]} ${isActive ? 'ring-2 ring-inset ring-blue-500' : ''}`} style={box}>
       {gap.height >= LABEL_ROOM && <span className="px-2 py-0.5 rounded-full bg-white/90 text-2xs font-semibold whitespace-nowrap">{MEANING[gap.kind]}</span>}
     </div>
   )

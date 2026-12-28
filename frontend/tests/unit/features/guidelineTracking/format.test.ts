@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeSummary, checkTone, fileSize, shortParts, versionTitle } from '../../../../src/features/guidelineTracking/format'
+import { changeSummary, checkTone, fileSize, versionTitle } from '../../../../src/features/guidelineTracking/format'
 
 describe('changeSummary', () => {
   it('lists only what changed', () => {
@@ -33,28 +33,5 @@ describe('checkTone', () => {
     expect(checkTone('failed').label).toBe('Could not check')
     expect(checkTone('unchanged').label).toBe('No change')
     expect(checkTone('first_version').label).toBe('First version')
-  })
-})
-
-describe('shortParts', () => {
-  const long = Array.from({ length: 40 }, (_, i) => `w${i}`).join(' ')
-
-  it('shortens long unchanged text and keeps the words beside a change', () => {
-    const parts = shortParts([{ op: 'same', text: long }, { op: 'added', text: 'not' }, { op: 'same', text: long }])
-    expect(parts[0].text.startsWith('… ')).toBe(true)
-    expect(parts[0].text.endsWith('w39')).toBe(true)
-    expect(parts[1]).toEqual({ op: 'added', text: 'not' })
-    expect(parts[2].text.startsWith('w0 ')).toBe(true)
-    expect(parts[2].text.endsWith(' …')).toBe(true)
-  })
-
-  it('cuts the middle out of unchanged text between two changes', () => {
-    const [, middle] = shortParts([{ op: 'removed', text: 'a' }, { op: 'same', text: long }, { op: 'added', text: 'b' }])
-    expect(middle.text).toMatch(/^w0 .* … .* w39$/)
-  })
-
-  it('never shortens what changed, or text that is short already', () => {
-    const parts = [{ op: 'added' as const, text: long }, { op: 'same' as const, text: 'a b c' }]
-    expect(shortParts(parts)).toEqual(parts)
   })
 })

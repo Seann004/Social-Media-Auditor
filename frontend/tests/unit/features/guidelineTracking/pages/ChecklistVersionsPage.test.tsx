@@ -13,6 +13,10 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   bringBackDraftItem: vi.fn(),
   discardDraft: vi.fn(),
   saveDraft: vi.fn(),
+  fetchChecklistUpdate: vi.fn(),
+  undoUpdateChange: vi.fn(),
+  redoUpdateChange: vi.fn(),
+  decideRemoval: vi.fn(),
 }))
 
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
@@ -20,6 +24,7 @@ import { TrackingApiError } from '../../../../../src/features/guidelineTracking/
 import ChecklistVersionsPage from '../../../../../src/features/guidelineTracking/pages/ChecklistVersionsPage'
 import type { ChecklistDraft, ChecklistVersionList, VersionQuestion } from '../../../../../src/features/guidelineTracking/types'
 import { useStore } from '../../../../../src/store/useStore'
+import { decision, evidence, updateJob } from '../sample'
 
 const api = vi.mocked(trackingApi)
 const reloadLibraryGuideline = vi.fn().mockResolvedValue(undefined)
@@ -66,6 +71,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.fetchChecklistVersions.mockResolvedValue(list())
   api.fetchChecklistDraft.mockResolvedValue(draft())
+  api.fetchChecklistUpdate.mockResolvedValue({ update: null })
 })
 
 describe('ChecklistVersionsPage for a head auditor', () => {
@@ -209,5 +215,126 @@ describe('ChecklistVersionsPage for an admin', () => {
     await user.click(within(await screen.findByRole('dialog', { name: 'Discard your changes?' })).getByRole('button', { name: 'Discard changes' }))
     expect(api.discardDraft).toHaveBeenCalledWith('G1')
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument())
+  })
+})
+
+describe('ChecklistVersionsPage while an AI update waits for its review', () => {
+  const now = question('a', 'Is age checked before sign-up?')
+  const changed = decision('a', 'changed', { was: question('a', 'Is age checked?'), now, reason: 'Before sign-up now.', changes: [evidence(1)] })
+  const gone = decision('b', 'remove', { was: question('b', 'Is data minimised?', 'Data'), now: null, reason: 'The clause is gone.', decision: 'waiting' })
+  const review = (questions = [changed, gone]) => updateJob({ status: 'review', costUsd: 0.9, result: { questions, outcomes: [] }, usage: { b: { links: 0, audits: 0 } } })
+  const reviewed = draft({ next: '2.0', items: [{ ...now, status: 'edited' }, { ...question('b', 'Is data minimised?', 'Data'), status: 'same' }], changes: { added: 0, edited: 1, removed: 0 }, hasChanges: true })
+
+  beforeEach(() => {
+    api.fetchChecklistUpdate.mockResolvedValue({ update: review() })
+    api.fetchChecklistDraft.mockResolvedValue(reviewed)
+  })
+
+  it('shows the review instead of the editor, and saves it as v2.0', async () => {
+    api.saveDraft.mockResolvedValue({ saved: { id: 'v20', number: '2.0' }, list: list() })
+    const user = open()
+    expect(await screen.findByRole('group', { name: 'Which questions' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Edit the checklist' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save as v2.0' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/1 suggested removal is not decided\. That question stays\./)).toBeInTheDocument()
+    api.fetchChecklistUpdate.mockResolvedValue({ update: { ...review(), status: 'saved' } })
+    api.fetchChecklistDraft.mockResolvedValue(draft())
+    await user.click(dialog.getByRole('button', { name: 'Save v2.0' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved checklist v2.0.')
+    expect(await screen.findByRole('heading', { name: 'Edit the checklist' })).toBeInTheDocument()
+    expect(reloadLibraryGuideline).toHaveBeenCalledWith('G1')
+  })
+
+  it('undoes one change', async () => {
+    api.undoUpdateChange.mockResolvedValue({ update: review([{ ...changed, decision: 'undone' }, gone]), draft: { ...draft(), next: '2.0' } })
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Undo' }))
+    expect(api.undoUpdateChange).toHaveBeenCalledWith('G1', 'a')
+    expect(await screen.findByText('Undone')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save as v2.0' })).toBeDisabled()
+  })
+
+  it('says that nothing had to change after the last one is undone', async () => {
+    api.fetchChecklistUpdate.mockResolvedValue({ update: review([changed]) })
+    api.undoUpdateChange.mockResolvedValue({ update: { ...review([{ ...changed, decision: 'undone' }]), status: 'nothing_changed' }, draft: draft() })
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Undo' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Undo the change' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Checked against version 2, nothing to change. The checklist stays v1.2.')
+    expect(screen.getByRole('heading', { name: 'Edit the checklist' })).toBeInTheDocument()
+  })
+
+  it('uses an undone change again', async () => {
+    api.fetchChecklistUpdate.mockResolvedValue({ update: review([{ ...changed, decision: 'undone' }, gone]) })
+    api.redoUpdateChange.mockResolvedValue({ update: review(), draft: reviewed })
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Use it again' }))
+    expect(api.redoUpdateChange).toHaveBeenCalledWith('G1', 'a')
+    expect(await screen.findByRole('button', { name: 'Undo' })).toBeInTheDocument()
+  })
+
+  it('shows neither editor nor Save when it is not known whether a review waits, and tries again', async () => {
+    api.fetchChecklistUpdate.mockRejectedValueOnce(new TrackingApiError(500, 'Something went wrong on the server. Try again.'))
+    const user = open()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong on the server')
+    expect(screen.queryByRole('button', { name: /Save as|Discard|Add question/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('group', { name: 'Which questions' })).toBeInTheDocument()
+  })
+
+  it('ends a review that changed no question, without a warning', async () => {
+    const unjudged = { change: evidence(5), outcome: 'not_judged' as const, reason: 'Claude gave no answer.', itemIds: [] }
+    api.fetchChecklistUpdate.mockResolvedValue({ update: updateJob({ status: 'review', result: { questions: [], outcomes: [unjudged] } }) })
+    api.fetchChecklistDraft.mockResolvedValue(draft())
+    api.discardDraft.mockResolvedValue(draft())
+    const user = open()
+    const finish = await screen.findByRole('button', { name: 'Finish review' })
+    expect(screen.queryByRole('button', { name: /Save as|Discard/ })).not.toBeInTheDocument()
+    api.fetchChecklistUpdate.mockResolvedValue({ update: updateJob({ status: 'nothing_changed', result: { questions: [], outcomes: [unjudged] } }) })
+    await user.click(finish)
+    expect(api.discardDraft).toHaveBeenCalledWith('G1')
+    expect(await screen.findByRole('heading', { name: 'Edit the checklist' })).toBeInTheDocument()
+    // What was looked at stays to be read.
+    expect(screen.getByRole('button', { name: '1 guideline change without a question' })).toBeInTheDocument()
+  })
+
+  it('decides on a removal, and says why when it fails', async () => {
+    api.decideRemoval.mockRejectedValueOnce(new TrackingApiError(409, 'This checklist update is not open for review any more. Reload the page.'))
+      .mockResolvedValueOnce({ update: review([changed, { ...gone, decision: 'removed' }]), draft: reviewed })
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: /^Remove\?/ }))
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('not open for review any more')
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(api.decideRemoval).toHaveBeenLastCalledWith('G1', 'b', 'remove')
+    expect(await screen.findByText('Removed')).toBeInTheDocument()
+  })
+
+  it('warns that the paid result goes when it is discarded', async () => {
+    api.discardDraft.mockResolvedValue(draft())
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Discard' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/result of the AI update is thrown away.*\$0\.90/)).toBeInTheDocument()
+    api.fetchChecklistUpdate.mockResolvedValue({ update: { ...review(), status: 'discarded' } })
+    await user.click(dialog.getByRole('button', { name: 'Discard changes' }))
+    expect(await screen.findByRole('heading', { name: 'Edit the checklist' })).toBeInTheDocument()
+  })
+
+  it('cannot be edited while the AI runs', async () => {
+    api.fetchChecklistUpdate.mockResolvedValue({ update: updateJob() })
+    api.fetchChecklistDraft.mockResolvedValue(draft())
+    open()
+    expect(await screen.findByText(/is being updated with AI/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Edit|Add question|Remove/ })).not.toBeInTheDocument()
+  })
+
+  it('shows a head auditor no draft', async () => {
+    api.fetchChecklistUpdate.mockResolvedValue({ update: { ...review(), result: null, usage: {} } })
+    open('head_auditor')
+    expect(await screen.findByText(/Only admins edit the checklist/)).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Which questions' })).not.toBeInTheDocument()
+    expect(api.fetchChecklistDraft).not.toHaveBeenCalled()
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { barColour, caretColour, markColour, marginBars, marksOf, placeOf, type Mark } from '../../../../src/features/guidelineTracking/marks'
+import { barColour, caretColour, markColour, marginBars, marksOf, placeOf, spotIn, type Mark } from '../../../../src/features/guidelineTracking/marks'
 import type { Caret, HighlightRect } from '../../../../src/features/guidelineTracking/types'
 import { comparison } from './sample'
 
@@ -33,12 +33,33 @@ describe('placeOf', () => {
 
 describe('markColour', () => {
   it('is red for old words, green for new ones and violet for text that moved, and never yellow', () => {
-    expect(markColour({ type: 'modified', side: 'before' })).toContain('rose')
-    expect(markColour({ type: 'modified', side: 'after' })).toContain('emerald')
-    expect(markColour({ type: 'moved', side: 'after' })).toContain('violet')
+    expect(markColour({ type: 'modified', side: 'before' }, true)).toContain('rose')
+    expect(markColour({ type: 'modified', side: 'after' }, true)).toContain('emerald')
+    expect(markColour({ type: 'moved', side: 'after' }, false)).toContain('violet')
     for (const type of ['added', 'removed', 'modified', 'moved'] as const) {
-      for (const side of ['before', 'after'] as const) expect(markColour({ type, side })).not.toContain('amber')
+      for (const side of ['before', 'after'] as const) expect(markColour({ type, side }, true)).not.toContain('amber')
     }
+  })
+})
+
+describe('text that moved and was reworded', () => {
+  it('has its changed words red and green, and the rest violet', () => {
+    expect(markColour({ type: 'moved', side: 'before' }, true)).toContain('rose')
+    expect(markColour({ type: 'moved', side: 'after' }, true)).toContain('emerald')
+    expect(markColour({ type: 'moved', side: 'before' }, false)).toContain('violet')
+  })
+})
+
+describe('spotIn', () => {
+  it('finds a change by its text, over all its pages', () => {
+    const rect = added.after!.rects[0]
+    const long = { ...added, after: { ...added.after!, rects: [rect, { ...rect, page: 3, y: 0.25 }] } }
+    expect(spotIn(marksOf([long], 'after'), added.id)).toEqual({ page: 2, from: 1.5, to: 2.27 })
+  })
+  it('finds it by its gap mark where the text is missing, or not at all', () => {
+    const marks = marksOf([{ ...added, carets: [caret({ page: 2, y: 0.5 })] }], 'before')
+    expect(spotIn(marks, added.id)).toEqual({ page: 2, from: 1.5, to: 1.52 })
+    expect(spotIn(marks, 99)).toBeNull()
   })
 })
 

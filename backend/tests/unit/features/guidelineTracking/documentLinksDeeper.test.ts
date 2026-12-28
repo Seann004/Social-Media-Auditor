@@ -9,8 +9,6 @@ import {
   type PageLink,
 } from '../../../../src/features/guidelineTracking/documentLinks.js'
 
-const firstChoice = (...args: Parameters<typeof rankDocuments>) => { const { current, candidates } = rankDocuments(...args); return candidates[0] ?? current }
-
 const SITE = 'https://www.esafety.test'
 const PAGE = `${SITE}/industry/basic-online-safety-expectations`
 const main = (url: string, text: string): PageLink => ({ url, text, inMain: true })
@@ -45,16 +43,15 @@ describe('stableAddress', () => {
   })
 })
 
-describe('rankDocuments, first choice with a changing v number', () => {
+describe('rankDocuments with a changing v number', () => {
   const tracked = { url: `${SITE}/files/BOSE-regulatory-guidance.pdf?v=1111111111111`, label: 'Basic Online Safety Expectations Regulatory Guidance' }
-  const known = [stableAddress(tracked.url), stableAddress(`${SITE}/files/BOSE-regulatory-guidance-2023.pdf?v=1111111111111`)]
 
   it('stays with the tracked document, not an older edition named more alike', () => {
     const documents = [
       { url: `${SITE}/files/BOSE-regulatory-guidance-2023.pdf?v=2222222222222`, label: 'Basic Online Safety Expectations Regulatory Guidance 2023' },
       { url: `${SITE}/files/BOSE-regulatory-guidance.pdf?v=2222222222222`, label: 'BOSE regulatory guidance (updated)' },
     ]
-    expect(firstChoice(documents, tracked, known)?.url).toBe(documents[1].url)
+    expect(rankDocuments(documents, tracked).current?.url).toBe(documents[1].url)
   })
 })
 

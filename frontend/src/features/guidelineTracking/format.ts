@@ -1,4 +1,4 @@
-import type { ChangeCounts, ChangePart, ChangeType, CheckStatus, Direction, Frequency, GuidelineVersion } from './types'
+import type { ChangeCounts, ChangeType, CheckStatus, FoundPdf, Frequency, GuidelineVersion } from './types'
 
 export const CHANGE_ORDER: readonly ChangeType[] = ['added', 'removed', 'modified', 'moved']
 
@@ -8,16 +8,6 @@ export const CHANGE_STYLE: Readonly<Record<ChangeType, { label: string; badge: s
   removed: { label: 'Removed', badge: 'bg-rose-50 text-rose-700 ring-rose-200', dot: 'bg-rose-500' },
   modified: { label: 'Reworded', badge: 'bg-amber-50 text-amber-700 ring-amber-200', dot: 'bg-amber-500' },
   moved: { label: 'Moved', badge: 'bg-violet-50 text-violet-700 ring-violet-200', dot: 'bg-violet-500' },
-}
-
-export const DIRECTION_ORDER: readonly Direction[] = ['stricter', 'looser', 'different', 'same']
-
-/** What a change does to the rule. */
-export const DIRECTION_STYLE: Readonly<Record<Direction, { label: string; badge: string; dot: string }>> = {
-  stricter: { label: 'Stricter', badge: 'bg-orange-50 text-orange-800 ring-orange-200', dot: 'bg-orange-500' },
-  looser: { label: 'Looser', badge: 'bg-sky-50 text-sky-800 ring-sky-200', dot: 'bg-sky-500' },
-  different: { label: 'Different', badge: 'bg-slate-100 text-slate-700 ring-slate-300', dot: 'bg-slate-500' },
-  same: { label: 'Same meaning', badge: 'bg-white text-slate-600 ring-slate-200', dot: 'bg-slate-300' },
 }
 
 const CHECK_TONE: Readonly<Record<CheckStatus, { label: string; badge: string }>> = {
@@ -35,6 +25,23 @@ export const FREQUENCY_LABEL: Readonly<Record<Frequency, string>> = {
   monthly: 'Every month',
   manual: 'Only when I check',
 }
+
+const FOUND_FLAG: Readonly<Record<NonNullable<FoundPdf['flag']>, { label: string; badge: string }>> = {
+  likely: { label: 'Likely a new version', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
+  older: { label: 'Maybe an older edition', badge: 'bg-blue-50 text-blue-700 ring-blue-200' },
+  part: { label: 'Part of a bigger file', badge: 'bg-amber-50 text-amber-700 ring-amber-200' },
+  unsure: { label: 'Not sure', badge: 'bg-amber-50 text-amber-700 ring-amber-200' },
+  different: { label: 'Different document', badge: 'bg-slate-50 text-slate-600 ring-slate-200' },
+}
+
+/** What a found PDF seems to be. */
+export function foundTone({ flag, problem }: Pick<FoundPdf, 'flag' | 'problem'>): { label: string; badge: string } {
+  if (flag) return FOUND_FLAG[flag]
+  return problem ? { label: 'Could not be read', badge: 'bg-rose-50 text-rose-700 ring-rose-200' } : { label: 'Not read yet', badge: 'bg-slate-50 text-slate-600 ring-slate-200' }
+}
+
+/** Why the frequency cannot be changed during a check. */
+export const WAIT_FOR_CHECK = 'Wait until the check is finished.'
 
 export function changeSummary(counts: ChangeCounts): string {
   const said = CHANGE_ORDER.filter((type) => counts[type] > 0).map((type) => `${counts[type]} ${CHANGE_STYLE[type].label.toLowerCase()}`)
@@ -60,22 +67,6 @@ export const shownDate = (iso: string): string =>
 
 export const shownTime = (iso: string): string =>
   `${shownDate(iso)}, ${new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
-
-/** Unchanged words kept on each side of a change. */
-const KEPT_WORDS = 10
-
-/** Shortens long unchanged text, so that a change of two words in a long sentence is easy to find. */
-export function shortParts(parts: readonly ChangePart[]): ChangePart[] {
-  return parts.map((part, i) => {
-    const words = part.text.split(' ')
-    const [isFirst, isLast] = [i === 0, i === parts.length - 1]
-    const limit = isFirst || isLast ? KEPT_WORDS : KEPT_WORDS * 2
-    if (part.op !== 'same' || parts.length === 1 || words.length <= limit + 2) return part
-    const start = isFirst ? '' : `${words.slice(0, KEPT_WORDS).join(' ')} `
-    const end = isLast ? '' : ` ${words.slice(-KEPT_WORDS).join(' ')}`
-    return { op: 'same', text: `${start}…${end}` }
-  })
-}
 
 /** "1 added, 2 edited": the counts that are not zero. */
 export function questionChanges({ added, edited, removed }: { added: number; edited: number; removed: number }): string {

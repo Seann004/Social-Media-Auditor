@@ -549,14 +549,14 @@ describe('GeneratorPage Excel import (other layouts)', () => {
 describe('GeneratorPage PDF import (Quick draft, no Claude key)', () => {
   beforeEach(() => { vi.mocked(wholeDocumentApi.getWholeDocumentInfo).mockResolvedValue(NO_KEY) })
 
-  it('reads every page, sends each chunk to the AI with the platform, merges, and shows the result', async () => {
+  it('reads every page, sends each chunk to the AI without a platform, merges, and shows the result', async () => {
     getDocument.mockReturnValue(pdfOf([['Children must', 'verify age.'], ['Profiles are private.']]))
     const { container } = mount()
     await uploadPdfQuick(container)
     expect(await screen.findByText('1. Ask for age at sign-up')).toBeInTheDocument()
     expect(db.processTextChunk).toHaveBeenCalledTimes(1)
-    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.\nProfiles are private.\n', 'TikTok')
-    expect(db.mergeChecklistItems).toHaveBeenCalledWith([{ text: 'raw' }], 'TikTok')
+    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.\n\nProfiles are private.')
+    expect(db.mergeChecklistItems).toHaveBeenCalledWith([{ text: 'raw' }])
     expect(screen.getByText('KIDS-CODE-20')).toBeInTheDocument()
     expect(screen.getByText('v1.0 (Llama PDF)')).toBeInTheDocument()
     expect(screen.getByText('Compliance guidelines synthesized from PDF file Kids Code 2024.pdf.')).toBeInTheDocument()
@@ -692,7 +692,7 @@ describe('GeneratorPage and version history', () => {
     vi.mocked(uploadVersion).mockReset().mockResolvedValue({} as never)
     await savePdf('Kids Code 2024.pdf')
     const saved = useStore.getState().guidelines[0]
-    expect(uploadVersion).toHaveBeenCalledWith(saved.id, { file: expect.objectContaining({ name: 'Kids Code 2024.pdf' }), label: '', placement: 'newest' })
+    expect(uploadVersion).toHaveBeenCalledWith(saved.id, { file: expect.objectContaining({ name: 'Kids Code 2024.pdf' }), label: '', placement: 'newest', madeChecklist: true })
   })
 
   it('does not pull the admin back who went elsewhere while the PDF was being saved', async () => {
@@ -739,9 +739,9 @@ describe('GeneratorPage Full document (Claude)', () => {
   const RESULT = {
     model: 'claude-sonnet-5-5',
     items: [
-      { id: 'i1', category: 'Age', text: 'Does the service verify the age of every user?', severity: 'major' as const, reference: 'Art. 5', helpText: 'Look at sign-up', verbatimClauseText: 'Providers must verify the age of every user.', itemName: 'Repeated phone pop-ups', itemCode: '3.1.1', evidenceSource: 'documents' as const, answerOptions: 'Yes | Partially | No', quoteFound: true },
-      { id: 'i2', category: 'Profiling', text: 'Is profiling of children off by default?', severity: 'critical' as const, reference: 'Art. 6', helpText: '', verbatimClauseText: 'Profiling is never allowed.', itemName: '', itemCode: '', evidenceSource: 'product' as const, answerOptions: 'Yes | Partially | No | N/A', quoteFound: false },
-      { id: 'i3', category: 'Profiling', text: 'Are ads off for children by default?', severity: 'minor' as const, reference: 'Art. 7', helpText: '', verbatimClauseText: 'Profiling is never allowed.', itemName: '', itemCode: '', evidenceSource: null, answerOptions: 'Yes | Partially | No', quoteFound: true },
+      { id: 'i1', category: 'Age', text: 'Does the service verify the age of every user?', severity: 'major' as const, reference: 'Art. 5', helpText: 'Look at sign-up', verbatimClauseText: 'Providers must verify the age of every user.', itemName: 'Repeated phone pop-ups', itemCode: '1.1', evidenceSource: 'documents' as const, answerOptions: 'Yes | Partially | No', quoteFound: true, checkKind: 'single' as const, level: 'requirement' as const, directHarm: false },
+      { id: 'i2', category: 'Profiling', text: 'Is profiling of children off by default?', severity: 'critical' as const, reference: 'Art. 6', helpText: '', verbatimClauseText: 'Profiling is never allowed.', itemName: '', itemCode: '2.1', evidenceSource: 'product' as const, answerOptions: 'Yes | Partially | No | N/A', quoteFound: false, checkKind: 'single' as const, level: 'requirement' as const, directHarm: true },
+      { id: 'i3', category: 'Profiling', text: 'Are ads off for children by default?', severity: 'minor' as const, reference: 'Art. 7', helpText: '', verbatimClauseText: 'Profiling is never allowed.', itemName: '', itemCode: '2.2', evidenceSource: null, answerOptions: 'Yes | Partially | No', quoteFound: true, checkKind: 'single' as const, level: 'recommendation' as const, directHarm: false },
     ],
     categories: ['Age', 'Profiling'],
     quotesNotFound: 1,
@@ -749,9 +749,18 @@ describe('GeneratorPage Full document (Claude)', () => {
     inputTokens: 53_000,
     outputTokens: 21_000,
     costUsd: 0.316,
+    answeredBy: 'claude-sonnet-5',
+    quality: {
+      quotes: { found: 2, total: 3 },
+      severalThings: [],
+      repeats: [{ first: 'i1', second: 'i2' }],
+      splitLists: [],
+      categories: { total: 2, oneItem: ['Age'] },
+      severity: { critical: 1, major: 1, minor: 1 },
+    },
   }
   const PAGES = [['Contents  1', 'Article 5. Providers must', 'verify the age of every user.'], ['Article 6. Profiling of children is off by default.']]
-  const FULL_TEXT = 'Contents  1 Article 5. Providers must verify the age of every user.\nArticle 6. Profiling of children is off by default.\n'
+  const FULL_TEXT = 'Contents 1 Article 5. Providers must verify the age of every user.\n\nArticle 6. Profiling of children is off by default.'
 
   async function chooseFullAndUpload() {
     getDocument.mockReturnValue(pdfOf(PAGES))
@@ -768,7 +777,7 @@ describe('GeneratorPage Full document (Claude)', () => {
     expect(wholeDocumentApi.startWholeDocument).not.toHaveBeenCalled()
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'running', startedAt: STARTED })
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(wholeDocumentApi.startWholeDocument).toHaveBeenCalledWith(FULL_TEXT, 'TikTok')
+    expect(wholeDocumentApi.startWholeDocument).toHaveBeenCalledWith(FULL_TEXT)
     expect(await screen.findByText(/Reading the whole document/)).toBeInTheDocument()
     expect(db.processTextChunk).not.toHaveBeenCalled()
     expect(db.mergeChecklistItems).not.toHaveBeenCalled()
@@ -790,7 +799,7 @@ describe('GeneratorPage Full document (Claude)', () => {
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
     await chooseFullAndUpload()
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    expect(await screen.findByText('3.1.1 · Repeated phone pop-ups', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('1.1 · Repeated phone pop-ups', {}, { timeout: 5000 })).toBeInTheDocument()
     const unnamed = screen.getByText('2. Is profiling of children off by default?')
     expect(unnamed.previousElementSibling?.textContent ?? '').not.toContain('·')
   })
@@ -810,6 +819,54 @@ describe('GeneratorPage Full document (Claude)', () => {
     expect(within(untagged).queryByText('Needs company documents')).toBeNull()
   })
 
+  it('shows the model that answered under the cost line, then the quality checks', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    const cost = await screen.findByText('3 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })
+    expect(cost.nextElementSibling?.textContent).toBe('Answered by claude-sonnet-5')
+    const panel = screen.getByRole('region', { name: 'Quality checks' })
+    expect(cost.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(panel.compareDocumentPosition(screen.getByText('1. Does the service verify the age of every user?')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(panel).getByText('1 pair (1.1/2.1)')).toBeInTheDocument()
+  })
+
+  it("shows the review's row at the top of the quality checks", async () => {
+    const review = { status: 'reviewed' as const, answeredBy: 'claude-sonnet-5-5', checked: 2, split: 1, splitInto: 2, severitiesChanged: 0, ignored: 0 }
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: { ...RESULT, review } })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    const panel = await screen.findByRole('region', { name: 'Quality checks' }, { timeout: 5000 })
+    const rows = within(panel).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Review')
+    expect(rows[0]).toHaveTextContent('1 check split into 2')
+  })
+
+  it('puts a chip on each flagged item, and none on the others', async () => {
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await screen.findByText('2. Is profiling of children off by default?', {}, { timeout: 5000 })
+    const card = (text: string) => screen.getByText(text).parentElement as HTMLElement
+    expect(within(card('2. Is profiling of children off by default?')).getByText('May repeat 1.1')).toBeInTheDocument()
+    expect(within(card('1. Does the service verify the age of every user?')).getByText('May repeat 2.1')).toBeInTheDocument()
+    expect(within(card('3. Are ads off for children by default?')).queryByText(/^(May |One of |Only check)/)).toBeNull()
+  })
+
+  it('still shows the items when the server sends no quality report or answering model', async () => {
+    const older: Record<string, unknown> = { ...RESULT }
+    delete older.quality
+    delete older.answeredBy
+    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: older as never })
+    await chooseFullAndUpload()
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('3 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByText('2. Is profiling of children off by default?')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Quality checks' })).toBeNull()
+    expect(screen.queryByText(/^Answered by/)).toBeNull()
+    expect(screen.queryByText(/^May repeat/)).toBeNull()
+  })
+
   it('saves the items with their clause text', async () => {
     vi.mocked(uploadVersion).mockReset().mockResolvedValue({} as never)
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
@@ -825,7 +882,7 @@ describe('GeneratorPage Full document (Claude)', () => {
       'Profiling is never allowed.',
     ])
     const named = payload.items.map((i) => { const x = i as { itemName?: string; itemCode?: string }; return [x.itemCode, x.itemName] })
-    expect(named[0]).toEqual(['3.1.1', 'Repeated phone pop-ups'])
+    expect(named[0]).toEqual(['1.1', 'Repeated phone pop-ups'])
     const tagged = payload.items.map((i) => { const x = i as { evidenceSource?: string | null; answerOptions?: string }; return [x.evidenceSource ?? null, x.answerOptions] })
     expect(tagged).toEqual([['documents', 'Yes | Partially | No'], ['product', 'Yes | Partially | No | N/A'], [null, 'Yes | Partially | No']])
   })
@@ -900,7 +957,7 @@ describe('GeneratorPage PDF: Claude first, Groq only when Claude cannot be reach
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue(failedJob(reason, 'Claude said no.'))
     await uploadAndStart()
     expect(await screen.findByText('1. Ask for age at sign-up', {}, { timeout: 5000 })).toBeInTheDocument()
-    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.\n', 'TikTok')
+    expect(db.processTextChunk).toHaveBeenCalledWith('Children must verify age.')
     expect(screen.getByText(new RegExp(`Claude couldn't be reached \\(${label}\\), so the free Quick draft \\(Groq\\) was used`))).toBeInTheDocument()
     expect(screen.queryByText('Claude said no.')).toBeNull()
   })

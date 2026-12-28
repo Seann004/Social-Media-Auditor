@@ -21,7 +21,7 @@ import {
 import { useStore } from '../../../store/useStore'
 import SeverityBadge from '../../audits/components/SeverityBadge'
 import * as db from '../../../lib/db'
-import type { Guideline, ChecklistItem, Platform, Severity } from '../../../types'
+import type { Guideline, ChecklistItem, Severity } from '../../../types'
 import { useIsOpen } from '../../../hooks/useIsOpen'
 import { guidelineFileTypeError } from '../fileType'
 import { keepOriginal } from '../../guidelineTracking/keepOriginal'
@@ -30,9 +30,12 @@ import { FALLBACK_REASONS, useWholeDocumentJob, type JobFailureReason } from '..
 
 const QUICK_DRAFT_NOTE = 'the free Quick draft (Groq) was used. It reads about 100,000 characters and gives up to 12 items.'
 const FALLBACK_LABELS: Partial<Record<JobFailureReason, string>> = { credit: 'credit used up', rate: 'too many requests', failed: 'no answer' }
-import { estimateWholeDocumentCost, getWholeDocumentInfo, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
+import { estimateWholeDocumentCost, getWholeDocumentInfo, type QualityReport as QualityReportData, type ReviewSummary, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
+import QualityReport from '../components/QualityReport'
+import { qualityFlags, type FlagItem } from '../qualityFlags'
 import { formatAnswerOptions } from '../../audits/answerOptions'
 import { evidenceLabel } from '../../guidelines/evidenceSource'
+import { cleanPdfText, sizedPageLines, type PdfLine } from '../pdfText'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
@@ -114,14 +117,19 @@ function removeTOC(text: string): string {
     }
 
     if (inTOC) {
-      if (isTOCLine(trimmed) || trimmed === '') {
+      if (isTOCLine(trimmed)) {
         // Still inside the contents: lines held back so far were headings within it.
         heldBack = [];
         continue;
       }
+      if (trimmed === '') {
+        // A blank line is a page break: it says nothing either way, so it stays with any held-back lines.
+        if (heldBack.length > 0) heldBack.push(line);
+        continue;
+      }
       // Hold body lines back until three in a row show the contents has ended, then keep all of them.
       heldBack.push(line);
-      if (heldBack.length >= 3) {
+      if (heldBack.filter((held) => held.trim() !== '').length >= 3) {
         inTOC = false;
         filtered.push(...heldBack);
         heldBack = [];
@@ -147,8 +155,6 @@ export default function GeneratorPage() {
 
   const [activeTab, setActiveTab] = useState<'excel' | 'pdf'>('excel')
 
-  const [platform] = useState<Platform>('TikTok')
-
   const [excelFile, setExcelFile] = useState<File | null>(null)
   const [excelError, setExcelError] = useState('')
 
@@ -167,7 +173,21 @@ export default function GeneratorPage() {
   // Quick draft runs instead only when Claude can't be reached.
   const [wholeInfo, setWholeInfo] = useState<WholeDocumentInfo | null>(null)
   const [pendingFull, setPendingFull] = useState<{ fileName: string; pages: number; text: string } | null>(null)
-  const [wholeSummary, setWholeSummary] = useState<{ quotesNotFound: number; costUsd: number; unfoundIds: ReadonlySet<string> } | null>(null)
+  const [wholeSummary, setWholeSummary] = useState<{
+    quotesNotFound: number
+    costUsd: number
+    unfoundIds: ReadonlySet<string>
+    /** The model that wrote the reply, or null when the server doesn't say. */
+    answeredBy: string | null
+    /** The run's quality report, or null when the server sends none. */
+    quality: QualityReportData | null
+    /** What the review pass did, or null when the server sends none. */
+    review: ReviewSummary | null
+    /** The result's items as the report names them (result ids, with their numbers and categories). */
+    resultItems: readonly FlagItem[]
+    /** The chips for each flagged item, keyed by the page's item ids. */
+    flags: ReadonlyMap<string, readonly string[]>
+  } | null>(null)
   const wholeJob = useWholeDocumentJob()
 
   useEffect(() => {
@@ -213,10 +233,21 @@ export default function GeneratorPage() {
       lastUpdated: new Date().toISOString().split('T')[0],
     })
     setGeneratedItems(items)
+    const resultItems: FlagItem[] = result.items.map(({ id, itemCode, category }) => ({ id, itemCode, category }))
+    const chipsByResultId = result.quality ? qualityFlags(result.quality, resultItems) : new Map<string, string[]>()
     setWholeSummary({
       quotesNotFound: result.quotesNotFound,
       costUsd: result.costUsd,
       unfoundIds: new Set(items.filter((_, idx) => !result.items[idx].quoteFound).map((item) => item.id)),
+      answeredBy: result.answeredBy || null,
+      quality: result.quality ?? null,
+      review: result.review ?? null,
+      resultItems,
+      // The page gives each item a new id, so the chips move across by position.
+      flags: new Map(items.flatMap((item, idx) => {
+        const chips = chipsByResultId.get(result.items[idx].id)
+        return chips ? [[item.id, chips] as const] : []
+      })),
     })
   }
 
@@ -779,14 +810,14 @@ export default function GeneratorPage() {
       const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer })
       const pdf = await loadingTask.promise
       
-      let fullText = ''
-      
+      // Each page as lines; running headers, page numbers and split words are then cleaned up.
+      const pages: PdfLine[][] = []
       for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
         const page = await pdf.getPage(pageNum)
         const textContent = await page.getTextContent()
-        const pageText = textContent.items.map((item: any) => item.str).join(' ')
-        fullText += pageText + '\n'
+        pages.push(sizedPageLines(textContent.items))
       }
+      const fullText = cleanPdfText(pages)
 
       if (!fullText.trim()) {
         throw new Error('No readable text found in PDF.')
@@ -810,7 +841,7 @@ export default function GeneratorPage() {
 
       for (let i = 0; i < chunks.length; i++) {
         setCurrentChunkIdx(i)
-        const chunkResult = await db.processTextChunk(chunks[i], platform)
+        const chunkResult = await db.processTextChunk(chunks[i])
         allItems = allItems.concat(chunkResult.items || [])
         if (!chunkResult._aiUsed) anyFallbackUsed = true
       }
@@ -821,7 +852,7 @@ export default function GeneratorPage() {
 
       setPdfStep(3)
 
-      const mergeResult = await db.mergeChecklistItems(allItems, platform)
+      const mergeResult = await db.mergeChecklistItems(allItems)
 
       const guidelineId = window.crypto.randomUUID()
       const cleanFileName = fileName.replace(/\.[^/.]+$/, "")
@@ -1173,7 +1204,7 @@ export default function GeneratorPage() {
                     estimateUsd={estimateWholeDocumentCost(pendingFull.text.length, wholeInfo ?? { inputPerMTok: 2, outputPerMTok: 10 })}
                     mode={claudeReady ? 'claude' : 'quick'}
                     onStart={() => {
-                      if (claudeReady) void wholeJob.start(pendingFull.text, platform)
+                      if (claudeReady) void wholeJob.start(pendingFull.text)
                       else runQuickDraft(`No Claude key is set on the server, so ${QUICK_DRAFT_NOTE}`)
                     }}
                     busy={false}
@@ -1199,9 +1230,14 @@ export default function GeneratorPage() {
                         <h3 className="text-xl font-bold text-slate-800 mt-1 break-all">{generatedGuideline.name}</h3>
                         <p className="text-slate-500 text-sm mt-1 break-all">{generatedGuideline.description}</p>
                         {wholeSummary && (
-                          <p className="text-slate-600 text-xs font-medium mt-2">
-                            {`${generatedItems.length} ${generatedItems.length === 1 ? 'item' : 'items'} · ${wholeSummary.quotesNotFound} ${wholeSummary.quotesNotFound === 1 ? 'quote' : 'quotes'} not found · cost $${wholeSummary.costUsd.toFixed(2)}`}
-                          </p>
+                          <>
+                            <p className="text-slate-600 text-xs font-medium mt-2">
+                              {`${generatedItems.length} ${generatedItems.length === 1 ? 'item' : 'items'} · ${wholeSummary.quotesNotFound} ${wholeSummary.quotesNotFound === 1 ? 'quote' : 'quotes'} not found · cost $${wholeSummary.costUsd.toFixed(2)}`}
+                            </p>
+                            {wholeSummary.answeredBy && (
+                              <p className="text-slate-400 text-xs mt-0.5 break-all">{`Answered by ${wholeSummary.answeredBy}`}</p>
+                            )}
+                          </>
                         )}
                       </div>
                       <div className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-100 text-center shrink-0 ml-3">
@@ -1209,6 +1245,10 @@ export default function GeneratorPage() {
                         <p className="text-lg font-bold text-slate-800">{generatedGuideline.itemCount}</p>
                       </div>
                     </div>
+
+                    {wholeSummary?.quality && (
+                      <QualityReport report={wholeSummary.quality} items={wholeSummary.resultItems} review={wholeSummary.review ?? undefined} />
+                    )}
 
                     <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
                       {generatedItems.map((item, idx) => (
@@ -1253,7 +1293,7 @@ export default function GeneratorPage() {
                           <p className="text-sm text-slate-700 leading-relaxed font-semibold">
                             {idx + 1}. {item.text}
                           </p>
-                          {(evidenceLabel(item.evidenceSource) || formatAnswerOptions(item.answerOptions)) && (
+                          {(evidenceLabel(item.evidenceSource) || formatAnswerOptions(item.answerOptions) || wholeSummary?.flags.has(item.id)) && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                               {evidenceLabel(item.evidenceSource) && (
                                 <span className="text-[10px] text-slate-500 bg-slate-100 border border-slate-200/60 px-2 py-0.5 rounded">
@@ -1263,6 +1303,11 @@ export default function GeneratorPage() {
                               {formatAnswerOptions(item.answerOptions) && (
                                 <span className="text-xs text-slate-500 break-words">{`Answers: ${formatAnswerOptions(item.answerOptions)}`}</span>
                               )}
+                              {wholeSummary?.flags.get(item.id)?.map((chip) => (
+                                <span key={chip} className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                                  {chip}
+                                </span>
+                              ))}
                             </div>
                           )}
                           {wholeSummary?.unfoundIds.has(item.id) && (

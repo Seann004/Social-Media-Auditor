@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbSafe } from '../evidence/dbText.js'
 import { DOCUMENT_BUCKET } from './config.js'
+import { createSupabaseFoundPdfs } from './supabaseFoundPdfs.js'
 import type { DocumentStore, GuidelineCheck, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingRepository } from './repository.js'
 
 const SOURCES = 'Guideline_Source'
@@ -36,6 +37,8 @@ export function unwrap<T>(op: string, { data, error }: DbResult<T>): T | null {
 
 export function createSupabaseTrackingRepository(db: SupabaseClient): TrackingRepository {
   return {
+    ...createSupabaseFoundPdfs(db),
+
     async getGuideline(guidelineId) {
       const res = await db.from('Guideline').select('guidelineId, guidelineName').eq('guidelineId', guidelineId).is('projectId', null).maybeSingle()
       return unwrap('getGuideline', res)

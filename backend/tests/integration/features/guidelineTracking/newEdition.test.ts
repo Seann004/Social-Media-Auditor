@@ -1,5 +1,5 @@
-// From a regulator's website to the notice, the email and the checklist updates, with the app's own parts throughout.
-// Only the outside world is made up: a website, the Claude and Groq services, the mail service and the database, all on this machine.
+// From a regulator's website to the notice, and the email, with the app's own parts throughout.
+// Only the outside world is made up: a website, the Claude service, the mail service and the database, all on this machine.
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,14 +8,11 @@ import { createUrlGuard } from '../../../../src/features/evidence/urlGuard.js'
 import { createFollowUp } from '../../../../src/features/guidelineTracking/followUp.js'
 import { createNewsSearch } from '../../../../src/features/guidelineTracking/newsSearch.js'
 import { createNewsWatch } from '../../../../src/features/guidelineTracking/newsWatch.js'
-import { createReview, type Review } from '../../../../src/features/guidelineTracking/review.js'
-import type { AskAi } from '../../../../src/features/guidelineTracking/ruleAi.js'
 import { createTracker, type Tracker } from '../../../../src/features/guidelineTracking/tracker.js'
 import { createWebReader } from '../../../../src/features/guidelineTracking/webDocument.js'
 import type { Email } from '../../../../src/features/notifications/email.js'
 import { createNotifier } from '../../../../src/features/notifications/notifier.js'
 import { createMemoryNotifications, type MemoryNotifications } from '../../../helpers/memoryNotifications.js'
-import { createMemoryReview, type MemoryReview } from '../../../helpers/memoryReview.js'
 import { createMemoryTracking, type MemoryTracking } from '../../../helpers/memoryTracking.js'
 import { buildPdf, textPage } from '../../../fixtures/simplePdf.js'
 import { pageReply, pdfReply, startRegulatorSite, type RegulatorSite } from '../../../fixtures/regulatorSite.js'
@@ -37,19 +34,10 @@ let searches: number
 let now: Date
 let tracking: MemoryTracking
 let notices: MemoryNotifications
-let checklist: MemoryReview
 let emails: Email[]
 let tracker: Tracker
-let review: Review
 let followUps: Promise<void>[]
 let runNews: () => Promise<void>
-
-const ask: AskAi = async (_system, user) => {
-  const asked = JSON.parse(user) as { n: number }[]
-  return 'question' in asked[0]
-    ? { items: asked.map(({ n }) => ({ n, question: `Is duty ${n} met by the service?` })) }
-    : { changes: asked.map(({ n }) => ({ n, direction: 'same', reason: 'Only clearer.' })) }
-}
 
 beforeAll(async () => {
   site = await startRegulatorSite()
@@ -77,19 +65,14 @@ beforeEach(() => {
   followUps = []
   tracking = createMemoryTracking({ [G]: 'Child Protection Code' })
   notices = createMemoryNotifications([{ userId: 'admin', userName: 'Admin', userEmail: 'admin@company.com' }], [{ userId: 'head', userName: 'Head', userEmail: 'head@company.com' }])
-  checklist = createMemoryReview([{
-    itemId: 'i-1', itemDescription: 'Does the service remove reported content within 48 hours?', category: 'Reporting', severity: 'critical', reference: '1.1',
-    itemName: null, helpText: null, answerOptions: null, verbatimClauseText: 'Services should remove reported content within 48 hours.',
-  }])
   const clock = () => now
   const notifier = createNotifier({ repo: notices.repo, mailer: async (email) => void emails.push(email), appUrl: 'https://app.test', now: clock })
   tracker = createTracker({
     repo: tracking.repo, files: tracking.files, now: clock,
     web: createWebReader({ guard: () => createUrlGuard({ allowedPrivateHosts: [site.host] }) }),
-    events: { newVersion: (version) => void followUps.push(followUp.newVersion(version)), trouble: (trouble) => void followUps.push(followUp.trouble(trouble)) },
+    events: { newVersion: (version) => void followUps.push(followUp.newVersion(version)), trouble: (trouble) => void followUps.push(followUp.trouble(trouble)), foundPdfs: (news) => void followUps.push(followUp.foundPdfs(news)) },
   })
-  review = createReview({ repo: checklist.repo, compare: tracker.compare, ask, now: clock })
-  const followUp = createFollowUp({ repo: tracking.repo, review, people: notices.repo, notifier, now: clock })
+  const followUp = createFollowUp({ repo: tracking.repo, people: notices.repo, notifier, now: clock })
   const search = createNewsSearch({ CLAUDE_API_KEY: 'sk-test' }, { baseURL: claudeUrl, maxRetries: 0 })
   runNews = () => createNewsWatch({ repo: tracking.repo, people: notices.repo, notifier, search, now: clock }).runDue()
 })
@@ -106,6 +89,7 @@ async function nextWeek(): Promise<void> {
   expect(await tracker.runDue()).toBe(1)
   await Promise.all(followUps)
 }
+const waiting = async () => (await tracker.foundPdfs(G)).filter((row) => row.status === 'waiting')
 const versions = () => tracking.repo.listVersions(G)
 
 describe('a new edition under a new file name', () => {
@@ -119,19 +103,27 @@ describe('a new edition under a new file name', () => {
   it.each([
     ['in place of the old one', false, 'Child Protection Code (PDF)'],
     ['next to the old one', true, 'Child Protection Code 2026, second edition (PDF)'],
-  ])('is found %s, compared, told and emailed, and leads to checklist updates', async (_where, isOldListed, label) => {
+  ])('is found %s and waits; an admin uses it, and it is compared, told and emailed', async (_where, isOldListed, label) => {
     site.set('/uploads/2026/CPC_Child_Protection_Code_v2_final.pdf', pdfReply(NEW))
     listing(...(isOldListed ? [['/files/Child-Protection-Code-2025.pdf', 'Child Protection Code (PDF)'] as [string, string]] : []), OTHER, ['/uploads/2026/CPC_Child_Protection_Code_v2_final.pdf', label])
     await nextWeek()
+    expect(await versions()).toHaveLength(1)
+    expect(emails.map((e) => [e.to.email, e.subject])).toEqual([['admin@company.com', 'New PDF found for Child Protection Code']])
+    const [row] = await waiting()
+    expect(row).toMatchObject({ flag: 'likely', label })
+    emails.length = 0
+    notices.rows.clear()
+    await tracker.useFound(G, row.id, 'newest', 'admin')
+    await Promise.all(followUps)
     const [v2, v1] = await versions()
+    // The admin who saved it knows already.
     expect([v2.versionNo, v1.versionNo]).toEqual([2, 1])
     expect(tracking.documents.get(v2.storagePath)?.equals(NEW)).toBe(true)
-    const result = await review.compare(G, v1.id, v2.id)
-    expect(result.changes.map((c) => [c.type, c.meaning?.direction])).toEqual([['modified', 'stricter'], ['added', 'stricter']])
-    expect([...notices.rows.values()].map((n) => [n.userId, n.title])).toEqual([['admin', 'New version of Child Protection Code'], ['head', 'New version of Child Protection Code']])
-    expect(emails.map((e) => e.to.email)).toEqual(['admin@company.com', 'head@company.com'])
-    expect(emails[0].html).toContain('2 checklist updates wait for your decision.')
-    expect((await review.list(G)).map((s) => s.kind)).toEqual(['edit', 'add'])
+    const result = await tracker.compare(G, v1.id, v2.id)
+    expect(result.changes.map((c) => c.type)).toEqual(['modified', 'added'])
+    expect([...notices.rows.values()].map((n) => [n.userId, n.title])).toEqual([['head', 'New version of Child Protection Code']])
+    expect(emails.map((e) => e.to.email)).toEqual(['head@company.com'])
+    expect(emails[0].html).toContain('Version 2 was saved: 2 changes.')
   })
 
   it('is not mistaken for another document that is new on the page', async () => {
@@ -139,28 +131,31 @@ describe('a new edition under a new file name', () => {
     listing(OTHER, ['/files/Child-Protection-Code-2025.pdf', 'Child Protection Code (PDF)'], ['/files/Online-Advertising-Rules.pdf', 'Online Advertising Rules'])
     await nextWeek()
     expect(await versions()).toHaveLength(1)
+    expect(await tracker.foundPdfs(G)).toContainEqual(expect.objectContaining({ label: 'Online Advertising Rules', flag: 'different' }))
     expect(emails).toEqual([])
   })
 
-  it('is followed on: the next check finds nothing new', async () => {
+  it('is followed on once an admin uses it: the next check finds nothing new', async () => {
     site.set('/files/Child-Protection-Code-2026.pdf', pdfReply(NEW))
     listing(OTHER, ['/files/Child-Protection-Code-2026.pdf', 'Child Protection Code (PDF)'])
     await nextWeek()
+    await tracker.useFound(G, (await waiting())[0].id, 'newest', 'admin')
     await nextWeek()
+    expect((await tracker.state(G)).checks[0]).toMatchObject({ status: 'unchanged' })
     expect(await versions()).toHaveLength(2)
-    expect(emails).toHaveLength(2)
   })
 })
 
 describe('a page where the names say nothing', () => {
-  it('takes the only PDF that is new when the old one is gone', async () => {
+  it('offers the only PDF that is new when the old one is gone', async () => {
     site.set('/media/a81f.pdf', pdfReply(OLD))
     listing(['/media/a81f.pdf', 'Download PDF'])
     await follow(`${site.origin}/media/a81f.pdf`)
     site.set('/media/77c0.pdf', pdfReply(NEW))
     listing(['/media/77c0.pdf', 'Download PDF'])
     await nextWeek()
-    expect(await versions()).toHaveLength(2)
+    expect(await versions()).toHaveLength(1)
+    expect(await waiting()).toEqual([expect.objectContaining({ url: `${site.origin}/media/77c0.pdf`, flag: 'likely' })])
   })
 
   it('does not guess between two new ones: the check fails, for a person to look', async () => {

@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle } from 'react'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,11 +9,12 @@ import type { PdfPaneHandle, PdfPaneProps } from '../../../../../src/features/gu
 const shown = vi.fn()
 // Drawing a PDF needs a real browser: the end-to-end test does that. Here a pane says what it was told.
 vi.mock('../../../../../src/features/guidelineTracking/components/PdfPane', () => ({
-  default: forwardRef<PdfPaneHandle, PdfPaneProps>(function FakePane({ label, zoom, marks, selectedId, onSelect, onPlace }, ref) {
+  default: forwardRef<PdfPaneHandle, PdfPaneProps>(function FakePane({ label, zoom, marks, activeId, onSelect, onHover, onGo, onPlace }, ref) {
     useImperativeHandle(ref, () => ({ show: (place: number) => shown(label, place) }))
     return (
-      <div aria-label={label} role="group" data-zoom={zoom} data-selected={selectedId ?? ''}>
-        {[...marks.values()].flat().map((m) => <button key={m.changeId} type="button" onClick={() => onSelect?.(m.changeId)}>mark {m.changeId}</button>)}
+      <div aria-label={label} role="group" data-zoom={zoom} data-active={activeId ?? ''}>
+        {[...marks.values()].flat().map((m) => <button key={m.changeId} data-points type="button" onClick={() => onSelect?.(m.changeId)} onMouseEnter={() => onHover?.(m.changeId)} onMouseLeave={() => onHover?.(null)}>mark {m.changeId}</button>)}
+        <button type="button" onClick={() => onGo?.(1)}>go to 1</button>
         <button type="button" onClick={() => onPlace?.(0.5)}>scroll</button>
       </div>
     )
@@ -22,12 +23,12 @@ vi.mock('../../../../../src/features/guidelineTracking/components/PdfPane', () =
 const linedUp = vi.fn()
 // The lined-up view says what it was told too. Its own tests draw rows from a fake document.
 vi.mock('../../../../../src/features/guidelineTracking/components/LinedUpPane', () => ({
-  default: forwardRef<LinedUpHandle, LinedUpPaneProps>(function FakeLinedUp({ zoom, marks, selectedId, onSelect, side }, ref) {
-    useImperativeHandle(ref, () => ({ show: (changeId: number) => linedUp(changeId) }))
+  default: forwardRef<LinedUpHandle, LinedUpPaneProps>(function FakeLinedUp({ zoom, marks, activeId, onSelect, onHover, side }, ref) {
+    useImperativeHandle(ref, () => ({ show: (changeId: number, at?: string) => (at ? linedUp(changeId, at) : linedUp(changeId)), showPlace: (at: string, place: number) => linedUp(at, place) }))
     const ids = [...new Set([...marks.before.values(), ...marks.after.values()].flat().map((m) => m.changeId))]
     return (
-      <div aria-label="Lined up" role="group" data-zoom={zoom} data-side={side} data-selected={selectedId ?? ''}>
-        {ids.map((id) => <button key={id} type="button" onClick={() => onSelect(id)}>lined mark {id}</button>)}
+      <div aria-label="Lined up" role="group" data-zoom={zoom} data-side={side} data-active={activeId ?? ''}>
+        {ids.map((id) => <button key={id} data-points type="button" onClick={() => onSelect(id)} onMouseEnter={() => onHover(id)} onMouseLeave={() => onHover(null)}>lined mark {id}</button>)}
       </div>
     )
   }),
@@ -40,16 +41,13 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   fetchTracking: vi.fn(),
   compareVersions: vi.fn(),
   fetchVersionFile: vi.fn(),
-  explainChanges: vi.fn(),
-  suggestUpdates: vi.fn(),
-  fetchUpdates: vi.fn(),
 }))
 
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
 import ComparePage from '../../../../../src/features/guidelineTracking/pages/ComparePage'
 import { useStore } from '../../../../../src/store/useStore'
-import type { Change } from '../../../../../src/features/guidelineTracking/types'
-import { comparison, state, update, version } from '../sample'
+import { textKey } from '../../../../../src/features/guidelineTracking/changeLine'
+import { comparison, state, version } from '../sample'
 
 const api = vi.mocked(trackingApi)
 
@@ -72,45 +70,15 @@ function open(search = '?from=v1&to=v2', role = 'head_auditor') {
 
 const before = () => screen.findByRole('group', { name: 'Version 1' })
 const after = () => screen.findByRole('group', { name: 'Version 2' })
-const LISTS = ['Not checked yet', 'Rule changes', 'Wording changes']
-/** Every change button of the open tab, in the order shown: the ones not checked yet first. */
-const changes = async () => {
-  const panel = await screen.findByRole('tabpanel')
-  return within(panel).getAllByRole('list').filter((list) => LISTS.includes(list.getAttribute('aria-label') ?? '')).flatMap((list) => within(list).getAllByRole('button'))
-}
 const position = () => screen.getByTestId('position').textContent
-const tab = (name: string | RegExp) => screen.findByRole('tab', { name })
-
-/** A change that does not touch what the rule asks. */
-const clearer: Change = {
-  id: 4, type: 'modified', clause: '2.3',
-  parts: [{ op: 'same', text: 'Reports are easy to' }, { op: 'removed', text: 'find.' }, { op: 'added', text: 'reach.' }],
-  before: { page: 2, text: 'Reports are easy to find.', rects: [{ page: 2, x: 0.1, y: 0.8, w: 0.3, h: 0.02, strong: true }] },
-  after: { page: 2, text: 'Reports are easy to reach.', rects: [{ page: 2, x: 0.1, y: 0.8, w: 0.3, h: 0.02, strong: true }] },
-  meaning: { direction: 'same', reason: 'Only clearer.', by: 'ai' },
-  editKey: null,
-}
-const withWording = () => comparison({ changes: [...comparison().changes, clearer] })
-
-/** The same renamed term in another sentence: one edit made in many places. */
-const renamed = (id: number, page: number): Change => {
-  const at = (text: string) => ({ page, text, rects: [{ page, x: 0.1, y: 0.3, w: 0.3, h: 0.02, strong: true }] })
-  return {
-    id, type: 'modified', clause: null,
-    parts: [{ op: 'same', text: 'Avoid' }, { op: 'removed', text: 'dark' }, { op: 'added', text: 'deceptive design' }, { op: 'same', text: `patterns ${id}.` }],
-    before: at(`Avoid dark patterns ${id}.`), after: at(`Avoid deceptive design patterns ${id}.`),
-    meaning: { direction: 'same', reason: 'The same edit as elsewhere in the document. Only clearer.', by: 'ai' },
-    editKey: '["added deceptive design","removed dark"]',
-  }
-}
+const line = () => screen.getByTestId('change-line').textContent
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
 
 beforeEach(() => {
   vi.clearAllMocks()
   api.fetchTracking.mockResolvedValue(state())
   api.compareVersions.mockResolvedValue(comparison())
   api.fetchVersionFile.mockResolvedValue(new Uint8Array([1]))
-  api.fetchUpdates.mockResolvedValue({ suggestions: [] })
-  api.explainChanges.mockResolvedValue({ ...comparison(), problem: null })
 })
 
 describe('a version that was saved after the page opened', () => {
@@ -138,28 +106,71 @@ describe('a version that was saved after the page opened', () => {
 })
 
 describe('ComparePage', () => {
-  it('shows both documents and the changes with the old and new words', async () => {
+  it('shows both documents, with no list of changes beside them', async () => {
     open()
     expect(await before()).toBeInTheDocument()
     expect(await after()).toBeInTheDocument()
-    const list = await changes()
-    expect(list).toHaveLength(3)
-    const [added, reworded] = list
-    expect(reworded).toHaveTextContent('Accounts must be reviewed private by default.')
-    expect(reworded).toHaveTextContent('Page 1')
-    expect(added).toHaveTextContent('Page 2, newer')
-    expect(reworded.querySelector('del')).toHaveTextContent('reviewed')
-    expect(reworded.querySelector('ins')).toHaveTextContent('private')
-    expect(api.compareVersions).toHaveBeenCalledWith('G1', 'v1', 'v2', expect.anything())
+    expect(position()).toBe('3 changes')
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Rule changes|Wording changes|Find checklist updates/)).not.toBeInTheDocument()
   })
 
-  it('brings both documents to a change picked in the list', async () => {
+  it.each([['older', before, after], ['newer', after, before]] as const)('lights up the change on both sides when the %s side is pointed at', async (_, here, there) => {
+    const user = open()
+    await here()
+    await there()
+    await user.hover(within(await here()).getByRole('button', { name: 'mark 1' }))
+    expect(await here()).toHaveAttribute('data-active', '1')
+    expect(await there()).toHaveAttribute('data-active', '1')
+    expect(line()).toBe('Reworded · page 1')
+    await user.unhover(within(await here()).getByRole('button', { name: 'mark 1' }))
+    expect(await there()).toHaveAttribute('data-active', '')
+  })
+
+  it('leaves the change pointed at when the arrows move on', async () => {
+    const user = open()
+    await user.hover(within(await before()).getByRole('button', { name: 'mark 3' }))
+    fireEvent.click(button('Next change'))
+    expect(await after()).toHaveAttribute('data-active', '1')
+  })
+
+  it('goes dark when a mark is gone from under the pointer', async () => {
+    const user = open()
+    await user.hover(within(await before()).getByRole('button', { name: 'mark 3' }))
+    // Scrolled away: the browser says what is under the pointer now, not that the mark was left.
+    fireEvent.mouseOver(await before())
+    expect(await after()).toHaveAttribute('data-active', '')
+  })
+
+  it('keeps a change that was clicked after the pointer leaves it', async () => {
+    const user = open()
+    const mark = within(await before()).getByRole('button', { name: 'mark 3' })
+    await user.click(mark)
+    await user.unhover(mark)
+    expect(await after()).toHaveAttribute('data-active', '3')
+    expect(position()).toBe('3 of 3')
+    expect(line()).toBe('No longer in the newer version · page 2')
+  })
+
+  it('brings both documents to a change picked with the arrows, in reading order', async () => {
     const user = open()
     await after()
+    expect(button('Previous change')).toBeDisabled()
     shown.mockClear()
-    await user.click((await changes())[1])
+    await user.click(button('Next change'))
     expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(0.2, 1))
     expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(0.2, 1))
+    shown.mockClear()
+    await user.click(button('Next change'))
+    expect(line()).toBe('New in the newer version · page 2')
+    // No text in common and two pages each: the same height in the older one.
+    expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(1.5, 1))
+    await user.click(button('Next change'))
+    expect(position()).toBe('3 of 3')
+    expect(button('Next change')).toBeDisabled()
+    await user.click(button('Previous change'))
+    expect(position()).toBe('2 of 3')
   })
 
   it('brings a document that is still loading to the picked change once it is open', async () => {
@@ -167,53 +178,31 @@ describe('ComparePage', () => {
     api.fetchVersionFile.mockImplementation((_g, id) => (id === 'v1' ? new Promise((resolve) => { arrive = () => resolve(new Uint8Array([1])) }) : Promise.resolve(new Uint8Array([1]))))
     const user = open()
     await after()
-    await user.click((await changes())[1])
+    await user.click(button('Next change'))
     expect(shown).not.toHaveBeenCalledWith('Version 1', expect.anything())
     arrive()
     await before()
     expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(0.2, 1))
   })
 
-  it('shows where added text would be in the old document', async () => {
+  it('goes to the match alone when its note is clicked', async () => {
     const user = open()
-    await after()
+    await user.hover(within(await after()).getByRole('button', { name: 'mark 1' }))
     shown.mockClear()
-    await user.click((await changes())[0])
-    expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(1.5, 1))
-    // No text in common and two pages each: the same height.
-    expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(1.5, 1))
+    await user.click(within(await before()).getByRole('button', { name: 'go to 1' }))
+    expect(shown).toHaveBeenCalledTimes(1)
+    expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(0.2, 1))
+    expect(await after()).toHaveAttribute('data-active', '1')
   })
 
-  it('steps through the changes with next and previous', async () => {
+  it('offers to show a picked change in the other version, for a phone', async () => {
     const user = open()
     await after()
-    expect(position()).toBe('3 changes')
-    expect(screen.getByRole('button', { name: 'Previous change' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Next change' }))
-    await user.click(screen.getByRole('button', { name: 'Next change' }))
-    expect(position()).toBe('2 of 3')
-    await user.click(screen.getByRole('button', { name: 'Next change' }))
-    expect(screen.getByRole('button', { name: 'Next change' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Previous change' }))
-    expect(position()).toBe('2 of 3')
-  })
-
-  it('selects a change clicked on the page', async () => {
-    const user = open()
-    await user.click(within(await before()).getByRole('button', { name: 'mark 3' }))
-    expect((await changes())[2]).toHaveAttribute('aria-current', 'true')
-  })
-
-  it('marks only the words on each card, with no label such as stricter or looser', async () => {
-    open()
-    const [added, reworded, removed] = await changes()
-    expect(screen.queryByRole('group', { name: 'Kinds of change' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'What it does to the rule' })).not.toBeInTheDocument()
-    for (const card of [reworded, added, removed]) expect(card).not.toHaveTextContent(/^(Reworded|Added|Removed|Moved)|Stricter|Looser|Different|Same meaning/)
-    expect(reworded.querySelector('del')).not.toBeNull()
-    expect(reworded.querySelector('ins')).not.toBeNull()
-    expect(added.querySelector('del')).toBeNull()
-    expect(removed.querySelector('ins')).toBeNull()
+    await user.click(button('Next change'))
+    expect(button('Newer')).toHaveAttribute('aria-pressed', 'true')
+    await user.click(button('Show in the older version'))
+    expect(button('Older')).toHaveAttribute('aria-pressed', 'true')
+    expect(button('Show in the newer version')).toBeInTheDocument()
   })
 
   it('scrolls the other document along, until that is switched off', async () => {
@@ -259,335 +248,102 @@ describe('ComparePage', () => {
     expect(api.compareVersions).not.toHaveBeenCalled()
   })
 
+  it('says that it compares, above the documents', async () => {
+    api.compareVersions.mockReturnValue(new Promise(() => {}))
+    open()
+    expect(await screen.findByText('Comparing the two documents…')).toBeInTheDocument()
+  })
+
   it('says so when the words are the same', async () => {
-    api.compareVersions.mockResolvedValue(comparison({ changes: [], counts: { added: 0, removed: 0, modified: 0, moved: 0 } }))
+    api.compareVersions.mockResolvedValue(comparison({ changes: [], counts: { added: 0, removed: 0, modified: 0, moved: 0 }, inPlace: 1 }))
     open()
     expect(await screen.findByText(/the wording is the same/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Next change' })).not.toBeInTheDocument()
   })
 
   it('says why the comparison failed and tries again', async () => {
     api.compareVersions.mockRejectedValueOnce(new trackingApi.TrackingApiError(500, 'The server had a problem.'))
     const user = open()
     expect(await screen.findByRole('alert')).toHaveTextContent('The server had a problem.')
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await changes()).toHaveLength(3)
+    await user.click(button('Try again'))
+    await waitFor(() => expect(position()).toBe('3 changes'))
   })
 
-  it('still lists the changes when one document cannot be opened', async () => {
+  it('still counts the changes when one document cannot be opened', async () => {
     api.fetchVersionFile.mockImplementation(async (_g, id) => {
       if (id === 'v1') throw new trackingApi.TrackingApiError(500, 'The saved document could not be read.')
       return new Uint8Array([1])
     })
     open()
     expect(await screen.findByText('The saved document could not be read.')).toBeInTheDocument()
-    expect(await changes()).toHaveLength(3)
+    expect(position()).toBe('3 changes')
   })
 
-  describe('two kinds of change', () => {
-    it('opens on rule changes, with the ones not checked yet on top', async () => {
-      open()
-      expect(await tab('Rule changes (3)')).toHaveAttribute('aria-selected', 'true')
-      expect(await tab('Wording changes (0)')).toHaveAttribute('aria-selected', 'false')
-      expect(within(screen.getByRole('list', { name: 'Not checked yet' })).getByRole('button')).toHaveTextContent('Location is off.')
-      const rules = within(screen.getByRole('list', { name: 'Rule changes' })).getAllByRole('button')
-      expect(rules.map((card) => card.textContent)).toEqual([expect.stringContaining('Accounts must be'), expect.stringContaining('Keep records for a year.')])
-    })
+  describe('from a link to one change', () => {
+    const [change] = comparison().changes
+    const key = textKey(change.before!.text, change.after!.text)
 
-    it('puts a change that changes no rule under wording changes, with its reason', async () => {
-      api.compareVersions.mockResolvedValue(withWording())
-      const user = open()
-      await user.click(await tab('Wording changes (1)'))
-      expect(screen.getByRole('list', { name: 'Wording changes' })).toHaveTextContent('Only clearer.')
-      expect(position()).toBe('1 change')
-    })
-
-    it('opens on wording changes when nothing changes a rule', async () => {
-      api.compareVersions.mockResolvedValue(comparison({ changes: [clearer], unjudged: 0 }))
-      const user = open()
-      expect(await tab('Wording changes (1)')).toHaveAttribute('aria-selected', 'true')
-      await user.click(await tab('Rule changes (0)'))
-      expect(await screen.findByText('No rule changes.')).toBeInTheDocument()
-    })
-
-    it('steps through the open tab only, the ones not checked yet first', async () => {
-      api.compareVersions.mockResolvedValue(withWording())
-      const user = open()
+    it('opens at that change', async () => {
+      open(`?from=v1&to=v2&change=${key}&page=2`)
+      await waitFor(() => expect(position()).toBe('1 of 3'))
       await after()
+      expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(0.2, 1))
+    })
+
+    it('opens at its page when that change is gone', async () => {
+      open('?from=v1&to=v2&change=gone&page=2')
+      await after()
+      await waitFor(() => expect(shown).toHaveBeenCalledWith('Version 2', 1))
       expect(position()).toBe('3 changes')
-      await user.click(screen.getByRole('button', { name: 'Next change' }))
-      expect(position()).toBe('1 of 3')
-      expect((await changes())[0]).toHaveAttribute('aria-current', 'true')
-      await user.click(screen.getByRole('button', { name: 'Next change' }))
-      expect((await changes())[1]).toHaveAttribute('aria-current', 'true')
-    })
-
-    it('counts the open tab when the picked change is in the other one, and starts there on next', async () => {
-      api.compareVersions.mockResolvedValue(withWording())
-      const user = open()
-      await user.click((await changes())[1])
-      await user.click(await tab('Wording changes (1)'))
-      expect(position()).toBe('1 change')
-      await user.click(screen.getByRole('button', { name: 'Next change' }))
-      expect(position()).toBe('1 of 1')
-      expect((await changes())[0]).toHaveAttribute('aria-current', 'true')
-    })
-
-    it('opens the tab of a change clicked on the page', async () => {
-      api.compareVersions.mockResolvedValue(withWording())
-      const user = open()
-      await user.click(within(await after()).getByRole('button', { name: 'mark 4' }))
-      expect(await tab('Wording changes (1)')).toHaveAttribute('aria-selected', 'true')
-      expect((await changes())[0]).toHaveAttribute('aria-current', 'true')
-    })
-
-    it('keeps working when AI moves the picked change to the other tab', async () => {
-      const user = open()
-      await user.click((await changes())[0])
-      const judged = comparison()
-      api.explainChanges.mockResolvedValue({
-        ...judged, unjudged: 0, problem: null,
-        changes: judged.changes.map((c) => (c.meaning ? c : { ...c, meaning: { direction: 'same', reason: 'Only a note.', by: 'ai' } })),
-      })
-      await user.click(screen.getByRole('button', { name: 'Explain 1 change with AI' }))
-      expect(await tab('Rule changes (2)')).toHaveAttribute('aria-selected', 'true')
-      expect(position()).toBe('2 changes')
-      await user.click(await tab('Wording changes (1)'))
-      expect((await changes())[0]).toHaveAttribute('aria-current', 'true')
-      expect((await changes())[0]).toHaveTextContent('Only a note.')
-    })
-  })
-
-  describe('the same edit in many places', () => {
-    const withRenames = () => comparison({ unjudged: 0, changes: [renamed(5, 1), renamed(6, 2), renamed(7, 2), clearer] })
-    const groupCard = async () => within(await screen.findByRole('list', { name: 'Wording changes' })).getAllByRole('button')[0]
-    const places = () => within(screen.getByRole('list', { name: 'Places' })).getAllByRole('button')
-
-    it('shows as one card at the top of its tab, with the old and new words', async () => {
-      api.compareVersions.mockResolvedValue(withRenames())
-      open()
-      const group = await groupCard()
-      expect(group).toHaveTextContent('3 places')
-      expect(group.querySelector('del')).toHaveTextContent('dark')
-      expect(group.querySelector('ins')).toHaveTextContent('deceptive design')
-      expect(group).toHaveAttribute('aria-expanded', 'false')
-      expect(screen.queryByRole('list', { name: 'Places' })).not.toBeInTheDocument()
-    })
-
-    it('opens on its first place, lists its places, and brings both documents to each', async () => {
-      api.compareVersions.mockResolvedValue(withRenames())
-      const user = open()
-      await after()
-      shown.mockClear()
-      await user.click(await groupCard())
-      expect(await groupCard()).toHaveAttribute('aria-expanded', 'true')
-      expect(places().map((place) => place.textContent)).toEqual(['Page 1', 'Page 2', 'Page 2'])
-      expect(places()[0]).toHaveAttribute('aria-current', 'true')
-      expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(0.3, 1))
-      shown.mockClear()
-      await user.click(places()[1])
-      expect(shown).toHaveBeenCalledWith('Version 1', expect.closeTo(1.3, 1))
-      expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(1.3, 1))
-    })
-
-    it('is stepped through place by place, and stays open', async () => {
-      api.compareVersions.mockResolvedValue(withRenames())
-      const user = open()
-      await user.click(await groupCard())
-      await user.click(screen.getByRole('button', { name: 'Next change' }))
-      expect(position()).toBe('2 of 4')
-      expect(places()[1]).toHaveAttribute('aria-current', 'true')
-      expect(await groupCard()).toHaveAttribute('aria-expanded', 'true')
-    })
-
-    it('opens on the place clicked on the page', async () => {
-      api.compareVersions.mockResolvedValue(withRenames())
-      const user = open()
-      await user.click(within(await after()).getByRole('button', { name: 'mark 6' }))
-      expect(await groupCard()).toHaveAttribute('aria-expanded', 'true')
-      expect(places()[1]).toHaveAttribute('aria-current', 'true')
-    })
-  })
-
-  describe('what the changes mean', () => {
-    it('says why a change matters, and who said so', async () => {
-      open()
-      const [, reworded, removed] = await changes()
-      expect(removed).toHaveTextContent('A duty was removed.')
-      expect(removed).not.toHaveTextContent('AI')
-      expect(reworded).toHaveTextContent('AI')
-    })
-
-    it('asks AI about the ones that are still open', async () => {
-      let answer: (value: Awaited<ReturnType<typeof api.explainChanges>>) => void = () => {}
-      api.explainChanges.mockReturnValue(new Promise((resolve) => { answer = resolve }))
-      const user = open()
-      await after()
-      await user.click(await screen.findByRole('button', { name: 'Explain 1 change with AI' }))
-      expect(api.explainChanges).toHaveBeenCalledWith('G1', 'v1', 'v2')
-      expect(screen.getByText(/AI is reading/i)).toBeInTheDocument()
-      const judged = comparison()
-      answer({
-        ...judged, unjudged: 0, problem: null,
-        changes: judged.changes.map((c) => (c.meaning ? c : { ...c, meaning: { direction: 'stricter', reason: 'It adds a duty.', by: 'ai' } })),
-      })
-      await waitFor(async () => expect((await changes())[1]).toHaveTextContent('It adds a duty.'))
-      expect(screen.queryByRole('button', { name: /Explain/ })).not.toBeInTheDocument()
-      expect(screen.queryByRole('list', { name: 'Not checked yet' })).not.toBeInTheDocument()
-      expect(within(screen.getByRole('list', { name: 'Rule changes' })).getAllByRole('button')).toHaveLength(3)
-    })
-
-    it('goes on by itself until a long document is explained, and shows how far it is', async () => {
-      const left = (unjudged: number) => ({ ...comparison({ unjudged }), problem: null })
-      let last: (value: ReturnType<typeof left>) => void = () => {}
-      api.compareVersions.mockResolvedValue(comparison({ unjudged: 130 }))
-      api.explainChanges.mockResolvedValueOnce(left(70)).mockResolvedValueOnce(left(10)).mockReturnValueOnce(new Promise((resolve) => { last = resolve }))
-      const user = open()
-      await user.click(await screen.findByRole('button', { name: 'Explain 130 changes with AI' }))
-      expect(await screen.findByText(/10 left/)).toBeInTheDocument()
-      await act(async () => last(left(0)))
-      expect(api.explainChanges).toHaveBeenCalledTimes(3)
-      expect(screen.queryByText(/AI is reading/i)).not.toBeInTheDocument()
-    })
-
-    it('stops when asking again brings nothing new, or when the page is left', async () => {
-      const left = (unjudged: number) => ({ ...comparison({ unjudged }), problem: null })
-      api.compareVersions.mockResolvedValue(comparison({ unjudged: 130 }))
-      api.explainChanges.mockResolvedValueOnce(left(70)).mockResolvedValueOnce(left(70))
-      const user = open()
-      await user.click(await screen.findByRole('button', { name: 'Explain 130 changes with AI' }))
-      expect(await screen.findByRole('button', { name: 'Explain 70 changes with AI' })).toBeEnabled()
-      expect(api.explainChanges).toHaveBeenCalledTimes(2)
-      let answer: (value: ReturnType<typeof left>) => void = () => {}
-      api.explainChanges.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
-      await user.click(screen.getByRole('button', { name: 'Explain 70 changes with AI' }))
-      await user.click(screen.getByRole('link', { name: 'Version history' }))
-      await act(async () => answer(left(10)))
-      expect(api.explainChanges).toHaveBeenCalledTimes(3)
-    })
-
-    it('says why some are still open, and keeps the ones it knows', async () => {
-      api.explainChanges.mockResolvedValueOnce({ ...comparison(), problem: 'The AI service is busy.' })
-      const user = open()
-      await user.click(await screen.findByRole('button', { name: 'Explain 1 change with AI' }))
-      expect(await screen.findByRole('alert')).toHaveTextContent('The AI service is busy.')
-      api.explainChanges.mockRejectedValueOnce(new trackingApi.TrackingApiError(0, 'Could not reach the server.'))
-      await user.click(screen.getByRole('button', { name: 'Explain 1 change with AI' }))
-      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not reach the server.'))
-      expect(await changes()).toHaveLength(3)
-    })
-
-    it('does not offer AI when the server has none', async () => {
-      api.compareVersions.mockResolvedValue(comparison({ canAsk: false }))
-      open()
-      expect(await screen.findByText(/1 change is not explained/i)).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /Explain/ })).not.toBeInTheDocument()
-    })
-  })
-
-  describe('checklist updates', () => {
-    it('lets an admin look for them and opens them', async () => {
-      api.suggestUpdates.mockResolvedValue({ found: 2, problem: null, suggestions: [update(), update({ id: 's2' })] })
-      const user = open('?from=v1&to=v2', 'admin')
-      await user.click(await screen.findByRole('button', { name: 'Find checklist updates' }))
-      expect(api.suggestUpdates).toHaveBeenCalledWith('G1', 'v1', 'v2')
-      await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/G1/updates'))
-    })
-
-    it('has the open changes explained first, so that none is missing from the updates', async () => {
-      api.explainChanges.mockResolvedValueOnce({ ...comparison({ unjudged: 0 }), problem: null })
-      api.suggestUpdates.mockResolvedValue({ found: 1, problem: null, suggestions: [update()] })
-      const user = open('?from=v1&to=v2', 'admin')
-      await after()
-      await user.click(await screen.findByRole('button', { name: 'Find checklist updates' }))
-      await waitFor(() => expect(api.suggestUpdates).toHaveBeenCalledTimes(1))
-      expect(api.explainChanges.mock.invocationCallOrder[0]).toBeLessThan(api.suggestUpdates.mock.invocationCallOrder[0])
-    })
-
-    it('does not pull the admin back who went elsewhere in the meantime', async () => {
-      let answer: (value: Awaited<ReturnType<typeof api.suggestUpdates>>) => void = () => {}
-      api.suggestUpdates.mockReturnValue(new Promise((resolve) => { answer = resolve }))
-      const user = open('?from=v1&to=v2', 'admin')
-      await user.click(await screen.findByRole('button', { name: 'Find checklist updates' }))
-      await user.click(screen.getByRole('link', { name: 'Version history' }))
-      expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/G1/versions')
-      await act(async () => answer({ found: 1, problem: null, suggestions: [update()] }))
-      expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/G1/versions')
-    })
-
-    it('leads to the updates that were found already', async () => {
-      api.fetchUpdates.mockResolvedValue({ suggestions: [update(), update({ id: 's2', status: 'accepted' }), update({ id: 's3', versionId: 'v9' })] })
-      open('?from=v1&to=v2', 'admin')
-      expect(await screen.findByRole('link', { name: 'Review 1 update' })).toHaveAttribute('href', '/guidelines/G1/updates')
-      expect(screen.getByRole('button', { name: 'Find checklist updates' })).toBeInTheDocument()
-    })
-
-    it('says so when the checklist is not about what changed', async () => {
-      api.suggestUpdates.mockResolvedValue({ found: 0, problem: null, suggestions: [] })
-      const user = open('?from=v1&to=v2', 'admin')
-      await user.click(await screen.findByRole('button', { name: 'Find checklist updates' }))
-      expect(await screen.findByRole('status')).toHaveTextContent(/nothing in the checklist needs to change/i)
-      expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/G1/compare')
-    })
-
-    it('says why it failed', async () => {
-      api.suggestUpdates.mockRejectedValue(new trackingApi.TrackingApiError(500, 'The server had a problem.'))
-      const user = open('?from=v1&to=v2', 'admin')
-      await user.click(await screen.findByRole('button', { name: 'Find checklist updates' }))
-      expect(await screen.findByRole('alert')).toHaveTextContent('The server had a problem.')
-    })
-
-    it('is for admins only', async () => {
-      open()
-      expect(await changes()).toHaveLength(3)
-      expect(screen.queryByRole('button', { name: 'Find checklist updates' })).not.toBeInTheDocument()
     })
   })
 })
 
-describe('the two versions lined up', () => {
-  const linedUpComparison = () => comparison({ rows: [{ before: { from: 0, to: 2 }, after: { from: 0, to: 2 }, changeId: null }], textBoxes: { before: [], after: [] } })
-  const lined = () => screen.findByRole('group', { name: 'Lined up' })
-  const viewButton = (name: string) => screen.getByRole('button', { name })
+const ROWS = { rows: [{ before: { from: 0, to: 2 }, after: { from: 0, to: 2 }, changeId: null }], textBoxes: { before: [], after: [] } }
+const lined = () => screen.findByRole('group', { name: 'Lined up' })
 
+describe('the two versions lined up', () => {
   beforeEach(() => {
-    api.compareVersions.mockResolvedValue(linedUpComparison())
+    api.compareVersions.mockResolvedValue(comparison(ROWS))
   })
 
   it('opens lined up, with whole pages one click away and back', async () => {
     const user = open()
     expect(await lined()).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Version 1' })).not.toBeInTheDocument()
-    expect(viewButton('Lined up')).toHaveAttribute('aria-pressed', 'true')
-    await user.click(viewButton('Whole pages'))
+    expect(screen.queryByRole('checkbox', { name: 'Scroll together' })).not.toBeInTheDocument()
+    expect(button('Lined up')).toHaveAttribute('aria-pressed', 'true')
+    await user.click(button('Whole pages'))
     expect(await before()).toBeInTheDocument()
-    expect(await after()).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Scroll together' })).toBeChecked()
     expect(screen.queryByRole('group', { name: 'Lined up' })).not.toBeInTheDocument()
-    await user.click(viewButton('Lined up'))
+    await user.click(button('Lined up'))
     expect(await lined()).toBeInTheDocument()
   })
 
-  it('offers to scroll together only with whole pages', async () => {
+  it('lights up what is pointed at, and shows a change picked with the arrows', async () => {
     const user = open()
-    await lined()
-    expect(screen.queryByRole('checkbox', { name: 'Scroll together' })).not.toBeInTheDocument()
-    await user.click(viewButton('Whole pages'))
-    expect(screen.getByRole('checkbox', { name: 'Scroll together' })).toBeInTheDocument()
-  })
-
-  it('shows a change picked in the list or with the stepper', async () => {
-    const user = open()
-    await lined()
-    await user.click((await changes())[1])
+    await user.hover(within(await lined()).getByRole('button', { name: 'lined mark 3' }))
+    expect(await lined()).toHaveAttribute('data-active', '3')
+    await user.click(button('Next change'))
     expect(linedUp).toHaveBeenLastCalledWith(1)
-    await user.click(screen.getByRole('button', { name: 'Next change' }))
-    expect(linedUp).toHaveBeenLastCalledWith(3)
   })
 
-  it('picks in the list a change clicked on the page', async () => {
+  it('goes to either side of a picked change', async () => {
     const user = open()
-    await user.click(within(await lined()).getByRole('button', { name: 'lined mark 3' }))
-    expect((await changes())[2]).toHaveAttribute('aria-current', 'true')
-    expect(await lined()).toHaveAttribute('data-selected', '3')
+    await user.click(within(await lined()).getByRole('button', { name: 'lined mark 1' }))
+    await user.click(button('Show in the older version'))
+    expect(linedUp).toHaveBeenLastCalledWith(1, 'before')
+    expect(await lined()).toHaveAttribute('data-side', 'before')
+  })
+
+  it('shows where moved text is on the side a phone switches to', async () => {
+    const [first, ...rest] = comparison().changes
+    api.compareVersions.mockResolvedValue(comparison({ ...ROWS, changes: [{ ...first, type: 'moved' }, ...rest] }))
+    const user = open()
+    await user.click(within(await lined()).getByRole('button', { name: 'lined mark 1' }))
+    await user.click(button('Older'))
+    expect(linedUp).toHaveBeenLastCalledWith(1, 'before')
   })
 
   it('zooms the lined-up view', async () => {
@@ -600,7 +356,7 @@ describe('the two versions lined up', () => {
   it('keeps the open side on a phone when a change only the other side has is picked', async () => {
     const user = open()
     await lined()
-    await user.click(screen.getByRole('button', { name: 'Older' }))
+    await user.click(button('Older'))
     await user.click(within(await lined()).getByRole('button', { name: 'lined mark 2' }))
     expect(await lined()).toHaveAttribute('data-side', 'before')
   })
@@ -608,9 +364,9 @@ describe('the two versions lined up', () => {
   it('keeps the picked change in view when switching to whole pages', async () => {
     const user = open()
     await lined()
-    await user.click((await changes())[1])
+    await user.click(button('Next change'))
     shown.mockClear()
-    await user.click(viewButton('Whole pages'))
+    await user.click(button('Whole pages'))
     await waitFor(() => expect(shown).toHaveBeenCalledWith('Version 2', expect.closeTo(0.2, 1)))
   })
 
@@ -620,5 +376,40 @@ describe('the two versions lined up', () => {
     expect(await before()).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Lined up' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Lined up' })).not.toBeInTheDocument()
+  })
+
+  it('opens at the page of a change that is gone', async () => {
+    open('?from=v1&to=v2&change=gone&page=2')
+    await lined()
+    await waitFor(() => expect(linedUp).toHaveBeenCalledWith('after', 1))
+  })
+})
+
+describe('a guideline that was largely rewritten', () => {
+  const NOTICE = /largely rewritten/i
+
+  it('starts with both documents whole, each scrolling by itself, and says why', async () => {
+    api.compareVersions.mockResolvedValue(comparison({ ...ROWS, inPlace: 0.59 }))
+    open()
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+    expect(await before()).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Scroll together' })).not.toBeChecked()
+  })
+
+  it('stays lined up once that is chosen', async () => {
+    api.compareVersions.mockResolvedValue(comparison({ ...ROWS, inPlace: 0.2 }))
+    const user = open()
+    await screen.findByText(NOTICE)
+    await user.click(button('Lined up'))
+    expect(await lined()).toBeInTheDocument()
+    await user.click(button('Next change'))
+    expect(await lined()).toBeInTheDocument()
+  })
+
+  it.each([[0.6], [undefined]])('starts lined up from 60%% in place, or when an older server does not say (%s)', async (inPlace) => {
+    api.compareVersions.mockResolvedValue(comparison({ ...ROWS, inPlace }))
+    open()
+    expect(await lined()).toBeInTheDocument()
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
   })
 })

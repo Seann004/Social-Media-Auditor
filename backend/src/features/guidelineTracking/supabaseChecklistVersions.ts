@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbSafe } from '../evidence/dbText.js'
-import { VersionConflict, type ChecklistVersion, type ChecklistVersionRepository, type VersionItem } from './checklistVersionRepository.js'
+import { DraftConflict, VersionConflict, type ChecklistVersion, type ChecklistVersionRepository, type VersionItem } from './checklistVersionRepository.js'
 import { unwrap } from './supabaseRepository.js'
 
 const VERSIONS = 'Checklist_Version'
@@ -50,11 +50,25 @@ export function createSupabaseChecklistVersions(db: SupabaseClient): ChecklistVe
       const res = await db.from(VERSIONS).select('*').eq('guidelineId', guidelineId).is('major', null).maybeSingle()
       return unwrap<ChecklistVersion>('getDraft', res)
     },
-    async putDraft(draft) {
-      unwrap('putDraft', await db.from(VERSIONS).upsert(dbSafe({ ...draft, major: null, minor: null }), { onConflict: 'id' }))
+    async putDraft(draft, expected) {
+      const row = dbSafe({ ...draft, major: null, minor: null })
+      if (expected === null) {
+        // One draft per guideline: the database refuses a second one.
+        const { error } = await db.from(VERSIONS).insert(row)
+        if (error?.code === UNIQUE_VIOLATION) throw new DraftConflict()
+        unwrap('addDraft', { data: null, error })
+        return
+      }
+      const res = await db.from(VERSIONS).update(row).eq('id', draft.id).is('major', null).eq('updatedAt', expected).select('id')
+      if ((unwrap<{ id: string }[]>('putDraft', res) ?? []).length === 0) throw new DraftConflict()
     },
-    async deleteDraft(guidelineId) {
-      unwrap('deleteDraft', await db.from(VERSIONS).delete().eq('guidelineId', guidelineId).is('major', null))
+    async deleteDraft(guidelineId, expected) {
+      const own = db.from(VERSIONS).delete().eq('guidelineId', guidelineId).is('major', null)
+      const res = await (expected === undefined ? own : own.eq('updatedAt', expected)).select('id')
+      return (unwrap<{ id: string }[]>('deleteDraft', res) ?? []).length > 0
+    },
+    async setBasedOn(id, { id: basedOnVersionId, versionNo: basedOnVersionNo, label: basedOnLabel }) {
+      unwrap('setBasedOn', await db.from(VERSIONS).update({ basedOnVersionId, basedOnVersionNo, basedOnLabel }).eq('id', id))
     },
     async insertSaved(version) {
       const { error } = await db.from(VERSIONS).insert(dbSafe(version))

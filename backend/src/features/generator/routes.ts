@@ -10,7 +10,6 @@ import { WHOLE_DOCUMENT_MAX_CHARS, WHOLE_DOCUMENT_PRICES } from './config.js'
 import { createGeneratorJobs, type GeneratorJobs } from './jobs.js'
 import { extractWholeDocument } from './wholeDocument.js'
 
-const DEFAULT_PLATFORM = 'General'
 const LOST_JOB = 'This run is no longer on the server. It may have restarted. Start again.'
 
 export interface GeneratorRouterDeps {
@@ -48,7 +47,8 @@ export function createGeneratorRouter(deps: GeneratorRouterDeps): Router {
         error: `This document is too long to read in one request (${text.length.toLocaleString('en-US')} characters, at most ${WHOLE_DOCUMENT_MAX_CHARS.toLocaleString('en-US')}).`,
       })
     }
-    const started = jobs.start(req.user!.userId, { text, platform: platform?.trim() || DEFAULT_PLATFORM })
+    const named = platform?.trim()
+    const started = jobs.start(req.user!.userId, named ? { text, platform: named } : { text })
     if (started.alreadyRunning) return res.status(200).json({ jobId: started.jobId, alreadyRunning: true })
     return res.status(202).json({ jobId: started.jobId })
   })

@@ -105,8 +105,9 @@ describe('AppItemPicker', () => {
       expect(headings.map((h) => h.textContent)).toEqual(['Demo Child Safety Checklist · DEMO v1.0', 'Online Safety Code · OSC v2.1'])
     })
 
-    it('keeps every category under the guideline it belongs to, even when guidelines interleave', () => {
+    it('keeps every category under the guideline it belongs to, even when guidelines interleave', async () => {
       render(<WithGuidelines all={two} known={guidelines} />)
+      await userEvent.click(screen.getByRole('button', { name: /Demo Child Safety Checklist/ }))
       const first = screen.getByRole('heading', { name: /Demo Child Safety Checklist/ }).closest('section')!
       expect(within(first).getByRole('button', { name: 'Privacy' })).toBeInTheDocument()
       expect(within(first).getByRole('button', { name: 'Safety' })).toBeInTheDocument()
@@ -117,6 +118,61 @@ describe('AppItemPicker', () => {
       render(<WithGuidelines all={two} known={guidelines} />)
       const first = screen.getByRole('heading', { name: /Demo Child Safety Checklist/ }).closest('section')!
       expect(within(first).getByText('2 items')).toBeInTheDocument()
+    })
+
+    describe('folding a whole guideline', () => {
+      const demo = () => screen.getByRole('button', { name: 'Demo Child Safety Checklist · DEMO v1.0' })
+      const osc = () => screen.getByRole('button', { name: 'Online Safety Code · OSC v2.1' })
+
+      it('starts open when there is one guideline', async () => {
+        render(<WithGuidelines all={[two[0], two[2]]} known={guidelines} />)
+        expect(demo()).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByRole('checkbox', { name: 'Item 1' })).toBeInTheDocument()
+        await userEvent.click(demo())
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+      })
+
+      it('starts folded when there are more, and each opens on its own', async () => {
+        render(<WithGuidelines all={two} known={guidelines} />)
+        expect(demo()).toHaveAttribute('aria-expanded', 'false')
+        expect(osc()).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+        await userEvent.click(osc())
+        expect(osc()).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+      })
+
+      it('opens and closes with Enter and Space', async () => {
+        const user = userEvent.setup()
+        render(<WithGuidelines all={two} known={guidelines} />)
+        demo().focus()
+        await user.keyboard('{Enter}')
+        expect(demo()).toHaveAttribute('aria-expanded', 'true')
+        await user.keyboard(' ')
+        expect(demo()).toHaveAttribute('aria-expanded', 'false')
+      })
+
+      it('says how many are picked inside, and keeps the picks and the folded categories', async () => {
+        const user = userEvent.setup()
+        render(<WithGuidelines all={two} known={guidelines} />)
+        await user.click(demo())
+        await user.click(screen.getByRole('checkbox', { name: 'Item 1' }))
+        await user.click(screen.getByRole('button', { name: 'Safety' }))
+        await user.click(demo())
+        const section = demo().closest('section')!
+        expect(within(section).getByText('1 picked · 2 items')).toBeInTheDocument()
+        expect(within(osc().closest('section')!).getByText('1 item')).toBeInTheDocument()
+        await user.click(demo())
+        expect(screen.getByRole('checkbox', { name: 'Item 1' })).toBeChecked()
+        expect(screen.getByRole('button', { name: 'Safety' })).toHaveAttribute('aria-expanded', 'false')
+      })
+
+      it('cannot fold a guideline without a known name, and leaves the only named one open', () => {
+        render(<WithGuidelines all={two} known={[guidelines[0]]} />)
+        expect(screen.getByRole('checkbox', { name: 'Item 2' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /Online Safety Code/ })).not.toBeInTheDocument()
+        expect(demo()).toHaveAttribute('aria-expanded', 'true')
+      })
     })
 
     it('shows no heading when the guideline is not known', () => {

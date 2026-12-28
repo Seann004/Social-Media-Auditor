@@ -86,6 +86,36 @@ describe('compareDocuments', () => {
     expect(changes[0]).toMatchObject({ type: 'removed', clause: '2.1', after: null })
   })
 
+  const LONG_RULE = '3.9 Every service must name one person who answers for the safety of children.'
+  const LONG_RULE_NOW = '3.9 Every large service must name one person who answers for the safety of all children.'
+
+  it('calls a passage that went elsewhere and was reworded one moved change, with its changed words', async () => {
+    const { changes, counts, rows } = await compareDocuments(await read([LONG_RULE, '', ...BASE]), await read([...BASE, '', LONG_RULE_NOW]))
+    expect(counts).toEqual({ added: 0, removed: 0, modified: 0, moved: 1 })
+    expect(changes[0].parts.filter((p) => p.op !== 'same')).toEqual([{ op: 'added', text: 'large' }, { op: 'added', text: 'all' }])
+    expect(changes[0].after?.rects.some((r) => r.strong)).toBe(true)
+    expect(changes[0].before?.text).toBe(LONG_RULE)
+    expect(rows.every((r) => r.changeId === null || changes.some((c) => c.id === r.changeId))).toBe(true)
+  })
+
+  it('uses a new passage for one old passage only', async () => {
+    const twice = [LONG_RULE, '', '1. Middle', '', LONG_RULE, '', ...BASE]
+    const { counts } = await compareDocuments(await read(twice), await read(['1. Middle', '', ...BASE, '', LONG_RULE_NOW]))
+    expect(counts).toMatchObject({ moved: 1, removed: 1, added: 0 })
+  })
+
+  it('says how much of the old text is still in its place', async () => {
+    expect((await compareDocuments(await read(BASE), await read(BASE))).inPlace).toBe(1)
+    const other = ['Bread is baked from flour and water in a hot oven.', '', 'Let the dough rest for an hour under a cloth.']
+    expect((await compareDocuments(await read(BASE), await read(other))).inPlace).toBeLessThan(0.1)
+    const movedAway = await compareDocuments(await read([LONG_RULE, '', ...BASE]), await read([...BASE, '', LONG_RULE]))
+    expect(movedAway.inPlace).toBeGreaterThan(0.6)
+    expect(movedAway.inPlace).toBeLessThan(1)
+    // The same words, cut into sentences in another way.
+    const [long, cut] = [['Records are kept for a year', 'Staff check them every month'], ['Records are kept for a year', '', '', 'Staff check them every month']]
+    expect((await compareDocuments(await read(long), await read(cut))).inPlace).toBe(1)
+  })
+
   it('calls a clause that only changed place moved, not removed and added', async () => {
     const moved = '3.9 Every service must name one person who answers for the safety of children.'
     const before = [moved, '', ...BASE]

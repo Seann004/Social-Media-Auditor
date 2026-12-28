@@ -4,8 +4,6 @@ export type TrackingMode = 'file' | 'link' | 'page'
 export type Frequency = 'daily' | 'weekly' | 'monthly' | 'manual'
 export type CheckStatus = 'first_version' | 'new_version' | 'unchanged' | 'failed'
 export type ChangeType = 'added' | 'removed' | 'modified' | 'moved'
-/** What a change does to the rule. 'different': it asks for something else, neither more nor less. */
-export type Direction = 'stricter' | 'looser' | 'same' | 'different'
 export type ChangeCounts = Record<ChangeType, number>
 
 export interface GuidelineSource {
@@ -38,8 +36,6 @@ export interface GuidelineVersion {
   changeCounts: ChangeCounts | null
   /** Null on a version found on the website that no admin has looked at yet. */
   reviewedAt: string | null
-  /** While the server works out what it means for the checklist. */
-  preparing: boolean
   createdBy: string | null
   createdAt: string
 }
@@ -74,19 +70,29 @@ export interface GuidelineOverview {
   lastDetail: string | null
   lastCheckedAt: string | null
   unreviewed: boolean
-  /** Checklist updates that wait for an admin. */
-  pendingUpdates: number
-  /** A PDF a check found that may be the next edition, waiting for an admin. */
-  possible: PossibleVersion | null
+  /** PDFs that checks found on the website and that wait for an admin. */
+  waitingPdfs: number
 }
 
-/** Its text is only partly like the saved version, so an admin decides. */
-export interface PossibleVersion {
+/** A PDF that the tracked page links to, besides the one that is followed. */
+export interface FoundPdf {
+  id: string
   url: string
   label: string
-  /** How much of the current version's text it keeps, from 0 to 1. */
-  share: number
+  /** How much of the most alike saved version is in it, from 0 to 1. Null while unread. */
+  share: number | null
+  /** How much of it is in that version. */
+  backShare: number | null
+  /** What it seems to be. Null while unread. */
+  flag: 'likely' | 'older' | 'part' | 'unsure' | 'different' | null
+  /** Why it could not be read. */
+  problem: string | null
+  tries: number
+  /** seen_before: it was on the page before the app listed what it finds. used: its text is a saved version. */
+  status: 'waiting' | 'dismissed' | 'used' | 'seen_before'
   foundAt: string
+  readAt: string | null
+  decidedAt: string | null
 }
 
 /** Where a regulator publishes a guideline this app knows. */
@@ -107,33 +113,38 @@ export interface DocumentLink {
   foundOn?: { url: string; title: string }
 }
 
+/** What kept the app out of a website. */
+export type BlockedBy = 'refused' | 'unreachable'
+
 /** Both absent when the website itself answered. */
 interface FromArchive {
   /** When the Internet Archive made this copy. */
   archivedAt?: string
   /** What kept the app from the website itself. */
-  because?: 'refused' | 'unreachable'
+  because?: BlockedBy
 }
 
 export type Preview =
   | ({ kind: 'pdf'; url: string; pageCount: number } & FromArchive)
   | ({ kind: 'page'; url: string; title: string; documents: DocumentLink[]; suggestedUrl: string | null; unopened?: number } & FromArchive)
-  /** The website keeps the app out, and the Internet Archive has no copy to use. */
-  | { kind: 'blocked'; url: string; reason: string }
+  /** The website keeps the app out, and the Internet Archive has no fresh copy. It cannot be tracked. */
+  | { kind: 'blocked'; url: string; problem: BlockedBy; reason: string }
 
 export interface TrackRequest {
   url: string
   mode: TrackingMode
   documentUrl?: string
   frequency: Frequency
-  /** Also tracks a website that keeps the app out, for the reminders. */
-  evenIfBlocked?: boolean
 }
 
 export interface UploadRequest {
   file: File
   label: string
   placement: 'newest' | 'oldest'
+  /** Saves it also when it seems to be another document. */
+  anyway?: boolean
+  /** The current checklist was made from this PDF. */
+  madeChecklist?: boolean
 }
 
 export interface ChangePart {
@@ -170,12 +181,6 @@ export interface Caret {
   h: number
 }
 
-export interface Meaning {
-  direction: Direction
-  reason: string
-  by: 'rules' | 'ai'
-}
-
 export interface Change {
   id: number
   type: ChangeType
@@ -183,10 +188,6 @@ export interface Change {
   parts: ChangePart[]
   before: ChangeSide | null
   after: ChangeSide | null
-  /** Null when neither the rules nor AI have judged it. */
-  meaning: Meaning | null
-  /** Shared by the same edit made elsewhere in the document, such as a renamed term. Null when its place decides what it does. */
-  editKey: string | null
   /** Where words only one document has belong in the other. Missing from an older server's answer. */
   carets?: Caret[]
 }
@@ -225,10 +226,8 @@ export interface VersionComparison {
   changes: Change[]
   counts: ChangeCounts
   anchors: Anchor[]
-  /** How many changes have no meaning yet. */
-  unjudged: number
-  /** False when AI is not set up on the server. */
-  canAsk: boolean
+  /** How much of the older text still stands in the same order, from 0 to 1. Missing from an older server's answer. */
+  inPlace?: number
   /** Both documents cut into rows between their lines, in reading order. Missing from an older server's answer. */
   rows?: AlignedRow[]
   /** Per document, where each page's text starts and ends. Missing from an older server's answer. */
@@ -236,43 +235,6 @@ export interface VersionComparison {
 }
 
 export type Severity = 'critical' | 'major' | 'minor'
-
-export interface ChecklistUpdateChange {
-  clause: string | null
-  before: string | null
-  after: string | null
-  parts: ChangePart[]
-  direction: Direction | null
-  reason: string | null
-}
-
-/** A change to the library's checklist that a new version of the guideline leads to. An admin decides. */
-export interface ChecklistUpdate {
-  id: string
-  versionId: string
-  kind: 'edit' | 'remove' | 'add'
-  itemId: string | null
-  reference: string | null
-  category: string
-  severity: Severity
-  changes: ChecklistUpdateChange[]
-  oldQuestion: string | null
-  question: string | null
-  oldClauseText: string | null
-  clauseText: string | null
-  writtenBy: 'rules' | 'ai'
-  status: 'pending' | 'accepted' | 'rejected'
-  decidedAt: string | null
-  createdAt: string
-}
-
-/** What the admin wrote in place of the suggestion. */
-export interface AcceptUpdate {
-  question?: string
-  clauseText?: string | null
-  category?: string
-  severity?: Severity
-}
 
 export type Side = 'before' | 'after'
 
@@ -319,6 +281,69 @@ export interface VersionQuestion {
   rowType: string | null
   evidenceSource: string | null
 }
+
+/** What changed in the guideline, as shown for a reason. */
+export interface EvidenceChange {
+  id: number
+  before: string | null
+  after: string | null
+  pageBefore: number | null
+  pageAfter: number | null
+}
+
+/** clause_updated: the same clause under another number or on another page. */
+export type QuestionKind = 'same' | 'clause_updated' | 'changed' | 'new' | 'remove'
+
+/** What an AI update did with one question, and why. */
+export interface QuestionDecision {
+  itemId: string
+  kind: QuestionKind
+  /** The question before. Null for a new one. */
+  was: VersionQuestion | null
+  /** The question as the update left it. Null for a suggested removal. */
+  now: VersionQuestion | null
+  reason: string | null
+  changes: EvidenceChange[]
+  /** waiting, removed and kept: a suggested removal before and after an admin decided. */
+  decision: 'applied' | 'undone' | 'waiting' | 'removed' | 'kept'
+  /** Claude gave no clear answer: it stayed as it was, but nobody checked it. */
+  notJudged?: boolean
+}
+
+/** What became of a guideline change. */
+export interface ChangeOutcome {
+  change: EvidenceChange
+  outcome: 'wording' | 'not_a_rule' | 'covered' | 'changes_question' | 'new_requirement' | 'not_judged'
+  reason: string | null
+  /** The questions it is about. */
+  itemIds: string[]
+}
+
+export type UpdateKind = 'update' | 'create'
+
+/** A PDF as it was when the update ran. The id is null once it is deleted. */
+export interface UpdatePdf { id: string | null; versionNo: number; label: string | null }
+
+/** An AI update of the checklist. */
+export interface ChecklistUpdateJob {
+  id: string
+  kind: UpdateKind
+  status: 'running' | 'review' | 'saved' | 'discarded' | 'nothing_changed' | 'failed' | 'stopped'
+  /** Why it failed or stopped. */
+  reason: string | null
+  startedAt: string
+  finishedAt: string | null
+  costUsd: number | null
+  /** Only for admins, once it is finished. */
+  result: { questions: QuestionDecision[]; outcomes: ChangeOutcome[] } | null
+  /** Null when the checklist was created, not updated. */
+  from: UpdatePdf | null
+  to: UpdatePdf
+  /** What hangs on each question that is suggested for removal. */
+  usage: Record<string, { links: number; audits: number }>
+}
+
+export interface StartUpdateRequest { kind: UpdateKind; fromVersionId?: string; toVersionId: string }
 
 export type DraftStatus = 'same' | 'edited' | 'added'
 

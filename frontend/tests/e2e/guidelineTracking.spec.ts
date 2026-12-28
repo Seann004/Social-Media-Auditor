@@ -1,142 +1,10 @@
-import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
-import { buildPdf, textPage } from '../../../backend/tests/fixtures/simplePdf'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { HEAD } from './stubApi'
 import { ADMIN, GUIDELINE, installCoreStub, PASSWORD, seedCoreSession } from './coreStub'
+import { ID, installTrackingStub, source } from './trackingStub'
 
 // Browser checks for guideline tracking: the version history, and two real PDFs drawn side by side with their changes.
 // The backend is stubbed. What it finds on a website, and how it compares, is tested in the backend.
-
-const ID = GUIDELINE.guidelineId
-const PAGE = { width: 595, height: 842 }
-const filler = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word} sentence number ${i + 1} says the same in both editions.`)
-
-// The changed line is the fourth on page 3 of the old edition, and on page 4 of the new one, which has a page added.
-const LINE = 3
-const oldPages = [filler(40, 'First'), filler(40, 'Second'), [...filler(LINE, 'Third'), 'Accounts of children must be reviewed.', ...filler(30, 'Last')], filler(40, 'End')]
-const newPages = [filler(40, 'First'), ['A new page about location sharing.', ...filler(30, 'Extra')], filler(40, 'Second'), [...filler(LINE, 'Third'), 'Accounts of children must be private.', ...filler(30, 'Last')], filler(40, 'End')]
-const pdf = (pages: string[][]) => buildPdf(pages.map((lines) => textPage(lines)))
-
-/** The box of a whole printed line, as the backend reports it: pages from 1. */
-const lineBox = (page: number, line: number) => ({ page, x: 72 / PAGE.width, y: (100 + line * 14 - 10) / PAGE.height, w: 190 / PAGE.width, h: 13 / PAGE.height, strong: true })
-/** Where each page's text starts and ends. */
-const textBoxes = (pages: string[][]) => pages.map((lines, i) => ({ page: i + 1, top: 90 / PAGE.height, bottom: (100 + (lines.length - 1) * 14 + 3) / PAGE.height }))
-/** Between a line and the next, where the backend cuts rows: the page from 0 plus how far down it. */
-const below = (page: number, line: number) => page + (100 + line * 14 + 3.7) / PAGE.height
-const row = (before: [number, number], after: [number, number], changeId: number | null = null) => ({ before: { from: before[0], to: before[1] }, after: { from: after[0], to: after[1] }, changeId })
-
-const version = (versionNo: number, over: object = {}) => ({
-  id: `v${versionNo}`, guidelineId: ID, versionNo, label: null, origin: 'website', archivedAt: null, preparing: false, sourceUrl: 'https://regulator.test/code.pdf', fileName: 'code.pdf',
-  pageCount: versionNo === 1 ? 4 : 5, fileSize: 120_000, changeCounts: versionNo === 1 ? null : { added: 1, removed: 0, modified: 1, moved: 0 },
-  reviewedAt: versionNo === 1 ? '2026-01-01T00:00:00Z' : null, createdBy: null, createdAt: `2026-0${versionNo}-01T09:00:00Z`, ...over,
-})
-const source = {
-  guidelineId: ID, url: 'https://regulator.test/guidelines', mode: 'link', documentUrl: 'https://regulator.test/code.pdf', documentLabel: 'The code (PDF)',
-  frequency: 'weekly', nextCheckAt: '2027-01-01T00:00:00Z', lastCheckedAt: '2026-02-01T09:00:00Z', lastStatus: 'new_version', lastDetail: 'The document changed. A new version was saved.',
-}
-const comparison = {
-  before: version(1), after: version(2), unjudged: 1, canAsk: true, counts: { added: 1, removed: 0, modified: 1, moved: 0 },
-  anchors: [{ before: 0.2, after: 0.2 }, { before: 0.9, after: 0.9 }, { before: 1.1, after: 2.1 }, { before: 1.9, after: 2.9 }, { before: 2.1, after: 3.1 }, { before: 3.9, after: 4.9 }],
-  changes: [
-    {
-      id: 1, type: 'added', clause: null, parts: [{ op: 'added', text: 'A new page about location sharing.' }], before: null, after: { page: 2, text: 'A new page about location sharing.', rects: [lineBox(2, 0)] }, meaning: null,
-      // In the older edition the page would come after the last line of page 1.
-      carets: [{ side: 'before', page: 1, x: 340 / PAGE.width, y: (100 + 39 * 14 - 10) / PAGE.height, h: 13 / PAGE.height }],
-    },
-    {
-      id: 2, type: 'modified', clause: '3.1',
-      parts: [{ op: 'same', text: 'Accounts of children must be' }, { op: 'removed', text: 'reviewed.' }, { op: 'added', text: 'private.' }],
-      before: { page: 3, text: 'Accounts of children must be reviewed.', rects: [lineBox(3, LINE)] },
-      after: { page: 4, text: 'Accounts of children must be private.', rects: [lineBox(4, LINE)] },
-      meaning: { direction: 'stricter', reason: 'It asks for private accounts, not only a review.', by: 'ai' },
-      carets: [],
-    },
-  ],
-  rows: [
-    row([0, 1], [0, 1]),
-    row([1, 1], [1, 2], 1), // the page only the newer edition has
-    row([1, 2], [2, 3]),
-    row([2, below(2, LINE - 1)], [3, below(3, LINE - 1)]),
-    row([below(2, LINE - 1), below(2, LINE)], [below(3, LINE - 1), below(3, LINE)], 2), // the reworded line
-    row([below(2, LINE), 4], [below(3, LINE), 5]),
-  ],
-  textBoxes: { before: textBoxes(oldPages), after: textBoxes(newPages) },
-}
-
-const update = {
-  id: 's1', versionId: 'v2', kind: 'edit', itemId: `${ID}-a1`, reference: '3.1', category: 'Accounts', severity: 'major',
-  changes: [{ clause: '3.1', before: 'Accounts of children must be reviewed.', after: 'Accounts of children must be private.', parts: comparison.changes[1].parts, direction: 'stricter', reason: 'It asks for private accounts, not only a review.' }],
-  oldQuestion: 'Are accounts of children reviewed?', question: 'Are accounts of children private?', oldClauseText: 'Accounts of children must be reviewed.', clauseText: 'Accounts of children must be private.',
-  writtenBy: 'ai', status: 'pending', decidedAt: null, createdAt: '2026-02-01T09:00:00Z',
-}
-const notice = { id: 'n1', kind: 'new_version', title: `New version of ${GUIDELINE.guidelineName}`, body: '1 added, 1 reworded.\n1 checklist update waits for your decision.', link: `/guidelines/${ID}/compare?from=v1&to=v2`, readAt: null as string | null, createdAt: '2026-02-01T09:00:00Z' }
-const known = { guidelineId: ID, title: 'The online safety code', publisher: 'The Regulator', url: 'https://regulator.test/guidelines', words: ['online safety'], note: null }
-
-const question = (itemId: string, itemDescription: string) => ({
-  itemId, itemDescription, category: 'Accounts', severity: 'major', reference: '3.1', itemName: null, helpText: null, answerOptions: null,
-  verbatimClauseText: null, itemCode: null, rowType: null, evidenceSource: null,
-})
-const savedVersion = (id: string, number: string, changes: object | null) =>
-  ({ id, number, createdAt: '2026-02-01T09:00:00Z', createdBy: 'Ada Admin', basedOn: { versionNo: 1, label: null, deleted: false }, restoredFrom: null, itemCount: 1, changes })
-
-async function installTrackingStub(page: Page) {
-  let checklist = { versions: [savedVersion('c10', '1.0', null)], draft: null as object | null, next: '1.1' }
-  let draft = { current: '1.0', next: '1.1', items: [{ ...question('a1', 'Are accounts of children reviewed?'), status: 'same' }], removed: [], categories: ['Accounts'], changes: { added: 0, edited: 0, removed: 0 }, hasChanges: false }
-  let updates = [update]
-  let notices = [notice]
-  const accepted: unknown[] = []
-  let state = { source, versions: [version(2), version(1)], checks: [{ id: 'c1', trigger: 'schedule', status: 'new_version', detail: source.lastDetail, versionId: 'v2', checkedAt: source.lastCheckedAt }] }
-  const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-  await page.route('**/api/**', async (route) => {
-    const request = route.request()
-    const path = new URL(request.url()).pathname.replace(/^\/api/, '')
-    const at = `${request.method()} ${path}`
-    if (at === 'GET /guidelines/items') return json(route, [])
-    if (path.startsWith('/notifications')) {
-      if (request.method() === 'POST') notices = notices.map((n) => ({ ...n, readAt: '2026-02-02T00:00:00Z' }))
-      return json(route, { notifications: notices, unread: notices.filter((n) => n.readAt === null).length })
-    }
-    const own = [`/guidelines/${ID}/versions`, `/guidelines/${ID}/compare`, `/guidelines/${ID}/checklist-updates`, `/guidelines/${ID}/checklist-versions`, `/guidelines/${ID}/checklist-draft`]
-    if (!path.includes('tracking') && !own.some((start) => path.startsWith(start))) return route.fallback()
-    if (at === 'GET /guideline-tracking/known-sources') return json(route, [known])
-    if (at === `GET /guidelines/${ID}/checklist-versions`) return json(route, checklist)
-    if (at === `GET /guidelines/${ID}/checklist-draft`) return json(route, draft)
-    if (at === `PATCH /guidelines/${ID}/checklist-draft/items/a1`) {
-      const { itemDescription } = request.postDataJSON() as { itemDescription: string }
-      draft = { ...draft, items: [{ ...question('a1', itemDescription), status: 'edited' }], changes: { added: 0, edited: 1, removed: 0 }, hasChanges: true }
-      return json(route, draft)
-    }
-    if (at === `POST /guidelines/${ID}/checklist-draft/save`) {
-      checklist = { versions: [savedVersion('c11', '1.1', { added: 0, edited: 1, removed: 0 }), ...checklist.versions], draft: null, next: '1.2' }
-      draft = { ...draft, current: '1.1', next: '1.2', items: draft.items.map((i) => ({ ...i, status: 'same' })), changes: { added: 0, edited: 0, removed: 0 }, hasChanges: false }
-      return json(route, { saved: { id: 'c11', number: '1.1' }, list: checklist })
-    }
-    if (at === `GET /guidelines/${ID}/checklist-updates`) return json(route, { suggestions: updates })
-    if (at === `POST /guidelines/${ID}/checklist-updates`) return json(route, { found: updates.length, problem: null, suggestions: updates })
-    if (at === `POST /guidelines/${ID}/checklist-updates/s1/accept`) {
-      accepted.push(request.postDataJSON())
-      updates = updates.map((u) => ({ ...u, status: 'accepted', decidedAt: '2026-02-03T00:00:00Z' }))
-      return json(route, { suggestions: updates })
-    }
-    if (at === `POST /guidelines/${ID}/compare/explain`) {
-      const changes = comparison.changes.map((c) => ({ ...c, meaning: c.meaning ?? { direction: 'stricter', reason: 'It adds a page of duties.', by: 'ai' } }))
-      return json(route, { ...comparison, changes, unjudged: 0, problem: null })
-    }
-    if (at === 'GET /guideline-tracking') {
-      const unreviewed = state.versions.some((v) => v.reviewedAt === null)
-      return json(route, [{ guidelineId: ID, versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: source.url, frequency: source.frequency, nextCheckAt: source.nextCheckAt, lastStatus: 'new_version', lastDetail: source.lastDetail, lastCheckedAt: source.lastCheckedAt, unreviewed, pendingUpdates: updates.filter((u) => u.status === 'pending').length }])
-    }
-    if (at === `GET /guidelines/${ID}/tracking`) return json(route, state)
-    if (at === `GET /guidelines/${ID}/compare`) return json(route, comparison)
-    if (at === `GET /guidelines/${ID}/versions/v1/file`) return route.fulfill({ contentType: 'application/pdf', body: pdf(oldPages) })
-    if (at === `GET /guidelines/${ID}/versions/v2/file`) return route.fulfill({ contentType: 'application/pdf', body: pdf(newPages) })
-    if (at === `PATCH /guidelines/${ID}/versions/v2`) {
-      state = { ...state, versions: [version(2, { reviewedAt: '2026-02-02T00:00:00Z' }), version(1)] }
-      return json(route, { state })
-    }
-    return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"unstubbed"}' })
-  })
-  return { accepted }
-}
 
 /** How much of a place on a page is printed on, read from the drawing itself. */
 async function inkUnder(page: Page, mark: Locator): Promise<number> {
@@ -212,7 +80,7 @@ for (const width of [390, 1024]) {
     await page.setViewportSize({ width, height: 900 })
     await installCoreStub(page)
     await installTrackingStub(page)
-    const quiet = { guidelineId: ID, versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: source.url, frequency: source.frequency, nextCheckAt: source.nextCheckAt, lastStatus: 'new_version', lastDetail: source.lastDetail, lastCheckedAt: source.lastCheckedAt, unreviewed: false, pendingUpdates: 0 }
+    const quiet = { guidelineId: ID, versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: source.url, frequency: source.frequency, nextCheckAt: source.nextCheckAt, lastStatus: 'new_version', lastDetail: source.lastDetail, lastCheckedAt: source.lastCheckedAt, unreviewed: false, waitingPdfs: 0 }
     await page.route((url) => url.pathname === '/api/guideline-tracking', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([quiet]) }))
     await seedCoreSession(page, ADMIN)
     await page.goto('/guidelines')
@@ -274,14 +142,12 @@ test('on a phone with whole pages one document shows at a time, and picking a ch
   await wholePages(page)
   await expect(pane(page, 'Version 2')).toBeVisible()
   await expect(pane(page, 'Version 1')).toBeHidden()
-  await page.getByRole('button', { name: 'Changes (2)' }).click()
-  await expect(page.getByRole('tab', { name: 'Rule changes (2)' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('tab', { name: 'Wording changes (0)' })).toBeVisible()
-  await page.getByRole('list', { name: 'Rule changes' }).getByRole('button').first().click()
+  await page.getByRole('button', { name: 'Next change' }).click()
+  await page.getByRole('button', { name: 'Next change' }).click()
   const newer = pane(page, 'Version 2')
   await expect(newer.locator('[data-change="2"] span')).toBeVisible()
   await expect.poll(() => isInside(newer.locator('[data-change="2"] span'), newer)).toBe(true)
-  await page.getByRole('button', { name: 'Older', exact: true }).click()
+  await page.getByRole('button', { name: 'Show in the older version' }).click()
   const older = pane(page, 'Version 1')
   await expect.poll(() => isInside(older.locator('[data-change="2"] span'), older)).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
@@ -309,6 +175,8 @@ test('the versions open lined up: a gap where the older one lacks a page, and th
 
   // After the gap, page 2 of the older edition and page 3 of the newer start level.
   const [left, right] = [column(page, 2, 'before').locator('[data-slice="2"]'), column(page, 2, 'after').locator('[data-slice="3"]')]
+  // Only what is near the screen is drawn, so scroll towards it first.
+  await linedUp(page).evaluate((e) => { e.scrollTop = 1200 })
   await left.scrollIntoViewIfNeeded()
   await expect(left).toHaveAttribute('data-status', 'drawn')
   expect(Math.abs((await left.boundingBox())!.y - (await right.boundingBox())!.y)).toBeLessThan(1)
@@ -356,26 +224,15 @@ test('on a phone the versions line up one at a time, with the gap in the older o
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-test('a notice leads to the comparison, which explains the changes, and on to the checklist update', async ({ page }) => {
+test('a notice leads to the comparison', async ({ page }) => {
   await installCoreStub(page)
-  const stub = await installTrackingStub(page)
+  await installTrackingStub(page)
   await seedCoreSession(page, ADMIN)
   await page.goto('/dashboard')
   await page.getByRole('button', { name: 'Notifications, 1 unread' }).click()
   await page.getByRole('dialog', { name: 'Notifications' }).getByRole('link', { name: /New version of/ }).click()
   await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible()
-  await expect(page.getByRole('tab', { name: 'Rule changes (2)' })).toHaveAttribute('aria-selected', 'true')
-  await page.getByRole('button', { name: 'Explain 1 change with AI' }).click()
-  await expect(page.getByRole('list', { name: 'Rule changes' })).toContainText('It adds a page of duties.')
-  await expect(page.getByRole('list', { name: 'Not checked yet' })).toHaveCount(0)
-
-  await page.getByRole('button', { name: 'Find checklist updates' }).click()
-  const card = page.getByRole('article', { name: /Change item 3\.1/ })
-  await expect(card.getByLabel('New question')).toHaveValue('Are accounts of children private?')
-  await card.getByLabel('New question').fill('Is every account of a child private?')
-  await card.getByRole('button', { name: 'Update the checklist' }).click()
-  await expect(page.getByRole('status')).toContainText('Added to your draft.')
-  expect(stub.accepted).toEqual([{ question: 'Is every account of a child private?' }])
+  await expect(page.getByTestId('position')).toHaveText('2 changes')
 })
 
 test('an admin edits a checklist question and saves it as checklist v1.1', async ({ page }) => {
@@ -398,7 +255,7 @@ test('an admin edits a checklist question and saves it as checklist v1.1', async
 })
 
 for (const width of [390, 820, 1440]) {
-  test(`the websites, the updates and the notices fit a screen ${width} wide`, async ({ page }) => {
+  test(`the websites, the checklist and the notices fit a screen ${width} wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
     await installCoreStub(page)
     await installTrackingStub(page)
@@ -413,11 +270,12 @@ for (const width of [390, 820, 1440]) {
     const box = (await panel.boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(width)
+    // The address of the old suggestions page leads to the checklist.
     await page.goto(`/guidelines/${ID}/updates`)
-    await expect(page.getByRole('article')).toHaveCount(1)
+    await expect(page.getByRole('heading', { name: 'Edit checklist' })).toBeVisible()
     await fits()
     await page.goto(`/guidelines/${ID}/versions`)
-    await expect(page.getByRole('region', { name: 'Checklist updates' })).toContainText('1 checklist update waits')
+    await expect(page.getByRole('button', { name: 'Upload new version' })).toBeVisible()
     await fits()
   })
 }
@@ -429,5 +287,5 @@ test('a link from an email opens after the sign-in', async ({ page }) => {
   await page.getByLabel('Email').fill(ADMIN.userEmail)
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: /sign in/i }).click()
-  await expect(page.getByRole('dialog', { name: 'Upload a version' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Upload new version' })).toBeVisible()
 })

@@ -6,18 +6,19 @@ import { createBrevoMailer } from '../notifications/email.js'
 import { createNotifier } from '../notifications/notifier.js'
 import { createNotificationRouter } from '../notifications/routes.js'
 import { createSupabaseNotificationRepository } from '../notifications/supabaseRepository.js'
+import { runCreate } from '../checklistUpdate/create.js'
+import { createUpdateJobs, type UpdateJobs } from '../checklistUpdate/jobs.js'
+import { runUpdate } from '../checklistUpdate/run.js'
+import { createSupabaseUpdateRepository } from '../checklistUpdate/supabaseRepository.js'
 import { createArchive, withArchive } from './archive.js'
-import { createAskGroq } from './askGroq.js'
-import { createChecklistVersions, withChecklistDraft } from './checklistVersions.js'
+import { createChecklistVersions } from './checklistVersions.js'
 import { createFollowUp } from './followUp.js'
 import { createNewsSearch } from './newsSearch.js'
 import { createNewsWatch } from './newsWatch.js'
-import { createReview } from './review.js'
 import { createTrackingRouter } from './routes.js'
 import { createScheduler, DEFAULT_TICK_MS } from './scheduler.js'
 import { createSupabaseChecklistVersions } from './supabaseChecklistVersions.js'
 import { createSupabaseDocumentStore, createSupabaseTrackingRepository } from './supabaseRepository.js'
-import { createSupabaseReviewRepository } from './supabaseReview.js'
 import { createTracker, type GuidelineLibrary, type Tracker } from './tracker.js'
 import { createWebReader, type WebReader } from './webDocument.js'
 
@@ -45,8 +46,8 @@ function createReader(env: Env): WebReader {
 }
 
 /**
- * Guideline tracking: watches where a guideline is published, keeps every version of it, compares them, and passes on
- * what changed: to the checklist as suggestions, and to people as notices.
+ * Guideline tracking: watches where a guideline is published, keeps every version of it, compares them, and tells
+ * people what changed.
  * Importing this file opens no connection and starts no browser. GUIDELINE_TRACKING_SCHEDULE=off leaves out
  * the scheduled checks; checks by hand still work.
  */
@@ -60,13 +61,22 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
     files: createSupabaseDocumentStore(db),
     web: createReader(env),
     library,
+    pdfGuard: { assertPdfFree: (versionId) => updates.assertPdfFree(versionId) },
     // In the background: both look after their own failures.
-    events: { newVersion: (version) => void followUp.newVersion(version), trouble: (trouble) => void followUp.trouble(trouble), possibleVersion: (possible) => void followUp.possibleVersion(possible) },
+    events: { newVersion: (version) => void followUp.newVersion(version), trouble: (trouble) => void followUp.trouble(trouble), foundPdfs: (news) => void followUp.foundPdfs(news) },
   })
-  // Admin edits and accepted suggestions collect in a draft; the library changes only when a version is saved.
-  const versions = createChecklistVersions({ repo: createSupabaseChecklistVersions(db), tracking: repo })
-  const review = createReview({ repo: withChecklistDraft(createSupabaseReviewRepository(db), versions), compare: tracker.compare, ask: createAskGroq(env) })
-  const followUp = createFollowUp({ repo, review, people, notifier, versions })
+  // Admin edits collect in a draft; the library changes only when a version is saved.
+  const versions = createChecklistVersions({ repo: createSupabaseChecklistVersions(db), tracking: repo, guard: { assertEditable: (guidelineId, what) => updates.assertEditable(guidelineId, what) } })
+  const updates: UpdateJobs = createUpdateJobs({
+    repo: createSupabaseUpdateRepository(db),
+    versions,
+    listPdfs: repo.listVersions,
+    textOf: tracker.textOf,
+    apiKey: () => env.CLAUDE_API_KEY?.trim() ?? '',
+    update: runUpdate,
+    create: runCreate,
+  })
+  const followUp = createFollowUp({ repo, people, notifier })
   const newsWatch = createNewsWatch({ repo, people, notifier, search: createNewsSearch(env) })
   const scheduler = createScheduler({
     async runDue() {
@@ -74,12 +84,13 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
       const checked = scheduled ? await tracker.runDue() : 0
       // Also without scheduled checks: an upload or a check by hand can be cut off too.
       await followUp.catchUp()
+      await updates.stopLost()
       if (scheduled) await newsWatch.runDue()
       return checked
     },
   }, tickOf(env))
   const router = Router()
-  router.use(createNotificationRouter(people), createTrackingRouter(tracker, review, versions))
+  router.use(createNotificationRouter(people), createTrackingRouter(tracker, versions, updates))
   return {
     router,
     start: () => scheduler.start(),

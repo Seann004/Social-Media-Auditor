@@ -10,10 +10,10 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   checkNow: vi.fn(),
   previewAddress: vi.fn(),
   trackAddress: vi.fn(),
+  setFrequency: vi.fn(),
   previewNewAddress: vi.fn(),
   trackNewGuideline: vi.fn(),
   uploadVersion: vi.fn(),
-  dismissPossible: vi.fn(),
 }))
 
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
@@ -26,7 +26,7 @@ const api = vi.mocked(trackingApi)
 const guideline = (id: string, name: string, over = {}) => ({ id, name, shortName: id, version: '1', description: '', source: '', categories: [], itemCount: 3, lastUpdated: '', ...over })
 const overview = (guidelineId: string, over: Partial<GuidelineOverview> = {}): GuidelineOverview => ({
   guidelineId, versionCount: 2, latestVersionNo: 2, latestLabel: null, tracked: true, url: `https://www.${guidelineId.toLowerCase()}.test/code`, frequency: 'weekly',
-  nextCheckAt: '2030-03-08T09:00:00Z', lastStatus: 'unchanged', lastDetail: 'No change since the last version.', lastCheckedAt: '2026-03-01T09:00:00Z', unreviewed: false, pendingUpdates: 0, possible: null, ...over,
+  nextCheckAt: '2030-03-08T09:00:00Z', lastStatus: 'unchanged', lastDetail: 'No change since the last version.', lastCheckedAt: '2026-03-01T09:00:00Z', unreviewed: false, waitingPdfs: 0, ...over,
 })
 const known = { guidelineId: 'G3', title: 'The Risk Code', publisher: 'The Commission', url: 'https://commission.test/risk.pdf', words: ['risk mitigation code'], note: null }
 
@@ -58,7 +58,7 @@ beforeEach(() => {
   reloadLibrary.mockResolvedValue(undefined)
   // G3 has a saved version, but nobody added its website.
   api.fetchOverview.mockResolvedValue([
-    overview('G1', { unreviewed: true, pendingUpdates: 2 }), overview('G2', { lastStatus: 'failed', lastDetail: REFUSED }),
+    overview('G1', { unreviewed: true }), overview('G2', { lastStatus: 'failed', lastDetail: REFUSED }),
     overview('G3', { tracked: false, url: null, frequency: null, nextCheckAt: null, lastStatus: null, lastDetail: null, lastCheckedAt: null, versionCount: 1, latestVersionNo: 1 }),
   ])
   api.fetchKnownSources.mockResolvedValue([known])
@@ -72,7 +72,6 @@ describe('WebsitesPage', () => {
     expect(first).toHaveTextContent('New version')
     expect(first).toHaveTextContent('Version 2')
     expect(first).toHaveTextContent('Every week')
-    expect(within(first).getByRole('link', { name: '2 checklist updates' })).toHaveAttribute('href', '/guidelines/G1/updates')
     const blocked = await row('Privacy Code')
     expect(blocked).toHaveTextContent('Could not check')
     expect(blocked).toHaveTextContent(REFUSED)
@@ -116,6 +115,14 @@ describe('WebsitesPage', () => {
     expect(api.checkNow).toHaveBeenCalledWith('G2')
     expect(await screen.findByRole('status')).toHaveTextContent('Privacy Code: No change since the last version.')
     expect(api.fetchOverview).toHaveBeenCalledTimes(2)
+  })
+
+  it('changes how often one website is checked', async () => {
+    api.setFrequency.mockResolvedValue({ state: state() })
+    const user = open()
+    await user.selectOptions(await within(await row('Privacy Code')).findByRole('combobox', { name: 'How often Privacy Code is checked' }), 'Only when I check')
+    expect(api.setFrequency).toHaveBeenCalledWith('G2', 'manual')
+    await waitFor(() => expect(api.fetchOverview).toHaveBeenCalledTimes(2))
   })
 
   it('checks all tracked websites one after another, and goes on when one fails', async () => {
@@ -196,19 +203,26 @@ describe('WebsitesPage', () => {
       expect(api.previewAddress).not.toHaveBeenCalled()
     })
 
-    it('creates one for a website that keeps the app out, with reminders', async () => {
-      api.previewNewAddress.mockResolvedValue({ kind: 'blocked', url: NEW_PDF, reason: REFUSED })
-      api.trackNewGuideline.mockResolvedValue({ guidelineId: 'G9', check: check({ status: 'failed', detail: REFUSED }), state: state() })
+    it.each([
+      ['a new guideline', 'Open the Generator', '/generator'],
+      ['a guideline in the library', 'Upload the PDF instead', '/guidelines/G3/versions?upload=1'],
+    ])('does not add a website that keeps the app out, for %s', async (_, link, to) => {
+      const blocked = { kind: 'blocked' as const, url: NEW_PDF, problem: 'refused' as const, reason: REFUSED }
+      api.previewNewAddress.mockResolvedValue(blocked)
+      api.previewAddress.mockResolvedValue(blocked)
       const { user, dialog } = await start()
-      await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
-      await user.type(dialog.getByLabelText('Name of the guideline'), 'New Code')
+      if (to === '/generator') {
+        await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
+        await user.type(dialog.getByLabelText('Name of the guideline'), 'New Code')
+      } else await user.selectOptions(dialog.getByLabelText('Guideline'), 'G3')
       await user.click(dialog.getByRole('button', { name: 'Next' }))
       const step = within(screen.getByRole('dialog', { name: 'Track a web address' }))
       await user.type(step.getByLabelText('Web address'), NEW_PDF)
       await user.click(step.getByRole('button', { name: 'Open address' }))
-      await user.click(await step.findByRole('button', { name: 'Track with reminders' }))
-      expect(api.trackNewGuideline).toHaveBeenCalledWith('New Code', expect.objectContaining({ url: NEW_PDF, evenIfBlocked: true }))
-      expect(await screen.findByRole('status')).toHaveTextContent(`New Code is added. ${REFUSED} You will get a reminder to look at the website by hand.`)
+      expect(await step.findByRole('alert')).toHaveTextContent('It was not added')
+      expect(step.getByRole('link', { name: link })).toHaveAttribute('href', to)
+      expect(api.trackNewGuideline).not.toHaveBeenCalled()
+      expect(api.trackAddress).not.toHaveBeenCalled()
     })
 
     it('keeps the dialog open with the reason when the server refuses', async () => {
@@ -248,6 +262,8 @@ describe('WebsitesPage', () => {
 
   it('lets a head auditor look, not change', async () => {
     open('head_auditor')
+    expect(await within(await row('Children Code')).findByText('Every week')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
     expect(await within(await row('Children Code')).findByText('New version')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Add|Check|Track|Upload/ })).not.toBeInTheDocument()
     expect(api.fetchKnownSources).not.toHaveBeenCalled()
@@ -284,64 +300,23 @@ describe('WebsitesPage', () => {
     expect(await within(await row('Children Code')).findByText('New version')).toBeInTheDocument()
   })
 
-  describe('a possible new version', () => {
-    const possible = { url: 'https://www.g2.test/code-v3-draft.pdf', label: 'Privacy Code version 3 draft', share: 0.32, foundAt: '2026-12-26T08:00:00Z' }
+  describe('PDFs that wait for a decision', () => {
     beforeEach(() => {
-      api.fetchOverview.mockResolvedValue([overview('G1'), overview('G2', { possible })])
+      api.fetchOverview.mockResolvedValue([overview('G1'), overview('G2', { waitingPdfs: 3 })])
     })
 
-    it('is shown on its website, with the PDF and how much it keeps, and counts as needing a look', async () => {
-      open()
-      const it2 = await row('Privacy Code')
-      expect(await within(it2).findByText('Possible new version')).toBeInTheDocument()
-      expect(within(it2).getByRole('link', { name: /Privacy Code version 3 draft/ })).toHaveAttribute('href', possible.url)
-      expect(within(it2).getByRole('link', { name: /Privacy Code version 3 draft/ })).toHaveAttribute('target', '_blank')
-      expect(it2).toHaveTextContent("keeps 32% of the current version's text")
-      expect(await row('Children Code')).not.toHaveTextContent('Possible new version')
-      expect(within(screen.getByRole('group', { name: 'Which websites' })).getByRole('button', { name: /^Needs a look 1/ })).toBeInTheDocument()
+    it.each(['admin', 'head_auditor'] as const)('are counted on their website, with the way to them (%s)', async (role) => {
+      open(role)
+      const link = await within(await row('Privacy Code')).findByRole('link', { name: '3 PDFs to look at' })
+      expect(link).toHaveAttribute('href', '/guidelines/G2/versions')
+      expect(await row('Children Code')).not.toHaveTextContent('to look at')
     })
 
-    it('Accept follows that PDF through the tracking, says what was found, and the box goes', async () => {
-      api.trackAddress.mockResolvedValue({ check: check({ status: 'new_version', detail: 'The document changed. A new version was saved.' }), state: state() })
+    it('make the website one that needs a look', async () => {
       const user = open()
-      const it2 = await row('Privacy Code')
-      api.fetchOverview.mockResolvedValue([overview('G1'), overview('G2')])
-      await user.click(await within(it2).findByRole('button', { name: 'Accept' }))
-      expect(api.trackAddress).toHaveBeenCalledWith('G2', { url: 'https://www.g2.test/code', mode: 'link', documentUrl: possible.url, frequency: 'weekly' })
-      expect(await screen.findByRole('status')).toHaveTextContent('Privacy Code: The document changed. A new version was saved.')
-      await waitFor(() => expect(screen.queryByText('Possible new version')).not.toBeInTheDocument())
-    })
-
-    it('Not this one forgets it, and the box goes', async () => {
-      api.dismissPossible.mockResolvedValue({ state: state() })
-      const user = open()
-      const it2 = await row('Privacy Code')
-      api.fetchOverview.mockResolvedValue([overview('G1'), overview('G2')])
-      await user.click(await within(it2).findByRole('button', { name: 'Not this one' }))
-      expect(api.dismissPossible).toHaveBeenCalledWith('G2')
-      await waitFor(() => expect(screen.queryByText('Possible new version')).not.toBeInTheDocument())
-    })
-
-    it('says why when a button fails, and keeps the box', async () => {
-      api.dismissPossible.mockRejectedValue(new Error('The server did not answer.'))
-      const user = open()
-      await user.click(await within(await row('Privacy Code')).findByRole('button', { name: 'Not this one' }))
-      expect(await screen.findByRole('status')).toHaveTextContent('Privacy Code: The server did not answer.')
-      expect(screen.getByText('Possible new version')).toBeInTheDocument()
-    })
-
-    it('is shown to a head auditor without the buttons', async () => {
-      open('head_auditor')
-      const it2 = await row('Privacy Code')
-      expect(await within(it2).findByText('Possible new version')).toBeInTheDocument()
-      expect(within(it2).queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
-      expect(within(it2).queryByRole('button', { name: 'Not this one' })).not.toBeInTheDocument()
-    })
-
-    it('lets its buttons wrap under the text on a narrow screen', async () => {
-      open()
-      const box = await within(await row('Privacy Code')).findByRole('group', { name: 'Possible new version' })
-      expect(box.className).toMatch(/flex-wrap/)
+      await within(await row('Privacy Code')).findByText('3 PDFs to look at')
+      await user.click(screen.getByRole('button', { name: /^Needs a look 1/ }))
+      expect(screen.getAllByRole('listitem').map((r) => r.getAttribute('aria-label'))).toEqual(['Privacy Code'])
     })
   })
 })

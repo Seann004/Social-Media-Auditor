@@ -106,6 +106,8 @@ export interface TextBox {
 export interface Comparison {
   changes: readonly Change[]
   counts: Record<ChangeType, number>
+  /** How much of the older text is still in its place, from 0 to 1. Low when the document was largely rewritten. */
+  inPlace: number
   anchors: readonly Anchor[]
   /** Both documents cut into rows between their lines, in reading order, from start to end. */
   rows: readonly AlignedRow[]

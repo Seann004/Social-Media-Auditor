@@ -85,31 +85,58 @@ describe('copies from the Internet Archive', () => {
   })
 })
 
-describe('tracking a website that was just found to refuse', () => {
-  let visits: number
-  beforeEach(() => {
-    visits = 0
-    pages.set(FILE, () => { visits += 1; return fails('refused')() })
-  })
-  const anyway = (over = {}) => track({ evenIfBlocked: true, ...over })
+describe('the first check decides', () => {
+  const nothingSaved = async () => expect(await tracker.state(G)).toEqual({ source: null, versions: [], checks: [] })
 
-  it('is saved at once, without knocking on the same door again', async () => {
-    expect((await tracker.preview(G, FILE)).kind).toBe('blocked')
-    expect(await anyway()).toMatchObject({ status: 'failed', detail: 'It went wrong (refused).' })
-    expect(visits).toBe(1)
-    expect((await tracker.state(G)).source).toMatchObject({ url: FILE, nextCheckAt: '2026-12-15T08:00:00.000Z' })
+  it.each(['refused', 'unreachable'] as const)('does not add a website that is %s, saves nothing, and says why', async (problem) => {
+    pages.set(FILE, fails(problem))
+    expect(await tracker.preview(G, FILE)).toEqual({ kind: 'blocked', url: FILE, problem, reason: `It went wrong (${problem}).` })
+    await expect(track()).rejects.toMatchObject({ name: 'WebsiteError', problem, message: `It went wrong (${problem}).` })
+    await nothingSaved()
+    expect(troubles).toEqual([])
   })
 
-  it('visits it when that was a while ago, or was about another address', async () => {
-    await tracker.preview(G, FILE)
-    later('2026-12-14T08:20:00.000Z')
-    await anyway()
-    expect(visits).toBe(2)
-    await tracker.preview(G, FILE)
+  it('ignores an old page that still asks for reminders', async () => {
+    pages.set(FILE, fails('refused'))
+    await expect(track({ evenIfBlocked: true })).rejects.toThrow(/refused/)
+    await nothingSaved()
+  })
+
+  it('accepts an archive copy of 10 days, and rejects one of 31 days', async () => {
+    pdfAt(V1, '2026-11-13T07:59:00.000Z')
+    const old = /refused.*Internet Archive \(13 November 2026\) is more than 30 days old/
+    expect(await tracker.preview(G, FILE)).toMatchObject({ kind: 'blocked', problem: 'refused', reason: expect.stringMatching(old) })
+    await expect(track()).rejects.toMatchObject({ problem: 'refused', message: expect.stringMatching(old) })
+    await nothingSaved()
+    pdfAt(V1, '2026-12-04T08:00:00.000Z')
+    expect((await track()).status).toBe('first_version')
+  })
+
+  it('rejects an old archive copy of a website that only did not answer as unreachable', async () => {
+    pages.set(FILE, () => ({ kind: 'pdf', url: FILE, bytes: V1, archivedAt: '2026-06-01T08:00:00.000Z', because: 'unreachable' }))
+    await expect(track()).rejects.toMatchObject({ problem: 'unreachable', message: expect.stringMatching(/did not answer/) })
+  })
+
+  it('rejects a website whose newest copy is older than the version uploaded here', async () => {
+    await tracker.upload(G, { bytes: V2, fileName: 'code.pdf', label: null }, 'admin-1')
+    pdfAt(V0, '2026-12-10T08:00:00.000Z')
+    await expect(track()).rejects.toThrow(/older than the latest version/)
+    expect(await tracker.state(G)).toMatchObject({ source: null, versions: [{ versionNo: 1, origin: 'upload' }], checks: [] })
+  })
+
+  it('keeps the website that is tracked when the new address refuses', async () => {
+    await track()
     pages.set(PAGE, fails('refused'))
-    await anyway({ url: PAGE })
-    await anyway()
-    expect(visits).toBe(4)
+    const before = (await tracker.state(G)).source
+    await expect(track({ url: PAGE })).rejects.toThrow(/refused/)
+    expect((await tracker.state(G)).source).toEqual(before)
+  })
+
+  it('does not track an address that is simply wrong', async () => {
+    pages.set(FILE, fails('other'))
+    await expect(track()).rejects.toThrow()
+    await expect(tracker.preview(G, FILE)).rejects.toThrow()
+    await nothingSaved()
   })
 })
 
@@ -129,11 +156,10 @@ describe('when the archive is only busy', () => {
     expect(troubles).toEqual([expect.objectContaining({ problem: 'refused' })])
   })
 
-  it('does so from the start, but never on its own when an admin checks by hand', async () => {
+  it('never tries on its own when an admin checks by hand', async () => {
+    await track({ frequency: 'manual' })
     pages.set(FILE, isBusy)
-    await track({ evenIfBlocked: true })
-    expect((await tracker.state(G)).source?.nextCheckAt).toBe('2026-12-14T09:00:00.000Z')
-    await track({ evenIfBlocked: true, frequency: 'manual' })
+    await tracker.check(G, 'manual')
     expect((await tracker.state(G)).source?.nextCheckAt).toBeNull()
   })
 })
@@ -148,9 +174,10 @@ describe('what an old copy must not undo', () => {
     pages.set(PAGE, listing([OLDER]))
     await track({ url: PAGE, mode: 'link', documentUrl: OLDER })
     pages.set(PAGE, listing([OLDER, FILE]))
-    expect((await tracker.check(G, 'schedule')).status).toBe('new_version')
-    pages.set(PAGE, listing([OLDER], '2026-12-01T00:00:00.000Z'))
     await tracker.check(G, 'schedule')
+    await tracker.useFound(G, (await tracker.foundPdfs(G))[0].id, 'newest', 'admin-1')
+    pages.set(PAGE, listing([OLDER], '2026-12-01T00:00:00.000Z'))
+    expect((await tracker.check(G, 'schedule')).status).toBe('unchanged')
     expect((await tracker.state(G)).source).toMatchObject({ documentUrl: FILE })
     pages.set(PAGE, listing([OLDER, FILE]))
     expect((await tracker.check(G, 'schedule')).status).toBe('unchanged')
@@ -188,51 +215,20 @@ describe('a website that only did not answer', () => {
   })
 })
 
-describe('a website that keeps the app out', () => {
-  it('keeps what is known of its documents when the same tracking is saved again', async () => {
-    const links = [{ url: FILE, label: 'Code' }, { url: 'https://regulator.test/fees.pdf', label: 'Fees' }]
-    pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Codes', documents: links }))
-    await track({ url: PAGE, mode: 'link', documentUrl: FILE })
-    const before = (await tracker.state(G)).source!
-    pages.set(PAGE, fails('unreachable'))
-    await track({ url: PAGE, mode: 'link', documentUrl: FILE, frequency: 'daily', evenIfBlocked: true })
-    expect((await tracker.state(G)).source).toMatchObject({ frequency: 'daily', documentLabel: 'Code', knownUrls: before.knownUrls })
-  })
-
-  it('is shown as blocked before tracking starts, and can be tracked for the reminders', async () => {
+describe('a website that was tracked before and now keeps the app out', () => {
+  it('stays, with a failed check and a reminder', async () => {
+    await track()
     pages.set(FILE, fails('refused'))
-    expect(await tracker.preview(G, FILE)).toEqual({ kind: 'blocked', url: FILE, reason: 'It went wrong (refused).' })
-    await expect(track()).rejects.toThrow(/refused/)
-    expect(await track({ evenIfBlocked: true })).toMatchObject({ status: 'failed' })
-    expect(await tracker.state(G)).toMatchObject({ source: { url: FILE, lastStatus: 'failed', nextCheckAt: '2026-12-15T08:00:00.000Z' }, versions: [] })
-    expect(troubles).toEqual([])
-    later('2026-12-15T08:00:00.000Z')
+    later('2026-12-21T08:00:00.000Z')
     await tracker.runDue()
+    expect(await tracker.state(G)).toMatchObject({ source: { url: FILE, lastStatus: 'failed', lastDetail: 'It went wrong (refused).', nextCheckAt: '2026-12-22T08:00:00.000Z' }, versions: [{ versionNo: 1 }] })
     expect(troubles).toEqual([{ guidelineId: G, url: FILE, problem: 'refused', reason: 'It went wrong (refused).' }])
   })
 
-  it('is tracked, and says why, when its only copy is older than the version uploaded here', async () => {
-    await tracker.upload(G, { bytes: V2, fileName: 'code.pdf', label: null }, 'admin-1')
-    pdfAt(V0, '2025-05-01T08:00:00.000Z')
-    expect(await track()).toMatchObject({ status: 'failed', detail: expect.stringMatching(/older than/i) })
-    expect(await tracker.state(G)).toMatchObject({
-      source: { url: FILE, lastStatus: 'failed', lastDetail: expect.stringMatching(/older than/i), nextCheckAt: '2026-12-15T08:00:00.000Z' },
-      versions: [{ versionNo: 1, origin: 'upload' }],
-    })
-  })
-
-  it('asks for the document when the address turns out to be a page', async () => {
-    pages.set(PAGE, fails('refused'))
-    await track({ url: PAGE, evenIfBlocked: true })
-    pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Codes', documents: [{ url: FILE, label: 'Code' }] }))
+  it('asks for the document when the address turns into a page', async () => {
+    await track()
+    pages.set(FILE, () => ({ kind: 'page', url: FILE, title: 'Codes', documents: [{ url: PAGE, label: 'Code' }] }))
     expect(await tracker.check(G, 'schedule')).toMatchObject({ status: 'failed', detail: expect.stringMatching(/web page, not a PDF.*choose the document/i) })
-    expect(troubles).toEqual([expect.objectContaining({ problem: 'failing' })])
-  })
-
-  it('still does not track an address that is simply wrong', async () => {
-    pages.set(FILE, fails('other'))
-    await expect(track({ evenIfBlocked: true })).rejects.toThrow()
-    await expect(tracker.preview(G, FILE)).rejects.toThrow()
   })
 })
 

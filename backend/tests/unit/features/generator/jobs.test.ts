@@ -5,6 +5,7 @@ import { WholeDocumentError, type WholeDocumentResult } from '../../../../src/fe
 /** The in-memory job store, with a pretend Claude run the test settles and a pretend clock. */
 const RESULT: WholeDocumentResult = {
   model: 'claude-sonnet-5-5',
+  answeredBy: 'claude-sonnet-5-5',
   items: [],
   categories: [],
   quotesNotFound: 0,
@@ -12,6 +13,15 @@ const RESULT: WholeDocumentResult = {
   inputTokens: 10,
   outputTokens: 5,
   costUsd: 0.0001,
+  quality: {
+    quotes: { found: 0, total: 0 },
+    severalThings: [],
+    repeats: [],
+    splitLists: [],
+    categories: { total: 0, oneItem: [] },
+    severity: { critical: 0, major: 0, minor: 0 },
+  },
+  review: { status: 'reviewed', answeredBy: null, checked: 0, split: 0, splitInto: 0, severitiesChanged: 0, ignored: 0 },
 }
 const INPUT = { text: 'Article 5. Providers must verify the age of every user.', platform: 'Social media' }
 

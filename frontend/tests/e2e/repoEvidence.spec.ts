@@ -21,6 +21,26 @@ async function panelOf(page: Page): Promise<Locator> {
 }
 
 test.describe('AI evidence from a code repository', () => {
+  for (const width of [390, 820, 1280]) {
+    test(`whole guidelines fold in the item list, ${width} wide`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await installStub(page, { withRun: false, twoGuidelines: true })
+      await seedSession(page, AUDITOR)
+      await page.goto(`/projects/${PROJECT_ID}`)
+      const panel = await panelOf(page)
+      await panel.getByRole('radio', { name: 'Code repository' }).check()
+      const second = panel.getByRole('button', { name: /Reporting Code/ })
+      await expect(second).toHaveAttribute('aria-expanded', 'false')
+      await expect(panel.getByRole('checkbox', { name: ITEMS[2].text })).toHaveCount(0)
+      await second.click()
+      await panel.getByRole('checkbox', { name: ITEMS[2].text }).check()
+      await second.press('Enter')
+      await expect(second).toHaveAttribute('aria-expanded', 'false')
+      await expect(panel.getByText('1 picked · 1 item')).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    })
+  }
+
   test('auditor saves a repository, picks items, runs, opens the code and accepts one suggestion', async ({ page }) => {
     const stub = await openAudit(page)
     const panel = await panelOf(page)

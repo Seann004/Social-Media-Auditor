@@ -3,7 +3,7 @@ import { ArrowsClockwiseIcon, PlusIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { useIsOpen } from '../../../hooks/useIsOpen'
 import { useStore } from '../../../store/useStore'
-import { checkNow, dismissPossible, messageOf, trackAddress } from '../api'
+import { checkNow, messageOf, setFrequency } from '../api'
 import AddWebsiteDialog from '../components/AddWebsiteDialog'
 import { ErrorNote } from '../components/Dialog'
 import { BackLink } from '../components/PageHeader'
@@ -16,7 +16,7 @@ import { useWebsites } from '../useWebsites'
 type Show = 'all' | 'look'
 type Named = { id: string; name: string }
 
-const needsLook = (o: GuidelineOverview | undefined): boolean => o !== undefined && (o.unreviewed || o.lastStatus === 'failed' || o.pendingUpdates > 0 || o.possible !== null)
+const needsLook = (o: GuidelineOverview | undefined): boolean => o !== undefined && (o.unreviewed || o.lastStatus === 'failed' || o.waitingPdfs > 0)
 const PASSES: Readonly<Record<Show, (o: GuidelineOverview | undefined) => boolean>> = { all: () => true, look: needsLook }
 const SHOW_LABEL: readonly [Show, string][] = [['all', 'All'], ['look', 'Needs a look']]
 
@@ -69,22 +69,6 @@ export default function WebsitesPage() {
     reload()
   }
 
-  /** Accept or Not this one, on a possible new version. */
-  async function decide({ id, name }: Named, accept: boolean) {
-    const o = overview?.get(id)
-    if (!o?.possible || !o.url || !o.frequency) return
-    setSaid(null)
-    setChecking({ id, at: 1, of: 1 })
-    const text = await (accept
-      ? trackAddress(id, { url: o.url, mode: 'link', documentUrl: o.possible.url, frequency: o.frequency }).then(({ check: c }) => c.detail ?? 'It is followed from now on.')
-      : dismissPossible(id).then(() => null)
-    ).catch((err: unknown) => messageOf(err))
-    if (!isOpen()) return
-    setChecking(null)
-    if (text) setSaid(`${name}: ${text}`)
-    reload()
-  }
-
   function tryAgain() {
     if (error) reload()
     if (hasNoLibrary) void loadLibrary()
@@ -132,8 +116,7 @@ export default function WebsitesPage() {
               {(g) => (
                 <WebsiteRow key={g.id} guideline={g} overview={overview.get(g.id)}
                   actions={isAdmin ? {
-                    onCheck: () => void check([g]), isChecking: checking?.id === g.id, disabled: checking !== null,
-                    onAccept: () => void decide(g, true), onDismiss: () => void decide(g, false),
+                    onCheck: () => void check([g]), onFrequency: async (frequency) => { await setFrequency(g.id, frequency); reload() }, isChecking: checking?.id === g.id, disabled: checking !== null,
                   } : null} />
               )}
             </List>

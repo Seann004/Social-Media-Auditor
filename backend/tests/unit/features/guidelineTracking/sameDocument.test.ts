@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readPdf } from '../../../../src/features/guidelineTracking/pdfText.js'
-import { judgeShare, sharedShare } from '../../../../src/features/guidelineTracking/sameDocument.js'
+import { isOlderEdition, judgeDocument, sharedShare } from '../../../../src/features/guidelineTracking/sameDocument.js'
 import { buildPdf, textPage } from '../../../fixtures/simplePdf.js'
 
 const read = (pages: string[][]) => readPdf(buildPdf(pages.map((lines) => textPage(lines))))
@@ -27,20 +27,19 @@ describe('sharedShare: how much of the saved version is still in the found PDF',
     const edition = [...GUIDELINE.slice(0, 4), 'Information about processing must be given in clear words that a child understands.', ...GUIDELINE.slice(5), 'Version 2.0 adopted after public consultation.']
     const share = sharedShare(await read([GUIDELINE]), await read([edition]))
     expect(share).toBeGreaterThan(0.8)
-    expect(judgeShare(share)).toBe('new_version')
   })
 
   it('is very little for a feedback letter that only quotes the title', async () => {
     const letter = ['Access Now response to the EDPB consultation', 'We welcome the Guidelines 03/2022 on deceptive design patterns in social media platform interfaces.', 'Our members ask the Board to go further on enforcement and on fines.', 'We remain available for any further exchange with the Board and its staff.']
     const share = sharedShare(await read([GUIDELINE]), await read([letter]))
     expect(share).toBeLessThan(0.15)
-    expect(judgeShare(share)).toBe('different')
   })
 
   it('is in between for a heavy rewrite that keeps about a third', async () => {
     const rewrite = [...GUIDELINE.slice(0, 3), 'Each platform shall appoint a design officer for its interfaces.', 'Annual reports on interface design are due every March to the authority.', 'Small platforms may follow a lighter procedure set out in the annex.', 'This replaces the earlier text of the guidelines in full.']
     const share = sharedShare(await read([GUIDELINE]), await read([rewrite]))
-    expect(judgeShare(share)).toBe('unsure')
+    expect(share).toBeGreaterThan(0.15)
+    expect(share).toBeLessThan(0.5)
   })
 
   it('does not change with case or punctuation', async () => {
@@ -61,9 +60,34 @@ describe('sharedShare: how much of the saved version is still in the found PDF',
   })
 })
 
-describe('judgeShare: the limits', () => {
-  it('counts half shared as a new version', () => expect(judgeShare(0.5)).toBe('new_version'))
-  it('counts just under half as unsure', () => expect(judgeShare(0.49)).toBe('unsure'))
-  it('counts exactly 15% as unsure', () => expect(judgeShare(0.15)).toBe('unsure'))
-  it('counts under 15% as a different document', () => expect(judgeShare(0.14)).toBe('different'))
+describe('judgeDocument: the limits', () => {
+  it.each([
+    ['likely', 0.5, 0.5, false],
+    ['likely', 0.9, 0.25, false],
+    ['part', 0.9, 0.24, false],
+    ['unsure', 0.49, 0.9, false],
+    ['unsure', 0.15, 0, false],
+    ['unsure', 0, 0.15, false],
+    ['different', 0.14, 0.14, false],
+    ['older', 0.5, 0.5, true],
+    ['older', 0.3, 0.8, true],
+    ['unsure', 0.3, 0.3, true],
+    ['part', 0.9, 0.1, true],
+  ] as const)('%s when %d of the saved version is in it and %d of it is in the saved version (older name: %s)', (flag, share, backShare, isOlder) => {
+    expect(judgeDocument({ share, backShare, isOlder })).toBe(flag)
+  })
+})
+
+describe('isOlderEdition', () => {
+  const link = (name: string, label: string) => ({ url: `https://a.test/${name}.pdf`, label })
+  const V2 = link('code_v2_2024', 'Code, version 2.0')
+  it.each([
+    [true, 'an earlier version number', link('code_v1', 'Code, version 1.0')],
+    [true, 'an earlier year when no number is given', link('code_2022', 'Code')],
+    [false, 'a later version', link('code_v3', 'Code, version 3.0')],
+    [false, 'a draft of a later version', link('code_v3_draft', 'Code, version 3.0 draft')],
+    [false, 'nothing about its edition', link('code', 'Code')],
+  ])('is %s for %s', (expected, _, other) => {
+    expect(isOlderEdition(other, V2)).toBe(expected)
+  })
 })

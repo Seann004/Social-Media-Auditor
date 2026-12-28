@@ -110,6 +110,7 @@ class FakeQuery implements PromiseLike<{ data: any; error: any; count?: number }
   eq(col: string, val: unknown) { this.filters.push((r) => r[col] === val); return this }
   is(col: string, val: unknown) { this.filters.push((r) => (r[col] ?? null) === val); return this }
   in(col: string, vals: unknown[]) { this.filters.push((r) => vals.includes(r[col])); return this }
+  lt(col: string, val: number | string) { this.filters.push((r) => r[col] < val); return this }
   gt(col: string, val: number) { this.filters.push((r) => r[col] > val); return this }
   not(col: string, op: string, val: unknown) {
     if (op === 'is') this.filters.push((r) => (r[col] ?? null) !== val)

@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react'
 import { ArrowSquareOutIcon, ArrowsClockwiseIcon, GlobeIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
-import { checkTone, FREQUENCY_LABEL, shownTime } from '../format'
-import type { GuidelineSource } from '../types'
+import { checkTone, FREQUENCY_LABEL, shownTime, WAIT_FOR_CHECK } from '../format'
+import type { Frequency, GuidelineSource } from '../types'
+import FrequencySelect from './FrequencySelect'
 import { BADGE, CARD, FOCUS } from './styles'
 
 interface SourceCardProps {
@@ -10,10 +12,17 @@ interface SourceCardProps {
   publisher?: string
   isAdmin: boolean
   checking: boolean
+  /** While something else on the page is at work. */
+  disabled: boolean
   onCheck: () => void
+  onFrequency: (frequency: Frequency) => Promise<void>
   onSetUp: () => void
   onStop: () => void
+  /** The PDFs that checks found, below the settings. */
+  children?: ReactNode
 }
+
+const WAIT_FOR_SAVE = 'Wait until the change is saved'
 
 const isDue = (source: GuidelineSource): boolean => source.nextCheckAt !== null && new Date(source.nextCheckAt).getTime() <= Date.now()
 
@@ -22,7 +31,7 @@ function nextCheckText(source: GuidelineSource): string {
   return isDue(source) ? 'Within a few minutes' : shownTime(source.nextCheckAt)
 }
 
-function Fact({ name, children }: { name: string; children: React.ReactNode }) {
+function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-2xs text-slate-500">{name}</dt>
@@ -32,30 +41,31 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
 }
 
 /** Where the official document is, how often it is checked, and how the last check went. */
-export default function SourceCard({ source, publisher, isAdmin, checking, onCheck, onSetUp, onStop }: SourceCardProps) {
+export default function SourceCard({ source, publisher, isAdmin, checking, disabled, onCheck, onFrequency, onSetUp, onStop, children }: SourceCardProps) {
   return (
     <section aria-labelledby="source-title" className={`${CARD} p-5 md:p-6`}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h2 id="source-title" className="flex items-center gap-2 text-base font-semibold text-slate-900">
-          <GlobeIcon size={18} className="text-blue-600" aria-hidden />Official source
+          <GlobeIcon size={18} className="text-blue-600" aria-hidden />Tracking settings
         </h2>
         {isAdmin && source && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" size="xs" onClick={onStop} disabled={checking}>Stop tracking</Button>
-            <Button variant="secondary" size="xs" onClick={onSetUp} disabled={checking}>Change</Button>
-            <Button size="xs" onClick={onCheck} disabled={checking}>
+            <Button variant="ghost" size="xs" onClick={onStop} disabled={disabled}>Stop tracking</Button>
+            <Button variant="secondary" size="xs" onClick={onSetUp} disabled={disabled}>Change website</Button>
+            <Button size="xs" onClick={onCheck} disabled={disabled}>
               <ArrowsClockwiseIcon size={14} weight="bold" className={checking ? 'animate-spin' : ''} aria-hidden />
               {checking ? 'Checking…' : 'Check now'}
             </Button>
           </div>
         )}
       </div>
-      {source ? <Tracked source={source} /> : <Untracked publisher={publisher} isAdmin={isAdmin} onSetUp={onSetUp} />}
+      {source ? <Tracked source={source} isAdmin={isAdmin} waitFor={checking ? WAIT_FOR_CHECK : disabled ? WAIT_FOR_SAVE : null} onFrequency={onFrequency} /> : <Untracked publisher={publisher} isAdmin={isAdmin} onSetUp={onSetUp} />}
+      {source && children}
     </section>
   )
 }
 
-function Tracked({ source }: { source: GuidelineSource }) {
+function Tracked({ source, isAdmin, waitFor, onFrequency }: { source: GuidelineSource; waitFor: string | null } & Pick<SourceCardProps, 'isAdmin' | 'onFrequency'>) {
   return (
     <>
       <a href={source.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 max-w-full text-sm font-medium text-blue-600 hover:text-blue-700 rounded-md ${FOCUS}`}>
@@ -63,7 +73,11 @@ function Tracked({ source }: { source: GuidelineSource }) {
       </a>
       <dl className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-6 gap-y-3 mt-4">
         <Fact name="Document">{source.mode === 'link' ? source.documentLabel : source.mode === 'page' ? 'The text of this page' : 'The PDF at this address'}</Fact>
-        <Fact name="Checked">{FREQUENCY_LABEL[source.frequency]}</Fact>
+        <Fact name="Checked">
+          {isAdmin
+            ? <FrequencySelect label="How often it is checked" value={source.frequency} disabledReason={waitFor} onChange={onFrequency} />
+            : FREQUENCY_LABEL[source.frequency]}
+        </Fact>
         <Fact name="Last check">{source.lastCheckedAt ? shownTime(source.lastCheckedAt) : 'Not yet'}</Fact>
         <Fact name="Next check">{nextCheckText(source)}</Fact>
       </dl>
