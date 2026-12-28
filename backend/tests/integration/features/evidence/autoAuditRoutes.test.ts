@@ -364,3 +364,31 @@ describe('an audit on the page', () => {
     expect(world.enqueued).toEqual([])
   })
 })
+
+describe('while audits of the whole checklist are off', () => {
+  const OFF = 'Checking the whole checklist at once is switched off for now. Pick up to 5 items instead.'
+  beforeEach(() => open({ autoDeps: { wholeAudit: false } }))
+
+  it('offers none, for a project and for a new one', async () => {
+    const mine = await request(world.app).get(at('audit-offer')).set(as('head'))
+    expect([mine.status, mine.body.error]).toEqual([404, OFF])
+    expect((await offerForNew('platform=Example&items=2')).status).toBe(404)
+  })
+
+  it('refuses to start one, even when everything is ready', async () => {
+    await account()
+    const res = await start()
+    expect([res.status, res.body.error]).toEqual([409, OFF])
+    expect(world.enqueued).toEqual([])
+  })
+
+  it('still stops one that is running', async () => {
+    const audit = await anAudit({ status: 'assessing' })
+    expect((await stop(audit.id)).status).toBe(202)
+  })
+
+  it('tells someone without access nothing about it', async () => {
+    const res = await request(world.app).get(at('audit-offer')).set(as('stranger'))
+    expect(res.body.error).not.toBe(OFF)
+  })
+})

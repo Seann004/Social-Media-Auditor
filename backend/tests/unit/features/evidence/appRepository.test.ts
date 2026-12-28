@@ -181,6 +181,16 @@ describe.each(variants)('app evidence repository (%s)', (_variant, factory) => {
     expect(all.every((s) => s.runId === runId)).toBe(true)
   })
 
+  it('screenPageIds names the pages that a step in the app points to, each once, and no other', async () => {
+    const runId = await newRunId()
+    const page = async (url: string) =>
+      (await h.runs.addPage(runId, { url, finalUrl: null, httpStatus: 200, accessStatus: 'ok', accessDetail: null, title: null, text: 't', accessibilitySnapshot: null, screenshotPath: null, contentHash: 'h' })).id
+    const [screen, help, unasked] = [await page('https://app.test/settings'), await page('https://app.test/help'), await page('https://app.test/home')]
+    for (const [position, pageId] of [[1, screen], [2, screen], [3, unasked]] as const) await h.app.addStep({ ...step(runId, null, position), pageId })
+    expect(await h.app.screenPageIds([screen, help, screen])).toEqual([screen])
+    expect(await h.app.screenPageIds([])).toEqual([])
+  })
+
   it('changes: add, mark restored, list unrestored only', async () => {
     const runId = await newRunId()
     const otherRunId = await newRunId()
@@ -307,6 +317,7 @@ describe('supabase app repository without a database', () => {
     await expect(repo.getAppSource('p')).rejects.toThrow('getAppSource: down')
     await expect(repo.listSteps('r')).rejects.toThrow('listSteps: down')
     await expect(repo.listChanges('r')).rejects.toThrow('listChanges: down')
+    await expect(repo.screenPageIds(['p'])).rejects.toThrow('screenPageIds: down')
   })
 
   it('gives back all 1,250 steps of a long run, although the database serves at most 1,000 rows at a time', async () => {

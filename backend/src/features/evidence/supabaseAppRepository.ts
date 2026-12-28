@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { byLabel } from './accountOrder.js'
+import { SUPABASE_IDS_PER_READ } from './config.js'
 import { TestAccountLabelTakenError, type AppRepository } from './appRepository.js'
 import type { AppChange, AppSource, AppStep, TestAccount } from './appTypes.js'
 import { readAllRows, type DbResult, type Row } from './supabaseRepository.js'
@@ -185,6 +186,17 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
         return wanted.order('position', { ascending: true }).order('createdAt', { ascending: true }).order('id', { ascending: true }).range(from, to)
       })
       return rows.map(toStep)
+    },
+
+    async screenPageIds(pageIds) {
+      const wanted = [...new Set(pageIds)]
+      const groups = Array.from({ length: Math.ceil(wanted.length / SUPABASE_IDS_PER_READ) }, (_, i) => wanted.slice(i * SUPABASE_IDS_PER_READ, (i + 1) * SUPABASE_IDS_PER_READ))
+      const rows = await Promise.all(
+        groups.map((group) =>
+          readAllRows('screenPageIds', (from, to) => admin.from('Evidence_App_Step').select('id,pageId').in('pageId', group).order('id', { ascending: true }).range(from, to)),
+        ),
+      )
+      return [...new Set(rows.flat().map((row) => String(row.pageId)))]
     },
 
     async addChange(input) {

@@ -35,6 +35,7 @@ const CONFIGURED = {
   SUPABASE_SERVICE_ROLE_KEY: 'k',
   GROQ_API_KEY: 'gsk_x',
   EVIDENCE_SECRET_KEY: SECRET_KEY.toString('base64'),
+  EVIDENCE_WHOLE_AUDIT: 'on',
 }
 /** App checks need Claude. */
 const WITH_CLAUDE = { ...CONFIGURED, CLAUDE_API_KEY: 'sk-ant-test' }
@@ -410,6 +411,12 @@ describe('how the module is wired', () => {
     // A job is given the same, so an audit that this server takes over knows whose it is.
     await vi.waitFor(() => expect(runJob).toHaveBeenCalled())
     expect((runJob.mock.calls[0] as unknown[])[1]).toMatchObject({ server: 'railway:svc-1', queue: deps.queue, model: deps.model })
+  })
+
+  it.each([undefined, '', 'off', 'yes'])('starts no audit of the whole checklist when EVIDENCE_WHOLE_AUDIT is %s', async (value) => {
+    const { app } = build({ ...WITH_CLAUDE, EVIDENCE_WHOLE_AUDIT: value })
+    expect((await request(app).post('/api/projects/p-1/audits').set(head).send({})).status).toBe(409)
+    expect((await request(app).get('/api/projects/p-1/audit-offer').set(head)).status).toBe(404)
   })
 
   it('stops the audit that this server works on, and ends one that nobody works on', async () => {

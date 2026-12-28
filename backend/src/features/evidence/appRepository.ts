@@ -59,6 +59,9 @@ export interface AppRepository {
   /** One run's steps in position order, for one item or (without `itemId`) for all. */
   listSteps(runId: string, itemId?: string): Promise<AppStep[]>
 
+  /** Which of these pages a step in the app points to: those are the app's own screens. The others are help and policy pages. */
+  screenPageIds(pageIds: readonly string[]): Promise<string[]>
+
   addChange(input: NewAppChange): Promise<AppChange>
   updateChange(id: string, patch: AppChangePatch): Promise<AppChange>
   listChanges(runId: string, opts?: { itemId?: string; unrestoredOnly?: boolean }): Promise<AppChange[]>

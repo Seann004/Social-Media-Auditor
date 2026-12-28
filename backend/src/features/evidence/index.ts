@@ -237,7 +237,7 @@ export function createEvidenceModule(env: Env, options: EvidenceModuleOptions = 
         requestsPerMinute,
       }),
       createAppRouter({ repo, appRepo, audit, queue, server, endLostAudit, guard, sessions, acquire, aiConfigured, hasClaude, secretKey, requestsPerMinute, notices }),
-      createAutoAuditRouter({ repo, appRepo, audit, queue, server, endLostAudit, endAudit, stopRun, sessions, acquire, provider, secretKey, requestsPerMinute }),
+      createAutoAuditRouter({ wholeAudit: env.EVIDENCE_WHOLE_AUDIT === 'on', repo, appRepo, audit, queue, server, endLostAudit, endAudit, stopRun, sessions, acquire, provider, secretKey, requestsPerMinute }),
       createRepoRouter({ repo, repoRepo, audit, queue, server, endLostAudit, sessions, acquire, aiConfigured, requestsPerMinute }),
       createItemKindRouter({ audit, sessions, aiConfigured, apiKey, model, requestsPerMinute }),
     ],

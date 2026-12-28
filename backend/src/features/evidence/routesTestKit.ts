@@ -212,6 +212,7 @@ export function makeWorld(opts: WorldOptions = {}): World {
       server: TEST_SERVER,
       sessions,
       acquire,
+      wholeAudit: true,
       provider: opts.aiConfigured === false ? null : 'claude',
       secretKey,
       requestsPerMinute: opts.requestsPerMinute,

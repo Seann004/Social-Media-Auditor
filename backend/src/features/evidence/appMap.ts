@@ -43,6 +43,9 @@ export interface AppMap {
 /** What an address of the platform's rules names, against its help centre. */
 const POLICY_ADDRESS = /polic(?:y|ies)|terms|legal|privacy|guidelines|standards|rules|transparency/i
 
+/** What an official page of the platform outside the app is, by its address. */
+export const officialKind = (url: string): 'help' | 'policy' => (POLICY_ADDRESS.test(pathOf(url)) ? 'policy' : 'help')
+
 const screensOf = (memory: AuditMemory): AppStep[] => [...memory.screens.walks.flatMap((w) => w.steps), ...memory.visited].filter((s) => s.pageId !== null && memory.outdated?.has(s.pageId) !== true)
 
 const pageOf = (summary: PageSummary | undefined, pageId: string, rest: Pick<MapPage, 'kind' | 'account' | 'passages'>): MapPage => ({
@@ -80,7 +83,7 @@ async function publicPages(ctx: RunCtx, help: HelpPages | undefined): Promise<Ma
   const summaryOf = new Map(summaries.map((s) => [s.id, s]))
   return ids.map((id) => {
     const page = pageOf(summaryOf.get(id), id, { kind: 'help', account: null, passages: byPage.get(id) ?? [] })
-    return { ...page, kind: POLICY_ADDRESS.test(pathOf(page.url)) ? 'policy' : 'help' }
+    return { ...page, kind: officialKind(page.url) }
   })
 }
 

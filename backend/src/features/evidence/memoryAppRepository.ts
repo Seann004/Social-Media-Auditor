@@ -113,6 +113,11 @@ export function createMemoryAppRepository(): AppRepository {
       )
     },
 
+    async screenPageIds(pageIds) {
+      const seen = new Set(steps.map((s) => s.pageId))
+      return [...new Set(pageIds)].filter((id) => seen.has(id))
+    },
+
     async addChange(input) {
       const row: AppChange = {
         ...copy(input),

@@ -110,6 +110,17 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
   }
 
   /** The last results, and over them what an audit that is still going on has answered so far. */
+  /** The pages that are the app's own screens. The answers are worth showing without it, so a failed read only leaves the labels off. */
+  const screensOrNull = async (found: Suggestion[], pageIds: string[]): Promise<Set<string> | null> => {
+    if (!deps.appRepo || !found.some((s) => s.source === 'app')) return null
+    try {
+      return new Set(await deps.appRepo.screenPageIds(pageIds))
+    } catch (err) {
+      console.error('[evidence] Could not read which pages are screens of the app:', err instanceof Error ? err.message : err)
+      return null
+    }
+  }
+
   const currentSuggestions = async (projectId: string): Promise<{ run: EvidenceRun | null; found: Suggestion[] }> => {
     const [last, active] = [await repo.latestResultRun(projectId), await repo.activeRun(projectId)]
     const found = last ? await repo.listSuggestions(last.id) : []
@@ -230,12 +241,13 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
       const pageIds = [...new Set(found.flatMap((s) => s.quotes.map((q) => q.pageId)).filter((id): id is string => id !== null))]
       const summaries = pageIds.length > 0 ? await repo.getPageSummaries(pageIds) : []
       const pages = new Map<string, PageSummary>(summaries.map((p) => [p.id, p]))
-      const [decisions, repoInfo, filledItemIds] = await Promise.all([
+      const [decisions, repoInfo, filledItemIds, screens] = await Promise.all([
         latestDecisionViews(repo, req.params.id, found),
         repoInfoOrNone(run.id, found),
         filledItemIdsOf(repo, req.params.id),
+        screensOrNull(found, pageIds),
       ])
-      res.json({ run: toRunView(run), suggestions: found.map((s) => toSuggestionView(s, pages, repoInfo.get(s.id))), decisions, filledItemIds })
+      res.json({ run: toRunView(run), suggestions: found.map((s) => toSuggestionView(s, pages, repoInfo.get(s.id), screens)), decisions, filledItemIds })
     }),
   )
 

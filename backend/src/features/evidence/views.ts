@@ -1,4 +1,5 @@
 import { auditStateOf } from './appAuditPlan.js'
+import { officialKind, type MapPageKind } from './appMap.js'
 import type { EvidenceRepository } from './repository.js'
 import { latestDecisionPerItem } from './decisions.js'
 import type { RepoSuggestionInfo } from './repoSuggestionInfo.js'
@@ -46,6 +47,8 @@ export interface QuoteView {
   hasHighlight: boolean
   /** Whether the quote's page has a screenshot: a code piece never has one, so no picture is asked for. */
   pageHasScreenshot: boolean
+  /** For an answer from the app: whether the words are on its own screen, a help page or a policy page. Null when unknown or for other answers. */
+  source: MapPageKind | null
 }
 
 export type SuggestionView = Omit<Suggestion, 'quotes' | 'passageIdsSent' | 'originSuggestionId'> & {
@@ -101,8 +104,13 @@ export function toPageView(page: PageSummary): PageView {
   }
 }
 
-export function toSuggestionView(suggestion: Suggestion, pages: Map<string, PageSummary>, repoInfo?: RepoSuggestionInfo): SuggestionView {
+/** `screens`: the pages that are the app's own screens. Null when that could not be read: then no source is named. */
+export function toSuggestionView(suggestion: Suggestion, pages: Map<string, PageSummary>, repoInfo?: RepoSuggestionInfo, screens: ReadonlySet<string> | null = null): SuggestionView {
   const { quotes, passageIdsSent: _sent, originSuggestionId: _origin, ...rest } = suggestion
+  const sourceOf = (page: PageSummary | undefined): MapPageKind | null => {
+    if (page === undefined || screens === null || suggestion.source !== 'app') return null
+    return screens.has(page.id) ? 'screen' : officialKind(page.finalUrl ?? page.url)
+  }
   return {
     ...rest,
     commitSha: repoInfo?.commitSha ?? null,
@@ -118,6 +126,7 @@ export function toSuggestionView(suggestion: Suggestion, pages: Map<string, Page
         pageTitle: page?.title ?? null,
         hasHighlight: q.highlightScreenshotPath !== null,
         pageHasScreenshot: page !== undefined && page.screenshotPath !== null,
+        source: sourceOf(page),
       }
     }),
   }

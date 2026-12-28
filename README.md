@@ -306,6 +306,7 @@ All set in `backend/src/features/evidence/config.ts`:
 | Time per page / per whole run | 30 s / 15 min |
 | Runs per project per day | 10 by default. Change it with `EVIDENCE_MAX_RUNS_PER_DAY` in `backend/.env` (1 to 100). |
 | Checklist items per app run | 5 |
+| Audit of the whole checklist in one go | Off. Set `EVIDENCE_WHOLE_AUDIT=on` in `backend/.env` to offer it. |
 | Cost of one whole-checklist audit | It stops at $15. Change it with `EVIDENCE_AUDIT_MAX_USD` in `backend/.env`. |
 | Runs at the same time | 1 (others wait in a queue) |
 | AI tokens per run | 80 000 |
