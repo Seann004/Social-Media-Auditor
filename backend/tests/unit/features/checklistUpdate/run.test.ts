@@ -117,7 +117,7 @@ describe('a changed question', () => {
   })
 
   it('keeps its text when it still fits, with the new clause text', async () => {
-    answers(changed({ decision: 'same', reason: 'The question names no time.' }))
+    answers({ ...changed(), questions: (sent) => ({ questions: [{ id: idOf(sent, 'Q', 'Are reports kept'), decision: 'same', reason: 'The question names no time.', changes: [], settled: [{ change: idOf(sent, 'C', '24 months'), adds: '', words: '' }] }] }) })
     const { draft, result } = await update([keep], [KEEP], [KEEP_LONGER])
     expect(of(result.questions, 'id-keep')).toMatchObject({ kind: 'clause_updated', reason: 'The question names no time.' })
     expect(draft.items[0]).toMatchObject({ itemDescription: keep.itemDescription, verbatimClauseText: `REPORTS -> Records\n${KEEP_LONGER}` })
@@ -191,10 +191,54 @@ describe('something new next to a question that still holds', () => {
 
   it('says so too when the first look had called the change covered', async () => {
     answers({
-      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', '24 months'), outcome: 'covered', reason: 'Asked already.', questions: [idOf(sent, 'Q', '12 months?')] }] }),
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', '24 months'), outcome: 'covered', reason: 'Asked already.', questions: [idOf(sent, 'Q', '12 months?')], words: 'reports kept' }] }),
       questions: (sent) => ({ questions: [{ id: idOf(sent, 'Q', '12 months?'), decision: 'same', reason: 'x', changes: [], requirements: [{ change: idOf(sent, 'C', '24 months'), statement: 'Services must lock the records away.', level: 'requirement' }] }] }),
     })
     expect((await update([keep], [KEEP], [KEEP_LONGER])).result.outcomes[0]).toMatchObject({ outcome: 'not_judged', reason: expect.stringContaining('lock the records away') })
+  })
+})
+
+describe('a change that is called covered', () => {
+  const first = (words?: string) => ({ changes: (sent: string) => ({ changes: [{ id: idOf(sent, 'C', 'gambling'), outcome: 'covered', reason: 'Asked already.', questions: [idOf(sent, 'Q', 'Can a child report')], words }] }) })
+  const run = async () => (await update([report], [REPORT, LAST], [REPORT, ADS, LAST])).result
+
+  it('counts when the named question holds the words that ask for it', async () => {
+    answers(first('child report "content"'))
+    expect((await run()).outcomes[0]).toMatchObject({ outcome: 'covered', itemIds: ['id-report'] })
+    expect(bodiesOf('changes')).toHaveLength(1)
+  })
+
+  it.each([['names no words', undefined], ['names words that the question does not hold', 'gambling adverts'], ['names a single word', 'child']])('is asked again, then left to an admin, when Claude %s', async (_, words) => {
+    answers(first(words))
+    expect((await run()).outcomes[0].outcome).toBe('not_judged')
+    expect(bodiesOf('changes')).toHaveLength(2)
+  })
+
+  const kept = (settled: (id: string) => object[]) => ({
+    changes: (sent: string) => ({ changes: [{ id: idOf(sent, 'C', 'gambling'), outcome: 'changes_question', reason: 'x', questions: [idOf(sent, 'Q', 'Can a child report')] }] }),
+    questions: (sent: string) => ({ questions: [{ id: idOf(sent, 'Q', 'Can a child report'), decision: 'same', reason: 'It fits.', changes: [], settled: settled(idOf(sent, 'C', 'gambling')) }] }),
+  })
+
+  it.each([
+    ['says that it adds nothing', { adds: '', words: '' }, 'covered'],
+    ['shows the words that ask for it', { adds: 'Children can report.', words: 'Can a child report' }, 'covered'],
+    ['says what it adds, but no words ask for that', { adds: 'No gambling adverts.', words: 'gambling adverts' }, 'not_judged'],
+  ])('next to a kept question: Claude %s', async (_, entry, outcome) => {
+    answers(kept((change) => [{ change, ...entry }]))
+    expect((await run()).outcomes[0].outcome).toBe(outcome)
+  })
+
+  it('is left to an admin when a kept question says nothing about it', async () => {
+    answers(kept(() => []))
+    const { outcomes, questions } = await run()
+    expect(outcomes[0]).toMatchObject({ outcome: 'not_judged', reason: expect.stringContaining('did not show'), itemIds: ['id-report'] })
+    expect(of(questions, 'id-report')).toMatchObject({ kind: 'clause_updated', now: { itemDescription: report.itemDescription } })
+  })
+
+  it('must fail a service that breaks the new rule: both looks are told so', async () => {
+    answers(kept(() => []))
+    await run()
+    for (const step of ['changes', 'questions'] as const) expect(systemOf(bodiesOf(step)[0])).toContain('a service that breaks the new rule must get a "No"')
   })
 })
 

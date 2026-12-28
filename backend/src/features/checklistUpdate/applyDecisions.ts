@@ -35,6 +35,7 @@ export interface DecisionInput {
 const NOT_ANSWERED = 'Claude gave no answer about this change.'
 const NOT_CLEAR = 'Claude gave no clear decision about the question. Please look at it yourself.'
 const NO_QUESTION = 'Claude wrote no question for this. Please look at it yourself.'
+const NOT_SHOWN = 'Claude kept the question, but did not show that it asks for this. Please look at it yourself.'
 const NOT_FOUND = 'Its clause was not found in the older PDF. Claude named no change that is about it.'
 
 export const evidenceOf = ({ id, before, after }: Change): EvidenceChange => ({
@@ -101,8 +102,10 @@ function outcomeOf(change: Change, input: DecisionInput, decisions: readonly Que
     return input.fresh.repeated.has(change.id) ? outcome('covered', 'The same is stated elsewhere, and one new question asks for it.') : outcome('not_judged', NO_QUESTION)
   }
   if (judgement.outcome !== 'changes_question') return outcome(judgement.outcome, judgement.reason, judgement.itemIds)
-  const kept = judgement.itemIds.flatMap((id) => { const answer = input.answers.get(id); return answer?.decision === 'same' ? [{ id, reason: answer.reason }] : [] })
-  return kept.length > 0 && kept.length === judgement.itemIds.length ? outcome('covered', kept[0].reason, kept.map((k) => k.id)) : outcome('not_judged', NOT_CLEAR, judgement.itemIds)
+  const kept = judgement.itemIds.flatMap((id) => { const answer = input.answers.get(id); return answer?.decision === 'same' ? [{ id, reason: answer.reason, isSettled: answer.settled?.includes(change.id) ?? false }] : [] })
+  if (kept.length === 0 || kept.length < judgement.itemIds.length) return outcome('not_judged', NOT_CLEAR, judgement.itemIds)
+  const [shown] = kept.filter((k) => k.isSettled)
+  return shown ? outcome('covered', shown.reason, kept.map((k) => k.id)) : outcome('not_judged', NOT_SHOWN, judgement.itemIds)
 }
 
 export function applyDecisions(input: DecisionInput): { draft: Draft; questions: QuestionDecision[]; outcomes: ChangeOutcome[] } {
