@@ -37,7 +37,7 @@ export interface RunKeeper {
 }
 
 export interface RunKeeperDeps {
-  repo: Pick<EvidenceRepository, 'beatRuns' | 'listSilentRuns' | 'claimRun'>
+  repo: Pick<EvidenceRepository, 'beatRuns' | 'listSilentRuns' | 'claimRun' | 'listSuggestions'>
   queue: Pick<RunQueue, 'enqueue' | 'known'>
   server: string
   /** Somebody asked for the run to stop, on whichever server. Called again at every beat until it has ended. */
@@ -66,9 +66,12 @@ export function createRunKeeper(deps: RunKeeperDeps): RunKeeper {
   const iso = (ms: number): string => new Date(ms).toISOString()
   let timers: ReturnType<typeof setInterval>[] = []
 
+  /** An app check with answers takes its turn once more, only to be ended with them (executeAppRun): they were paid for. */
+  const hasAnswers = async (run: EvidenceRun): Promise<boolean> => run.source === 'app' && run.capturedInRunId === run.id && (await deps.repo.listSuggestions(run.id)).length > 0
+
   async function takeUp(run: EvidenceRun): Promise<void> {
     const at = iso(now())
-    if (!goesOn(run)) {
+    if (!goesOn(run) && !(await hasAnswers(run))) {
       await deps.repo.claimRun(run.id, run.lastSeenAt, { status: 'failed', error: RESTARTED, finishedAt: at })
       return
     }

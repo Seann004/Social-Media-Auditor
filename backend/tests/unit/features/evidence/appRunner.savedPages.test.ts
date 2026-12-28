@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { runCostCap, runTokenCap } from '../../../../src/features/evidence/appBudget.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import type { AssessedItem, AssessInput } from '../../../../src/features/evidence/assess.js'
+import { runEvidenceJob } from '../../../../src/features/evidence/runner.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { createAppRunKit, judged, type AppRunKit } from '../../../fixtures/appRunWorld.js'
 import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
@@ -91,6 +92,42 @@ describe('a run of picked items', () => {
     const run = await kit.run({ checkedItemIds: ['i1'] })
     expect(lookedFor()).toEqual(['i1'])
     expect((await kit.suggestions(run.id)).map((s) => [s.itemId, s.suggestedResult])).toEqual([['i1', 'partially']])
+  })
+})
+
+describe('a run that a server restart cut off', () => {
+  it('ends with the answers it has, shown as its result, and opens and asks nothing more', async () => {
+    kit.judge.current = replying((input) => answerOf(input, FILTERS))
+    const before = await kit.run({ checkedItemIds: ['i1', 'i2'] })
+    const [kept] = await kit.suggestions(before.id)
+    const asked = vi.fn(kit.judge.current)
+    kit.judge.current = asked
+    const run = await kit.repo.createRun({ projectId: before.projectId, startedBy: null, scope: 'all', source: 'app', kind: 'check', server: 'local:test', checkedItemIds: ['i1', 'i2'] })
+    await kit.repo.updateRun(run.id, { startedAt: new Date().toISOString() })
+    const { id: _id, createdAt: _at, ...answer } = kept!
+    await kit.repo.addSuggestion({ ...answer, runId: run.id, itemId: 'i1' })
+    await runEvidenceJob(run.id, kit.deps)
+    const ended = await kit.repo.getRun(run.id)
+    expect(ended).toMatchObject({ status: 'partial', uncheckedItemIds: ['i2'], error: expect.stringMatching(/^The server working on it stopped answering; 1 item not checked/) })
+    expect((await kit.repo.latestResultRun(before.projectId))?.id).toBe(run.id)
+    // The other item keeps the answer an earlier run gave.
+    expect((await kit.suggestions(run.id)).map((s) => s.itemId).sort()).toEqual(['i1', 'i2'])
+    expect(asked).not.toHaveBeenCalled()
+    expect(kit.prompts).toEqual([])
+  })
+})
+
+describe('the accounts of a run', () => {
+  it('leaves out one that is not connected while another is', async () => {
+    kit.judge.current = replying((input) => answerOf(input, NOTHING))
+    const others = (await kit.appRepo.listTestAccounts(saving.projectId)).filter((a) => a.id !== world.teen.id)
+    expect(others.length).toBeGreaterThan(0)
+    const other = others[0]!.label
+    kit.scripts.i3 = [{ type: 'switch_account', account: other }]
+    const run = await kit.run({ checkedItemIds: ['i3'] })
+    const steps = await kit.appRepo.listSteps(run.id, 'i3')
+    expect(steps.filter((s) => s.accountLabel === other && s.outcome === 'done')).toEqual([])
+    expect(steps.some((s) => (s.refusalReason ?? '').includes("isn't connected"))).toBe(true)
   })
 })
 

@@ -329,6 +329,17 @@ async function reassess(ctx: RunCtx): Promise<void> {
   await endItemRun(ctx, items, progress, notChecked, meter, false)
 }
 
+/** Ends a check that a server restart cut off with the answers it has. Its browser is gone, so nothing is opened or asked any more. */
+async function endCutOff(ctx: RunCtx): Promise<void> {
+  const { items } = await loadChecklist(ctx)
+  const created = (await ctx.deps.repo.listSuggestions(ctx.run.id)).filter((s) => s.originSuggestionId === null)
+  const own = new Set(created.map((s) => s.itemId))
+  const notChecked = ctx.run.checkedItemIds.filter((id) => !own.has(id))
+  const meter = createMeter()
+  meter.add(ctx.run.tokensUsed)
+  await endItemRun(ctx, items, { done: created.length, stop: 'lost', created }, notChecked, meter, true)
+}
+
 /**
  * Runs an app run: a capture run checks each picked item in the app, a re-assess judges the steps an
  * earlier app run recorded. Robots.txt and the recorded permission do not apply. Whatever goes wrong
@@ -336,6 +347,7 @@ async function reassess(ctx: RunCtx): Promise<void> {
  */
 export async function executeAppRun(ctx: RunCtx): Promise<void> {
   const isCapture = ctx.run.capturedInRunId === ctx.run.id
+  if (isCapture && ctx.run.startedAt !== null) return endCutOff(ctx)
   await updateRun(ctx, { status: isCapture ? 'capturing' : 'assessing', startedAt: new Date().toISOString(), model: ctx.deps.model })
   if (isCapture) await checkAndJudge(withCachedPages(ctx))
   else await reassess(withCachedPages(ctx))

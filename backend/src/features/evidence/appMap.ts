@@ -74,8 +74,8 @@ async function screenPages(ctx: RunCtx, memory: AuditMemory): Promise<MapPage[]>
   return withoutChrome(rankable).map(({ pageId, passages }) => pageOf(summaries.get(pageId), pageId, { kind: 'screen', account: accountOf.get(pageId) ?? null, passages }))
 }
 
-async function publicPages(ctx: RunCtx, help: HelpPages | undefined): Promise<MapPage[]> {
-  const ids = [...new Set((help?.sources ?? []).flatMap((s) => [...s.pageIds]))]
+async function publicPages(ctx: RunCtx, { help, outdated }: AuditMemory): Promise<MapPage[]> {
+  const ids = [...new Set((help?.sources ?? []).flatMap((s) => [...s.pageIds]))].filter((id) => !outdated?.has(id))
   if (ids.length === 0) return []
   const { repo } = ctx.deps
   const [summaries, passages] = await Promise.all([repo.getPageSummaries(ids), repo.listPassagesOfPages(ids)])
@@ -94,7 +94,7 @@ function sweepsOf(memory: AuditMemory): Sweep[] {
 }
 
 async function gather(ctx: RunCtx, memory: AuditMemory): Promise<AppMap> {
-  const [screens, others] = await Promise.all([screenPages(ctx, memory), publicPages(ctx, memory.help)])
+  const [screens, others] = await Promise.all([screenPages(ctx, memory), publicPages(ctx, memory)])
   return { pages: withoutRepeats([...screens, ...others]), sweeps: sweepsOf(memory) }
 }
 

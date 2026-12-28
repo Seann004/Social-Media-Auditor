@@ -59,6 +59,12 @@ async function connectTeen(): Promise<string> {
   return value
 }
 
+/** The project uses the shared accounts since before, and none of them is connected now. */
+async function nobodyConnected(): Promise<void> {
+  await kit.appRepo.linkAppSource(NEW_PROJECT, (await kit.appRepo.getAppSource(PROJECT_ID))!, 'u1')
+  await kit.appRepo.updateTestAccount(world.teen.id, { connection: 'not_connected' })
+}
+
 const attempts = () => world.social.state().loginAttempts
 
 describe('a run on a project that shares the accounts of another', () => {
@@ -81,7 +87,8 @@ describe('a run on a project that shares the accounts of another', () => {
     expect(pictures.every((path) => path.startsWith(`${NEW_PROJECT}/`))).toBe(true)
   })
 
-  it('types the password of a shared account that has no sign-in yet, and connects it where it is held', async () => {
+  it('types the password of a shared account that has no sign-in yet when none is connected, and connects it where it is held', async () => {
+    await nobodyConnected()
     kit.scripts.i1 = [{ type: 'switch_account', account: 'Adult 30' }]
     expect((await runOnNewProject()).status).toBe('completed')
     expect(attempts()).toEqual([{ handle: 'adult30', ok: true }])
@@ -89,7 +96,15 @@ describe('a run on a project that shares the accounts of another', () => {
     expect(await storedSid(world.adult.id)).toBeDefined()
   })
 
+  it('types no password of an account that is not connected while another one is', async () => {
+    kit.scripts.i1 = [{ type: 'switch_account', account: 'Adult 30' }]
+    await runOnNewProject()
+    expect(attempts()).toEqual([])
+    expect(await kit.appRepo.getTestAccount(world.adult.id)).toMatchObject({ connection: 'not_connected' })
+  })
+
   it('still tells the judge the age of each account when its steps are judged again', async () => {
+    await nobodyConnected()
     kit.scripts.i1 = [{ type: 'switch_account', account: 'Adult 30' }]
     const first = await runOnNewProject()
     const judgedBefore = kit.judged.length

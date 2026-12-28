@@ -10,6 +10,7 @@ import { createMeter } from '../../../../src/features/evidence/runnerShared.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { PROJECT_ID, startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { connectAccount } from '../../../fixtures/connectedAccounts.js'
+import { HELP_REPORT_TEXT, startHelpSite, type HelpSite } from '../../../fixtures/helpSite.js'
 import { createJudgeKit, type JudgeKit } from '../../../fixtures/judgeKit.js'
 import { mapAi, quoteOf, replying, type MapAi } from '../../../fixtures/mapAi.js'
 import { item } from '../../../fixtures/runnerWorld.js'
@@ -21,6 +22,7 @@ const BEFORE = 'Posts with bad words are always hidden.'
 const WORDS: AssessItem = item('words', 'Safety', 'Can a teenager hide posts that contain certain words?')
 
 let world: AppWorld
+let help: HelpSite
 let kit: JudgeKit
 let saving: EvidenceRun
 let app: AppSource
@@ -30,7 +32,8 @@ let opened: string[]
 let isSignedOut: boolean
 
 beforeEach(async () => {
-  world = await startAppWorld()
+  help = await startHelpSite()
+  world = await startAppWorld({ extraPrivateHosts: [help.host] })
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   kit = await createJudgeKit([WORDS])
   app = await kit.appRepo.saveAppSource(PROJECT_ID, { appUrl: `${world.social.url}/landing`, loginDomains: [] }, null)
@@ -54,20 +57,21 @@ beforeEach(async () => {
 afterEach(async () => {
   await pool.closeAll()
   await world.close()
+  await help.close()
   vi.restoreAllMocks()
 })
 
 /** An AI that quotes whichever of the two sentences the pages hold. */
-const quotingEither = (): MapAi =>
+const quotingEither = (now: string = NOW): MapAi =>
   mapAi((q) => {
-    const quotes = [...quoteOf(q, BEFORE), ...quoteOf(q, NOW)].slice(0, 1)
+    const quotes = [...quoteOf(q, BEFORE), ...quoteOf(q, now)].slice(0, 1)
     return replying(quotes.length === 0 ? { finding: 'not_found' } : { quotes })
   })
 
 const save = (text: string, action?: AppAction) => savePages(kit, saving.id, world.teen, [{ at: `${world.social.url}/filters`, title: 'Filters', texts: [text], action }])
 
 async function answer(ai: MapAi, { connected = true, memory, cap = 400_000 }: { connected?: boolean; memory?: LiveAnswer['memory']; cap?: number } = {}): Promise<LiveAnswer> {
-  const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: ai.ask } } }
+  const ctx = { ...kit.ctx, browser: async () => world.browser, deps: { ...kit.ctx.deps, guard: world.baseGuard, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: ai.ask } } }
   const known = memory ?? (await auditMemoryOf(ctx, kit.appRepo, { source: app, accounts: [world.teen] }, 'The app'))
   const setup = { appRepo: kit.appRepo, pool, source: app, agents: [agentAccountOf(world.teen)], connected: new Set(connected ? [world.teen.id] : []) }
   return answerWithLiveProof(ctx, setup, { item: WORDS, memory: known, place: null, stoppedBy: null, meter: createMeter(), cap })
@@ -126,6 +130,43 @@ describe('the page an answer rests on', () => {
     const { judgement, addition } = await answer(quotingEither())
     expect(judgement.result).toBe('yes')
     expect(opened).toEqual([])
+    expect(addition).toMatch(/saved on/)
+  })
+
+  it('that is public is opened again without an account, and the answer stays as it was when it still says so', async () => {
+    await saveHelpPage(kit, saving.id, { at: `${help.url}/reporting`, texts: [HELP_REPORT_TEXT] })
+    await save('Something else.')
+    const ai = quotingEither(HELP_REPORT_TEXT)
+    const { judgement, addition, memory } = await answer(ai, { connected: false })
+    expect(judgement.result).toBe('yes')
+    expect(addition).toBeNull()
+    expect(ai.asked).toHaveLength(1)
+    await answer(quotingEither(HELP_REPORT_TEXT), { connected: false, memory })
+    expect(help.requests().filter((path) => path === '/reporting')).toHaveLength(1)
+    expect(opened).toEqual([])
+  })
+
+  it('that is public is saved again when its words are gone, and the item is judged once more without the old page', async () => {
+    await saveHelpPage(kit, saving.id, { at: `${help.url}/reporting`, texts: [BEFORE] })
+    await save('Something else.')
+    const ai = quotingEither(HELP_REPORT_TEXT)
+    const { judgement, addition } = await answer(ai)
+    expect(ai.asked).toHaveLength(2)
+    expect(ai.asked[1]?.book).not.toContain(BEFORE)
+    expect((await judgement.store())?.quotes[0]).toMatchObject({ quoteText: HELP_REPORT_TEXT, verified: true })
+    expect(addition).toBeNull()
+    // Read twice before its words count as gone; the page saved now isn't opened again.
+    expect(help.requests().filter((path) => path === '/reporting')).toHaveLength(2)
+    expect(opened).toEqual([])
+  })
+
+  it('that is public is not taken for gone when it no longer loads', async () => {
+    await saveHelpPage(kit, saving.id, { at: `${help.url}/no-such-page`, texts: [BEFORE] })
+    await save('Something else.')
+    const ai = quotingEither()
+    const { judgement, addition } = await answer(ai)
+    expect(ai.asked).toHaveLength(1)
+    expect(judgement.result).toBe('yes')
     expect(addition).toMatch(/saved on/)
   })
 

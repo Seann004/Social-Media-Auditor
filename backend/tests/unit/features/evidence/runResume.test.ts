@@ -75,6 +75,16 @@ describe('a run of this server that went silent', () => {
     expect(queued).toEqual([])
   })
 
+  it('takes its turn again to be ended when it is an app check that has answers: they were paid for', async () => {
+    const { id, projectId } = await repo.createRun({ projectId: randomUUID(), startedBy: 'u1', scope: 'all', server: HERE, source: 'app', checkedItemIds: ['i1', 'i2'] })
+    const run = await repo.updateRun(id, { status: 'capturing', startedAt: iso(now - SILENT_MS - 1_000), lastSeenAt: iso(now - SILENT_MS - 1_000) })
+    await repo.addSuggestion({ runId: id, projectId, itemId: 'i1', suggestedResult: 'yes', reason: 'It says so.', confidence: 'high', flags: [], passageIdsSent: [], source: 'app', quotes: [] })
+    const { keeper, queued } = keeperWith()
+    await keeper.look()
+    expect(await read(run)).toMatchObject({ status: 'queued', startedAt: run.startedAt, error: null, finishedAt: null })
+    expect(queued).toEqual([run.id])
+  })
+
   it('is left alone until it has been silent for 2 minutes', async () => {
     const run = await aRun(SILENT_MS - 1_000)
     const { keeper } = keeperWith()

@@ -2,12 +2,13 @@
  * Before an answer from the saved pages is stored, the page it rests on is opened once more in the app. When its words are gone,
  * the page is saved as it is now and the item is judged once more.
  */
-import { withVisit, type AuditMemory } from './appAuditItem.js'
+import { helpOf, withVisit, type AuditMemory } from './appAuditItem.js'
 import { looksLikeVisitorsPage } from './appConnection.js'
 import { nextPosition } from './appCollect.js'
 import type { Judgement } from './appJudge.js'
 import { appMapOf, type AppMap, type MapPage } from './appMap.js'
 import type { CheckSetup } from './appRunSetup.js'
+import { capturePages, type CapturedPageData } from './capture.js'
 import { checkAction, detectBlock } from './appSafety.js'
 import type { AppSession } from './appSession.js'
 import { appPassagesOf, pathOf, recordStep, restoreAddress } from './appSteps.js'
@@ -15,6 +16,7 @@ import type { AgentAccount, AppStep, AppView } from './appTypes.js'
 import { answerFromMap, type MapAnswerInput } from './mapAnswer.js'
 import { OverBudgetError } from './mapCost.js'
 import { isQuoteVerified } from './quotes.js'
+import { passagesOf, storePage } from './runnerCapture.js'
 import { endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
 
 export type ProofSetup = Pick<CheckSetup, 'appRepo' | 'pool' | 'source' | 'agents' | 'connected'>
@@ -97,6 +99,42 @@ async function replaced(ctx: RunCtx, setup: ProofSetup, itemId: string, who: Age
   return { ...known, outdated: new Set([...(known.outdated ?? []), page.pageId]) }
 }
 
+/** A public page as anyone sees it now, under the same rules as when it was read. Null when it can't be read at its address. */
+async function lookAsVisitor(ctx: RunCtx, page: MapPage): Promise<CapturedPageData | null> {
+  let found: CapturedPageData | null = null
+  await capturePages({
+    browser: await ctx.browser(),
+    guard: ctx.deps.guard,
+    startUrls: [page.url],
+    respectRobots: true,
+    signal: ctx.signal,
+    limits: { maxPages: 1, maxDepth: 0 },
+    onPage: async (data) => {
+      found = data
+    },
+  })
+  const seen = found as CapturedPageData | null
+  return seen?.accessStatus === 'ok' && pathOf(seen.finalUrl ?? seen.url) === pathOf(page.url) ? seen : null
+}
+
+/** Whether a public page still says so. When it doesn't, it is saved as it is now, in place of the old one. */
+async function reopenPublic(ctx: RunCtx, setup: ProofSetup, { page, quotes }: Proof, memory: AuditMemory): Promise<{ state: ProofState; memory: AuditMemory }> {
+  const saysSo = (data: CapturedPageData): boolean => quotes.every((q) => passagesOf(data).some((p) => isQuoteVerified(q, p.text)))
+  const there = { state: 'there' as const, memory: { ...memory, reopened: new Set([...(memory.reopened ?? []), page.pageId]) } }
+  const first = await lookAsVisitor(ctx, page)
+  if (first === null) return { state: 'not_opened', memory }
+  if (saysSo(first)) return there
+  // A page may have been read before all of it was drawn.
+  const second = await lookAsVisitor(ctx, page)
+  if (second === null) return { state: 'not_opened', memory }
+  if (saysSo(second)) return there
+  if (!(await storePage(ctx, second))) return { state: 'not_opened', memory }
+  const help = (await helpOf(ctx, setup.appRepo, memory.screens)) ?? memory.help
+  return { state: 'gone', memory: { ...memory, help, outdated: new Set([...(memory.outdated ?? []), page.pageId]) } }
+}
+
+const isReadInRun = (ctx: RunCtx, { help }: AuditMemory, pageId: string): boolean => (help?.sources ?? []).some((s) => s.runId === ctx.run.id && s.pageIds.has(pageId))
+
 export interface ProofCheck {
   state: ProofState
   /** The pages that were not opened again. */
@@ -112,13 +150,22 @@ export async function proofStillThere(ctx: RunCtx, setup: ProofSetup, itemId: st
   for (const proof of proofsOf(judgement, map).slice(0, MAX_PAGES)) {
     const { page } = proof
     const step = stepOf(known, page.pageId)
-    if (step?.runId === ctx.run.id || known.reopened?.has(page.pageId) === true) continue
+    if (step?.runId === ctx.run.id || known.reopened?.has(page.pageId) === true || isReadInRun(ctx, known, page.pageId)) continue
     const who = setup.agents.find((a) => a.id === step?.accountId && setup.connected.has(a.id))
-    if (step === undefined || who === undefined || ctx.signal.aborted) {
+    const isPublic = page.kind !== 'screen'
+    if ((!isPublic && (step === undefined || who === undefined)) || ctx.signal.aborted) {
       unopened.push(page)
       continue
     }
     try {
+      if (isPublic) {
+        const looked = await reopenPublic(ctx, setup, proof, known)
+        known = looked.memory
+        if (looked.state === 'not_opened') unopened.push(page)
+        if (looked.state === 'gone') isGone = true
+        continue
+      }
+      if (step === undefined || who === undefined) continue
       const { state, seen } = await reopen(setup, who, proof, step)
       if (state === 'not_opened') unopened.push(page)
       if (state === 'there') known = { ...known, reopened: new Set([...(known.reopened ?? []), page.pageId]) }

@@ -98,6 +98,8 @@ export interface OpenSetupInput {
   windowHeight?: number
 }
 
+const NOT_CONNECTED = "it isn't connected"
+
 /** Opens the app for a run: its accounts in a session pool, each session loaded on first use. End it with closeCheckSetup. */
 export async function openCheckSetup(ctx: RunCtx, { platform, items, runCap, meter, windowHeight }: OpenSetupInput): Promise<CheckSetup> {
   const app = configuredApp(ctx)
@@ -113,6 +115,9 @@ export async function openCheckSetup(ctx: RunCtx, { platform, items, runCap, met
   const signIns = createSignInStore({ repo: app.appRepo, key: secretKey, projectId: source.projectId, app: source })
   const pool = createSessionPool({ browser, baseGuard: ctx.deps.guard, app: source, accounts, secretKey, signal: sessions.signal, aborted: abortedOf(sessions.signal), signIns, windowHeight })
   for (const account of accounts.filter((a) => a.connection === 'needs_reconnect')) pool.markUnusable(account.id, NEEDS_RECONNECTING)
+  // Signing one in during the run takes minutes and often fails: it is only tried when no account is connected.
+  const hasConnected = accounts.some((a) => a.connection === 'connected')
+  for (const account of accounts.filter((a) => hasConnected && a.connection === 'not_connected')) pool.markUnusable(account.id, NOT_CONNECTED)
   // One gate for the whole run: a password typed in one item isn't typed again in the next.
   const passwordGate = createPasswordGate({ appRepo: app.appRepo, onNeedsPerson: async (account, why, at) => app.notices?.tellReconnect?.(account, why, at) })
   // One visitors' page for the whole run too. Opened only when an account's page offers to log in.
