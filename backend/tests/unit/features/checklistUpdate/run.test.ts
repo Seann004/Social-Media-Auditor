@@ -145,6 +145,57 @@ describe('a removal', () => {
     expect(of(result.questions, 'id-tell')).toMatchObject({ kind: 'remove', decision: 'waiting', was: tell, now: null, reason: 'The rule is gone.' })
     expect(draft.items).toEqual([report, tell])
   })
+
+  it('does not count when it rests on added text only: the question stays, for an admin to look at', async () => {
+    const vague = question('id-vague', 'Does the service have a policy on adverts?', null)
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'gambling'), outcome: 'changes_question', reason: 'About adverts.', questions: [idOf(sent, 'Q', 'policy on adverts')] }] }),
+      questions: (sent) => ({ questions: [{ id: idOf(sent, 'Q', 'policy on adverts'), decision: 'remove', reason: 'The rule is gone.', changes: [idOf(sent, 'C', 'gambling')] }] }),
+    })
+    const { draft, result } = await update([vague], [REPORT, LAST], [REPORT, ADS, LAST])
+    expect(bodiesOf('questions')).toHaveLength(2)
+    expect(of(result.questions, 'id-vague')).toMatchObject({ kind: 'same', notJudged: true })
+    expect(draft.items).toEqual([vague])
+  })
+
+  it('is asked with the passages of the whole new PDF that are about the question', async () => {
+    const told = question('id-told', 'Is a public consultation with families named?', null)
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'gambling'), outcome: 'changes_question', reason: 'x', questions: [idOf(sent, 'Q', 'consultation')] }] }),
+      questions: (sent) => ({ questions: [{ id: idOf(sent, 'Q', 'consultation'), decision: 'same', reason: 'Still there.', changes: [] }] }),
+    })
+    await update([told], [REPORT, LAST], [REPORT, ADS, LAST])
+    expect(sentOf(bodiesOf('questions')[0])).toMatch(/"newPassages": \[\s*"9\.1 This code was made after a public consultation/)
+  })
+})
+
+describe('something new next to a question that still holds', () => {
+  const both = (checks: object[]) => ({
+    changes: (sent: string) => ({ changes: [{ id: idOf(sent, 'C', 'gambling'), outcome: 'changes_question', reason: 'About adverts.', questions: [idOf(sent, 'Q', 'policy on adverts')] }] }),
+    questions: (sent: string) => ({ questions: [{ id: idOf(sent, 'Q', 'policy on adverts'), decision: 'same', reason: 'The policy is still needed.', changes: [], requirements: [{ change: idOf(sent, 'C', 'gambling'), statement: 'Services must not show gambling adverts to children.', level: 'requirement' }, { change: 'C99', statement: 'A change that was never shown here.', level: 'requirement' }] }] }),
+    checks: { checks },
+  })
+  const policy = question('id-policy', 'Does the service have a policy on adverts?', null)
+
+  it('keeps the question and asks for the new part in one of its own, in the same category', async () => {
+    answers(both([{ requirementId: 'R1', text: 'Are gambling adverts kept away?' }]))
+    const { draft, result } = await update([policy], [REPORT, LAST], [REPORT, ADS, LAST])
+    expect(draft.items.map((i) => [i.itemDescription, i.category])).toEqual([[policy.itemDescription, 'Safety'], ['Are gambling adverts kept away?', 'Safety']])
+    expect(result.outcomes[0]).toMatchObject({ outcome: 'new_requirement', itemIds: [draft.items[1].itemId] })
+  })
+
+  it('says so when the new part got no question', async () => {
+    answers(both([]))
+    expect((await update([policy], [REPORT, LAST], [REPORT, ADS, LAST])).result.outcomes[0]).toMatchObject({ outcome: 'not_judged', reason: expect.stringContaining('gambling adverts') })
+  })
+
+  it('says so too when the first look had called the change covered', async () => {
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', '24 months'), outcome: 'covered', reason: 'Asked already.', questions: [idOf(sent, 'Q', '12 months?')] }] }),
+      questions: (sent) => ({ questions: [{ id: idOf(sent, 'Q', '12 months?'), decision: 'same', reason: 'x', changes: [], requirements: [{ change: idOf(sent, 'C', '24 months'), statement: 'Services must lock the records away.', level: 'requirement' }] }] }),
+    })
+    expect((await update([keep], [KEEP], [KEEP_LONGER])).result.outcomes[0]).toMatchObject({ outcome: 'not_judged', reason: expect.stringContaining('lock the records away') })
+  })
 })
 
 describe('a new requirement', () => {
@@ -179,6 +230,34 @@ describe('a new requirement', () => {
     const { draft, result } = await update([report], [REPORT, LAST], [REPORT, ADS, LAST, twin])
     expect(draft.items).toHaveLength(2)
     expect(result.outcomes.map((o) => o.outcome).sort()).toEqual(['covered', 'new_requirement'])
+  })
+
+  it('is judged once when the guideline prints the same text twice', async () => {
+    const long = 'Services must use a web address for the safety settings page that clearly tells every child and parent what the page is about.'
+    answers({
+      changes: (sent) => ({ changes: [{ id: idOf(sent, 'C', 'web address'), outcome: 'new_requirement', reason: 'New.', requirements: [ban] }] }),
+      checks: { checks: [{ requirementId: 'R1', text: 'Is the web address of the settings page clear?' }] },
+    })
+    const { draft, result } = await update([report], [REPORT, KEEP, LAST], [REPORT, long, KEEP, long, LAST])
+    expect(bodiesOf('changes')).toHaveLength(1)
+    expect(sentOf(bodiesOf('changes')[0]).split('web address')).toHaveLength(2)
+    expect(draft.items).toHaveLength(2)
+    expect(result.outcomes.map((o) => o.outcome)).toEqual(['new_requirement', 'covered'])
+    expect(result.outcomes[1].reason).toBe('The same text is also on page 1 and was judged there.')
+  })
+
+  it('joins repeats by the text of the guideline, and tries again when that fails', async () => {
+    const twin = '7.2 It follows that no adverts for gambling may be shown to any child on the service.'
+    const normal = {
+      changes: (sent: string) => ({ changes: ['under eighteen', 'It follows'].map((text) => ({ id: idOf(sent, 'C', text), outcome: 'new_requirement', reason: 'New.', requirements: [ban] })) }),
+      merge: (_: string, turn: number) => (turn === 1 ? { sorry: true } : { duplicates: [['R1', 'R2']] }),
+      checks: { checks: [{ requirementId: 'R1', text: 'Are gambling adverts kept away?' }] },
+    }
+    answers(normal)
+    const { draft } = await update([report], [REPORT, LAST], [REPORT, ADS, LAST, twin])
+    expect(bodiesOf('merge')).toHaveLength(2)
+    expect(sentOf(bodiesOf('merge')[0])).toContain('It follows that no adverts')
+    expect(draft.items).toHaveLength(2)
   })
 
   it('gives no second question when the checklist quotes that text already', async () => {

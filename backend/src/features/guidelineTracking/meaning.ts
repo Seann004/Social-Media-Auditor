@@ -43,7 +43,7 @@ const OR_OVER = /^\s*(?:years? (?:old|of age))?\s*(?:or|and) (?:over|older|above
 const ADMITS = /\b(only|may|allowed|permitted)\b/
 /** A line in capitals without a full stop, such as "3. AGE VERIFICATION". */
 const IN_CAPITALS = /^(?=(?:.*\p{Lu}){3})[^\p{Ll}]{4,120}(?<![.;:,])$/u
-const ITEM_NUMBER = /^\s*(?:\(?[\dA-Za-z]{1,3}(?:\.\d+)*[.)]\s*|\d+(?:\.\d+)*\s+)/
+const ITEM_NUMBER = /^\s*(?:\(?[\dA-Za-z]{1,3}(?:\.\d+)*[.)](?!\d)\s*|\d+(?:\.\d+)*\s+)/
 const SAYS_SOMETHING = /\b(?:not|no|only|never|except|ban|banned|prohibited)\b/i
 
 const verdict = (direction: Direction, reason: string): Verdict => ({ direction, reason })

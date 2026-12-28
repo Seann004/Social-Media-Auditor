@@ -24,13 +24,22 @@ export interface NewQuestions extends Tokens {
 
 type Wanted = Requirement & { changeId: number }
 
+/** Joins what is asked for twice. A failed request is tried once more: without it, an admin gets the same question twice. */
+async function joinRepeats(input: ClaudeInput & { requirements: readonly Wanted[] }, deps: ClaudeCallDeps): Promise<{ requirements: Wanted[] } & Tokens> {
+  if (input.requirements.length < 2) return { requirements: [...input.requirements], inputTokens: 0, outputTokens: 0 }
+  const first = await mergeDuplicates({ ...input, withPassages: true }, deps)
+  if (!first.failed) return first
+  const second = await mergeDuplicates({ ...input, withPassages: true }, deps)
+  return { ...second, inputTokens: first.inputTokens + second.inputTokens, outputTokens: first.outputTokens + second.outputTokens }
+}
+
 export async function writeNewQuestions(input: ClaudeInput & { wanted: readonly { change: Change; requirement: NewRequirement }[] }, deps: ClaudeCallDeps): Promise<NewQuestions> {
   const listed = input.wanted.map(({ change, requirement }, i): Wanted => ({
     id: `R${i + 1}`, ...requirement, reference: change.clause ?? '', verbatimClauseText: change.after?.text ?? '', changeId: change.id,
   }))
   if (listed.length === 0) return { questions: [], repeated: new Set(), missing: [], inputTokens: 0, outputTokens: 0 }
   const base = { apiKey: input.apiKey, model: input.model, ...(input.signal === undefined ? {} : { signal: input.signal }) }
-  const merged = listed.length > 1 ? await mergeDuplicates({ ...base, requirements: listed }, deps) : { requirements: listed, inputTokens: 0, outputTokens: 0 }
+  const merged = await joinRepeats({ ...base, requirements: listed }, deps)
   const written = await writeChecks({ ...base, requirements: merged.requirements }, deps)
   const reviewed = await reviewDrafts({ ...base, drafts: written.drafts }, deps)
   const changeOf = new Map(merged.requirements.map((r) => [r.id, r.changeId]))

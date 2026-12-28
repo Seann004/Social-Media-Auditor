@@ -89,7 +89,11 @@ function outcomeOf(change: Change, input: DecisionInput, decisions: readonly Que
   const citing = decisions.filter((d) => d.changes.some((c) => c.id === change.id))
   const idsOf = (...kinds: QuestionDecision['kind'][]) => citing.filter((d) => kinds.includes(d.kind)).map((d) => d.itemId)
   const missing = input.fresh.missing.filter((m) => m.changeId === change.id).map((m) => `"${m.statement}"`)
-  if (missing.length > 0 && idsOf('new', 'changed', 'remove').length > 0) return outcome('not_judged', `Claude wrote no question for this part: ${missing.join(' ')} Please look at it yourself.`, idsOf('new', 'changed', 'remove'))
+  if (missing.length > 0) {
+    // A question that was kept does not answer for the new part.
+    const about = idsOf('new', 'changed', 'remove')
+    return outcome('not_judged', `Claude wrote no question for this part: ${missing.join(' ')} Please look at it yourself.`, about.length > 0 ? about : judgement?.itemIds)
+  }
   if (idsOf('changed', 'remove').length > 0) return outcome('changes_question', judgement?.reason ?? citing[0].reason, idsOf('changed', 'remove', 'new'))
   if (idsOf('new').length > 0) return outcome('new_requirement', judgement?.reason ?? null, idsOf('new'))
   if (!judgement) return outcome('not_judged', NOT_ANSWERED)
