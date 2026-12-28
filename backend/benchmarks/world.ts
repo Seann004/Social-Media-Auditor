@@ -2,6 +2,7 @@
  * What an app repeat and a code repeat share: the checklist item made from a case, an audit with
  * only that item, the AI calls metered by the budget, and the record built from the finished run.
  */
+import { callAiJson } from '../src/features/evidence/aiCall.js'
 import type { DecideStep } from '../src/features/evidence/appAgent.js'
 import type { AssessInput, AssessItem, AssessOutput } from '../src/features/evidence/assess.js'
 import type { AuditData } from '../src/features/evidence/auditData.js'
@@ -19,6 +20,8 @@ const STARTED_BY = 'benchmark'
 export interface AiDeps {
   decideStep: DecideStep
   assessBatch: (input: AssessInput) => Promise<AssessOutput>
+  /** Answers an app case from the saved pages. Defaults to the real call. */
+  askMap?: typeof callAiJson
 }
 
 export interface RepeatContext {
@@ -71,6 +74,19 @@ export function meteredAssess(real: AiDeps['assessBatch'], budget: Budget): AiDe
     budget.assertOpen()
     try {
       return await real(input)
+    } catch (err) {
+      if (isGroqLimit(err)) budget.noteLimit()
+      throw err
+    }
+  }
+}
+
+/** The question about an app's saved pages, as meteredAssess. */
+export function meteredAsk(budget: Budget, real: NonNullable<AiDeps['askMap']> = callAiJson): NonNullable<AiDeps['askMap']> {
+  return async (opts) => {
+    budget.assertOpen()
+    try {
+      return await real(opts)
     } catch (err) {
       if (isGroqLimit(err)) budget.noteLimit()
       throw err

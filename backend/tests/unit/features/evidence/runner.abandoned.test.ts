@@ -215,23 +215,26 @@ describe('a check inside the app that was ended elsewhere', () => {
     kit.judge.current = (input) => ({ results: input.items.map((i) => judged(i.id, { suggestedResult: null })), missingItemIds: [], tokensUsed: 100 })
     kit.scripts.i1 = signIn('Teen 15')
     const { runId, ended } = await endedAfter([], 'i3')
-    expect(kit.judged.map((j) => j.items[0].id)).toEqual(['i1'])
+    // i1 after its visit; i3 from the pages that visit saved, before it is looked for.
+    expect(kit.judged.map((j) => j.items[0].id)).toEqual(['i1', 'i3'])
     expect(await kit.suggestions(runId)).toEqual([])
     expect(await kit.repo.getRun(runId)).toEqual(ended)
     expect(logged).toEqual([])
   })
 
   it('drops it also when it is ended while that answer is judged again', async () => {
-    const run = await kit.repo.createRun({ projectId: PROJECT_ID, startedBy: 'u1', scope: 'all', source: 'app', checkedItemIds: ['i1'] })
+    const run = await kit.repo.createRun({ projectId: PROJECT_ID, startedBy: 'u1', scope: 'all', source: 'app', checkedItemIds: ['i1', 'i3'] })
     kit.scripts.i1 = signIn('Teen 15')
-    let calls = 0
+    // Its page is new, so i1 is judged again with it once both items were looked for.
+    kit.scripts.i3 = [...signIn('Teen 15'), openPath('/settings')]
+    let ofFirst = 0
     kit.judge.current = (input) => {
-      calls += 1
-      if (calls === 2) abandonRun(run.id)
-      return { results: input.items.map((i) => judged(i.id, { suggestedResult: calls === 1 ? null : 'yes' })), missingItemIds: [], tokensUsed: 100 }
+      if (input.items[0]?.id === 'i1') ofFirst += 1
+      if (ofFirst === 2) abandonRun(run.id)
+      return { results: input.items.map((i) => judged(i.id, { suggestedResult: ofFirst === 2 ? 'yes' : null })), missingItemIds: [], tokensUsed: 100 }
     }
     await runEvidenceJob(run.id, kit.deps)
-    expect(calls).toBe(2)
+    expect(ofFirst).toBe(2)
     expect(await kit.suggestions(run.id)).toEqual([])
     expect(logged).toEqual([])
   })

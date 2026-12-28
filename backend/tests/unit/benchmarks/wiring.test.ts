@@ -10,7 +10,8 @@ import { CASES } from '../../../benchmarks/cases.js'
 import { BudgetReachedError, createBudget, type Budget } from '../../../benchmarks/execute.js'
 import { runRepoRepeat } from '../../../benchmarks/repoRepeat.js'
 import type { BenchmarkCase } from '../../../benchmarks/types.js'
-import type { AiDeps } from '../../../benchmarks/world.js'
+import { itemOf, type AiDeps } from '../../../benchmarks/world.js'
+import { askingJudge } from '../../fixtures/mapAi.js'
 
 /**
  * The benchmark's wiring through the real pipeline, with the AI faked: the practice app, the test
@@ -123,7 +124,7 @@ describe('an app repeat', () => {
     }
     const budget = createBudget(100_000)
 
-    const record = await runAppRepeat(caseOf('app-private-off'), 1, { apiKey: 'gsk_test_key_123456', model: 'test-model', ai: { decideStep: agent, assessBatch }, budget })
+    const record = await runAppRepeat(caseOf('app-private-off'), 1, { apiKey: 'gsk_test_key_123456', model: 'test-model', ai: { decideStep: agent, assessBatch, askMap: askingJudge(() => [itemOf(caseOf('app-private-off'))], assessBatch) }, budget })
 
     expect(record).toMatchObject({ caseId: 'app-private-off', source: 'app', answer: 'no', runStatus: 'completed', runError: null })
     expect(record.quotes[0]).toEqual({ text: 'Private account Off', verified: true })

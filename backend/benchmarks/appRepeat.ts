@@ -22,6 +22,7 @@ import {
   finishedRun,
   installGroqGate,
   itemOf,
+  meteredAsk,
   meteredAssess,
   meteredDecideStep,
   PROJECT_ID,
@@ -80,7 +81,7 @@ export async function runAppRepeat(c: BenchmarkCase, repeat: number, ctx: Repeat
       },
       assessBatch: meteredAssess(ctx.ai.assessBatch, ctx.budget),
       // Like the server: a second look at each yes/no claim, unless EVIDENCE_VERIFY_CLAIMS=off. Its calls pass through the same Groq gate.
-      app: { appRepo, secretKey, decideStep: meteredDecideStep(ctx.ai.decideStep, ctx.budget), verifyClaim: process.env.EVIDENCE_VERIFY_CLAIMS === 'off' ? null : verifyClaim },
+      app: { appRepo, secretKey, decideStep: meteredDecideStep(ctx.ai.decideStep, ctx.budget), askMap: meteredAsk(ctx.budget, ctx.ai.askMap), verifyClaim: process.env.EVIDENCE_VERIFY_CLAIMS === 'off' ? null : verifyClaim },
     }
     const created = await createRun(repo, c, APP_PROMPT_VERSION)
     const started = Date.now()
