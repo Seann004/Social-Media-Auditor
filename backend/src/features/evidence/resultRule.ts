@@ -4,7 +4,7 @@
  */
 import type { AppMap, MapPage } from './appMap.js'
 import type { AgentAccount } from './appTypes.js'
-import type { ItemPlace, Need } from './itemPlaceTypes.js'
+import type { ItemPlace, Need, PlaceGroup } from './itemPlaceTypes.js'
 import type { SuggestedResult } from './types.js'
 
 /** What the pages say of the answer "yes" to the item as it is written. */
@@ -57,6 +57,24 @@ const OTHER_SCREENS: Partial<Record<Need, string>> = {
   content: "the account's own posts and messages",
   parent: "the parent's screens",
 }
+/** What the app and its public pages never show: finding nothing there says nothing. */
+const OUTSIDE_APP: Partial<Record<PlaceGroup, string>> = {
+  documents: "the company's own documents",
+  code: "the app's code",
+  device: 'a phone or another device',
+  event: 'a case where it really happened',
+}
+/** The parts of an app that opening every settings section doesn't show. */
+const OUTSIDE_SETTINGS: Readonly<Record<string, string>> = {
+  signup: 'the sign-up screens',
+  signedout: 'the pages a signed-out visitor sees',
+  feed: 'the feed and the search',
+  report: 'the reporting and blocking screens',
+  help: 'the help inside the app',
+  post: 'the screens for making a post',
+  chat: 'the messages and groups',
+  product: 'the product pages',
+}
 const FOR_MINORS: readonly Need[] = ['child', 'young']
 
 const PROVEN: Partial<Record<Finding, SuggestedResult>> = { shown: 'yes', partly_shown: 'partially', opposite_shown: 'no' }
@@ -75,7 +93,7 @@ export function decideResult({ finding, hasProof, absenceMeans, place, isPlatfor
 
 export interface PlaceInput {
   map: AppMap
-  /** Null: the item is not sorted yet, and is taken to show in the settings. */
+  /** Null: the item is not sorted yet, so nobody knows where it would show. */
   place: ItemPlace | null
   accounts: readonly Pick<AgentAccount, 'label' | 'ageGroup'>[]
   leftOut: readonly Pick<MapPage, 'title'>[]
@@ -91,12 +109,20 @@ function missingSettings({ map, place, accounts }: PlaceInput): string[] {
   return [isForMinors ? 'every settings section of an account under 18' : 'every settings section']
 }
 
+/** Where the item would show that opening the settings and reading the official pages leaves out. */
+function elsewhere(place: ItemPlace | null): string[] {
+  if (place === null) return ["the place where this shows, which isn't known yet"]
+  const outside = OUTSIDE_APP[place.group] ?? OUTSIDE_SETTINGS[place.part ?? '']
+  const isUnknown = place.part === null && place.group !== 'public'
+  return [...(outside === undefined ? (isUnknown ? ["the place where this shows, which isn't known"] : []) : [outside]), ...place.needs.flatMap((n) => OTHER_SCREENS[n] ?? [])]
+}
+
 /** Whether everything was opened where the item would show. Only then does not finding it say that it isn't there. */
 export function placeIsComplete(input: PlaceInput): PlaceState {
   const { map, place, leftOut, isStopped } = input
   const missing = [
     ...missingSettings(input),
-    ...(place?.needs ?? []).flatMap((n) => OTHER_SCREENS[n] ?? []),
+    ...new Set(elsewhere(place)),
     ...(map.pages.filter((p) => p.kind !== 'screen').length < OFFICIAL_PAGES_NEEDED ? ["the platform's official pages"] : []),
     ...leftOut.slice(0, MAX_NAMED).map((p) => `the page "${p.title}"`),
     ...(leftOut.length > MAX_NAMED ? [`${leftOut.length - MAX_NAMED} more pages`] : []),

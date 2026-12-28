@@ -33,7 +33,7 @@ export interface ClaimRests {
 /** A second, small call that looks at one yes/no claim and the quotes behind it. */
 export interface ClaimCheckInput {
   item: AssessItem
-  /** "not_applicable": the app doesn't have what the item is about. Only checked when that rests on a search. */
+  /** "not_applicable": the app doesn't have what the item is about. Only checked for an answer from the saved pages. */
   claim: 'yes' | 'no' | 'not_applicable'
   /** Plain text, or a quote from a test account's step page with that account's facts. */
   quotes: (string | AccountQuote)[]
@@ -112,7 +112,9 @@ export function unconfirmedClaim(result: AssessedItem): AssessedItem {
 
 const NOT_AGREED = "No page showed it, but a second check didn't agree that it would have been seen there."
 
-/** What an answer that rests on a search becomes when the second check doesn't agree: nothing else backs it, so there is none. */
-export function withdrawnClaim(result: AssessedItem): AssessedItem {
-  return { ...result, suggestedResult: null, reason: `${NOT_AGREED} ${result.reason}`, evidenceSufficient: false, notFoundAfterSearch: false, confidence: 'low' }
+const NOT_CHECKED = "No page showed it, but the second check that this needs couldn't be done."
+
+/** What an answer that rests on a search becomes when the second check doesn't agree, or couldn't be done: nothing else backs it, so there is none. */
+export function withdrawnClaim(result: AssessedItem, isDone = true): AssessedItem {
+  return { ...result, suggestedResult: null, reason: `${isDone ? NOT_AGREED : NOT_CHECKED} ${result.reason}`, evidenceSufficient: false, notFoundAfterSearch: false, confidence: 'low' }
 }

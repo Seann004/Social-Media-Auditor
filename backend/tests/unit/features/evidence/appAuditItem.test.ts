@@ -15,6 +15,7 @@ import type { NewSuggestion } from '../../../../src/features/evidence/repository
 import { createMeter } from '../../../../src/features/evidence/runnerShared.js'
 import type { EvidenceRun, Suggestion } from '../../../../src/features/evidence/types.js'
 import { PROJECT_ID } from '../../../fixtures/appWorld.js'
+import type { ItemPlace } from '../../../../src/features/evidence/itemPlaceTypes.js'
 import { answering, createJudgeKit, PRIVATE_ITEM, PRIVATE_TEXT, type JudgeKit } from '../../../fixtures/judgeKit.js'
 import { finishedSaving, SAVED_APP, saveHelpPage, savePages, saveSweep } from '../../../fixtures/savedScreens.js'
 
@@ -88,19 +89,21 @@ describe('an item judged from the saved screens', () => {
     expect((await read(await memoryOf())).verifiedAnswer).toBe(true)
   })
 
-  it.each<[string, boolean, 'no' | null]>([
+  const PRIVACY_PLACE: ItemPlace = { group: 'look', part: 'privacy', needs: ['account'], measure: 'none', why: '', textHash: '' }
+  it.each<[string, boolean, 'no' | null, (ItemPlace | null)?]>([
     ['is answered when every settings section of an account was opened and the official pages were read', true, 'no'],
     ['stays open when they were not', false, null],
-  ])('a "no" because nothing was found %s', async (_what, isSwept, result) => {
+    ['stays open for an item that is not sorted yet, whatever was opened', true, null, null],
+  ])('a "no" because nothing was found %s', async (_what, isSwept, result, place = PRIVACY_PLACE) => {
     await savePages(kit, saving.id, TEEN, [{ at: '/settings/alerts', texts: [QUIET_TEXT] }])
     if (isSwept) {
       await saveSweep(kit, saving.id, TEEN, ['Alerts'])
       for (const n of [1, 2, 3]) await saveHelpPage(kit, saving.id, { at: `https://help.app.test/page-${n}`, texts: [`Help page ${n} is about colours.`] })
     }
     kit.judge.current = answering({ suggestedResult: 'no', notFoundAfterSearch: true }, [QUIET_TEXT])
-    const judgement = await read(await memoryOf())
+    const judgement = await answerFromSavedScreens(kit.ctx, { ...PRIVATE_ITEM, place }, await memoryOf(), createMeter(), PLENTY)
     expect(judgement.result).toBe(result)
-    expect(isSettled(judgement)).toBe(isSwept)
+    expect(isSettled(judgement)).toBe(result !== null)
   })
 
   it('is judged with the help pages that were read when the screens were saved, and by this audit itself', async () => {

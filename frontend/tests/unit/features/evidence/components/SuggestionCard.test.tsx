@@ -587,8 +587,10 @@ describe('where an answer was found', () => {
   })
 
   it.each([
-    ["an item only the platform's word can answer", app(), true, true],
-    ['any other item', app(), false, false],
+    ["an item only the platform's word can answer", app({ quotes: [quote({ source: 'help' })] }), true, true],
+    ['a policy page', app({ quotes: [quote({ source: 'screen' }), quote({ id: 'q2', source: 'policy' })] }), true, true],
+    ['a quote from an app screen alone', app(), true, false],
+    ['any other item', app({ quotes: [quote({ source: 'help' })] }), false, false],
     ['no answer', app({ suggestedResult: null, quotes: [] }), true, false],
     ['an answer from code', makeSuggestion({ source: 'repo', suggestedResult: 'yes' }), true, false],
   ])('says "Stated by the platform" for %s: %s', (_what, suggestion, onlyWord, isSaid) => {

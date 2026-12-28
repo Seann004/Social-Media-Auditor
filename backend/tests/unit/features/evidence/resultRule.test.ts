@@ -54,7 +54,7 @@ describe('the result', () => {
 const page = (kind: MapPage['kind'], n: number): MapPage => ({ pageId: `${kind}-${n}`, kind, title: `${kind} ${n}`, url: '', account: null, savedAt: '', screenshotPath: null, passages: [] })
 const official = [page('help', 1), page('help', 2), page('policy', 1)]
 const sweep = (account: string) => ({ account, passage: { id: 's', pageId: 'p', position: 0, kind: 'text' as const, text: 'Every settings section found was opened.' } })
-const place = (over: Partial<ItemPlace> = {}): ItemPlace => ({ group: 'look', part: 'PRIV', needs: ['account'], measure: 'none', why: '', textHash: '', ...over })
+const place = (over: Partial<ItemPlace> = {}): ItemPlace => ({ group: 'look', part: 'privacy', needs: ['account'], measure: 'none', why: '', textHash: '', ...over })
 const TEEN = { label: 'Teen 15', ageGroup: 'under_18' as const }
 const ADULT = { label: 'Adult 30', ageGroup: 'adult' as const }
 const map = (over: Partial<AppMap> = {}): AppMap => ({ pages: official, sweeps: [sweep('Teen 15')], ...over })
@@ -84,7 +84,21 @@ describe('whether an item can be missing from a place', () => {
     expect(state({ map: map({ sweeps: [] }), place: place({ group: 'public', needs: [] }) }).isComplete).toBe(true)
   })
 
-  it('goes by the settings when the item is not sorted yet', () => {
-    expect(state({ place: null }).isComplete).toBe(true)
+  it.each<[string, ItemPlace | null]>([
+    ['an item that is not sorted yet', null],
+    ['an item without a known part', place({ part: null })],
+    ["the company's documents", place({ group: 'documents', needs: [] })],
+    ["the app's code", place({ group: 'code', needs: [] })],
+    ['another device', place({ group: 'device', needs: [] })],
+    ['something that has to happen first', place({ group: 'event', needs: [] })],
+    ...['chat', 'post', 'feed', 'report', 'help', 'signup', 'signedout', 'product'].map((part): [string, ItemPlace] => [`the part "${part}"`, place({ part })]),
+  ])('is not so for %s: opening the settings says nothing about it', (_what, at) => {
+    const { isComplete, missing } = state({ place: at })
+    expect(isComplete).toBe(false)
+    expect(missing).toHaveLength(1)
+  })
+
+  it('names a screen once, however often the item asks for it', () => {
+    expect(state({ place: place({ part: 'signup', needs: ['signup'] }) }).missing).toEqual(['the sign-up screens'])
   })
 })

@@ -116,11 +116,6 @@ export function withoutNames(text: string, accounts: readonly (Pick<TestAccount,
   return names.sort((a, b) => b.name.length - a.name.length).reduce((done, { name, label }) => done.split(name).join(label), text)
 }
 
-/** One line per page: "kind | title | address | account". */
-export function mapContents(map: AppMap, accounts: readonly Pick<TestAccount, 'label' | 'loginName' | 'handles'>[]): string {
-  return map.pages.map((p) => withoutNames([p.kind, p.title.replace(/\s+/g, ' '), pathOf(p.url), p.account ?? 'public'].join(' | '), accounts)).join('\n')
-}
-
 export interface MapReading {
   passages: Passage[]
   /** The pages that did not fit. Nothing may be concluded from their silence. */

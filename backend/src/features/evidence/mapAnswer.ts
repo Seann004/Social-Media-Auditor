@@ -10,9 +10,10 @@ import { SETTINGS_SWEEP_DONE } from './appSteps.js'
 import type { AppStep, StoppedBy } from './appTypes.js'
 import type { AssessedItem, AssessItem } from './assess.js'
 import type { ClaimRests, QuoteAccount } from './claimCheck.js'
-import { APP_JUDGE_TOKENS, MAP_MAX_INPUT_TOKENS, MAP_MAX_PICTURES, MAX_OUTPUT_TOKENS_PER_CALL } from './config.js'
+import { MAP_MAX_INPUT_TOKENS, MAP_MAX_PICTURES, MAX_OUTPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
 import type { ItemPlace } from './itemPlaceTypes.js'
+import { noteSent, OverBudgetError, questionCost } from './mapCost.js'
 import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture } from './mapPrompt.js'
 import { decideResult, placeIsComplete, type Decision } from './resultRule.js'
 import { draftQuotes, hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, storeRound, storeSuggestion, takeCloseUps, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
@@ -37,7 +38,7 @@ export interface MapAnswerInput {
   /** Takes close-ups of the quotes, while the pages of these steps are still open. */
   highlighter?: Highlighter
   meter: TokenMeter
-  /** The run's token cap. The first question is always asked; a further one only if it still fits. */
+  /** The run's token cap. Its first question is always asked; any other only if it still fits (OverBudgetError). */
   cap: number
 }
 
@@ -49,6 +50,7 @@ interface Reply {
 
 async function ask(ctx: RunCtx, meter: TokenMeter, user: AiPart[]): Promise<MapReply | null> {
   const call = ctx.deps.app?.askMap ?? callAiJson
+  noteSent(meter, user, ctx.deps.now())
   const { content, tokens, costTokens } = await abortable(
     call({ apiKey: ctx.deps.apiKey, model: ctx.deps.model, system: MAP_SYSTEM_PROMPT, user, maxTokens: MAX_OUTPUT_TOKENS_PER_CALL, signal: ctx.signal }),
     ctx.signal,
@@ -79,16 +81,18 @@ async function picturesOf(ctx: RunCtx, book: MapBook, labels: readonly string[])
 }
 
 async function askOfPages(ctx: RunCtx, { item, meter, cap, memory, steps = [] }: MapAnswerInput, book: MapBook): Promise<Reply | null> {
-  const hasRoom = (): boolean => meter.used() + APP_JUDGE_TOKENS <= cap
-  const taken = steps.map((s) => withoutNames(s.line, memory.accounts))
+  const hasRoom = (parts: AiPart[]): boolean => meter.used() + questionCost(meter, MAP_SYSTEM_PROMPT, parts, ctx.deps.now()) <= cap
+  const taken = steps.map((s) => withoutNames(s.line, memory.names))
   const question = questionParts(book, item, taken)
-  const first = (await ask(ctx, meter, question)) ?? (hasRoom() ? await ask(ctx, meter, question) : null)
+  if (meter.used() > 0 && !hasRoom(question)) throw new OverBudgetError()
+  const first = (await ask(ctx, meter, question)) ?? (hasRoom(question) ? await ask(ctx, meter, question) : null)
   if (first === null) return null
   const fromText: Reply = { reply: first, seen: new Map() }
-  if (first.wantPictures.length === 0 || !hasRoom()) return fromText
+  if (first.wantPictures.length === 0) return fromText
   const pictures = await picturesOf(ctx, book, first.wantPictures)
-  if (pictures.length === 0) return fromText
-  const second = await ask(ctx, meter, questionParts(book, item, taken, pictures))
+  const withPictures = questionParts(book, item, taken, pictures)
+  if (pictures.length === 0 || !hasRoom(withPictures)) return fromText
+  const second = await ask(ctx, meter, withPictures)
   return second === null ? fromText : { reply: second, seen: new Map(pictures.map((p) => [p.label, p.jpeg])) }
 }
 
@@ -162,7 +166,8 @@ function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply,
   const { finding } = reply
   if (decision.result === null) return { decision, needsPerson: null, pictures: [], jpegs: [], rests: { on: 'quote', finding } }
   const isBySearch = decision.basis === 'absence'
-  const isByPicture = verified.length === 0 && !isBySearch
+  // A quote beside a picture may be about something else: the picture still needs a person's eyes.
+  const isByPicture = shown.length > 0 && !isBySearch
   const quotedPages = map.pages.filter((page) => verified.some((d) => d.passage?.pageId === page.pageId))
   const isOpinion = asksOpinion(place, reply) && !isMeasured(place, quotedPages)
   const readingAges = place?.measure === 'plain' ? quotedPages.flatMap((p) => readingAgeOf(p) ?? []) : []
@@ -172,7 +177,7 @@ function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply,
     pictures: isByPicture ? shown.map((s) => s.page) : [],
     jpegs: isByPicture ? shown.map((s) => s.jpeg) : [],
     rests: isBySearch
-      ? { on: 'search', finding, searched: map.pages.map((p) => `${p.kind}: ${p.title}`) }
+      ? { on: 'search', finding, searched: map.pages.map((p) => `${p.kind}: ${withoutNames(p.title, memory.names)}`) }
       : { on: isByPicture ? 'picture' : 'quote', finding, ...(readingAges.length === 0 ? {} : { readingAge: Math.max(...readingAges) }) },
   }
 }
@@ -201,7 +206,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
   const reading = readMapPages(map, item, MAP_MAX_INPUT_TOKENS)
   if (reading.passages.length === 0) return unanswered(ctx, item, batch, APP_NO_STEPS_REASON)
 
-  const book = bookOf(map, reading.passages, memory.platform, memory.accounts)
+  const book = bookOf(map, reading.passages, memory)
   const answer = await askOfPages(ctx, input, book)
   if (answer === null) {
     logRunProblem(ctx, "The AI's reply about an item could not be read", item.id)

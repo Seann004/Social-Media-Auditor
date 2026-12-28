@@ -9,6 +9,7 @@ import { itemTokenLimit, runTokenCap } from './appBudget.js'
 import { nextPosition } from './appCollect.js'
 import { liveHighlighter, type Judgement } from './appJudge.js'
 import type { AppRepository } from './appRepository.js'
+import { appMapOf } from './appMap.js'
 import { unfinishedAppItems } from './appRunPlan.js'
 import {
   checkInApp,
@@ -27,8 +28,9 @@ import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import { isFullSweep } from './appSteps.js'
 import type { AppChange, AppStep, StoppedBy } from './appTypes.js'
 import type { AssessItem } from './assess.js'
-import { APP_MAX_HELP_PAGES, APP_SEEN_SCREENS_LINES } from './config.js'
+import { APP_JUDGE_TOKENS, APP_MAX_HELP_PAGES, APP_SEEN_SCREENS_LINES } from './config.js'
 import { endItemRun, judgeOrStop, pickedItems, withResult, type ItemResult, type Progress } from './itemRun.js'
+import { judgeReserveOf } from './mapCost.js'
 import { withPassageCache } from './passageCache.js'
 import { answerWithLiveProof } from './proofCheck.js'
 import {
@@ -83,6 +85,17 @@ interface Checked {
 const mayImprove = (j: Judgement): boolean => j.result === null || j.result === 'partially'
 const store = ({ judgement, addition }: Kept): Promise<Suggestion | null> => judgement.store(addition ?? undefined)
 
+/** What to keep back for judging each item, by the length of the pages known now. */
+async function reserveFor(ctx: RunCtx, memory: AuditMemory): Promise<number> {
+  try {
+    return judgeReserveOf(await appMapOf(ctx, memory))
+  } catch (err) {
+    await endIfRunGone(ctx)
+    logRunProblem(ctx, 'Could not read the saved pages to work out what judging an item costs', err)
+    return APP_JUDGE_TOKENS
+  }
+}
+
 /**
  * Answers one item: from the saved pages first, and only when these leave it open by looking in the app. A stop of 'error'
  * leaves the item without a suggestion and lets the run go on.
@@ -90,7 +103,7 @@ const store = ({ judgement, addition }: Kept): Promise<Suggestion | null> => jud
 async function checkOne(ctx: RunCtx, setup: CheckSetup, item: AssessItem, carried: Carried, itemsLeft: number): Promise<Checked> {
   const { meter, runCap: cap } = setup
   const budget = { meter, maxTokens: cap }
-  const limit = itemTokenLimit({ used: meter.used(), runCap: cap, itemsLeft })
+  const used = meter.used()
   let known = carried
   const read = await judgeOrStop(ctx, budget, () => answerWithLiveProof(ctx, setup, { item, memory: carried.memory, place: item.place ?? null, stoppedBy: null, meter, cap }))
   if (read.stop !== null) return { result: { created: null, stop: read.stop }, carried, waiting: null }
@@ -98,8 +111,10 @@ async function checkOne(ctx: RunCtx, setup: CheckSetup, item: AssessItem, carrie
   const first: Kept | null = read.created
   // Stored also when this answer used up the budget: it is paid for.
   if (first !== null && isSettled(first.judgement)) return { result: await judgeOrStop(ctx, { meter, maxTokens: Infinity }, () => store(first)), carried: known, waiting: null }
+  const limit = itemTokenLimit({ used, runCap: cap, itemsLeft, judgeReserve: await reserveFor(ctx, known.memory) })
   const checked = await lookInApp(ctx, setup, item, { ...known, isToured: true }, first, { limit, tour: !carried.isToured })
-  // Looking in the app gave no judgement: what the saved pages partly showed is kept.
+  // Looking in the app gave no judgement: what the saved pages partly showed is kept. An item they left open stays unfinished, with
+  // its earlier answer.
   const isLost = checked.result.created === null && checked.waiting === null && first !== null && first.judgement.result !== null
   return isLost ? { ...checked, waiting: { ...first, item, steps: [], stoppedBy: null, seen: checked.carried.memory.visited.length } } : checked
 }
@@ -230,7 +245,8 @@ async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[], m
 async function memoryOf(ctx: RunCtx, platform: string): Promise<AuditMemory> {
   const { appRepo } = configuredApp(ctx)
   const app = await setupOf(ctx, appRepo)
-  if (app === null) throw new RunFailure(SETUP_REMOVED)
+  // A re-assess doesn't open the app: it judges what the captured run did, also when its test accounts are gone.
+  if (app === null && ctx.run.capturedInRunId === ctx.run.id) throw new RunFailure(SETUP_REMOVED)
   return auditMemoryOf(ctx, appRepo, app, platform)
 }
 
@@ -286,14 +302,15 @@ async function reassess(ctx: RunCtx): Promise<void> {
   const { items, platform } = await loadChecklist(ctx)
   const checked = pickedItems(items, ctx.run.checkedItemIds)
   const steps = await appRepo.listSteps(ctx.run.capturedInRunId)
-  const reached = await reachedIn(ctx, steps)
+  const memory = await memoryOf(ctx, platform)
+  // Without the test accounts no saved page is left: only what was looked for in the app can be judged again.
+  const reached = memory.accounts.length === 0 ? new Set(steps.flatMap((s) => s.itemId ?? [])) : await reachedIn(ctx, steps)
   const targets = await reassessTargets(ctx, appRepo, checked, reached)
   await updateRun(ctx, { categoriesTotal: targets.size })
 
   const pages = await pagesOf(ctx, steps.filter((s) => s.outcome === 'blocked'))
   const meter = createMeter()
   const runCap = runTokenCap(targets.size)
-  const memory = await memoryOf(ctx, platform)
   let progress: Progress = { done: 0, stop: null, created: [] }
   for (const item of checked) {
     if (progress.stop !== null) break

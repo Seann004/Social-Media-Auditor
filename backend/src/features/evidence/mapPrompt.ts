@@ -1,9 +1,9 @@
 /** What the AI is told when it answers an item from every saved page of an app, and how its reply is read. */
 import { z } from 'zod'
 import type { AiPart } from './aiTypes.js'
-import type { AppMap, MapPage } from './appMap.js'
+import { withoutNames, type AppMap, type MapPage } from './appMap.js'
 import { pathOf } from './appSteps.js'
-import type { AgentAccount } from './appTypes.js'
+import type { AgentAccount, TestAccount } from './appTypes.js'
 import { accountLine, type AssessItem } from './assess.js'
 import { MAP_MAX_PICTURES } from './config.js'
 import { LIMITS, readingAge } from './fixedMeasures.js'
@@ -81,8 +81,15 @@ export interface MapBook {
 export const readingAgeOf = (page: Pick<MapPage, 'passages'>): number | null =>
   readingAge(page.passages.flatMap((p) => (p.kind === 'text' ? [p.text] : [])).join('\n\n'))
 
+export interface BookOf {
+  platform: string
+  accounts: readonly AgentAccount[]
+  /** What the accounts are called in the app: left out of the pages' titles and addresses. */
+  names: readonly Pick<TestAccount, 'label' | 'loginName' | 'handles'>[]
+}
+
 /** The pages as one block of data. `passages`: those that are read; a page with none is left out. */
-export function bookOf(map: AppMap, passages: readonly Passage[], platform: string, accounts: readonly AgentAccount[]): MapBook {
+export function bookOf(map: AppMap, passages: readonly Passage[], { platform, accounts, names }: BookOf): MapBook {
   const read = new Set(passages.map((p) => p.id))
   const passageOf = new Map<string, Passage>()
   const pageOf = new Map<string, MapPage>()
@@ -97,7 +104,7 @@ export function bookOf(map: AppMap, passages: readonly Passage[], platform: stri
     const label = `S${pageOf.size + 1}`
     pageOf.set(label, page)
     const age = readingAgeOf(page)
-    return [{ page: label, kind: page.kind, title: page.title, address: pathOf(page.url), account: page.account, ...(age === null ? {} : { readingAge: age }), passages: sent.map(labelled) }]
+    return [{ page: label, kind: page.kind, title: withoutNames(page.title, names), address: withoutNames(pathOf(page.url), names), account: page.account, ...(age === null ? {} : { readingAge: age }), passages: sent.map(labelled) }]
   })
   const records = map.sweeps.map(({ account, passage }) => ({ account, ...labelled(passage) }))
   const data = { platform, testAccounts: accounts.map(accountLine), pages, records }

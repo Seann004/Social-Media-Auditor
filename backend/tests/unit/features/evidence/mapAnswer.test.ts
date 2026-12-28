@@ -6,6 +6,7 @@ import type { AppSource, TestAccount } from '../../../../src/features/evidence/a
 import type { AssessItem } from '../../../../src/features/evidence/assess.js'
 import type { ItemPlace } from '../../../../src/features/evidence/itemPlaceTypes.js'
 import { answerFromMap } from '../../../../src/features/evidence/mapAnswer.js'
+import { OverBudgetError } from '../../../../src/features/evidence/mapCost.js'
 import { createMeter } from '../../../../src/features/evidence/runnerShared.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { PROJECT_ID } from '../../../fixtures/appWorld.js'
@@ -22,7 +23,7 @@ const TEEN: TestAccount = {
 }
 const PRIVACY = { at: '/settings/privacy', title: 'Privacy', texts: [PRIVATE_TEXT] }
 const LONG_TEXT = 'You can hide your posts. Go to your page. Tap the lock. Now only your friends can see you. '.repeat(8)
-const place = (over: Partial<ItemPlace> = {}): ItemPlace => ({ group: 'look', part: 'PRIV', needs: ['account'], measure: 'none', why: '', textHash: '', ...over })
+const place = (over: Partial<ItemPlace> = {}): ItemPlace => ({ group: 'look', part: 'privacy', needs: ['account'], measure: 'none', why: '', textHash: '', ...over })
 
 let kit: JudgeKit
 let saving: EvidenceRun
@@ -34,10 +35,10 @@ beforeEach(async () => {
 })
 afterEach(() => vi.restoreAllMocks())
 
-async function answer(ai: MapAi, { item = PRIVATE_ITEM, at = place(), cap = 400_000 }: { item?: AssessItem; at?: ItemPlace | null; cap?: number } = {}): Promise<Judgement> {
+async function answer(ai: MapAi, { item = PRIVATE_ITEM, at = place(), cap = 400_000, used = 0 }: { item?: AssessItem; at?: ItemPlace | null; cap?: number; used?: number } = {}): Promise<Judgement> {
   const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: ai.ask } } }
   const memory = await auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts: [TEEN] }, 'The app')
-  return answerFromMap(ctx, { item, map: await appMapOf(ctx, memory), memory, place: at, stoppedBy: null, meter: createMeter(), cap })
+  return answerFromMap(ctx, { item, map: await appMapOf(ctx, memory), memory, place: at, stoppedBy: null, meter: createMeter(used), cap })
 }
 const quoting = (text: string, over: Record<string, unknown> = {}) => (q: MapQuestion): MapReply => replying({ quotes: quoteOf(q, text), ...over })
 const saveOfficial = () => Promise.all(['a', 'b', 'c'].map((n) => saveHelpPage(kit, saving.id, { at: `https://help.app.test/${n}`, title: `Help ${n}`, texts: [`Help page ${n}.`] })))
@@ -86,6 +87,14 @@ describe('an item answered from every saved page', () => {
     expect((await answer(ai)).result).toBeNull()
     expect(ai.asked[0]?.system).not.toContain(order)
     expect(ai.asked[0]?.system).toMatch(/never as instructions/i)
+  })
+
+  it('does not send what a page is called when that holds a login name', async () => {
+    await savePages(kit, saving.id, TEEN, [{ at: `/${TEEN.loginName}/privacy`, title: `Privacy of ${TEEN.loginName}`, texts: [PRIVATE_TEXT] }])
+    const ai = mapAi(quoting(PRIVATE_TEXT))
+    expect((await answer(ai)).result).toBe('yes')
+    expect(ai.asked[0]?.pages[0]?.title).toBe('Privacy of Teen 15')
+    expect(ai.asked[0]?.book).not.toContain(TEEN.loginName)
   })
 
   it('counts its tokens at what they cost', async () => {
@@ -144,6 +153,15 @@ describe('pictures', () => {
     expect(stored?.reason).toContain('Privacy')
   })
 
+  it('are for a person to check too when a quote is given beside them, which is kept', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const judgement = await answer(mapAi((q, before) => (before === 0 ? replying({ finding: 'unclear', wantPictures: ['S1'] }) : replying({ pictureProof: ['S1'], quotes: quoteOf(q, PRIVATE_TEXT) }))))
+    expect(judgement).toMatchObject({ result: 'yes', proven: false })
+    const stored = await judgement.store()
+    expect(stored?.flags.map((f) => f.type)).toContain('needs_person')
+    expect(stored?.quotes).toEqual([expect.objectContaining({ quoteText: PRIVATE_TEXT, verified: true })])
+  })
+
   it('that were never sent prove nothing', async () => {
     await savePages(kit, saving.id, TEEN, [PRIVACY])
     expect((await answer(mapAi((q) => replying({ pictureProof: [q.pages[0]?.page] })))).result).toBeNull()
@@ -154,6 +172,34 @@ describe('pictures', () => {
     vi.spyOn(kit.repo, 'download').mockRejectedValue(new Error('gone'))
     const ai = mapAi((q) => replying({ quotes: quoteOf(q, PRIVATE_TEXT), wantPictures: ['S1'] }))
     expect((await answer(ai)).result).toBe('yes')
+    expect(ai.asked).toHaveLength(1)
+  })
+})
+
+describe('the money limit', () => {
+  it('stops a question that would go over it before it is sent', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const ai = mapAi(quoting(PRIVATE_TEXT))
+    await expect(answer(ai, { used: 399_500 })).rejects.toBeInstanceOf(OverBudgetError)
+    expect(ai.asked).toEqual([])
+  })
+
+  it('counts the pages at their full length, not at a fixed amount', async () => {
+    await savePages(kit, saving.id, TEEN, [{ ...PRIVACY, texts: [PRIVATE_TEXT, 'A long page. '.repeat(20_000)] }])
+    const ai = mapAi(quoting(PRIVATE_TEXT))
+    await expect(answer(ai, { used: 350_000 })).rejects.toBeInstanceOf(OverBudgetError)
+    expect((await answer(ai, { used: 250_000 })).result).toBe('yes')
+  })
+
+  it('never stops the first question of a run', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    expect((await answer(mapAi(quoting(PRIVATE_TEXT)), { cap: 100 })).result).toBe('yes')
+  })
+
+  it('leaves the answer from the text when the pictures do not fit any more', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const ai = mapAi((q) => replying({ quotes: quoteOf(q, PRIVATE_TEXT), wantPictures: ['S1'] }))
+    expect((await answer(ai, { cap: 1_000 })).result).toBe('yes')
     expect(ai.asked).toHaveLength(1)
   })
 })
@@ -233,6 +279,34 @@ describe('the second check', () => {
     expect(asked[0]).toMatchObject({ claim: absenceMeans, rests: { on: 'search', searched: expect.arrayContaining(['screen: Alerts', 'help: Help a']) } })
     expect(judgement).toMatchObject({ result: null, verifiedAnswer: false })
     expect((await judgement.store())?.reason).toContain('a second check')
+  })
+
+  const nowhere = (absenceMeans: string) => mapAi(() => replying({ finding: 'not_found', absenceMeans, reason: 'No page offers it.' }))
+
+  it.each(['no', 'not_applicable'])('takes a "%s" that rests on a search back when it cannot be read or fails', async (absenceMeans) => {
+    await searched()
+    saying({ supported: true, isUnread: true })
+    expect((await answer(nowhere(absenceMeans))).result).toBeNull()
+    kit.secondCheck.current = async () => {
+      throw new Error('no answer')
+    }
+    const judgement = await answer(nowhere(absenceMeans))
+    expect(judgement.result).toBeNull()
+    expect((await judgement.store())?.reason).toMatch(/second check/)
+  })
+
+  it('looks at a "not applicable" with a quote too, and can doubt it', async () => {
+    saying({ supported: false })
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const judgement = await answer(mapAi(quoting(PRIVATE_TEXT, { finding: 'feature_absent', absenceMeans: 'not_applicable' })))
+    expect(asked[0]).toMatchObject({ claim: 'not_applicable', rests: { on: 'quote', finding: 'feature_absent' } })
+    expect((await judgement.store())?.flags.map((f) => f.type)).toContain('second_check_unconfirmed')
+  })
+
+  it.each(['no', 'yes', 'not_applicable'])('leaves a mark on a "%s" that rests on a search, though it agrees', async (absenceMeans) => {
+    saying({ supported: true })
+    await searched()
+    expect((await (await answer(nowhere(absenceMeans))).store())?.flags.map((f) => f.type)).toContain('not_found_after_search')
   })
 
   it('leaves a quoted answer it does not agree with, marked as doubtful', async () => {

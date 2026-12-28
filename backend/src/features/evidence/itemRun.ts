@@ -2,6 +2,7 @@
  * What app runs and repo runs share: they judge picked checklist items one at a time, stop on the
  * run's time, its token budget or Groq's limit, and end with the items left not checked.
  */
+import { OverBudgetError } from './mapCost.js'
 import type { AssessItem } from './assess.js'
 import type { TokenMeter } from './runnerAssess.js'
 import { autoMatchAnswers, carryForward, type StopReason } from './runnerFinish.js'
@@ -64,6 +65,7 @@ export const pickedItems = (items: AssessItem[], ids: string[]): AssessItem[] =>
 /** What a failed AI call means: a limit or the run's time stops the run; anything else costs only its item. */
 export async function stopForJudgeFailure(ctx: RunCtx, err: unknown, what = 'An item could not be judged'): Promise<StopReason | null> {
   if (err instanceof RunGoneError) throw err
+  if (err instanceof OverBudgetError) return 'tokens'
   if (err instanceof RunAbortedError || ctx.signal.aborted) return 'timeout'
   if (isGroqLimit(err)) return 'limit'
   if (await isRunGone(ctx)) throw new RunGoneError()

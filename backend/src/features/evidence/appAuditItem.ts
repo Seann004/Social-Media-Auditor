@@ -14,9 +14,9 @@ import { changedAccountsOf, checkInApp, helpPagesOf, memoryStepsOf, pagesOf, put
 import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import type { ProjectSetup } from './appSharedSetup.js'
 import { isFullSweep } from './appSteps.js'
-import type { AgentAccount, AppChange, AppStep } from './appTypes.js'
+import type { AgentAccount, AppChange, AppStep, TestAccount } from './appTypes.js'
 import type { AssessItem } from './assess.js'
-import { APP_SEEN_SCREENS_LINES, AUDIT_MAX_VISITS, AUDIT_VISIT_TIMEOUT_MS } from './config.js'
+import { APP_SEEN_SCREENS_LINES, AUDIT_MAX_VISITS, AUDIT_VISIT_TIMEOUT_MS, SCREENS_FRESH_MS } from './config.js'
 import type { ItemKind } from './itemKinds.js'
 import { judgeOrStop } from './itemRun.js'
 import { agentAccountOf } from './loginKind.js'
@@ -51,6 +51,8 @@ export interface AuditMemory {
   passages: ReadonlyMap<string, readonly Passage[]>
   help: HelpPages | undefined
   accounts: AgentAccount[]
+  /** What the accounts are called in the app, to leave that out of what the AI is sent. */
+  names: readonly Pick<TestAccount, 'label' | 'loginName' | 'handles'>[]
   /** Saved pages that were opened again and still say the same, and those that had changed: these are no evidence any more. */
   reopened?: ReadonlySet<string>
   outdated?: ReadonlySet<string>
@@ -89,9 +91,24 @@ function visitsIn(steps: readonly AppStep[]): Map<string, AppStep[]> {
   return new Map([...itemIds].map((id) => [id, steps.filter((s) => s.itemId === id)]))
 }
 
-/** What a run knows of the app, from what is stored: at its start, when a server takes an audit over, and when a run is judged again. */
-export async function auditMemoryOf(ctx: RunCtx, appRepo: AppRepository, app: Pick<ProjectSetup, 'source' | 'accounts'>, platform: string): Promise<AuditMemory> {
-  const screens = await savedScreensOf({ repo: ctx.deps.repo, appRepo }, ctx.run.projectId, app)
+const NO_SCREENS: SavedScreens = { walks: [], runIds: [], swept: new Set(), oldest: null, pageCount: 0 }
+
+/** The screens, where an old record that all settings were opened doesn't count: the app may have others by now, so they are opened again. */
+function withoutOldSweeps(screens: SavedScreens, now: number): SavedScreens {
+  const old = new Set(screens.walks.filter((w) => now - Date.parse(w.savedAt) >= SCREENS_FRESH_MS).map((w) => w.accountId))
+  return {
+    ...screens,
+    walks: screens.walks.map((w) => (old.has(w.accountId) ? { ...w, steps: w.steps.filter((s) => !isFullSweep(s)) } : w)),
+    swept: new Set([...screens.swept].filter((key) => !old.has(key.split('|')[0] as string))),
+  }
+}
+
+/**
+ * What a run knows of the app, from what is stored: at its start, when a server takes an audit over, and when a run is judged
+ * again. `app`: null when its test accounts were removed since, which leaves what the run itself did.
+ */
+export async function auditMemoryOf(ctx: RunCtx, appRepo: AppRepository, app: Pick<ProjectSetup, 'source' | 'accounts'> | null, platform: string): Promise<AuditMemory> {
+  const screens = app === null ? NO_SCREENS : withoutOldSweeps(await savedScreensOf({ repo: ctx.deps.repo, appRepo }, ctx.run.projectId, app), ctx.deps.now())
   let memory: AuditMemory = {
     platform,
     screens,
@@ -100,7 +117,8 @@ export async function auditMemoryOf(ctx: RunCtx, appRepo: AppRepository, app: Pi
     typed: [],
     passages: await textsOf(ctx, screens.walks.flatMap((w) => w.steps)),
     help: await helpOf(ctx, appRepo, screens),
-    accounts: app.accounts.map(agentAccountOf),
+    accounts: (app?.accounts ?? []).map(agentAccountOf),
+    names: (app?.accounts ?? []).map(({ label, loginName, handles }) => ({ label, loginName, handles })),
   }
   for (const [itemId, steps] of visitsIn(await appRepo.listSteps(ctx.run.capturedInRunId))) memory = await withVisit(ctx, appRepo, memory, itemId, steps)
   return memory

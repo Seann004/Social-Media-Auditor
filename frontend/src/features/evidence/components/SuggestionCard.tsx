@@ -147,6 +147,7 @@ export default function SuggestionCard({
   const isFilled = state === 'filled'
   const canBeDecided = isFilled ? decisionTarget(suggestion, decision) !== null : suggested !== null && !decided
   const showActions = canDecide && canBeDecided
+  const isPlatformsWord = onlyWord && suggestion.source === 'app' && suggested !== null && suggestion.quotes.some((q) => q.source === 'help' || q.source === 'policy')
   const note = STATE_NOTE[state]
   const btn = 'rounded-lg px-3 py-1.5 text-sm font-medium ring-1 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500'
 
@@ -167,7 +168,7 @@ export default function SuggestionCard({
             <Robot size={12} weight="fill" aria-hidden="true" /> Needs human review
           </span>
         )}
-        {onlyWord && suggestion.source === 'app' && suggested !== null && <span className={SOURCE_CHIP}>Stated by the platform</span>}
+        {isPlatformsWord && <span className={SOURCE_CHIP}>Stated by the platform</span>}
         {isFilled && <ProvenanceBadge decision={decision} currentStatus={currentStatus} filledOn={filledOn} />}
         {note && <span className="text-xs text-slate-500">{note}</span>}
       </div>

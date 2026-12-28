@@ -3,7 +3,7 @@
  * the page is saved as it is now and the item is judged once more.
  */
 import { withVisit, type AuditMemory } from './appAuditItem.js'
-import { isLogInPage } from './appConnection.js'
+import { looksLikeVisitorsPage } from './appConnection.js'
 import { nextPosition } from './appCollect.js'
 import type { Judgement } from './appJudge.js'
 import { appMapOf, type AppMap, type MapPage } from './appMap.js'
@@ -13,6 +13,7 @@ import type { AppSession } from './appSession.js'
 import { appPassagesOf, pathOf, recordStep, restoreAddress } from './appSteps.js'
 import type { AgentAccount, AppStep, AppView } from './appTypes.js'
 import { answerFromMap, type MapAnswerInput } from './mapAnswer.js'
+import { OverBudgetError } from './mapCost.js'
 import { isQuoteVerified } from './quotes.js'
 import { endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
 
@@ -56,12 +57,12 @@ interface Seen {
   screenshot: Buffer | null
 }
 
-/** The page as the account sees it now. Null when the app shows something else at its address. */
+/** The page as the account sees it now. Null when the app shows something else at its address, or what a visitor gets there. */
 async function lookAt(session: AppSession, page: MapPage): Promise<AppView | null> {
   const { blockedReason } = await session.gotoInApp(restoreAddress(page.url))
   if (blockedReason !== null) return null
   const view = { ...(await session.read()), url: session.currentUrl() }
-  const isIt = pathOf(view.url) === pathOf(page.url) && detectBlock(view) === null && !isLogInPage(view)
+  const isIt = pathOf(view.url) === pathOf(page.url) && detectBlock(view) === null && !looksLikeVisitorsPage(view)
   return isIt ? view : null
 }
 
@@ -149,10 +150,18 @@ export async function answerWithLiveProof(ctx: RunCtx, setup: ProofSetup, input:
   const check = await proofStillThere(ctx, setup, input.item.id, judgement, map, input.memory)
   if (check.state !== 'gone') return { judgement, memory: check.memory, addition: savedOn(check.unopened) }
   const newMap = await appMapOf(ctx, check.memory)
-  const again = await answerFromMap(ctx, { ...input, memory: check.memory, map: newMap })
+  let again: Judgement
+  try {
+    again = await answerFromMap(ctx, { ...input, memory: check.memory, map: newMap })
+  } catch (err) {
+    if (!(err instanceof OverBudgetError)) throw err
+    // Its quote is gone from the app: a person decides, and it settles nothing.
+    return { judgement: { ...judgement, verifiedAnswer: false, backed: false, proven: false }, memory: check.memory, addition: NOT_JUDGED_AGAIN }
+  }
   const last = await proofStillThere(ctx, setup, input.item.id, again, newMap, check.memory)
   // Changed again, on another page: the item isn't judged a third time.
   return { judgement: again, memory: last.memory, addition: last.state === 'gone' ? CHANGING : savedOn(last.unopened) }
 }
 
 const CHANGING = 'Another page this rests on had changed too when it was opened again. Check this answer yourself.'
+const NOT_JUDGED_AGAIN = "The page this rests on has changed since it was saved, and the run's money limit left no room to judge it again. Check this answer yourself."

@@ -284,7 +284,7 @@ export async function confirmClaims(
         const account = accountOf(q.passageId)
         return account === undefined ? q.text : { text: q.text, account }
       })
-    const isClaim = claim === 'yes' || claim === 'no' || (claim === 'not_applicable' && isSearch)
+    const isClaim = claim === 'yes' || claim === 'no' || (claim === 'not_applicable' && rests !== undefined)
     if (!isClaim || (quotes.length === 0 && !isSearch && rests?.on !== 'picture')) {
       checked.push(r)
       continue
@@ -296,11 +296,12 @@ export async function confirmClaims(
       )
       meter.add(verdict.tokensUsed)
       if (!verdict.supported) checked.push(isSearch ? withdrawnClaim(r) : unconfirmedClaim(r))
-      else checked.push(verdict.isUnread === true ? r : { ...r, secondCheckAgreed: true })
+      else if (verdict.isUnread === true) checked.push(isSearch ? withdrawnClaim(r, false) : r)
+      else checked.push({ ...r, secondCheckAgreed: true })
     } catch (err) {
       if (ctx.signal.aborted || isGroqLimit(err)) throw err
-      logRunProblem(ctx, 'Could not run the second check of a claim, so the first answer stands', err)
-      checked.push(r)
+      logRunProblem(ctx, `Could not run the second check of a claim, so ${isSearch ? 'it is taken back' : 'the first answer stands'}`, err)
+      checked.push(isSearch ? withdrawnClaim(r, false) : r)
     }
   }
   return checked

@@ -187,7 +187,8 @@ const ANY: Role = { need: 'account', name: 'a test account', fits: () => true }
 
 /** The accounts the item needs that aren't there or aren't connected, in words. Empty when it is ready, or not sorted yet. */
 export function missingSetup(place: ItemPlace | null | undefined, accounts: readonly SetupAccount[]): string[] {
-  if (!place) return []
+  // Public pages and the platform's own statements are read without an account, whatever else the sorting says.
+  if (!place || place.group === 'public' || place.group === 'word') return []
   const needs = new Set(place.needs)
   const isFresh = needs.has('fresh')
   const lacking = (role: Role, isUntouched: boolean): string[] => {

@@ -26,6 +26,8 @@ let saving: EvidenceRun
 let app: AppSource
 let pool: AppSessionPool
 let opened: string[]
+/** Adds a "Log in" button to every page the account opens, as an app does for a visitor. */
+let isSignedOut: boolean
 
 beforeEach(async () => {
   world = await startAppWorld()
@@ -38,10 +40,15 @@ beforeEach(async () => {
   const signIns = createSignInStore({ repo: kit.appRepo, key: world.secretKey, projectId: PROJECT_ID, app })
   pool = createSessionPool({ browser: world.browser, baseGuard: world.baseGuard, app, accounts: [world.teen], secretKey: world.secretKey, signal: world.abort.signal, aborted: world.aborted, signIns })
   opened = []
+  isSignedOut = false
   const open = pool.open.bind(pool)
   vi.spyOn(pool, 'open').mockImplementation(async (id) => {
     const session = await open(id)
-    return { ...session, gotoInApp: (url) => (opened.push(new URL(url).pathname), session.gotoInApp(url)) }
+    const read: typeof session.read = async () => {
+      const view = await session.read()
+      return isSignedOut ? { ...view, elements: [...view.elements, { ...view.elements[0]!, ref: 'log-in', role: 'button', name: 'Log in' }] } : view
+    }
+    return { ...session, read, gotoInApp: (url) => (opened.push(new URL(url).pathname), session.gotoInApp(url)) }
   })
 })
 afterEach(async () => {
@@ -59,11 +66,11 @@ const quotingEither = (): MapAi =>
 
 const save = (text: string, action?: AppAction) => savePages(kit, saving.id, world.teen, [{ at: `${world.social.url}/filters`, title: 'Filters', texts: [text], action }])
 
-async function answer(ai: MapAi, { connected = true, memory }: { connected?: boolean; memory?: LiveAnswer['memory'] } = {}): Promise<LiveAnswer> {
+async function answer(ai: MapAi, { connected = true, memory, cap = 400_000 }: { connected?: boolean; memory?: LiveAnswer['memory']; cap?: number } = {}): Promise<LiveAnswer> {
   const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: ai.ask } } }
   const known = memory ?? (await auditMemoryOf(ctx, kit.appRepo, { source: app, accounts: [world.teen] }, 'The app'))
   const setup = { appRepo: kit.appRepo, pool, source: app, agents: [agentAccountOf(world.teen)], connected: new Set(connected ? [world.teen.id] : []) }
-  return answerWithLiveProof(ctx, setup, { item: WORDS, memory: known, place: null, stoppedBy: null, meter: createMeter(), cap: 400_000 })
+  return answerWithLiveProof(ctx, setup, { item: WORDS, memory: known, place: null, stoppedBy: null, meter: createMeter(), cap })
 }
 
 describe('the page an answer rests on', () => {
@@ -120,6 +127,26 @@ describe('the page an answer rests on', () => {
     expect(judgement.result).toBe('yes')
     expect(opened).toEqual([])
     expect(addition).toMatch(/saved on/)
+  })
+
+  it('that a visitor gets instead, at the same address, is not taken for gone', async () => {
+    await save(BEFORE)
+    isSignedOut = true
+    const ai = quotingEither()
+    const { judgement, addition } = await answer(ai)
+    expect(ai.asked).toHaveLength(1)
+    expect(judgement.result).toBe('yes')
+    expect(addition).toMatch(/saved on/)
+  })
+
+  it('that changed is said so when the money limit leaves no room to judge again', async () => {
+    await save(BEFORE)
+    const ai = quotingEither()
+    const { judgement, addition } = await answer(ai, { cap: 500 })
+    expect(ai.asked).toHaveLength(1)
+    expect(judgement.result).toBe('yes')
+    expect(judgement.verifiedAnswer).toBe(false)
+    expect(addition).toMatch(/changed since/)
   })
 
   it('that shows a log-in form instead is not taken for gone', async () => {

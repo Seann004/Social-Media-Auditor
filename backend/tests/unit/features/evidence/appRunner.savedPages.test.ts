@@ -95,6 +95,16 @@ describe('a run of picked items', () => {
 })
 
 describe('a re-assess', () => {
+  it('still judges from what the run did after the test accounts were removed', async () => {
+    kit.judge.current = replying((input) => answerOf(input, NOTHING))
+    kit.scripts.i3 = [{ type: 'switch_account', account: 'Teen 15' }]
+    const first = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    for (const { id } of await kit.appRepo.listTestAccounts(first.projectId)) await kit.appRepo.deleteTestAccount(id)
+    const again = await kit.run({ checkedItemIds: ['i1', 'i3'], capturedInRunId: first.id })
+    expect(again.status).toBe('completed')
+    expect((await kit.suggestions(again.id)).length).toBeGreaterThan(0)
+  })
+
   it('judges again an item that was answered from saved pages alone, and opens no browser', async () => {
     kit.judge.current = replying((input) => answerOf(input, FILTERS))
     const first = await kit.run({ checkedItemIds: ['i1'] })

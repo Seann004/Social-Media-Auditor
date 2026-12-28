@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { auditMemoryOf, type AuditMemory } from '../../../../src/features/evidence/appAuditItem.js'
-import { appMapOf, mapContents, readMapPages, type AppMap } from '../../../../src/features/evidence/appMap.js'
+import { appMapOf, readMapPages, type AppMap } from '../../../../src/features/evidence/appMap.js'
 import type { AppSource, TestAccount } from '../../../../src/features/evidence/appTypes.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { PROJECT_ID } from '../../../fixtures/appWorld.js'
@@ -81,6 +81,25 @@ describe('the map of an app', () => {
   })
 })
 
+describe('a record that all settings were opened', () => {
+  const memoryAt = (now: number) => {
+    const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, now: () => now } }
+    return auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts: [TEEN] }, 'The app').then(async (memory) => ({ memory, map: await appMapOf(ctx, memory) }))
+  }
+
+  it('counts for a week; after that the settings are opened again, and the screens stay in use', async () => {
+    saving = await finishedSaving(kit, { app: APP, who: [TEEN], state: { swept: [`${TEEN.id}|alerts`] } })
+    await savePages(kit, saving.id, TEEN, [{ at: '/settings/alerts', texts: ['Quiet hours are on.'] }])
+    await saveSweep(kit, saving.id, TEEN, ['Alerts'])
+    const day = 24 * 60 * 60 * 1000
+    const soon = await memoryAt(Date.now() + 6 * day)
+    expect([soon.map.sweeps.length, soon.memory.swept.size]).toEqual([1, 1])
+    const late = await memoryAt(Date.now() + 8 * day)
+    expect([late.map.sweeps.length, late.memory.swept.size]).toEqual([0, 0])
+    expect(late.map.pages).toHaveLength(1)
+  })
+})
+
 describe('what is read of the map', () => {
   it('is every page, in the same order for every item, when all of it fits', async () => {
     await savePages(kit, saving.id, TEEN, [{ at: '/a', texts: ['First page.'] }, { at: '/b', texts: [PRIVATE_TEXT] }])
@@ -99,18 +118,5 @@ describe('what is read of the map', () => {
     expect(read.passages[0]?.text).toBe(PRIVATE_TEXT)
     expect(read.leftOut.length).toBeGreaterThan(0)
     expect(read.leftOut.map((p) => p.title)).not.toContain('Privacy')
-  })
-})
-
-describe('the list of pages', () => {
-  it('names each page once, without a login name or handle', async () => {
-    await savePages(kit, saving.id, TEEN, [
-      { at: '/quiet.teen/privacy', title: 'Privacy of @quiet.teen (acc-teen@example.test)', texts: [PRIVATE_TEXT] },
-      { at: '/alerts', title: 'Alerts', texts: ['Quiet hours are on.'] },
-    ])
-    const list = mapContents(await mapOf(), [TEEN, ADULT])
-    expect(list.split('\n')).toHaveLength(2)
-    expect(list).toContain('screen | Alerts | /alerts | Teen 15')
-    expect(list).not.toMatch(/quiet\.teen|acc-teen/)
   })
 })

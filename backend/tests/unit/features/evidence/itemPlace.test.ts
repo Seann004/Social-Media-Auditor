@@ -194,6 +194,10 @@ describe('what must be set up first', () => {
     expect(missingSetup(placed('look', ['child']), [account({ connection: 'needs_reconnect' })])).toHaveLength(1)
   })
 
+  it.each(['word', 'public'] as const)('is nothing for an item of the group "%s", whatever needs it was sorted with', (group) => {
+    expect(missingSetup(placed(group, ['child', 'adult', 'fresh', 'second']), [])).toEqual([])
+  })
+
   it("wants an untouched teenager's account for a teenager's default", () => {
     const own = account({ label: 'Adult 30', ageGroup: 'adult', age: 30, untouched: true })
     expect(missingSetup(placed('look', ['child', 'fresh']), [teen, own])).toHaveLength(1)

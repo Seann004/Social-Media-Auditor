@@ -132,7 +132,7 @@ export function computeFlags(input: FlagInput): ReviewFlag[] {
   }
 
   // No page states the feature is missing (or that it is not offered): the auditor sees where the AI looked before trusting the answer.
-  if (input.source === 'app' && input.notFoundAfterSearch === true && (input.suggestedResult === 'no' || input.suggestedResult === 'yes')) {
+  if (input.source === 'app' && input.notFoundAfterSearch === true && input.suggestedResult !== null && input.suggestedResult !== 'partially') {
     flags.push({ type: 'not_found_after_search', reason: reasonFromAi(input.aiReason, NOT_FOUND_REASON) })
   }
 
