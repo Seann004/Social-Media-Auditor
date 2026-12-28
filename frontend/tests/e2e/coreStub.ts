@@ -10,7 +10,7 @@ const SESSION_KEY = 'safetyaudit-session'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const T0 = '2026-11-01T09:00:00.000Z'
 /** The routes of the AI evidence feature: these tests do not cover it, so it answers as an unconfigured server does. */
-const EVIDENCE_PATH = /^\/(projects\/[^/]+\/(evidence-|ai-suggestions|app-|repo-|test-accounts|item-kinds|audits|audit-offer)|suggestions\/|evidence\/)/
+const EVIDENCE_PATH = /^\/(projects\/[^/]+\/(evidence-|ai-suggestions|app-|repo-|test-accounts|item-kinds|item-places|audits|audit-offer)|suggestions\/|evidence\/)/
 
 type Role = 'auditor' | 'head_auditor' | 'admin'
 type Result = 'compliant' | 'non_compliant' | 'partially' | 'not_applicable' | 'needs_review'

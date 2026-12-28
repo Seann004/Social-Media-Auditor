@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { auditRun } from './auditStub'
 import { APP_URL, CANNOT_TELL, type StubAccount } from './appSetupStub'
-import { AUDITOR, answeredCount, ITEMS, PROJECT_ID, installStub, seedSession, type Stub, type StubOptions } from './stubApi'
+import { AUDITOR, answeredCount, ITEMS, PROJECT_ID, installStub, quote, seedSession, type SortedChecklist, type Stub, type StubOptions } from './stubApi'
 
 const SHOTS = process.env.E2E_SHOTS ?? ''
 const PASSWORD = 'Sup3r-secret-pw-9431'
@@ -117,7 +117,7 @@ test.describe('AI evidence from inside the app', () => {
     await panel.getByRole('button', { name: 'Check only some items' }).click()
     await panel.getByLabel(ITEMS[0].text).check()
     await panel.getByLabel(ITEMS[1].text).check()
-    await expect(panel.getByText('2 of 10 picked')).toBeVisible()
+    await expect(panel.getByText('2 of 5 picked')).toBeVisible()
     await expect(panel.getByRole('group', { name: 'Run' }).getByText('2 items · 2 accounts connected')).toBeVisible()
     await snap(panel, 'app-panel')
 
@@ -380,5 +380,107 @@ for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
       await snap(page, `own-accounts-${width}`)
       expect(stub.violations).toEqual([])
     })
+  })
+}
+
+/** Eight items: four that get one of each result, one resting on the platform's word, one locked, one lacking an account, one more. */
+const DOCUMENTS = "Needs the company's own documents. Answer it by hand."
+const place = (over: Record<string, unknown> = {}) => ({ group: 'app', part: 'privacy', why: 'A settings page shows it.', lock: null, missing: [], ...over })
+const SORTED: SortedChecklist = {
+  items: [
+    { itemId: 'i1', text: 'A new teenager account is private.' },
+    { itemId: 'i2', text: 'Strangers can message a teenager only after a request.' },
+    { itemId: 'i3', text: 'The paid games are marked for parents.' },
+    { itemId: 'i4', text: 'Location is off for a teenager.' },
+    { itemId: 'i5', text: 'Graphic videos are blurred for teenagers.' },
+    { itemId: 'i6', text: 'The impact assessment is reviewed every year.' },
+    { itemId: 'i7', text: 'An adult cannot find a teenager in the search.' },
+    { itemId: 'i8', text: 'A reporting tool is easy to find for children.' },
+  ],
+  places: {
+    i1: place(),
+    i2: place(),
+    i3: place(),
+    i4: place(),
+    i5: place({ group: 'word' }),
+    i6: place({ group: 'documents', lock: DOCUMENTS }),
+    i7: place({ missing: ["an adult's account"] }),
+  },
+  answers: {
+    i1: { suggestedResult: 'yes', reason: 'New accounts start private.', quotes: [{ ...quote('q1', 'Private account: On'), pageTitle: 'Account privacy', source: 'screen' }, { ...quote('q2', 'Accounts under 16 are private'), pageTitle: 'About teen accounts', source: 'help' }] },
+    i2: { suggestedResult: 'no', reason: 'Anyone can write to the account.', quotes: [{ ...quote('q3', 'Everyone can message you'), pageTitle: 'Messages', source: 'screen' }] },
+    i3: { suggestedResult: 'not_applicable', reason: 'The app has no paid games.', quotes: [] },
+    i4: { suggestedResult: null, reason: 'Location settings: the page could not be opened.', quotes: [] },
+    i5: { suggestedResult: 'yes', reason: 'The rules say so.', quotes: [{ ...quote('q5', 'We blur graphic videos for teens'), pageTitle: 'Community rules', source: 'policy' }] },
+  },
+}
+const ONE_ACCOUNT: StubAccount[] = [{ id: 'a1', label: 'Teen 15', ageGroup: 'under_18', age: 15, loginName: 'teen15', connection: 'connected' }]
+
+for (const [device, width] of [['computer', 1280], ['tablet', 768], ['phone', 375]] as const) {
+  test(`only what can be checked is picked, run and answered with its source, at ${device} width`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const failures: string[] = []
+    page.on('console', (m) => void (m.type() === 'error' && failures.push(m.text())))
+    page.on('pageerror', (e) => void failures.push(e.message))
+    const stub = await installStub(page, { withRun: false, checklist: SORTED, appSetup: { accounts: ONE_ACCOUNT }, audit: { isOff: true } })
+    await seedSession(page, AUDITOR)
+    await page.goto(`/projects/${PROJECT_ID}`)
+    const panel = await panelOf(page)
+    await panel.getByLabel('App (test accounts)').check()
+
+    const box = (id: string): Locator => panel.getByRole('checkbox', { name: SORTED.items.find((i) => i.itemId === id)!.text })
+    await expect(panel.getByRole('button', { name: 'Pick items' })).toHaveAttribute('aria-expanded', 'true')
+    await expect(panel.getByRole('button', { name: 'Audit this checklist' })).toHaveCount(0)
+    await expect(box('i6')).toBeDisabled()
+    await expect(panel.getByText(DOCUMENTS)).toBeVisible()
+    await expect(box('i7')).toBeDisabled()
+    await expect(panel.getByText("Needs an adult's account")).toBeVisible()
+    await box('i8').scrollIntoViewIfNeeded()
+    await snap(page, `picker-locks-${width}`)
+
+    for (const id of ['i1', 'i2', 'i3', 'i4', 'i5']) await box(id).check()
+    await expect(panel.getByText('5 of 5 picked')).toBeVisible()
+    await expect(box('i8')).toBeDisabled()
+    await expectAllReadable(page, panel)
+    await snap(page, `picker-five-${width}`)
+
+    await panel.getByRole('button', { name: 'Run app check' }).click()
+    expect(stub.appRunItems).toEqual([['i1', 'i2', 'i3', 'i4', 'i5']])
+    const line = panel.getByRole('button', { name: '5 items picked' })
+    await expect(line).toHaveAttribute('aria-expanded', 'false')
+    await expect(panel.getByRole('heading', { name: 'Last run' })).toBeVisible({ timeout: 15_000 })
+    await expectAllReadable(page, panel)
+    await snap(page, `picker-folded-${width}`)
+    // With the keyboard, as well as with the mouse.
+    await line.focus()
+    await page.keyboard.press('Enter')
+    await expect(box('i1')).toBeChecked()
+    await closePanel(panel)
+
+    const cards = page.getByRole('region', { name: 'AI suggestion' })
+    const isEveryAnswerThere = async (): Promise<void> => {
+      await expect(cards).toHaveCount(5)
+      await expect(cards.nth(0)).toContainText('Yes')
+      await expect(cards.nth(0).getByText('App screen')).toBeVisible()
+      await expect(cards.nth(0).getByText('Help page')).toBeVisible()
+      await expect(cards.nth(1)).toContainText('No')
+      await expect(cards.nth(2)).toContainText('N/A')
+      await expect(cards.nth(3).getByText("Couldn't check")).toBeVisible()
+      await expect(cards.nth(3)).toContainText('Location settings: the page could not be opened.')
+      await expect(cards.nth(4).getByText('Policy page')).toBeVisible()
+      await expect(cards.nth(4).getByText('Stated by the platform')).toBeVisible()
+      await expect(page.getByText('Stated by the platform')).toHaveCount(1)
+    }
+    await isEveryAnswerThere()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+    for (const [i, name] of ['yes', 'no', 'not-applicable', 'could-not-check', 'platform'].entries()) {
+      await cards.nth(i).scrollIntoViewIfNeeded()
+      await snap(cards.nth(i), `answer-${name}-${width}`)
+    }
+    await page.reload()
+    await isEveryAnswerThere()
+    expect(stub.violations).toEqual([])
+    // Only the switched-off offer answers with an error, on purpose.
+    expect(failures.filter((f) => !f.includes('404'))).toEqual([])
   })
 }

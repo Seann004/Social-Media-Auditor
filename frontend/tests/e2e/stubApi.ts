@@ -38,7 +38,16 @@ interface StoredAnswer {
   evidenceImages: { url: string; name: string }[]
 }
 
+/** One more or other checklist than ITEMS, with what the app check answers and where each item can be checked. */
+export interface SortedChecklist {
+  items: readonly { itemId: string; text: string }[]
+  /** Replaces fields of the item's app answer. */
+  answers: Readonly<Record<string, Json>>
+  places: Readonly<Record<string, Json>>
+}
+
 export interface StubOptions {
+  checklist?: SortedChecklist
   /** Start with a finished run and its suggestions, and no decisions yet. */
   withRun: boolean
   /** Every evidence route answers 503, as an unconfigured server does. */
@@ -102,7 +111,7 @@ const run = (status: 'capturing' | 'completed', pagesDone: number, source: RunSo
   finishedAt: status === 'completed' ? '2026-11-04T09:05:00.000Z' : null,
 })
 
-const quote = (id: string, text: string) => ({
+export const quote = (id: string, text: string) => ({
   id,
   pageId: 'pg-1',
   quoteText: text,
@@ -161,7 +170,7 @@ const SUGGESTIONS = [
 const APP_RESULT: Readonly<Record<string, 'yes' | 'no' | 'partially'>> = { i1: 'no', i2: 'yes', i3: 'partially' }
 
 /** What an app run suggests for the items it was asked to check. */
-const appSuggestions = (itemIds: string[]) =>
+const appSuggestions = (itemIds: string[], answers: Readonly<Record<string, Json>> = {}) =>
   itemIds.map((itemId) => ({
     id: `as-${itemId}`,
     runId: 'run-1',
@@ -175,6 +184,7 @@ const appSuggestions = (itemIds: string[]) =>
     quotes: [],
     commitSha: null,
     hasCode: false,
+    ...answers[itemId],
   }))
 
 const COMMIT_SHA = 'abc1234def5678abc1234def5678abc1234def56'
@@ -264,7 +274,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
   stub.auditsStarted = audit.started
   const runItems = (): string[] => (runSource === 'repo' ? repoRunItems : appRunItems)
   const currentSuggestions = (): Json[] =>
-    runSource === 'app' ? appSuggestions(appRunItems) : runSource === 'repo' ? repoSuggestions(repoRunItems) : SUGGESTIONS
+    runSource === 'app' ? appSuggestions(appRunItems, options.checklist?.answers) : runSource === 'repo' ? repoSuggestions(repoRunItems) : SUGGESTIONS
 
   // Registered first, so it has the lowest priority: anything the stubs below do not claim lands here.
   await page.route('**/*', (route) => {
@@ -308,7 +318,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     itemCount: ITEMS.length,
     isDeleted: false,
   }
-  const items = ITEMS.map((it, i) => ({
+  const items = (options.checklist?.items ?? ITEMS).map((it, i) => ({
     itemId: it.itemId,
     guidelineId: 'g1',
     category: 'Privacy',
@@ -408,7 +418,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
   }
 
   const evidence = (route: Route, method: string, path: string): Promise<void> | null => {
-    if (!/^\/(projects\/[^/]+\/(evidence-|ai-suggestions|app-|repo-|test-accounts|sign-in-windows|item-kinds|audits|audit-offer)|suggestions\/|evidence\/)/.test(path)) return null
+    if (!/^\/(projects\/[^/]+\/(evidence-|ai-suggestions|app-|repo-|test-accounts|sign-in-windows|item-kinds|item-places|audits|audit-offer)|suggestions\/|evidence\/)/.test(path)) return null
     if (options.evidenceDown) {
       return json(route, { error: 'AI evidence assessment is not set up on this server.' }, 503)
     }
@@ -417,6 +427,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     }
     // The AI's item kinds: none is sure here, so the picker and the cards show no hint.
     if (path.endsWith('/item-kinds') && method === 'POST') return json(route, { kinds: {} })
+    if (path.endsWith('/item-places')) return json(route, { places: options.checklist?.places ?? {} })
     if (path.endsWith('/evidence-sources')) return sources(route, method)
     const answered = appSetup.handle(route, method, path)
     if (answered) return answered
@@ -490,7 +501,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     if (handled) return handled
 
     if (method === 'GET' && path === '/users') return json(route, [AUDITOR, HEAD])
-    if (method === 'GET' && path === '/guidelines') return json(route, [guideline])
+    if (method === 'GET' && path === '/guidelines') return json(route, options.checklist ? [] : [guideline])
     if (method === 'GET' && path === '/notifications') return json(route, { notifications: [], unread: 0 })
     if (method === 'GET' && (path === '/guidelines/items' || path === '/guidelines/g1/items')) return json(route, items)
     if (method === 'GET' && path === '/projects') return json(route, [project()])

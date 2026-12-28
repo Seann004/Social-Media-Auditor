@@ -53,14 +53,15 @@ export interface AuditStub {
   handle(route: Route, method: string, path: string): Promise<void> | null
 }
 
-/** `seed.run`: an audit that is there from the start. Stop marks it as being stopped, and nothing ends by itself. */
-export function createAuditStub(seed: { run?: Json; offer?: Json } = {}): AuditStub {
+/** `seed.isOff`: the server has such audits switched off. `seed.run`: an audit that is there from the start. Stop marks it as being stopped, and nothing ends by itself. */
+export function createAuditStub(seed: { run?: Json; offer?: Json; isOff?: boolean } = {}): AuditStub {
   let run = seed.run ?? null
   const json = (route: Route, body: unknown, status = 200): Promise<void> => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
   const stub: AuditStub = {
     run: () => run,
     started: [],
     handle(route, method, path) {
+      if (seed.isOff && (path.endsWith('/audit-offer') || path.endsWith('/audits'))) return json(route, { error: 'Checking the whole checklist at once is switched off for now. Pick up to 5 items instead.' }, path.endsWith('/audits') ? 409 : 404)
       if (path.endsWith('/audit-offer')) return json(route, auditOffer(seed.offer))
       if (path.endsWith('/audits') && method === 'POST') {
         stub.started.push((route.request().postDataJSON() as { scope: string }).scope)
