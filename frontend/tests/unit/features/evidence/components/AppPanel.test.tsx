@@ -31,6 +31,7 @@ vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
     startAppRun: vi.fn(),
     getRunChanges: vi.fn(),
     getItemKinds: vi.fn(),
+    getItemPlaces: vi.fn(async () => ({ places: {} })),
   }
 })
 
@@ -261,19 +262,19 @@ describe('App source in the evidence panel', () => {
     await waitFor(() => expect(!check.disabled).toBe(isAllowed))
   })
 
-  it('the item picker groups by category, caps at 10 and shows the cap note', async () => {
+  it('the item picker groups by category, caps at 5 and shows the cap note', async () => {
     const user = userEvent.setup()
     await renderOpen(<Harness />)
     await openApp(user)
     expect(screen.getByRole('group', { name: 'Privacy' })).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Safety' })).toBeInTheDocument()
-    expect(screen.queryByText('Up to 10 items per app run.')).not.toBeInTheDocument()
-    for (let n = 1; n <= 10; n += 1) await user.click(screen.getByRole('checkbox', { name: `Item ${n}` }))
-    expect(screen.getByText('Up to 10 items per app run.')).toBeInTheDocument()
-    expect(screen.getByRole('checkbox', { name: 'Item 11' })).toBeDisabled()
-    expect(screen.getByRole('checkbox', { name: 'Item 10' })).toBeEnabled()
-    await user.click(screen.getByRole('checkbox', { name: 'Item 10' }))
-    expect(screen.getByRole('checkbox', { name: 'Item 11' })).toBeEnabled()
+    expect(screen.queryByText('Up to 5 items per app run.')).not.toBeInTheDocument()
+    for (let n = 1; n <= 5; n += 1) await user.click(screen.getByRole('checkbox', { name: `Item ${n}` }))
+    expect(screen.getByText('Up to 5 items per app run.')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Item 6' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Item 5' })).toBeEnabled()
+    await user.click(screen.getByRole('checkbox', { name: 'Item 5' }))
+    expect(screen.getByRole('checkbox', { name: 'Item 6' })).toBeEnabled()
   })
 
   it('Run is disabled with the appRunBlocker sentence until ready, then starts an app run with the picked ids', async () => {
@@ -416,9 +417,9 @@ describe('App source in the evidence panel', () => {
     m.startAppRun.mockResolvedValue({ run: makeRun({ source: 'app', status: 'queued' }) })
     const view = render(<Harness />)
     await openApp(user)
-    for (let n = 1; n <= 10; n += 1) await user.click(screen.getByRole('checkbox', { name: `Item ${n}` }))
-    const note = screen.getByText('Up to 10 items per app run.')
-    expect(screen.getByRole('checkbox', { name: 'Item 11' })).toHaveAttribute('aria-describedby', note.id)
+    for (let n = 1; n <= 5; n += 1) await user.click(screen.getByRole('checkbox', { name: `Item ${n}` }))
+    const note = screen.getByText('Up to 5 items per app run.')
+    expect(screen.getByRole('checkbox', { name: 'Item 6' })).toHaveAttribute('aria-describedby', note.id)
     view.rerender(<Harness items={manyItems.slice(1, 3)} />)
     await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Item 1' })).not.toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: /run app check/i }))

@@ -100,6 +100,8 @@ export interface QuoteView {
   hasHighlight: boolean
   /** Whether the quote's page has a screenshot: a code piece never has one. */
   pageHasScreenshot: boolean
+  /** For an answer from the app: where the words are. Null or absent when unknown and for other answers. */
+  source?: 'screen' | 'help' | 'policy' | null
 }
 
 // Mirrors SuggestionView in backend/src/features/evidence/views.ts (Suggestion without passageIdsSent)
@@ -352,6 +354,21 @@ export interface ItemKindView {
 }
 export interface ItemKindsResponse {
   kinds: Record<string, ItemKindView>
+}
+
+// Mirrors the reply of GET /projects/:id/item-places in backend/src/features/evidence/appRoutes.ts
+export interface ItemPlaceView {
+  /** 'word': only the platform's own statement can answer it. */
+  group: string
+  part: string
+  why: string
+  /** Why SafetyAudit can't check it at all. */
+  lock: string | null
+  /** What still has to be set up, such as "an adult's account". */
+  missing: string[]
+}
+export interface ItemPlacesResponse {
+  places: Record<string, ItemPlaceView>
 }
 
 /** Shown label for each flag type that needs a short name. */

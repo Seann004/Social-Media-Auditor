@@ -1,5 +1,8 @@
 // Builders for evidence tests. Not imported by app code.
-import type { AppSetupResponse, AuditOffer, AuditView, DecisionView, PageView, RunView, SuggestionView, TestAccountView } from './types'
+import type { AppSetupResponse, AuditOffer, AuditView, DecisionView, ItemPlaceView, PageView, RunView, SuggestionView, TestAccountView } from './types'
+
+/** An item that can be checked on public pages and needs nothing. */
+export const makeItemPlace = (overrides: Partial<ItemPlaceView> = {}): ItemPlaceView => ({ group: 'public', part: 'help', why: 'A help page says it.', lock: null, missing: [], ...overrides })
 
 export function makeRun(overrides: Partial<RunView> = {}): RunView {
   return {

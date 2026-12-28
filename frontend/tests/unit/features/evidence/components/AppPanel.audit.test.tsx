@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { EvidenceApiError } from '../../../../../src/features/evidence/api'
 import { useStore } from '../../../../../src/store/useStore'
-import { makeAccount, makeAppSetup, makeAudit, makeAuditOffer, makeRun } from '../../../../../src/features/evidence/testFixtures'
+import { makeAccount, makeAppSetup, makeAudit, makeAuditOffer, makeItemPlace, makeRun } from '../../../../../src/features/evidence/testFixtures'
 import type { RunView } from '../../../../../src/features/evidence/types'
 import { useEvidence } from '../../../../../src/features/evidence/useEvidence'
 import { forgetItemKinds } from '../../../../../src/features/evidence/useItemKinds'
@@ -24,6 +24,7 @@ vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => {
     getRunChanges: vi.fn(),
     getItemKinds: vi.fn(),
     getAuditOffer: vi.fn(),
+    getItemPlaces: vi.fn(),
     startAudit: vi.fn(),
     stopAudit: vi.fn(),
     getLiveState: vi.fn(),
@@ -63,6 +64,7 @@ beforeEach(() => {
   m.getAppSetup.mockResolvedValue(makeAppSetup())
   m.getRunChanges.mockResolvedValue({ changes: [] })
   m.getItemKinds.mockResolvedValue({ kinds: {} })
+  m.getItemPlaces.mockResolvedValue({ places: {} })
   m.getAuditOffer.mockResolvedValue(makeAuditOffer())
   m.getLiveState.mockResolvedValue({ waiting: null })
   m.getLivePicture.mockResolvedValue(null)
@@ -139,13 +141,72 @@ describe('before an audit', () => {
     expect(await screen.findByRole('button', START)).toBeEnabled()
   })
 
-  it('is not offered by a server that has no such audits yet', async () => {
+  it('is not offered while the server has it switched off', async () => {
     m.getAuditOffer.mockRejectedValue(new EvidenceApiError(404, 'That was not found.'))
     await open()
-    await waitFor(() => expect(m.getAuditOffer).toHaveBeenCalled())
+    expect(await screen.findByRole('button', { name: 'Pick items' })).toBeInTheDocument()
     expect(screen.queryByText('That was not found.')).toBeNull()
     expect(screen.queryByRole('button', START)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Check only some items' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Whole checklist' })).toBeNull()
+    expect(screen.getByText('84 screens saved 26 Dec')).toBeInTheDocument()
+  })
+})
+
+describe('picking items while whole-checklist audits are off', () => {
+  beforeEach(() => {
+    m.getAuditOffer.mockRejectedValue(new EvidenceApiError(404, 'Switched off.'))
+  })
+  const fold = (name: string) => screen.findByRole('button', { name })
+
+  it('shows the items at once, folds them to one line after Run, and opens them again on a click', async () => {
+    m.startAppRun.mockResolvedValue({ run: makeRun({ source: 'app', status: 'queued' }) })
+    const user = await open()
+    expect(await fold('Pick items')).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('checkbox', { name: 'Item 1' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Item 3' }))
+    await user.click(screen.getByRole('button', { name: /run app check/i }))
+    const line = await fold('2 items picked')
+    expect(line).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('checkbox', { name: 'Item 1' })).toBeNull()
+    await user.click(line)
+    expect(screen.getByRole('checkbox', { name: 'Item 1' })).toBeChecked()
+  })
+
+  it('stays open when the run is refused, with the reason', async () => {
+    m.startAppRun.mockRejectedValue(new EvidenceApiError(409, 'Connect a test account first.'))
+    const user = await open()
+    await user.click(await screen.findByRole('checkbox', { name: 'Item 1' }))
+    await user.click(screen.getByRole('button', { name: /run app check/i }))
+    expect(await screen.findByText('Connect a test account first.')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Item 1' })).toBeChecked()
+  })
+
+  it('is folded when the page is opened during a run', async () => {
+    latest(makeRun({ source: 'app', status: 'assessing', finishedAt: null }))
+    await open()
+    expect(await fold('Pick items')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('still shows an audit that is running, with Stop', async () => {
+    latest(makeAudit())
+    await open()
+    expect(await screen.findByText('The whole checklist is being audited. How far it is shows at the top.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+  })
+
+  it('locks what cannot be picked, and says what it needs', async () => {
+    m.getItemPlaces.mockResolvedValue({ places: { i1: makeItemPlace({ missing: ["an adult's account"] }) } })
+    await open()
+    const box = await screen.findByRole('checkbox', { name: 'Item 1' })
+    await waitFor(() => expect(box).toBeDisabled())
+    expect(box).toHaveAccessibleDescription("Needs an adult's account")
+  })
+
+  it('locks nothing when it cannot be read what can be picked: the server refuses it anyway', async () => {
+    m.getItemPlaces.mockRejectedValue(new EvidenceApiError(500, 'Something went wrong on the server.'))
+    await open()
+    expect(await screen.findByRole('checkbox', { name: 'Item 1' })).toBeEnabled()
+    expect(screen.queryByText('Something went wrong on the server.')).toBeNull()
   })
 })
 

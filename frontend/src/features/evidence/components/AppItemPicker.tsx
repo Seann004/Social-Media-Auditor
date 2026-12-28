@@ -1,12 +1,11 @@
 import { useId, useMemo, useState } from 'react'
 import { CaretDownIcon as CaretDown, InfoIcon as Info } from '@phosphor-icons/react'
-import SeverityBadge from '../../audits/components/SeverityBadge'
 import { useStore } from '../../../store/useStore'
-import { MAX_APP_ITEMS, PICK_TIP, groupPickItemsByGuideline, guidelineTitle } from '../appState'
+import { MAX_APP_ITEMS, PICK_TIP, groupPickItemsByGuideline, guidelineTitle, pickNote } from '../appState'
 import type { GuidelineLabel, PickItem } from '../appState'
-import { betterSourceHint, type CheckSource } from '../kindHints'
-import type { ItemKindView } from '../types'
-import EvidenceKindChip from './EvidenceKindChip'
+import type { CheckSource } from '../kindHints'
+import type { ItemKindView, ItemPlaceView } from '../types'
+import PickRow from './PickRow'
 
 interface Props {
   items: PickItem[]
@@ -22,6 +21,8 @@ interface Props {
   source?: CheckSource
   /** The AI's high-confidence kind of each item, by id. An item without one gets no chip and no line. */
   kinds?: ReadonlyMap<string, ItemKindView>
+  /** Where each item can be checked, by id. One that can't be is greyed out with the reason; one without a place can be picked. */
+  places?: ReadonlyMap<string, ItemPlaceView>
 }
 
 const SMALL_BUTTON =
@@ -31,7 +32,7 @@ const SMALL_BUTTON =
  * Tickboxes grouped under their guideline and then by category, each category folding away. Once `limit` are picked the rest are
  * disabled. Each box is named by its item text alone; the code, the AI's suggested source (when known) and the severity sit beside it.
  */
-export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP_ITEMS, verb = 'app', guidelines, source, kinds }: Props) {
+export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP_ITEMS, verb = 'app', guidelines, source, kinds, places }: Props) {
   const full = picked.size >= limit
   const noteId = useId()
   const baseId = useId()
@@ -40,6 +41,9 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
   const positions = useMemo(() => new Map(sections.flatMap((section) => section.groups).map((group, index) => [group.key, index])), [sections])
   const names = useMemo(() => new Map((guidelines ?? storeGuidelines).map((g) => [g.id, g])), [guidelines, storeGuidelines])
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set())
+
+  const canPick = (item: PickItem): boolean => pickNote(places?.get(item.id)).canPick
+  const choosable = items.filter(canPick)
 
   const toggle = (id: string): void => {
     const next = new Set(picked)
@@ -50,7 +54,7 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
   /** Picks in checklist order, keeping what is picked, until the limit. */
   const selectAll = (): void => {
     const next = new Set(picked)
-    for (const item of items) {
+    for (const item of choosable) {
       if (next.size >= limit) break
       next.add(item.id)
     }
@@ -83,7 +87,7 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
           Items to check <span className="ml-1 font-normal tabular-nums text-slate-500">{picked.size} of {limit} picked</span>
         </p>
         <div className="flex items-center gap-1">
-          <button type="button" onClick={selectAll} disabled={picked.size >= Math.min(limit, items.length)} className={SMALL_BUTTON}>
+          <button type="button" onClick={selectAll} disabled={picked.size >= Math.min(limit, choosable.length)} className={SMALL_BUTTON}>
             Select all
           </button>
           <button type="button" onClick={() => onChange(new Set())} disabled={picked.size === 0} className={SMALL_BUTTON}>
@@ -91,10 +95,12 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
           </button>
         </div>
       </div>
-      <p className="flex items-center gap-1.5 text-xs text-slate-500">
-        <Info size={14} className="shrink-0 text-slate-400" aria-hidden="true" />
-        {PICK_TIP}
-      </p>
+      {verb === 'repository' ? (
+        <p className="flex items-center gap-1.5 text-xs text-slate-500">
+          <Info size={14} className="shrink-0 text-slate-400" aria-hidden="true" />
+          {PICK_TIP}
+        </p>
+      ) : null}
       {items.length === 0 ? <p className="text-xs text-slate-500">This checklist has no items yet.</p> : null}
       {sections.map((section) => {
         const guideline = names.get(section.guidelineId)
@@ -111,7 +117,8 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
               // Category names hold spaces, so the list id uses the position.
               const listId = `${baseId}-group-${positions.get(group.key)}`
               const pickedHere = group.items.filter((item) => picked.has(item.id)).length
-                const allHere = pickedHere === group.items.length
+              const choosableHere = group.items.filter(canPick)
+              const allHere = choosableHere.length > 0 && choosableHere.every((item) => picked.has(item.id))
               return (
                 <div key={group.key} className="overflow-hidden rounded-lg border border-slate-200">
                   <fieldset aria-labelledby={`${listId}-title`}>
@@ -132,8 +139,8 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
                   </button>
                   <button
                     type="button"
-                    onClick={() => toggleGroup(group.items)}
-                    disabled={!allHere && full}
+                    onClick={() => toggleGroup(choosableHere)}
+                    disabled={!allHere && (full || choosableHere.length === 0)}
                     aria-label={`${allHere ? 'Clear' : 'Select all in'} ${group.category}`}
                     className={`mr-2 shrink-0 ${SMALL_BUTTON}`}
                   >
@@ -143,42 +150,20 @@ export default function AppItemPicker({ items, picked, onChange, limit = MAX_APP
               </legend>
                     {open ? (
                       <ul id={listId} className="divide-y divide-slate-100 border-t border-slate-200">
-                        {group.items.map((item) => {
-                          const checked = picked.has(item.id)
-                          const boxId = `${baseId}-${item.id}`
-                          const kind = kinds?.get(item.id)
-                          const hint = kind && source ? betterSourceHint(kind.kind, source) : null
-                          return (
-                            <li key={item.id} className="flex items-start gap-2.5 px-3 py-2">
-                              <input
-                                id={boxId}
-                                type="checkbox"
-                                checked={checked}
-                                disabled={full && !checked}
-                                aria-describedby={full && !checked ? noteId : undefined}
-                                onChange={() => toggle(item.id)}
-                                className="mt-1 shrink-0 accent-blue-600"
-                              />
-                              {item.code ? <span className="mt-0.5 shrink-0 text-2xs font-semibold tabular-nums text-slate-500">{item.code}</span> : null}
-                              <div className="min-w-0 flex-1">
-                                <label htmlFor={boxId} className="block cursor-pointer text-xs text-slate-700">
-                                  {item.label}
-                                </label>
-                                {hint ? <p className="mt-0.5 text-2xs text-slate-500">{hint}</p> : null}
-                              </div>
-                              {kind ? (
-                                <span className="mt-0.5 shrink-0">
-                                  <EvidenceKindChip kind={kind} />
-                                </span>
-                              ) : null}
-                              {item.severity ? (
-                                <span className="mt-0.5 shrink-0">
-                                  <SeverityBadge severity={item.severity} />
-                                </span>
-                              ) : null}
-                            </li>
-                          )
-                        })}
+                        {group.items.map((item) => (
+                          <PickRow
+                            key={item.id}
+                            item={item}
+                            boxId={`${baseId}-${item.id}`}
+                            checked={picked.has(item.id)}
+                            full={full}
+                            capNoteId={noteId}
+                            onToggle={toggle}
+                            source={source}
+                            kind={kinds?.get(item.id)}
+                            place={places?.get(item.id)}
+                          />
+                        ))}
                       </ul>
                     ) : null}
                   </fieldset>

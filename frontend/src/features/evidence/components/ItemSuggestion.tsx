@@ -16,10 +16,12 @@ interface Props {
   resultRun?: RunView | null
   /** The day the AI filled the answer in, while nobody has kept or changed it. */
   filledOn?: string | null
+  /** Only the platform's own word can answer the item. */
+  onlyWord?: boolean
 }
 
 /** The suggestion card of one checklist item, wired to the response flow. Without a suggestion only what still has to be said. */
-export default function ItemSuggestion({ itemId, flow, suggestion, decision, currentStatus, kind, resultRun, filledOn = null }: Props) {
+export default function ItemSuggestion({ itemId, flow, suggestion, decision, currentStatus, kind, resultRun, filledOn = null, onlyWord }: Props) {
   if (!suggestion) {
     // A failed answer-button decision on an item without a card still has to be told to the auditor.
     const error = flow.errorFor(itemId)
@@ -51,6 +53,7 @@ export default function ItemSuggestion({ itemId, flow, suggestion, decision, cur
       onKeepMine={() => flow.openOverride(itemId, 'keep')}
       kind={kind}
       filledOn={filledOn}
+      onlyWord={onlyWord}
       unchecked={resultRun?.uncheckedItemIds.includes(itemId) ?? false}
     />
   )

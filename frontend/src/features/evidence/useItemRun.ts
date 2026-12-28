@@ -24,7 +24,8 @@ export interface UseItemRunResult {
   busy: boolean
   message: string | null
   running: boolean
-  start(): Promise<void>
+  /** True when the run was started. */
+  start(): Promise<boolean>
 }
 
 /** Picked items, the busy and message state, and the start call shared by the App and Repo sections. */
@@ -41,11 +42,13 @@ export function useItemRun({ items, run, startRun, onStarted }: Options): UseIte
     if (running) setMessage(null)
   }, [running])
 
-  async function start(): Promise<void> {
+  async function start(): Promise<boolean> {
     setBusy(true)
     setMessage(null)
+    let isStarted = false
     try {
       await startRun(pickedIds)
+      isStarted = true
     } catch (err) {
       setMessage(sentenceOf(err))
     }
@@ -54,6 +57,7 @@ export function useItemRun({ items, run, startRun, onStarted }: Options): UseIte
     } finally {
       setBusy(false)
     }
+    return isStarted
   }
 
   return { setChosen, pickedIds, picked, busy, message, running, start }

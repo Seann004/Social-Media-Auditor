@@ -14,8 +14,11 @@ interface Options {
 }
 
 export interface UseWholeAuditResult {
-  /** Null while it is loading, and on a server that has no such audits yet. */
+  /** Null while it is loading, and while such audits are switched off. */
   offer: AuditOffer | null
+  isLoading: boolean
+  /** The server has audits of the whole checklist switched off. */
+  isOff: boolean
   /** Why the offer couldn't be loaded. */
   problem: string | null
   retry(): void
@@ -28,7 +31,7 @@ export interface UseWholeAuditResult {
 /** What an audit of the whole checklist would cover and cost, and starting it. */
 export function useWholeAudit({ projectId, run, setup, onStarted }: Options): UseWholeAuditResult {
   const authToken = useStore((s) => s.authToken)
-  const [loaded, setLoaded] = useState<{ offer: AuditOffer | null; problem: string | null }>({ offer: null, problem: null })
+  const [loaded, setLoaded] = useState<Pick<UseWholeAuditResult, 'offer' | 'problem' | 'isLoading' | 'isOff'>>({ offer: null, problem: null, isLoading: true, isOff: false })
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -41,11 +44,11 @@ export function useWholeAudit({ projectId, run, setup, onStarted }: Options): Us
     let alive = true
     getAuditOffer(projectId)
       .then((offer) => {
-        if (alive) setLoaded({ offer, problem: null })
+        if (alive) setLoaded({ offer, problem: null, isLoading: false, isOff: false })
       })
       .catch((err: unknown) => {
-        const isUnknownThere = err instanceof EvidenceApiError && err.status === 404
-        if (alive) setLoaded({ offer: null, problem: isUnknownThere ? null : sentenceOf(err) })
+        const isOff = err instanceof EvidenceApiError && err.status === 404
+        if (alive) setLoaded({ offer: null, problem: isOff ? null : sentenceOf(err), isLoading: false, isOff })
       })
     return () => {
       alive = false

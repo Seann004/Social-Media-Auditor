@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 import { MAX_APP_ITEMS, toPickItems } from '../../../../../src/features/evidence/appState'
 import type { ChecklistItem, Severity } from '../../../../../src/types'
+import { makeItemPlace } from '../../../../../src/features/evidence/testFixtures'
 import type { ItemKindView } from '../../../../../src/features/evidence/types'
 import AppItemPicker from '../../../../../src/features/evidence/components/AppItemPicker'
 
@@ -33,11 +34,12 @@ describe('AppItemPicker', () => {
     expect(within(screen.getByRole('checkbox', { name: 'Item 2' }).closest('li')!).getByText('Major')).toBeInTheDocument()
   })
 
-  it('counts against the real limit and gives the free-plan tip', async () => {
+  it('counts against the real limit and gives no free-plan tip', async () => {
     const user = userEvent.setup()
     render(<Picker />)
     expect(screen.getByText(`0 of ${MAX_APP_ITEMS} picked`)).toBeInTheDocument()
-    expect(screen.getByText("About 3 items works best on Groq's free plan")).toBeInTheDocument()
+    // An app check needs Claude, so the free plan's tip isn't for it.
+    expect(screen.queryByText("About 3 items works best on Groq's free plan")).toBeNull()
     await user.click(screen.getByRole('checkbox', { name: 'Item 1' }))
     await user.click(screen.getByRole('checkbox', { name: 'Item 3' }))
     expect(screen.getByText(`2 of ${MAX_APP_ITEMS} picked`)).toBeInTheDocument()
@@ -59,10 +61,10 @@ describe('AppItemPicker', () => {
     const user = userEvent.setup()
     render(<Picker count={12} />)
     await user.click(screen.getByRole('button', { name: 'Select all' }))
-    expect(screen.getByText('10 of 10 picked')).toBeInTheDocument()
-    expect(screen.getByRole('checkbox', { name: 'Item 10' })).toBeChecked()
-    expect(screen.getByRole('checkbox', { name: 'Item 11' })).toBeDisabled()
-    expect(screen.getByText('Up to 10 items per app run.')).toBeInTheDocument()
+    expect(screen.getByText('5 of 5 picked')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Item 5' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Item 6' })).toBeDisabled()
+    expect(screen.getByText('Up to 5 items per app run.')).toBeInTheDocument()
   })
 
   it('folds a category away and back, keeping its picks; categories start open', async () => {
@@ -76,7 +78,7 @@ describe('AppItemPicker', () => {
     expect(screen.queryByRole('checkbox', { name: 'Item 2' })).not.toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Privacy' })).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Item 9' })).toBeInTheDocument()
-    expect(screen.getByText('1 of 10 picked')).toBeInTheDocument()
+    expect(screen.getByText('1 of 5 picked')).toBeInTheDocument()
     await user.click(privacy)
     expect(screen.getByRole('checkbox', { name: 'Item 2' })).toBeChecked()
   })
@@ -257,5 +259,56 @@ describe('AppItemPicker', () => {
       await user.click(screen.getByRole('button', { name: 'Select all in Privacy' }))
       expect(screen.getByRole('checkbox', { name: 'Item 1' })).toBeVisible()
     })
+  })
+})
+
+describe('items that cannot be picked', () => {
+  const LOCK = "Needs the company's own documents. Answer it by hand."
+  const places = new Map([
+    ['i1', makeItemPlace({ group: 'documents', lock: LOCK })],
+    ['i2', makeItemPlace({ missing: ["an adult's account"] })],
+    ['i3', makeItemPlace({ group: 'word' })],
+  ])
+  function Sorted({ count = 5, known = places }: { count?: number; known?: typeof places }) {
+    const [picked, setPicked] = useState<Set<string>>(new Set())
+    return <AppItemPicker items={toPickItems(Array.from({ length: count }, (_, i) => item(i + 1)))} picked={picked} onChange={setPicked} places={known} source="app" kinds={new Map([['i1', { kind: 'neither', reason: 'A policy.' }]])} />
+  }
+  const box = (n: number) => screen.getByRole('checkbox', { name: `Item ${n}` })
+
+  it('stay in their category, disabled, with the reason beside them and read out with them', () => {
+    render(<Sorted />)
+    expect(box(1)).toBeDisabled()
+    expect(box(1)).toHaveAccessibleDescription(LOCK)
+    expect(box(2)).toBeDisabled()
+    expect(box(2)).toHaveAccessibleDescription("Needs an adult's account")
+    // The guess of the older sorting would only say the same again.
+    expect(screen.queryByText('Policy / process')).toBeNull()
+  })
+
+  it("an item that rests on the platform's word can be picked, and says so; one that is not sorted yet just can", async () => {
+    const user = userEvent.setup()
+    render(<Sorted />)
+    expect(box(3)).toHaveAccessibleDescription("Only the platform's own word can answer this.")
+    await user.click(box(3))
+    await user.click(box(4))
+    expect(screen.getByText('2 of 5 picked')).toBeInTheDocument()
+  })
+
+  it('are left out of both kinds of Select all', async () => {
+    const user = userEvent.setup()
+    render(<Sorted />)
+    await user.click(screen.getByRole('button', { name: 'Select all in Privacy' }))
+    expect(screen.getByText('3 of 5 picked')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Clear Privacy' }))
+    expect(screen.getByText('0 of 5 picked')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(screen.getByText('3 of 5 picked')).toBeInTheDocument()
+  })
+
+  it('leave nothing to select in a category where all are locked', () => {
+    render(<Sorted count={2} />)
+    expect(screen.getByRole('button', { name: 'Select all in Privacy' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled()
   })
 })

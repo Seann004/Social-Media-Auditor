@@ -29,6 +29,8 @@ export interface SuggestionCardProps {
   unchecked?: boolean
   /** The day the AI filled the answer in, while nobody has kept or changed it: the card then offers Keep and Change. */
   filledOn?: string | null
+  /** Only the platform's own word can answer the item: an answer from the app then says so. */
+  onlyWord?: boolean
 }
 
 const STATE_NOTE: Partial<Record<CardState, string>> = {
@@ -42,6 +44,9 @@ function hasPicture(quote: QuoteView, isRepo: boolean): boolean {
   return !isRepo && quote.pageId !== null && quote.verified && (quote.hasHighlight || quote.pageHasScreenshot)
 }
 
+const SOURCE_LABEL: Readonly<Record<NonNullable<QuoteView['source']>, string>> = { screen: 'App screen', help: 'Help page', policy: 'Policy page' }
+const SOURCE_CHIP = 'rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600'
+
 function QuoteItem({ quote, isRepo }: { quote: QuoteView; isRepo: boolean }) {
   const label = quote.pageTitle?.trim() || quote.pageUrl || 'Page'
   const picture = hasPicture(quote, isRepo)
@@ -49,7 +54,8 @@ function QuoteItem({ quote, isRepo }: { quote: QuoteView; isRepo: boolean }) {
     <li className="space-y-1.5 py-2">
       <blockquote className="border-l-2 border-slate-200 pl-3 text-sm italic text-slate-600">&ldquo;{quote.quoteText}&rdquo;</blockquote>
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        {!quote.verified && <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">Quote not found in the page</span>}
+        {quote.source && <span className={SOURCE_CHIP}>{SOURCE_LABEL[quote.source]}</span>}
+        {!quote.verified && <span className={SOURCE_CHIP}>Quote not found in the page</span>}
         {quote.pageUrl &&
           (isHttpUrl(quote.pageUrl) ? (
             <a
@@ -128,6 +134,7 @@ export default function SuggestionCard({
   kind,
   unchecked = false,
   filledOn = null,
+  onlyWord = false,
 }: SuggestionCardProps) {
   const [replaying, setReplaying] = useState(false)
   const [showCode, setShowCode] = useState(false)
@@ -153,13 +160,14 @@ export default function SuggestionCard({
             <span className="font-semibold text-slate-900">{RESULT_LABEL[toAnswerStatus(suggested)]}</span>
           </p>
         ) : (
-          <p className="text-sm font-medium text-slate-700">The AI could not suggest an answer</p>
+          <p className="text-sm font-medium text-slate-700">{suggestion.source === 'app' ? "Couldn't check" : 'The AI could not suggest an answer'}</p>
         )}
         {suggestion.flags.length > 0 && (
           <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
             <Robot size={12} weight="fill" aria-hidden="true" /> Needs human review
           </span>
         )}
+        {onlyWord && suggestion.source === 'app' && suggested !== null && <span className={SOURCE_CHIP}>Stated by the platform</span>}
         {isFilled && <ProvenanceBadge decision={decision} currentStatus={currentStatus} filledOn={filledOn} />}
         {note && <span className="text-xs text-slate-500">{note}</span>}
       </div>

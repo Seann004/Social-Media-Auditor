@@ -3,16 +3,14 @@ import { ImagesIcon as Images, PlayIcon as Play, SpinnerIcon as Spinner } from '
 import { isAudit, itemsAndPrice, screensText } from '../auditState'
 import type { AppSetupResponse, RunView } from '../types'
 import { isRunActive } from '../useItemRun'
-import { useWholeAudit } from '../useWholeAudit'
+import type { UseWholeAuditResult } from '../useWholeAudit'
 
 interface Props {
-  projectId: string
+  audit: UseWholeAuditResult
   setup: AppSetupResponse
   /** The latest run of any kind. */
   run: RunView | null
   locked: boolean
-  /** Called after an audit was started (or refused), to reload the panel. */
-  onStarted(): void | Promise<void>
 }
 
 const PRIMARY =
@@ -46,8 +44,8 @@ function ScreensLine({ setup }: { setup: AppSetupResponse }) {
 }
 
 /** The audit of the whole checklist: what it covers and costs, and the one press that starts it. How far it is shows above. */
-export default function WholeAudit({ projectId, setup, run, locked, onStarted }: Props) {
-  const { offer, problem, retry, busy, message, start } = useWholeAudit({ projectId, run, setup, onStarted })
+export default function WholeAudit({ audit, setup, run, locked }: Props) {
+  const { offer, isLoading, isOff, problem, retry, busy, message, start } = audit
   const reasonId = useId()
   const running = isRunActive(run)
   if (running && isAudit(run)) {
@@ -58,6 +56,8 @@ export default function WholeAudit({ projectId, setup, run, locked, onStarted }:
       </div>
     )
   }
+
+  if (isLoading || isOff) return <ScreensLine setup={setup} />
 
   const reason = locked ? LOCKED : running ? RUNNING : (offer?.reason ?? null)
   const button = { type: 'button', disabled: reason !== null || busy, 'aria-describedby': reason ? reasonId : undefined } as const

@@ -45,6 +45,7 @@ import AuditNotStarted from '../../evidence/components/AuditNotStarted'
 import EvidencePanel from '../../evidence/components/EvidencePanel'
 import ItemSuggestion from '../../evidence/components/ItemSuggestion'
 import { useItemKinds } from '../../evidence/useItemKinds'
+import { useItemPlaces } from '../../evidence/useItemPlaces'
 import SimilarItemsNotice from '../components/SimilarItemsNotice'
 import OverrideDialog from '../../evidence/components/OverrideDialog'
 import FlaggedFilterToggle from '../../evidence/components/FlaggedFilterToggle'
@@ -163,6 +164,8 @@ function AuditPageContent() {
   const aiEvidence = useEvidence(id ?? '', { enabled: Boolean(id) && (isAuditor || isHeadAuditor) })
   // Read only: the evidence drawer asks for the kinds when it first opens.
   const itemKinds = useItemKinds(id ?? '', false)
+  const hasAppAnswers = [...aiEvidence.suggestionsByItem.values()].some((s) => s.source === 'app')
+  const itemPlaces = useItemPlaces(id ?? '', { enabled: hasAppAnswers })
 
   const projectGuidelines = useMemo(
     () => guidelines.filter((g) => project?.guidelineIds.includes(g.id)),
@@ -2338,6 +2341,7 @@ helpText: newItemHelp.trim() || undefined,
                               decision={aiEvidence.decisionsByItem.get(ci.id) ?? null}
                               currentStatus={resp?.status}
                               kind={itemKinds.kinds.get(ci.id)}
+                              onlyWord={itemPlaces.get(ci.id)?.group === 'word'}
                               resultRun={aiEvidence.resultRun}
                               filledOn={filledOn(ci.id)}
                             />

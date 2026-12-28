@@ -12,6 +12,7 @@ import type {
   DecisionResponse,
   EvidencePermission,
   ItemKindsResponse,
+  ItemPlacesResponse,
   LatestRunResponse,
   LiveDragPoint,
   LiveKey,
@@ -143,6 +144,11 @@ export function getSuggestions(projectId: string): Promise<SuggestionsResponse> 
 /** The AI's high-confidence kind of each checklist item. POST: it may cost an AI call on the server. */
 export function getItemKinds(projectId: string): Promise<ItemKindsResponse> {
   return call(`${project(projectId)}/item-kinds`, 'POST')
+}
+
+/** Where each item can be checked and what it still needs. Items that are not sorted yet are left out. */
+export function getItemPlaces(projectId: string): Promise<ItemPlacesResponse> {
+  return call(`${project(projectId)}/item-places`)
 }
 
 export function postDecision(suggestionId: string, decision: DecisionRequest): Promise<DecisionResponse> {

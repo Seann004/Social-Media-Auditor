@@ -46,4 +46,19 @@ describe('useItemRun: a refused start', () => {
     await start()
     expect(hook.result.current.message).toBeNull()
   })
+
+  it('tells whether the run was started', async () => {
+    const startRun = refusal(409, RECONNECT)
+    const { hook } = open(startRun)
+    const start = async () => {
+      let isStarted: boolean | null = null
+      await act(async () => {
+        isStarted = await hook.result.current.start()
+      })
+      return isStarted
+    }
+    expect(await start()).toBe(false)
+    startRun.mockResolvedValue({ run: going })
+    expect(await start()).toBe(true)
+  })
 })

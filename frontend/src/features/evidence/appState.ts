@@ -1,13 +1,13 @@
 // Pure rules for the "check inside the app" panel. No store access, no mutation.
 import type { ChecklistItem, Severity } from '../../types'
 import { categoryKey } from './state'
-import type { AppSetupResponse, AppStepOutcome, RunView, TestAccountView } from './types'
+import type { AppSetupResponse, AppStepOutcome, ItemPlaceView, RunView, TestAccountView } from './types'
 
 /** Mirrors APP_MAX_STEPS_PER_CHECK in backend/src/features/evidence/config.ts. */
 export const APP_STEPS_PER_CHECK = 15
 /** Mirrors the backend's per-run item limit. */
-export const MAX_APP_ITEMS = 10
-/** Shown above the item picker: each item costs AI tokens. */
+export const MAX_APP_ITEMS = 5
+/** Shown above the picker of a repository run, which the free AI can do. An app check needs Claude. */
 export const PICK_TIP = "About 3 items works best on Groq's free plan"
 
 type Connected = Pick<TestAccountView, 'connection'>
@@ -55,6 +55,22 @@ export interface PickItem {
   code?: string
   /** Shown as a chip in the picker; left out when the value is not one the app knows. */
   severity?: Severity
+}
+
+export interface PickNote {
+  canPick: boolean
+  /** Nothing can ever check it, as against something that still has to be set up. */
+  isLocked: boolean
+  note: string | null
+}
+
+const listed = (things: readonly string[]): string => (things.length < 2 ? things.join('') : `${things.slice(0, -1).join(', ')} and ${things[things.length - 1]}`)
+
+/** Whether an item can be picked for an app check, and what to say about it. One that is not sorted yet can. */
+export function pickNote(place: ItemPlaceView | undefined): PickNote {
+  if (place?.lock) return { canPick: false, isLocked: true, note: place.lock }
+  if (place && place.missing.length > 0) return { canPick: false, isLocked: false, note: `Needs ${listed(place.missing)}` }
+  return { canPick: true, isLocked: false, note: place?.group === 'word' ? "Only the platform's own word can answer this." : null }
 }
 
 const SEVERITIES: readonly Severity[] = ['critical', 'major', 'minor']

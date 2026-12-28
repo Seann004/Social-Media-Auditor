@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { makeItemPlace } from '../../../../src/features/evidence/testFixtures'
 import type { ChecklistItem } from '../../../../src/types'
 import {
   APP_STEPS_PER_CHECK,
@@ -10,6 +11,7 @@ import {
   groupPickItems,
   isAppSetupComplete,
   needsReconnecting,
+  pickNote,
   toPickItems,
   usesAccounts,
 } from '../../../../src/features/evidence/appState'
@@ -70,9 +72,9 @@ describe('appRunBlocker', () => {
     // A check signs an account in with its password by itself.
     [{ accounts: [signedOut, notConnected] }, null],
     [{ picked: 0 }, 'Pick at least one item.'],
-    [{ picked: 11 }, 'Pick at most 10 items.'],
+    [{ picked: 6 }, 'Pick at most 5 items.'],
     [{}, null],
-    [{ picked: 10 }, null],
+    [{ picked: 5 }, null],
   ])('appRunBlocker %j is %s', (over, expected) => {
     expect(appRunBlocker({ ...ready, ...over })).toBe(expected)
   })
@@ -133,7 +135,7 @@ describe('usesAccounts', () => {
 
 describe('constants', () => {
   it('mirrors the backend step limit and outcome labels', () => {
-    expect(MAX_APP_ITEMS).toBe(10)
+    expect(MAX_APP_ITEMS).toBe(5)
     expect(APP_STEPS_PER_CHECK).toBe(15)
     expect(OUTCOME_LABEL).toEqual({ done: 'Done', refused: 'Refused', failed: 'Failed', blocked: 'Stopped' })
   })
@@ -145,5 +147,19 @@ describe('currentItemLabel', () => {
     expect(currentItemLabel(makeRun({ currentItemId: 'a' }), picks)).toBe('Private profiles')
     expect(currentItemLabel(makeRun({ currentItemId: null }), picks)).toBeNull()
     expect(currentItemLabel(makeRun({ currentItemId: 'gone' }), picks)).toBeNull()
+  })
+})
+
+describe('pickNote', () => {
+  const LOCK = "Needs the company's own documents. Answer it by hand."
+  it.each([
+    ['an item that is not sorted yet', undefined, { canPick: true, isLocked: false, note: null }],
+    ['an item with everything it needs', makeItemPlace(), { canPick: true, isLocked: false, note: null }],
+    ['a locked item', makeItemPlace({ group: 'documents', lock: LOCK }), { canPick: false, isLocked: true, note: LOCK }],
+    ['one thing missing', makeItemPlace({ missing: ["an adult's account"] }), { canPick: false, isLocked: false, note: "Needs an adult's account" }],
+    ['three things missing', makeItemPlace({ missing: ['a', 'b', 'c'] }), { canPick: false, isLocked: false, note: 'Needs a, b and c' }],
+    ["the platform's word only", makeItemPlace({ group: 'word' }), { canPick: true, isLocked: false, note: "Only the platform's own word can answer this." }],
+  ])('%s', (_what, place, expected) => {
+    expect(pickNote(place)).toEqual(expected)
   })
 })

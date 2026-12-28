@@ -1,12 +1,14 @@
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { CaretRightIcon as CaretRight } from '@phosphor-icons/react'
 import { startAppRun } from '../api'
-import { MAX_APP_ITEMS, accountsLine, appRunBlocker, isAppSetupComplete, usesAccounts } from '../appState'
+import { MAX_APP_ITEMS, accountsLine, appRunBlocker, isAppSetupComplete, pickNote, usesAccounts } from '../appState'
 import type { PickItem } from '../appState'
 import { isAudit } from '../auditState'
 import type { AppSetupResponse, ItemKindView } from '../types'
 import type { UseEvidenceResult } from '../useEvidence'
+import { useItemPlaces } from '../useItemPlaces'
 import { useItemRun } from '../useItemRun'
+import { useWholeAudit } from '../useWholeAudit'
 import AppItemPicker from './AppItemPicker'
 import AppSetup from './AppSetup'
 import DrawerStep, { SetupStep } from './DrawerStep'
@@ -41,10 +43,15 @@ function AppSummary({ setup }: { setup: AppSetupResponse }) {
   )
 }
 
-/** The App branch of the drawer: ② the set-up, ③ the audit of the whole checklist, and, folded, the item picker with its action bar. */
+/** The App branch of the drawer: ② the set-up, ③ the item picker with its action bar, under the audit of the whole checklist when that is offered. */
 export default function AppRunSection({ projectId, setup, items, evidence, locked, onStarted, onSetupSaved, kinds }: Props) {
+  // What an item still needs depends on the accounts, and an item may have been added or reworded.
+  const mark = [...setup.accounts.map((a) => `${a.id}:${a.connection}:${a.untouched}:${a.ageGroup}:${a.age}:${a.label}`), ...items.map((i) => `${i.id}:${i.label}`)].join('|')
+  const places = useItemPlaces(projectId, { enabled: true, mark })
+  const choosable = useMemo(() => items.filter((item) => pickNote(places.get(item.id)).canPick), [items, places])
+  const audit = useWholeAudit({ projectId, run: evidence.run, setup, onStarted })
   const { setChosen, picked, busy, message, running, start: run } = useItemRun({
-    items,
+    items: choosable,
     run: evidence.run,
     startRun: (ids) => startAppRun(projectId, ids),
     onStarted,
@@ -58,7 +65,13 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
     running,
   })
   const complete = isAppSetupComplete(setup)
-  const [isPicking, setIsPicking] = useState(false)
+  // Until the user folds or opens it: open when picking is the only way to check, and nothing is being checked.
+  const [isOpened, setIsOpened] = useState<boolean | null>(null)
+  const isPicking = isOpened ?? (audit.isOff && !running)
+  const foldLabel = picked.size > 0 && !isPicking ? `${plural(picked.size, 'item')} picked` : audit.isOff ? 'Pick items' : 'Check only some items'
+  const runAndFold = async (): Promise<void> => {
+    if (await run()) setIsOpened(false)
+  }
   const pickerId = useId()
 
   return (
@@ -76,20 +89,20 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
       </SetupStep>
       <DrawerStep n={3} title="Items and run" state={complete ? 'current' : 'todo'}>
         <div className="space-y-3">
-          <WholeAudit projectId={projectId} setup={setup} run={evidence.run} locked={locked} onStarted={onStarted} />
+          <WholeAudit audit={audit} setup={setup} run={evidence.run} locked={locked} />
           <button
             type="button"
-            onClick={() => setIsPicking(!isPicking)}
+            onClick={() => setIsOpened(!isPicking)}
             aria-expanded={isPicking}
             aria-controls={pickerId}
             className="inline-flex items-center gap-1.5 rounded py-1 text-sm font-medium text-slate-700 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <CaretRight size={12} weight="bold" aria-hidden="true" className={`shrink-0 text-slate-500 transition-transform motion-reduce:transition-none ${isPicking ? 'rotate-90' : ''}`} />
-            Check only some items
+            {foldLabel}
           </button>
           <div id={pickerId}>
             {!isPicking ? null : setup.secretKeyConfigured ? (
-              <AppItemPicker items={items} picked={picked} onChange={setChosen} limit={MAX_APP_ITEMS} source="app" kinds={kinds} />
+              <AppItemPicker items={items} picked={picked} onChange={setChosen} limit={MAX_APP_ITEMS} source="app" kinds={kinds} places={places} />
             ) : (
               <p className="text-xs text-slate-500">Items can be picked once the server is set up for checks inside the app.</p>
             )}
@@ -105,7 +118,7 @@ export default function AppRunSection({ projectId, setup, items, evidence, locke
           message={message}
           showButton={!locked}
           label="Run app check"
-          onRun={() => void run()}
+          onRun={() => void runAndFold()}
           disabled={blocker !== null || busy}
         />
       ) : null}

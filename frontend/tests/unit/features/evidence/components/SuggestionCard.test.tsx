@@ -543,7 +543,7 @@ describe("SuggestionCard: the source can't show this item", () => {
     const note = screen.getByText(NOTE).closest('[data-tone="hint"]')!
     expect(note).toHaveTextContent(`${NOTE} A company policy, not a screen or code.`)
     expect(note).toHaveClass('bg-sky-50', 'text-sky-700')
-    expect(screen.getByText('The AI could not suggest an answer')).toBeInTheDocument()
+    expect(screen.getByText("Couldn't check")).toBeInTheDocument()
     expect(screen.getByText(aiReason)).toBeInTheDocument()
     expect(screen.getByText('Needs human review')).toBeInTheDocument()
   })
@@ -569,5 +569,37 @@ describe("SuggestionCard: the source can't show this item", () => {
       expect(screen.queryByText(NOTE)).toBeNull()
       unmount()
     }
+  })
+})
+
+describe('where an answer was found', () => {
+  const app = (over: Partial<SuggestionView> = {}) => makeSuggestion({ source: 'app', suggestedResult: 'yes', quotes: [quote({ source: 'screen' })], ...over })
+
+  it('labels each quote: app screen, help page, policy page', () => {
+    renderCard({ suggestion: app({ quotes: [quote({ source: 'screen' }), quote({ id: 'q2', quoteText: 'Two', source: 'help' }), quote({ id: 'q3', quoteText: 'Three', source: 'policy' })] }) })
+    const rows = screen.getAllByRole('listitem').filter((li) => li.querySelector('blockquote'))
+    expect(rows.map((li) => within(li).getByText(/^(App screen|Help page|Policy page)$/).textContent)).toEqual(['App screen', 'Help page', 'Policy page'])
+  })
+
+  it('has no label when the place is not known', () => {
+    renderCard({ suggestion: app({ quotes: [quote({ source: null })] }) })
+    expect(screen.queryByText(/^(App screen|Help page|Policy page)$/)).toBeNull()
+  })
+
+  it.each([
+    ["an item only the platform's word can answer", app(), true, true],
+    ['any other item', app(), false, false],
+    ['no answer', app({ suggestedResult: null, quotes: [] }), true, false],
+    ['an answer from code', makeSuggestion({ source: 'repo', suggestedResult: 'yes' }), true, false],
+  ])('says "Stated by the platform" for %s: %s', (_what, suggestion, onlyWord, isSaid) => {
+    renderCard({ suggestion, onlyWord })
+    expect(screen.queryByText('Stated by the platform') !== null).toBe(isSaid)
+  })
+
+  it('says "Couldn\'t check" with the place and the reason when the app check has no answer', () => {
+    renderCard({ suggestion: app({ suggestedResult: null, reason: 'Privacy settings: the page could not be opened.', quotes: [] }) })
+    expect(screen.getByText("Couldn't check")).toBeInTheDocument()
+    expect(screen.getByText('Privacy settings: the page could not be opened.')).toBeInTheDocument()
+    expect(screen.queryByText('The AI could not suggest an answer')).toBeNull()
   })
 })
