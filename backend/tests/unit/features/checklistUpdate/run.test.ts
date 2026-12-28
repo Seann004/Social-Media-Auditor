@@ -92,6 +92,12 @@ describe('a changed question', () => {
     expect(result).toMatchObject({ inputTokens: 2000, outputTokens: 200, costUsd: 0.006 })
   })
 
+  it('counts as kept when Claude calls it changed but gives the same question back', async () => {
+    answers(changed({ question: keep.itemDescription, helpText: keep.helpText }))
+    const kept = of((await update([keep], [KEEP], [KEEP_LONGER])).result.questions, 'id-keep')
+    expect(kept).toMatchObject({ kind: 'clause_updated', now: { itemDescription: keep.itemDescription, verbatimClauseText: `REPORTS -> Records\n${KEEP_LONGER}` } })
+  })
+
   it('works its severity out from the facts, only when the rule got weaker or stronger', async () => {
     answers(changed({ level: 'recommendation', directHarm: true }))
     expect(of((await update([keep], [KEEP], [KEEP_LONGER])).result.questions, 'id-keep').now?.severity).toBe('major')

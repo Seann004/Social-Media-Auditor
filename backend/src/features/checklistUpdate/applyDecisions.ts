@@ -48,13 +48,17 @@ function withClause(item: VersionItem, text: string | null): string | null {
   return [...headings, text].join('\n')
 }
 
+/** Claude may call a question "changed" and give the same one back: only its clause is new then. */
+const asksTheSame = (item: VersionItem, { question, itemName, helpText, answerOptions, severity }: Extract<QuestionAnswer, { decision: 'changed' }>): boolean =>
+  question === item.itemDescription.trim() && [[itemName, item.itemName], [helpText, item.helpText], [answerOptions, item.answerOptions], [severity, item.severity]].every(([given, own]) => !given || given === own)
+
 function decideJudged({ item, before, after, changeIds }: JudgedPlace, answer: QuestionAnswer | undefined, changes: ReadonlyMap<number, EvidenceChange>): QuestionDecision {
   const evidence = (answer?.changeIds ?? changeIds).flatMap((id) => changes.get(id) ?? [])
   const base = { itemId: item.itemId, was: item, reason: answer?.reason ?? NOT_CLEAR, changes: evidence, decision: 'applied' as const }
   if (!answer) return { ...base, kind: 'same', now: item, notJudged: true }
   if (answer.decision === 'remove') return { ...base, kind: 'remove', now: null, decision: 'waiting' }
   const moved = { ...item, reference: movedReference(item.reference, before?.clause ?? null, after?.clause ?? null) }
-  if (answer.decision === 'same') {
+  if (answer.decision === 'same' || asksTheSame(item, answer)) {
     // A checklist without a quote keeps none.
     const now = quoteOf(item) === '' ? moved : { ...moved, verbatimClauseText: withClause(item, after?.text ?? null) }
     return { ...base, kind: after ? 'clause_updated' : 'same', now }

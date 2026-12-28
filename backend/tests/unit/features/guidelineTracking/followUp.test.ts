@@ -89,14 +89,14 @@ describe('new PDFs on a website', () => {
     await followUp.foundPdfs(news)
     expect(told().map((n) => n.userId).sort()).toEqual(['admin', 'boss'])
     expect(told()[0]).toMatchObject({
-      kind: 'possible_version', title: '3 new PDFs found for Child Code', link: '/guidelines/websites',
-      body: 'The most alike is "Code version 3 draft": it has 82% of the text of a saved version, so it is likely a new version.\nOn the Websites page, choose what to do with each.',
+      kind: 'possible_version', title: '3 new PDFs found for Child Code', link: '/guidelines/g-1/versions',
+      body: 'The most alike is "Code version 3 draft": it has 82% of the text of a saved version, so it is likely a new version.\nOpen its Versions page and choose what to do with each.',
     })
     await followUp.foundPdfs({ ...news, foundAt: '2026-12-21T08:00:00.000Z' })
     expect(told()).toHaveLength(4)
   })
   it('names a single PDF, also one that could not be read', async () => {
     await followUp.foundPdfs({ ...news, count: 1, best: { label: 'Scanned code', share: null, flag: null } })
-    expect(told()[0]).toMatchObject({ title: 'New PDF found for Child Code', body: '"Scanned code" could not be read. Please look at it yourself.\nOn the Websites page, choose what to do with it.' })
+    expect(told()[0]).toMatchObject({ title: 'New PDF found for Child Code', body: '"Scanned code" could not be read. Please look at it yourself.\nOpen its Versions page and choose what to do with it.' })
   })
 })

@@ -119,8 +119,8 @@ export function createFollowUp({ repo, people, notifier, now = () => new Date() 
           guidelineId,
           kind: 'possible_version',
           title: isOnly ? `New PDF found for ${name}` : `${count} new PDFs found for ${name}`,
-          body: lines(bestText(best, isOnly), `On the Websites page, choose what to do with ${isOnly ? 'it' : 'each'}.`),
-          link: '/guidelines/websites',
+          body: lines(bestText(best, isOnly), `Open its Versions page and choose what to do with ${isOnly ? 'it' : 'each'}.`),
+          link: `${pageOf(guidelineId)}/versions`,
           eventKey: `found:${guidelineId}:${foundAt}`,
         })
       } catch (err) {

@@ -202,6 +202,7 @@ describe('UpdateReview', () => {
   it('shows a created checklist with the guideline text behind each question', () => {
     open([decision('n', 'new', { was: null, now: question('n', 'Is there a report button?', { reference: '4.1', verbatimClauseText: 'Services must have a report button.' }) })], { job: { kind: 'create', from: null } })
     expect(screen.getByText(/Made from version 2/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Review the new checklist' })).toBeInTheDocument()
     expect(card('Is there a report button?').getByText('Services must have a report button.')).toBeInTheDocument()
   })
 

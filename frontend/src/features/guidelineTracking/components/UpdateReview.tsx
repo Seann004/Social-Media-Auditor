@@ -44,7 +44,7 @@ export default function UpdateReview({ guidelineId, job, draft, onAdd, ...action
         <div className="px-5 md:px-6 py-4 border-b border-slate-100 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <h2 id="review-title" className="text-base font-semibold text-slate-900">Review the AI update</h2>
+              <h2 id="review-title" className="text-base font-semibold text-slate-900">{job.kind === 'create' ? 'Review the new checklist' : 'Review the AI update'}</h2>
               <p className="text-xs text-slate-500 mt-0.5 tabular-nums">{facts.join(' · ')}</p>
             </div>
             <Button variant="secondary" size="sm" onClick={onAdd} disabled={actions.busy}><PlusIcon size={14} aria-hidden />Add question</Button>
