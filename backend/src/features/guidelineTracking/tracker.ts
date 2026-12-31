@@ -9,7 +9,7 @@ import type {
   CheckStatus, DocumentStore, Frequency, GuidelineCheck, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingMode,
   TrackingRepository,
 } from './repository.js'
-import { judgeDocument, NEW_VERSION_SHARE, type Shares } from './sameDocument.js'
+import { judgeDocument, NEW_VERSION_SHARE } from './sameDocument.js'
 import { TrackingError, UnlikeUploadError } from './trackingError.js'
 import type { Comparison, PdfText } from './types.js'
 import { createVersionShelf, type NewDocument, type ReadDocument } from './versionShelf.js'
@@ -175,10 +175,13 @@ type Seen = Pick<Found, 'asOf' | 'because'>
 /** What the visit that starts a tracking brought back. */
 type FirstVisit = Awaited<ReturnType<ReturnType<typeof createVisitor>['first']>>
 
-function detailOf(status: keyof typeof FOUND, { asOf, because }: Seen): string {
-  if (asOf === null) return FOUND[status]
-  return `${FOUND[status]} ${because === 'unreachable' ? NO_ANSWER : 'The website keeps automated visits out'}, so this is the Internet Archive copy of ${dayOf(asOf)}.`
+/** Adds that it was read in the Internet Archive, when it was. */
+function withArchiveNote(text: string, { asOf, because }: Seen): string {
+  if (asOf === null) return text
+  return `${text} ${because === 'unreachable' ? NO_ANSWER : 'The website keeps automated visits out'}, so this is the Internet Archive copy of ${dayOf(asOf)}.`
 }
+
+const detailOf = (status: keyof typeof FOUND, seen: Seen): string => withArchiveNote(FOUND[status], seen)
 
 const CHANGED_FILE_WAITS = 'A changed file waits for your decision.'
 const TURNED_DOWN = 'The file there now is one that you deleted or turned down, so nothing was saved.'
@@ -345,8 +348,9 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     throw new WebsiteError(`${because === 'unreachable' ? NO_ANSWER : REFUSED}, and its newest copy in the Internet Archive (${dayOf(asOf)}) is more than 30 days old. ${UPLOAD_HINT}`, because ?? 'refused')
   }
 
-  async function assertNotSaved(guidelineId: string, textHash: string): Promise<void> {
-    const twin = (await repo.listVersions(guidelineId)).find((v) => v.textHash === textHash)
+  async function assertNotSaved(guidelineId: string, textHash: string, among: 'all' | 'newest' = 'all'): Promise<void> {
+    const versions = await repo.listVersions(guidelineId)
+    const twin = (among === 'newest' ? versions.slice(0, 1) : versions).find((v) => v.textHash === textHash)
     if (twin) throw new TrackingError(409, `This document has the same text as version ${twin.versionNo}.`)
   }
 
@@ -374,31 +378,29 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     else if (lastDetail?.includes(NO_ANSWER)) tell((e) => e.trouble({ guidelineId, url, problem: 'failing', reason }))
   }
 
-  type Shelved = { status: keyof typeof FOUND; version: GuidelineVersion | null; note: string | null; news: News }
+  type Shelved = { status: keyof typeof FOUND; version: GuidelineVersion | null; note: string | null; waits: boolean; news: News }
   const NO_NEWS: News = { count: 0, best: null }
 
   async function shelveChange(source: GuidelineSource, found: Found): Promise<Shelved> {
     const shelved = await judgeChange(source, found)
     // An old copy says nothing about the file of today.
-    if (shelved.note !== CHANGED_FILE_WAITS && found.asOf === null) await quietly('close a changed file that is gone', () => pdfs.settle(source.guidelineId, found.url))
+    if (!shelved.waits && found.asOf === null) await quietly('close a changed file that is gone', () => pdfs.settle(source.guidelineId, found.url))
     return shelved
   }
 
-  /** A changed file at the tracked address is saved by itself only when it is clearly the same document. */
+  /** A changed file at the tracked address waits for an admin. Only the first version of a guideline is saved by itself. */
   async function judgeChange(source: GuidelineSource, found: Found): Promise<Shelved> {
     const { guidelineId } = source
     const versions = await repo.listVersions(guidelineId)
-    if (versions.length > 0) {
-      const known = await savedTwin(versions, found)
-      if (known) return { status: 'unchanged', version: known, note: null, news: NO_NEWS }
-    }
-    if (await pdfs.isTurnedDown(guidelineId, found.document.textHash)) return { status: 'unchanged', version: versions[0] ?? null, note: TURNED_DOWN, news: NO_NEWS }
+    const known = await savedTwin(versions, found)
+    if (known) return { status: 'unchanged', version: known, note: null, waits: false, news: NO_NEWS }
+    if (await pdfs.isTurnedDown(guidelineId, found.document.textHash)) return { status: 'unchanged', version: versions[0] ?? null, note: TURNED_DOWN, waits: false, news: NO_NEWS }
     assertNewer(found, versions[0])
-    const shares: Shares = versions.length > 0 ? (await shelf.measure(versions))(found.document) : { share: 1, backShare: 1 }
-    if (judgeDocument({ ...shares, isOlder: false }) === 'likely') return { ...await save(guidelineId, found, null, versions), note: null, news: NO_NEWS }
+    if (versions.length === 0) return { ...await save(guidelineId, found, null, versions), note: null, waits: false, news: NO_NEWS }
+    const shares = (await shelf.measure(versions))(found.document)
     const link = { url: found.url, label: found.documentLabel || found.title || fileNameOf(found.url, null) }
     const { isNew, row } = await pdfs.hold(source, link, found.document, shares)
-    return { status: 'unchanged', version: versions[0], note: CHANGED_FILE_WAITS, news: isNew ? { count: 1, best: row } : NO_NEWS }
+    return { status: 'unchanged', version: versions[0], note: withArchiveNote(CHANGED_FILE_WAITS, found), waits: true, news: isNew ? { count: 1, best: row } : NO_NEWS }
   }
 
   /** The saved version with this text: the website's own last one, or one uploaded by hand since. */
@@ -605,7 +607,8 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       const row = await pdfs.get(guidelineId, foundId)
       const source = await repo.getSource(guidelineId)
       const { document, archivedAt, title } = await openFound(source, row.url)
-      await assertNotSaved(guidelineId, document.textHash)
+      // The website can go back to an earlier edition: that text is saved, but it is the new version again.
+      await assertNotSaved(guidelineId, document.textHash, as === 'newest' ? 'newest' : 'all')
       const version = await add({
         ...document, guidelineId, origin: archivedAt === null ? 'website' : 'archive', archivedAt, sourceUrl: row.url,
         fileName: fileNameOf(row.url, title), label: null, createdBy: userId, reviewed: true, placement: as,

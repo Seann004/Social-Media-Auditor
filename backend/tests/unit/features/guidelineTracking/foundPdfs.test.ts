@@ -60,6 +60,8 @@ const found = () => tracker.foundPdfs(G)
 const rowOf = async ({ url }: DocumentLink) => (await found()).find((r) => r.url === url) as FoundPdf
 const versions = async () => (await tracker.state(G)).versions
 const source = async () => (await tracker.state(G)).source
+const accept = async (link: DocumentLink, as: 'newest' | 'oldest' = 'newest') => tracker.useFound(G, (await rowOf(link)).id, as, 'admin-1')
+const WAITS = { status: 'unchanged', detail: expect.stringContaining('A changed file waits for your decision.') }
 
 beforeEach(async () => {
   memory = createMemoryTracking({ [G]: 'Deceptive design' })
@@ -219,13 +221,26 @@ describe('what was on the page before', () => {
 })
 
 describe('the tracked file itself', () => {
-  it('is saved at once when it changed and is still alike', async () => {
+  it('is in no list when only the file is new and the text is the same', async () => {
+    pdfAt(TRACKED, buildPdf([textPage([...GUIDELINE, ''])]))
+    expect(await check()).toMatchObject({ status: 'unchanged', detail: expect.stringContaining('No change') })
+    expect(await found()).toEqual([])
+  })
+
+  it('is saved at once for a guideline that has no version', async () => {
+    memory.versions.clear()
     pdfAt(TRACKED, EDITION)
-    expect((await check()).status).toBe('new_version')
+    expect((await check()).status).toBe('first_version')
+    expect(await found()).toEqual([])
+  })
+
+  it('is saved at once when an admin chooses it in the tracking settings', async () => {
+    pdfAt(TRACKED, EDITION)
+    expect((await tracker.track(G, { url: PAGE, mode: 'link', documentUrl: TRACKED.url, frequency: 'weekly' }, 'admin-1')).status).toBe('new_version')
     expect(await versions()).toHaveLength(2)
   })
 
-  it.each([['another document', OTHER, 'different'], ['a much bigger file with the guideline in it', COMPENDIUM, 'part']] as const)(
+  it.each([['an alike edition', EDITION, 'likely'], ['another document', OTHER, 'different'], ['a much bigger file with the guideline in it', COMPENDIUM, 'part']] as const)(
     'waits for a decision when it became %s, and says so once', async (_, bytes, flag) => {
       pdfAt(TRACKED, bytes)
       const result = await check()
@@ -236,6 +251,15 @@ describe('the tracked file itself', () => {
       expect((await check()).detail).toContain('A changed file waits for your decision.')
       expect(news).toHaveLength(1)
     })
+
+  it('is one entry with the newest text, and told again, when it changes once more while it waits', async () => {
+    pdfAt(TRACKED, EDITION)
+    await check()
+    pdfAt(TRACKED, REWRITE)
+    expect(await check()).toMatchObject(WAITS)
+    expect(await found()).toEqual([expect.objectContaining({ url: TRACKED.url, status: 'waiting', flag: 'unsure' })])
+    expect(news.map((n) => n.count)).toEqual([1, 1])
+  })
 
   it('asks again when the file changed once more after "Not this document"', async () => {
     pdfAt(TRACKED, OTHER)
@@ -261,7 +285,7 @@ describe('the tracked file itself', () => {
   it('does not come back after its version was deleted, but does when an admin tracks it again', async () => {
     pdfAt(TRACKED, EDITION)
     await check()
-    await tracker.removeVersion(G, (await versions())[0].id)
+    await tracker.removeVersion(G, (await accept(TRACKED)).id)
     expect(await check()).toMatchObject({ status: 'unchanged', detail: expect.stringMatching(/deleted/) })
     expect(await versions()).toHaveLength(1)
     await tracker.track(G, { url: PAGE, mode: 'link', documentUrl: TRACKED.url, frequency: 'weekly' }, 'admin-1')
@@ -278,15 +302,16 @@ describe('after a version is deleted', () => {
     await tracker.removeVersion(G, saved.id)
     expect(await source()).toMatchObject({ documentUrl: TRACKED.url, documentLabel: TRACKED.label })
     pdfAt(TRACKED, pdfOf(...GUIDELINE, 'A new last sentence about children was added here.'))
-    expect((await check()).status).toBe('new_version')
+    expect(await check()).toMatchObject(WAITS)
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'waiting', flag: 'likely' })
   })
 
   it('keeps each text away that was turned down at one address', async () => {
     const third = pdfOf(...GUIDELINE.slice(0, 7), 'Default settings must protect every adult by default.', 'Adopted after a second consultation.')
     for (const bytes of [EDITION, third]) {
       pdfAt(TRACKED, bytes)
-      expect((await check()).status).toBe('new_version')
-      await tracker.removeVersion(G, (await versions())[0].id)
+      expect(await check()).toMatchObject(WAITS)
+      await tracker.removeVersion(G, (await accept(TRACKED)).id)
     }
     for (const bytes of [EDITION, third]) {
       pdfAt(TRACKED, bytes)
@@ -324,12 +349,51 @@ describe('a changed file that waits', () => {
     expect(await rowOf(TRACKED)).toMatchObject({ status: 'waiting' })
   })
 
+  it('becomes the new version when an admin uses it, and is no news after that', async () => {
+    pdfAt(TRACKED, EDITION)
+    await check()
+    expect(await accept(TRACKED)).toMatchObject({ versionNo: 2, sourceUrl: TRACKED.url, createdBy: 'admin-1' })
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'used' })
+    expect(await check()).toMatchObject({ status: 'unchanged', detail: expect.stringContaining('No change') })
+    expect(await versions()).toHaveLength(2)
+  })
+
+  it('is saved as it is now when it changed again just before the click, and only once', async () => {
+    pdfAt(TRACKED, OTHER)
+    await check()
+    pdfAt(TRACKED, EDITION)
+    await accept(TRACKED)
+    expect((await check()).detail).toContain('No change')
+    expect(await versions()).toHaveLength(2)
+  })
+
+  it('is refused when it is the newest version again just before the click', async () => {
+    pdfAt(TRACKED, EDITION)
+    await check()
+    pdfAt(TRACKED, SAME)
+    await expect(accept(TRACKED)).rejects.toMatchObject({ status: 409, message: 'This document has the same text as version 1.' })
+    expect(await versions()).toHaveLength(1)
+  })
+
+  it('can be an earlier edition that the website went back to: as the new version, not as an earlier one', async () => {
+    pdfAt(TRACKED, EDITION)
+    await check()
+    await accept(TRACKED)
+    pdfAt(TRACKED, SAME)
+    expect(await check()).toMatchObject(WAITS)
+    expect(await versions()).toHaveLength(2)
+    await expect(accept(TRACKED, 'oldest')).rejects.toMatchObject({ status: 409 })
+    expect(await accept(TRACKED)).toMatchObject({ versionNo: 3 })
+    expect((await check()).detail).toContain('No change')
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'used' })
+  })
+
   it('can be saved when the tracked address is a web page', async () => {
     printed = SAME
     pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Design', documents: [], links: [] }))
     await tracker.track(G, { url: PAGE, mode: 'page', frequency: 'weekly' }, 'admin-1')
-    printed = OTHER
-    await check()
+    printed = EDITION
+    expect(await check()).toMatchObject(WAITS)
     const [row] = await found()
     expect(await tracker.useFound(G, row.id, 'newest', 'admin-1')).toMatchObject({ versionNo: 2, sourceUrl: PAGE })
     expect((await check()).status).toBe('unchanged')
