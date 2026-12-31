@@ -4,7 +4,6 @@ import { UploadSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { useStore } from '../../../store/useStore'
 import { checkNow, editChecklistVersion, editVersion, fetchChecklistVersions, messageOf, setFrequency } from '../api'
-import ChecklistCard from '../components/ChecklistCard'
 import ChecklistUpdateAction from '../components/ChecklistUpdateAction'
 import ChecklistUpdateDialog from '../components/ChecklistUpdateDialog'
 import ChecklistVersionDialog from '../components/ChecklistVersionDialog'
@@ -146,7 +145,6 @@ function VersionsOf({ id }: { id: string }) {
           ))}
           <Notice state={state} isAdmin={isAdmin} busy={isBusy}
             onReviewed={(v) => run('review', async () => (await editVersion(id, v.id, { reviewed: true })).state)} />
-          <ChecklistCard guidelineId={id} list={checklist} isAdmin={isAdmin} />
           <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} disabled={isBusy} onCheck={check}
             onFrequency={async (frequency) => setState((await setFrequency(id, frequency)).state)}
             onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })}>

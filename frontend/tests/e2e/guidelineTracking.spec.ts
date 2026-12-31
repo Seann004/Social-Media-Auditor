@@ -240,7 +240,7 @@ test('an admin edits a checklist question and saves it as checklist v1.1', async
   await installTrackingStub(page)
   await seedCoreSession(page, ADMIN)
   await page.goto(`/guidelines/${ID}/versions`)
-  await page.getByRole('region', { name: 'Checklist' }).getByRole('link', { name: 'Edit checklist' }).click()
+  await page.getByRole('button', { name: 'Edit from v1.0' }).click()
   await expect(page.getByRole('heading', { name: 'Edit checklist' })).toBeVisible()
   await page.getByRole('listitem', { name: 'Are accounts of children reviewed?' }).getByRole('button', { name: 'Edit' }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit question' })
