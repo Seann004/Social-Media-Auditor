@@ -90,6 +90,12 @@ beforeEach(() => {
 })
 
 describe('checklist versions in the version history', () => {
+  it('has no separate checklist card above the history', async () => {
+    open()
+    await group(2)
+    expect(screen.queryByRole('region', { name: 'Checklist' })).toBeNull()
+  })
+
   it('offers a dropdown only on a PDF with checklist versions made from it, with their count', async () => {
     open()
     expect(await within(await pdfRow(/^Version 2/)).findByRole('button', { name: 'Checklist versions (1)' })).toBeInTheDocument()
