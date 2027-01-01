@@ -12,7 +12,7 @@ import { capturePages } from './capture.js'
 import { queryOf } from './runnerAssess.js'
 import { storePage } from './runnerCapture.js'
 import { logRunProblem, type RunCtx } from './runnerShared.js'
-import { APP_HELP_PASSAGES } from './config.js'
+import { APP_HELP_PASSAGES, SCREENS_FRESH_MS } from './config.js'
 import type { EvidenceRepository } from './repository.js'
 import type { PageSummary, Passage } from './types.js'
 
@@ -134,6 +134,8 @@ export interface HelpReadInput {
   items: readonly AssessItem[]
   /** Help addresses this run has already read from. */
   alreadyRead: ReadonlySet<string>
+  /** Help pages saved a short while ago (freshHelpKeys): they aren't read again, since items are answered from the saved copy. */
+  saved?: ReadonlySet<string>
   /** How many more help pages the run may read. */
   pagesLeft: number
   /** Called once before the first page is opened, when there is something to read: to make room in memory. */
@@ -166,6 +168,15 @@ export function helpPageKey(url: string): string {
   u.hash = ''
   for (const name of [...u.searchParams.keys()]) if (TRACKING_PARAM.test(name)) u.searchParams.delete(name)
   return u.href
+}
+
+/** The saved help pages that needn't be read again yet, as they have text and aren't old, by the address that was asked for and the one it led to. */
+export async function freshHelpKeys(repo: Pick<EvidenceRepository, 'getPageSummaries' | 'listPassagesOfPages'>, help: HelpPages | undefined, now: number): Promise<Set<string>> {
+  const ids = [...new Set((help?.sources ?? []).flatMap((s) => [...s.pageIds]))]
+  if (ids.length === 0) return new Set()
+  const [pages, passages] = await Promise.all([repo.getPageSummaries(ids), repo.listPassagesOfPages(ids)])
+  const withText = new Set(passages.map((p) => p.pageId))
+  return new Set(pages.filter((p) => withText.has(p.id) && now - Date.parse(p.capturedAt) < SCREENS_FRESH_MS).flatMap((p) => [p.url, p.finalUrl ?? p.url].map(helpPageKey)))
 }
 
 /**
@@ -257,8 +268,9 @@ export function roundPicks(candidates: readonly HelpCandidate[], items: number, 
 
 /**
  * Reads, with no AI, the help pages the app linked to and not yet read in this run, then, best first, the links on them to the
- * same site whose words fit the items (two rounds, so a page behind a hub page is reached), within the page limit. A page is
- * read once, whatever tracking parameters its links carry. The same guard and robots.txt rules as a pages run apply. The pages
+ * same site whose words fit the items (two rounds, so a page behind a hub page is reached), within the page limit. Of the pages
+ * it picks, those saved a short while ago aren't read again, except before the last round the one that fits an item best: a new
+ * page may be behind it. A page is read once, whatever tracking parameters its links carry. The same guard and robots.txt rules as a pages run apply. The pages
  * are stored with the run. A failure is logged and reads nothing more; it never stops the run.
  */
 export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<HelpReadResult> {
@@ -270,6 +282,8 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
   const itemWords = input.items.map((item) => contentWords(queryOf(item)))
   const pages: HelpReadResult['pages'] = []
   let visited = 0
+  // Pages that were picked but are saved already. They count for the limit, or others would be read in their place.
+  let skipped = 0
   let read: ReadonlySet<string> = new Set([...input.alreadyRead].map(helpPageKey))
   let readNow: string[] = []
   let candidates = new Map<string, HelpCandidate>()
@@ -309,10 +323,16 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
   try {
     await input.before?.()
     await readRound(started.slice(0, input.pagesLeft))
-    for (let round = 0; round < HELP_ROUNDS && visited < input.pagesLeft && !ctx.signal.aborted; round++) {
-      const best = roundPicks([...candidates.values()].filter((c) => !read.has(c.url)), itemWords.length, round === HELP_ROUNDS - 1, input.pagesLeft - visited)
+    for (let round = 0; round < HELP_ROUNDS && visited + skipped < input.pagesLeft && !ctx.signal.aborted; round++) {
+      const isLast = round === HELP_ROUNDS - 1
+      const open = [...candidates.values()].filter((c) => !read.has(c.url))
+      const best = roundPicks(open, itemWords.length, isLast, input.pagesLeft - visited - skipped)
       if (best.length === 0) break
-      await readRound(best)
+      const hubs = isLast ? [] : ownLinks(open, itemWords.length, best.length)
+      const toRead = best.filter((url) => input.saved?.has(url) !== true || hubs.includes(url))
+      skipped += best.length - toRead.length
+      read = new Set([...read, ...best])
+      if (toRead.length > 0) await readRound(toRead)
     }
   } catch (err) {
     if (ctx.signal.aborted) throw err

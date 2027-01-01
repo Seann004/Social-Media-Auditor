@@ -139,6 +139,8 @@ export interface EvidenceRepository {
   listPassagesOfPages(pageIds: string[]): Promise<Passage[]>
   /** The summary of each known page, whichever run captured it. Unknown ids are left out. */
   getPageSummaries(ids: string[]): Promise<PageSummary[]>
+  /** The controls of each page, one per line, by page id. Pages without any are left out. */
+  getPageOutlines(ids: string[]): Promise<Record<string, string>>
   /** Matches ANY query term, best match first. */
   searchPassages(capturedInRunId: string, query: string, limit: number): Promise<Passage[]>
 

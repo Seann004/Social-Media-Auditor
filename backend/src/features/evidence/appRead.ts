@@ -9,6 +9,7 @@ import { APP_ACTION_TIMEOUT_MS, APP_ELEMENT_LINE_CHARS, JPEG_QUALITY } from './c
 import { HIGHLIGHT_SOURCE } from './highlightSource.js'
 import { DECIDE_HIDDEN_SOURCE, openIsolatedWorld, type IsolatedWorld } from './pageRead.js'
 import { redactUrl } from './secrets.js'
+import { plainAddress } from './pageClicks.js'
 
 export interface AppRead {
   view: AppView
@@ -275,4 +276,9 @@ function outlineLine(el: AppElement): string {
 /** One line per element, as the AI sees the page's controls. */
 export function outlineLines(view: AppView): string {
   return view.elements.map(outlineLine).join('\n')
+}
+
+/** The same lines as they are saved, with where each link leads (pageClicks.ts). A person's page is left out: it is named after them. */
+export function controlLines(view: AppView): string {
+  return view.elements.map((el) => (el.href !== null && /^https?:/i.test(el.href) && !el.href.includes('@') ? `${outlineLine(el)} → ${plainAddress(el.href)}` : outlineLine(el))).join('\n')
 }

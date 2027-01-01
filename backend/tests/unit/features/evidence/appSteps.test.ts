@@ -19,6 +19,7 @@ import {
   type StepContext,
 } from '../../../../src/features/evidence/appSteps.js'
 import { REPEATED_ACTION } from '../../../../src/features/evidence/appRepeat.js'
+import { controlLines } from '../../../../src/features/evidence/appRead.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppView } from '../../../../src/features/evidence/appTypes.js'
 import { createMemoryAppRepository } from '../../../../src/features/evidence/memoryAppRepository.js'
 import { createMemoryRepository } from '../../../../src/features/evidence/memoryRepository.js'
@@ -195,6 +196,7 @@ describe('recordStep', () => {
     expect(step.pageId).toBe(page.id)
     expect(page).toMatchObject({ accessStatus: 'ok', url: PAGE.url, title: 'Settings', text: 'Settings' })
     expect(page.accessibilitySnapshot).toContain('e6 switch "Private account" [off]')
+    expect(page.accessibilitySnapshot).toContain('e4 link "Settings" → http://app.test/settings\n')
     expect(page.screenshotPath).toMatch(/^project-1\/run-1\/step-[0-9a-f-]{36}\.jpg$/)
     expect(upload).toHaveBeenCalledWith(page.screenshotPath, Buffer.from('jpeg'))
     const passages = await ctx.repo.listPassagesOfPages([page.id])
@@ -523,5 +525,20 @@ describe('detectChange: toggle buttons and custom dropdowns (ruling A27)', () =>
 
   it('unknownChange of an option names the one that was on before', () => {
     expect(unknownChange({ type: 'click', ref: 'e2' }, list('Friends'))).toEqual({ role: 'option', control: 'Friends', before: 'on', after: 'unknown' })
+  })
+})
+
+describe('the controls that are saved with a screen', () => {
+  const lines = (elements: AppElement[]): string[] => controlLines(view(elements)).split('\n')
+  it('say where each link leads, without its query, and never name a person', () => {
+    expect(lines([el('e1', 'button', 'Menu'), el('e2', 'link', 'Policy', { href: 'https://app.test/legal?from=menu#top' }), el('e3', 'link', 'Someone', { href: 'https://app.test/@someone' }), el('e4', 'link', 'Mail', { href: 'mailto:help@app.test' })])).toEqual([
+      'e1 button "Menu"',
+      'e2 link "Policy" → https://app.test/legal',
+      'e3 link "Someone"',
+      'e4 link "Mail"',
+    ])
+  })
+  it('keep each address with its own link when a name has a line break', () => {
+    expect(lines([el('e1', 'button', 'Two\nlines'), el('e2', 'link', 'Policy', { href: 'https://app.test/legal' })]).at(-1)).toBe('e2 link "Policy" → https://app.test/legal')
   })
 })

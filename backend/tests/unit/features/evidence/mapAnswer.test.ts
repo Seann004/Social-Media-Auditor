@@ -323,3 +323,85 @@ describe('the second check', () => {
     expect(await answer(mapAi(quoting(PRIVATE_TEXT)))).toMatchObject({ result: 'yes', proven: false })
   })
 })
+
+describe('the warning that a default was not seen', () => {
+  const ADULT: TestAccount = { ...TEEN, id: 'acc-adult', label: 'Adult 30', age: 30 }
+  const DEFAULT_ITEM: AssessItem = { ...PRIVATE_ITEM, text: 'Are teen accounts private by default?' }
+  const UNTOUCHED: TestAccount = { ...TEEN, untouched: true }
+  const STATED = 'Accounts under 16 are set to private by default.'
+  const flagsOf = async (quotes: readonly string[], ...who: TestAccount[]): Promise<string[]> => {
+    const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: mapAi((q) => replying({ quotes: quotes.flatMap((text) => quoteOf(q, text)) })).ask } } }
+    const memory = await auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts: who.length === 0 ? [TEEN] : who }, 'The app')
+    const judgement = await answerFromMap(ctx, { item: DEFAULT_ITEM, map: await appMapOf(ctx, memory), memory, place: place(), stoppedBy: null, meter: createMeter(0), cap: 400_000 })
+    const stored = await judgement.store()
+    expect(stored?.suggestedResult).toBe('yes')
+    return stored!.flags.map((f) => f.type)
+  }
+  beforeEach(async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/teens', title: 'Teens', texts: [STATED, 'You can change who sees your posts.'] })
+  })
+
+  it('stays when only the screen of an account whose settings may have been changed shows it', async () => {
+    expect(await flagsOf([PRIVATE_TEXT])).toContain('default_unverified')
+  })
+  it('stays when a help page is quoted beside it that says nothing of a default', async () => {
+    expect(await flagsOf([PRIVATE_TEXT, 'You can change who sees your posts.'])).toContain('default_unverified')
+  })
+  it('is left out when the platform states the default', async () => {
+    expect(await flagsOf([PRIVATE_TEXT, STATED])).not.toContain('default_unverified')
+  })
+  it('stays when the platform\'s pages are quoted alone and state no default', async () => {
+    expect(await flagsOf(['You can change who sees your posts.'])).toContain('default_unverified')
+  })
+  it('stays when one of two quoted screens is of an account whose settings may have been changed', async () => {
+    const both = await finishedSaving(kit, { app: APP, who: [UNTOUCHED, ADULT] })
+    await savePages(kit, both.id, TEEN, [PRIVACY])
+    await savePages(kit, both.id, ADULT, [{ at: '/settings/alerts', title: 'Alerts', texts: ['Quiet hours are off.'] }])
+    expect(await flagsOf([PRIVATE_TEXT, 'Quiet hours are off.'], UNTOUCHED, ADULT)).toContain('default_unverified')
+  })
+  it('is left out when the screen is of an untouched account', async () => {
+    expect(await flagsOf([PRIVATE_TEXT], UNTOUCHED)).not.toContain('default_unverified')
+  })
+})
+
+describe('an item about how easy something is to find', () => {
+  const POLICY_TEXT = 'This policy explains what we do with your information.'
+  const EASY: AssessItem = { ...PRIVATE_ITEM, text: 'Is the privacy policy easy to find?' }
+  const HOME = { at: '/', title: 'Home', texts: ['Posts for you.'], controls: ['e1 button "More"', 'e2 link "Privacy Policy"'], action: { type: 'switch_account', account: 'Teen 15' } as never }
+  const POLICY = { at: '/legal/privacy', title: 'Privacy Policy', texts: [POLICY_TEXT], action: { type: 'click', ref: 'e2' } as never }
+
+  it('sends the AI how many clicks the page is from the start, and needs no person when that is 3 or fewer', async () => {
+    await savePages(kit, saving.id, TEEN, [HOME, POLICY])
+    const ai = mapAi(quoting(POLICY_TEXT, { isOpinion: true }))
+    const stored = await (await answer(ai, { item: EASY, at: place({ measure: 'steps' }) })).store()
+    expect(ai.asked[0]?.pages.find((p) => p.title === 'Privacy Policy')).toMatchObject({ clicksFromStart: 1 })
+    expect(stored?.flags.map((f) => f.type)).not.toContain('needs_person')
+  })
+
+  const needsPerson = async (item: AssessItem, reply: Parameters<typeof mapAi>[0]): Promise<boolean> =>
+    (await (await answer(mapAi(reply), { item, at: place({ measure: 'steps' }) })).store())!.flags.some((f) => f.type === 'needs_person')
+
+  it('leaves it to a person when a page is quoted too that no way is known to', async () => {
+    await savePages(kit, saving.id, TEEN, [HOME, { at: '/settings/deep', title: 'Deep', texts: ['Read how we use your data.'], action: { type: 'open_link', url: 'https://www.app.test/settings/deep' } as never }])
+    expect(await needsPerson(EASY, (q) => replying({ isOpinion: true, quotes: [...quoteOf(q, 'Posts for you.'), ...quoteOf(q, 'Read how we use your data.')] }))).toBe(true)
+  })
+
+  it('leaves a "no" to a person: a short way is no proof of that', async () => {
+    await savePages(kit, saving.id, TEEN, [HOME, POLICY])
+    expect(await needsPerson(EASY, quoting(POLICY_TEXT, { isOpinion: true, finding: 'opposite_shown' }))).toBe(true)
+  })
+
+  it('leaves an item about doing something to a person: the way to the page is only part of it', async () => {
+    await savePages(kit, saving.id, TEEN, [HOME, POLICY])
+    expect(await needsPerson({ ...EASY, text: 'Is it easy to withdraw consent?' }, quoting(POLICY_TEXT, { isOpinion: true }))).toBe(true)
+  })
+
+  it('leaves it to a person when no way to the page is known', async () => {
+    await savePages(kit, saving.id, TEEN, [HOME, { ...POLICY, action: { type: 'open_link', url: 'https://www.app.test/legal/privacy' } as never }])
+    const ai = mapAi(quoting(POLICY_TEXT, { isOpinion: true }))
+    const stored = await (await answer(ai, { item: EASY, at: place({ measure: 'steps' }) })).store()
+    expect(ai.asked[0]?.pages.find((p) => p.title === 'Privacy Policy')).not.toHaveProperty('clicksFromStart')
+    expect(stored?.flags.map((f) => f.type)).toContain('needs_person')
+  })
+})

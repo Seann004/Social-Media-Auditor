@@ -11,8 +11,9 @@ import { pagesOf } from './appRunSetup.js'
 import { isFullSweep, pathOf } from './appSteps.js'
 import type { AppStep, TestAccount } from './appTypes.js'
 import { estimateTokens, type AssessItem } from './assess.js'
+import { clicksFromStart, plainAddress } from './pageClicks.js'
 import { queryOf } from './runnerAssess.js'
-import type { RunCtx } from './runnerShared.js'
+import { endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { PageSummary, Passage } from './types.js'
 
 export type MapPageKind = 'screen' | 'help' | 'policy'
@@ -27,6 +28,8 @@ export interface MapPage {
   savedAt: string
   screenshotPath: string | null
   passages: readonly Passage[]
+  /** The fewest clicks to this page from the app's start page. Undefined: no way to it is known. */
+  clicks?: number
 }
 
 /** SafetyAudit's own record that it opened every settings section of an account. */
@@ -57,11 +60,16 @@ const pageOf = (summary: PageSummary | undefined, pageId: string, rest: Pick<Map
   screenshotPath: summary?.screenshotPath ?? null,
 })
 
-/** One copy of each content per account: the newest, which comes last, wins. A page without text says nothing. */
+/** One copy of each content per account: the newest, which comes last, wins, with the shortest way to it. A page without text says nothing. */
 function withoutRepeats(pages: readonly MapPage[]): MapPage[] {
   const keyOf = (p: MapPage): string => [p.account ?? '', ...p.passages.map((x) => x.text)].join('\u0000')
   const newestOf = new Map(pages.map((p) => [keyOf(p), p.pageId]))
-  return pages.filter((p) => p.passages.length > 0 && newestOf.get(keyOf(p)) === p.pageId)
+  const placeOf = (p: MapPage): string => `${p.url}\u0000${keyOf(p)}`
+  const clicksTo = new Map<string, number>()
+  for (const p of pages) if (p.clicks !== undefined) clicksTo.set(placeOf(p), Math.min(p.clicks, clicksTo.get(placeOf(p)) ?? p.clicks))
+  return pages
+    .filter((p) => p.passages.length > 0 && newestOf.get(keyOf(p)) === p.pageId)
+    .map((p) => (clicksTo.has(placeOf(p)) ? { ...p, clicks: clicksTo.get(placeOf(p)) } : p))
 }
 
 async function screenPages(ctx: RunCtx, memory: AuditMemory): Promise<MapPage[]> {
@@ -93,9 +101,41 @@ function sweepsOf(memory: AuditMemory): Sweep[] {
     .flatMap((s) => (memory.passages.get(s.pageId as string) ?? []).filter((p) => p.position === STEP_LINE_POSITION).map((passage) => ({ account: s.accountLabel, passage })))
 }
 
+/** How many clicks each saved screen is from the start, by page id. Without them the pages still answer the item, so a failure only leaves them out. */
+async function clicksOf(ctx: RunCtx, memory: AuditMemory): Promise<Map<string, number>> {
+  const steps = screensOf(memory).filter((s) => !isFullSweep(s))
+  try {
+    const [summaries, outlines] = await Promise.all([pagesOf(ctx, steps), ctx.deps.repo.getPageOutlines(steps.flatMap((s) => s.pageId ?? []))])
+    const addressOf = ({ pageId }: AppStep): string => plainAddress(summaries.get(pageId as string)?.finalUrl ?? summaries.get(pageId as string)?.url ?? '')
+    // A walk begins by opening the app afresh. A later switch takes an account up again wherever it had been left.
+    const starts = new Set(memory.screens.walks.flatMap((w) => (w.steps[0]?.action.type === 'switch_account' ? [addressOf(w.steps[0])] : [])))
+    return clicksFromStart(
+      steps.map((step) => ({
+        runId: step.runId,
+        position: step.position,
+        pageId: step.pageId as string,
+        accountId: step.accountId,
+        address: addressOf(step),
+        isStart: step.action.type === 'switch_account' && addressOf(step) !== '' && starts.has(addressOf(step)),
+        action: step.action,
+        done: step.outcome === 'done',
+        outline: outlines[step.pageId as string] ?? '',
+      })),
+    )
+  } catch (err) {
+    await endIfRunGone(ctx)
+    logRunProblem(ctx, 'Could not count the clicks to the saved pages', err)
+    return new Map()
+  }
+}
+
 async function gather(ctx: RunCtx, memory: AuditMemory): Promise<AppMap> {
-  const [screens, others] = await Promise.all([screenPages(ctx, memory), publicPages(ctx, memory)])
-  return { pages: withoutRepeats([...screens, ...others]), sweeps: sweepsOf(memory) }
+  const [screens, others, clicks] = await Promise.all([screenPages(ctx, memory), publicPages(ctx, memory), clicksOf(ctx, memory)])
+  const counted = screens.map((page) => {
+    const count = clicks.get(page.pageId)
+    return count === undefined ? page : { ...page, clicks: count }
+  })
+  return { pages: withoutRepeats([...counted, ...others]), sweeps: sweepsOf(memory) }
 }
 
 /** The map of each memory that is still in use: items that know the same are answered from the same map. */

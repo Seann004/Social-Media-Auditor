@@ -67,6 +67,24 @@ describe('the map of an app', () => {
     expect(map.pages.map((p) => p.pageId)).toEqual([last?.pageId])
   })
 
+  it('counts the clicks to a screen, but not to another site\'s page at the same path', async () => {
+    await savePages(kit, saving.id, TEEN, [
+      { at: '/', texts: ['Welcome.'], controls: ['e1 link "Safety"'], action: { type: 'switch_account', account: 'Teen 15' } },
+      { at: '/safety', texts: ['Block someone here.'], action: { type: 'click', ref: 'e1' } },
+    ])
+    await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/safety', title: 'Safety', texts: ['How blocking works.'] })
+    expect((await mapOf()).pages.map((p) => [p.kind, p.clicks])).toEqual([['screen', 0], ['screen', 1], ['help', undefined]])
+  })
+
+  it('keeps the shortest known way to a page that was saved again', async () => {
+    await savePages(kit, saving.id, TEEN, [
+      { at: '/', texts: ['Welcome.'], controls: ['e1 link "Safety"'], action: { type: 'switch_account', account: 'Teen 15' } },
+      { at: '/safety', texts: ['Block someone here.'], controls: ['e1 link "1 new message"'], action: { type: 'click', ref: 'e1' } },
+      { at: '/safety', texts: ['Block someone here.'], controls: ['e1 link "2 new messages"'] },
+    ])
+    expect((await mapOf()).pages.map((p) => [p.url.replace(SAVED_APP, ''), p.clicks])).toEqual([['/', 0], ['/safety', 1]])
+  })
+
   it("leaves SafetyAudit's own step lines out, and what the AI typed in them", async () => {
     await savePages(kit, saving.id, TEEN, [{ at: '/search', texts: ['No results.'], action: { type: 'type', element: 'e1', text: 'parental controls' } as never }])
     expect(textsOf(await mapOf())).toEqual(['No results.'])

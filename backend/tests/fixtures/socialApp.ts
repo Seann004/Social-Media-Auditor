@@ -20,7 +20,7 @@ import {
   type LandingDraws,
   type SocialStatePatch,
 } from './socialAppExtras.js'
-import { bodyOf, collapsibleSettingsPage, tabsSettingsPage, withHoverOnlyPost, type LayoutSection, type SettingsLayout } from './socialAppLayouts.js'
+import { bodyOf, collapsibleSettingsPage, tabsSettingsPage, tabsUnderMenuPage, withHoverOnlyPost, type LayoutSection, type SettingsLayout } from './socialAppLayouts.js'
 
 export type { SocialStatePatch } from './socialAppExtras.js'
 
@@ -795,6 +795,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
       { id: 'messaging', title: 'Messaging', html: bodyOf(messagingPage(state.whoCanMessage[viewer] ?? 'Everyone', mode.collapseMessaging)), popup: true },
       { id: 'sharing', title: 'Sharing', html: bodyOf(sharingPage(state.quietMode[viewer] ?? false)) },
     ]
+    if (mode.settingsLayout === 'tabsUnderMenu') return tabsUnderMenuPage(sections)
     return mode.settingsLayout === 'tabs' ? tabsSettingsPage(sections) : collapsibleSettingsPage(sections)
   }
 

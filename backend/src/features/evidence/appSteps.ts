@@ -1,6 +1,6 @@
 /** The words of an app check's steps, and how each step is stored as evidence. */
 import { randomUUID } from 'node:crypto'
-import { outlineLines } from './appRead.js'
+import { controlLines, outlineLines } from './appRead.js'
 import { REPEATED_ACTION, REPEATED_FILL } from './appRepeat.js'
 import type { AppRepository } from './appRepository.js'
 import type { AgentAccount, AppAction, AppElement, AppStep, AppStepOutcome, AppView } from './appTypes.js'
@@ -368,7 +368,7 @@ export async function recordStep(ctx: StepContext, input: StepInput): Promise<Ap
       accessDetail: input.blocked ? input.detail : null,
       title: view.title,
       text: view.text,
-      accessibilitySnapshot: outlineLines(view),
+      accessibilitySnapshot: controlLines(view),
       screenshotPath,
       contentHash: null,
     })
