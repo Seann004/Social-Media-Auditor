@@ -3,7 +3,7 @@
  * earlier runs stay for the rest, and people are told. An end that the server's stop cut off is finished, not begun again.
  */
 import { auditStateOf, isAppLeft, usableNow, withReconnected, type AuditState } from './appAuditPlan.js'
-import { answerTwins, checklistOf, dropCutShort, earlierAnswers, fillInAll, fromStore, saveState, StoreAway } from './appAuditStore.js'
+import { answerTwins, checklistOf, dropCutShort, earlierAnswers, fromStore, saveState, StoreAway } from './appAuditStore.js'
 import { auditMaxUsd } from './appBudget.js'
 import { NOBODY_CONNECTED } from './appCollect.js'
 import { configuredApp, leftChangedOf, NEEDS_RECONNECTING, setupOf } from './appRunSetup.js'
@@ -27,7 +27,6 @@ interface Ending {
   /** More about why, as sentences. */
   reasons: readonly string[]
   answered: number
-  filled: number
 }
 
 /** Why nobody could look for some of the items in the app, a sentence each. */
@@ -63,9 +62,6 @@ async function begin(ctx: RunCtx, { state, picked, answers, stop, why }: Begun):
   }
 
   const isAnswered = (id: string): boolean => own.some((s) => s.itemId === id)
-  // One that is the same requirement as a proven one has a copy of its answer.
-  const copied = state.proven.flatMap((id) => (plan.twinsOf.get(id) ?? []).map((t) => t.id)).filter(isAnswered)
-  const { proven, filled } = await fillInAll(ctx, { ...state, proven: [...new Set([...state.proven, ...copied])] }, own)
   const left = new Set(state.unchecked.flatMap((id) => [id, ...(plan.twinsOf.get(id) ?? []).map((t) => t.id)]))
   const unchecked = picked.map((i) => i.id).filter((id) => !isAnswered(id) || left.has(id))
   const isAnyNotLookedFor = stop === null && state.unchecked.some(isAnswered)
@@ -73,15 +69,15 @@ async function begin(ctx: RunCtx, { state, picked, answers, stop, why }: Begun):
   const answered = own.filter((s) => s.suggestedResult !== null).length
   await saveState(
     ctx,
-    { ...state, proven, filled, answered, reasons, ending: stop ?? 'done' },
+    { ...state, answered, reasons, ending: stop ?? 'done' },
     { uncheckedItemIds: unchecked, categoriesTotal: picked.length, categoriesDone: picked.filter((i) => isAnswered(i.id)).length },
   )
-  return { ending: { stop, unchecked, reasons, answered, filled }, answers: own }
+  return { ending: { stop, unchecked, reasons, answered }, answers: own }
 }
 
 /** Tells people, and only then ends the run: nobody is told twice, but a notice that was never sent would be lost. */
-async function finish(ctx: RunCtx, run: EvidenceRun, total: number, { stop, answered, filled }: Pick<Ending, 'stop' | 'answered' | 'filled'>, patch: RunPatch): Promise<void> {
-  await ctx.deps.app?.notices?.tellAuditFinished?.({ ...run, ...patch }, { answered, filled, total, stoppedBy: stop === 'stopped' ? run.stopRequestedBy : null })
+async function finish(ctx: RunCtx, run: EvidenceRun, total: number, { stop, answered }: Pick<Ending, 'stop' | 'answered'>, patch: RunPatch): Promise<void> {
+  await ctx.deps.app?.notices?.tellAuditFinished?.({ ...run, ...patch }, { answered, total, stoppedBy: stop === 'stopped' ? run.stopRequestedBy : null })
   if (!(await updateRunReliably(ctx, { ...patch, currentItemId: null, finishedAt: new Date().toISOString() }))) throw new StoreAway(null)
 }
 
@@ -94,10 +90,10 @@ async function writeEnd(ctx: RunCtx, stop: StopReason | null, why: string | null
   const answers = await fromStore(ctx, () => dropCutShort(ctx))
   const stillChanged = await fromStore(ctx, () => leftChangedOf(ctx, configuredApp(ctx).appRepo))
   if (state.ending === null && answers.length === 0 && why !== null) {
-    return finish(ctx, run, picked.length, { stop, answered: 0, filled: 0 }, { status: 'failed', error: [why, ...stillChanged].join(' ') })
+    return finish(ctx, run, picked.length, { stop, answered: 0 }, { status: 'failed', error: [why, ...stillChanged].join(' ') })
   }
 
-  const kept: Ending = { stop: state.ending === 'done' ? null : state.ending, unchecked: run.uncheckedItemIds, reasons: state.reasons, answered: state.answered, filled: state.filled }
+  const kept: Ending = { stop: state.ending === 'done' ? null : state.ending, unchecked: run.uncheckedItemIds, reasons: state.reasons, answered: state.answered }
   const { ending, answers: own } = state.ending === null ? await begin(ctx, { state, picked, answers, stop, why }) : { ending: kept, answers }
   const ownIds = new Set(own.map((s) => s.itemId))
   const lost = itemIdsOfLostCategories(items, await carryForward(ctx, items, ownIds, { anyCapture: true }), ownIds)

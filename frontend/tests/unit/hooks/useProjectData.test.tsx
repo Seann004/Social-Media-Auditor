@@ -176,4 +176,18 @@ describe('useProjectData', () => {
     await act(async () => failFirst(new Error('late')))
     expect(hook.current.error).toBeNull()
   })
+
+  it('leaves out answers that do not count, and final answers that need another look', async () => {
+    results.mockResolvedValue([
+      result('i1', 'u1', 'compliant'), result('i1', 'u2', 'non_compliant', undefined, { counts: false }),
+      result('i2', 'u1', 'partially'),
+    ] as never)
+    resolutions.mockResolvedValue([{ itemId: 'i2', resolvedBy: 'h', resolvedStatus: 'compliant', notes: 'Fine', resolvedAt: '2026-03-03', lookAgain: true }] as never)
+    const { result: hook } = renderHook(() => useProjectData('p1'))
+    await waitFor(() => expect(hook.current.loading).toBe(false))
+    expect(hook.current.responses.p1__i1.status).toBe('compliant')
+    expect(hook.current.responses.p1__i2.status).toBe('partially')
+    expect(hook.current.allResponses.p1__i1).toHaveLength(2)
+    expect(hook.current.resolutions.p1__i2).toMatchObject({ status: 'compliant', notes: 'Fine', lookAgain: true })
+  })
 })

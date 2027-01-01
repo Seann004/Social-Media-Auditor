@@ -105,7 +105,7 @@ function ScoreBar({ pct, color }: { pct: number; color: string }) {
 }
 
 export default function DashboardPage() {
-  const { projects, users, currentUserId, guidelines, complianceMap, initFromDb, loading, dbError } = useStore()
+  const { projects, users, currentUserId, guidelines, complianceMap, ownPartScores, initFromDb, loading, dbError } = useStore()
   const currentUser = users.find((u) => u.id === currentUserId)
   const location = useLocation()
 
@@ -341,7 +341,7 @@ export default function DashboardPage() {
                     <div className="hidden sm:flex flex-col items-end gap-1">
                       <ScoreBar pct={scorePct} color={barColor} />
                       <span className="font-mono text-2xs text-slate-500 tabular-nums">
-                        {scorePct > 0 ? `${formatPercent(scorePct)}%` : 'n/a'}
+                        {ownPartScores[project.id] && <span className="font-sans">Your part </span>}{scorePct > 0 ? `${formatPercent(scorePct)}%` : 'n/a'}
                       </span>
                     </div>
 

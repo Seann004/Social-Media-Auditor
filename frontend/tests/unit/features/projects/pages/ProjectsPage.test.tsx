@@ -86,6 +86,12 @@ describe('ProjectsPage', () => {
     expect(within(noScore).getByText('0/0 items')).toBeInTheDocument()
   })
 
+  it("says that a score is only the reader's own part", () => {
+    setup('auditor', { ownPartScores: { p1: true } })
+    mount()
+    expect(screen.getAllByText('Your part')).toHaveLength(1)
+  })
+
   it('shows the New Audit button to a head auditor only', async () => {
     setup('head_auditor')
     const { unmount } = mount()

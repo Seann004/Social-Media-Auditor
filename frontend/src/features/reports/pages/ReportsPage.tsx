@@ -171,10 +171,11 @@ export default function ReportsPage() {
   const reconciledResults = useMemo(() => {
     const byItem = new Map<string, DbAuditResult[]>()
     for (const r of auditResults) {
+      if (r.counts === false) continue
       if (!byItem.has(r.itemId)) byItem.set(r.itemId, [])
       byItem.get(r.itemId)!.push(r)
     }
-    const resolutionByItem = new Map(resolutions.map((r) => [r.itemId, r]))
+    const resolutionByItem = new Map(resolutions.filter((r) => !r.lookAgain).map((r) => [r.itemId, r]))
 
     const out: { resultId: string; itemId: string; result: DbAuditResult['result']; findings: string | null; notes: string | null; filledOn: string | null }[] = []
     for (const [itemId, rows] of byItem) {
@@ -366,6 +367,7 @@ export default function ReportsPage() {
                           {r.scorePercentage != null && (
                             <span className="font-mono text-2xs text-slate-500">{formatPercent(Number(r.scorePercentage))}%</span>
                           )}
+                          {r.ownPart && <span className="text-2xs text-slate-500">Your part</span>}
                         </div>
                       </div>
                       <ArrowRight size={13} className="text-slate-300 shrink-0 mt-1" />
@@ -450,7 +452,7 @@ export default function ReportsPage() {
                 <div className="bg-white border border-slate-200 rounded-xl p-6 flex items-center gap-6">
                   <ScoreRing percentage={overallScore} size={96} strokeWidth={8} showLabel />
                   <div>
-                    <p className="text-base font-semibold text-slate-800">Overall Compliance Score</p>
+                    <p className="text-base font-semibold text-slate-800">{selectedReport.ownPart ? 'Score of your part' : 'Overall Compliance Score'}</p>
                     <p className="text-sm text-slate-500 mt-0.5">Based on {totalAnswered} of {totalItems} items answered</p>
                     {totalDisputed > 0 && (
                       <p className="text-xs text-amber-700 mt-1">{totalDisputed} disputed item{totalDisputed !== 1 ? 's' : ''} scored at the average of the auditors' answers until resolved</p>
@@ -597,7 +599,7 @@ export default function ReportsPage() {
 
           <div className="mb-6 p-4 border border-slate-200 rounded-xl">
             <p className="text-sm font-semibold mb-2">
-              Overall Compliance Score:{' '}
+              {selectedReport.ownPart ? "One auditor's part of the audit, score" : 'Overall Compliance Score'}:{' '}
               <span className={scoreColor(overallScore).text}>{formatPercent(overallScore)}%</span>
             </p>
             <p className="text-sm text-slate-600">{totalCompliant} compliant · {totalNonCompliant} non-compliant · {totalNA} not applicable · {totalItems - totalAnswered} pending</p>

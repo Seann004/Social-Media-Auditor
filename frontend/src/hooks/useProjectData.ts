@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { useStore, reconcileResponse, toAuditResponse, type ResolutionInfo } from '../store/useStore'
+import { useStore, reconcileResponse, standingStatus, toAuditResponse, type ResolutionInfo } from '../store/useStore'
 import * as db from '../lib/db'
 import type { AuditResponse, ChecklistItem } from '../types'
 
@@ -49,6 +49,7 @@ export function useProjectData(projectId: string | undefined): ProjectData {
           resolvedBy: r.resolvedBy,
           notes: r.notes ?? undefined,
           resolvedAt: r.resolvedAt?.split('T')[0] ?? '',
+          ...(r.lookAgain ? { lookAgain: true } : {}),
         }
       }
 
@@ -79,7 +80,7 @@ export function useProjectData(projectId: string | undefined): ProjectData {
       const allRespMap: Record<string, AuditResponse[]> = {}
       for (const [key, rows] of grouped) {
         allRespMap[key] = rows
-        const reconciled = reconcileResponse(rows, resolutionMap[key]?.status)
+        const reconciled = reconcileResponse(rows, standingStatus(resolutionMap[key]))
         if (reconciled) respMap[key] = reconciled
       }
 

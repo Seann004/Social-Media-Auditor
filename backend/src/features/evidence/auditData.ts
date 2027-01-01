@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseAdmin } from '../../config/supabaseAdmin.js'
 import type { DbAuditResult, DbChecklistItem } from '../../services/dbService.js'
 import type { ChecklistItemStatus, SubmissionStatus } from '../../types/index.js'
+import type { OwnPart } from '../assignments/access.js'
 import { buildGroups, type GroupEdge } from '../../services/mappingGroups.js'
 import type { AssessItem } from './assess.js'
 import type { AnswerStatus } from './types.js'
@@ -15,27 +16,6 @@ export interface AnswerRow {
   findings: string | null
   /** An audit filled it in, and no auditor has kept or changed it yet. */
   filledByAi: boolean
-}
-
-/** An answer the AI fills in, held in the head auditor's name. */
-export interface FillAnswerInput {
-  projectId: string
-  itemId: string
-  guidelineId: string
-  holderId: string
-  result: AnswerStatus
-  findings: string
-  images: EvidenceImage[]
-  /** The findings of the AI's earlier answer that this one replaces; null when there is none. */
-  replacing: { findings: string | null } | null
-}
-
-export interface WithdrawFillInput {
-  projectId: string
-  itemId: string
-  holderId: string
-  /** The findings the AI wrote: with any other text the answer is a person's. */
-  findings: string | null
 }
 
 export interface AppliedAnswer {
@@ -59,15 +39,16 @@ export interface ApplyAnswerInput {
   /** Notes the auditor typed and had not saved: used instead of their stored notes. */
   notes?: string
   /**
-   * Findings the auditor typed and had not saved (ignored when blank). On accept they come first in the
-   * merge, in place of the auditor's own stored text. On override they go to the auditor's own row only.
+   * Findings the auditor typed and had not saved, in place of their stored text. Ignored when blank.
    */
   typedFindings?: string
-  /** Accept only: used when no auditor has written findings on the item. */
+  /** Accept only: used when the auditor has written no findings on the item. */
   findingsIfEmpty?: string
-  /** Accept only: added after the deciding auditor's own photos, on their row only, unless a row of the item already has them. */
+  /** Accept only: added after the auditor's own photos, unless they have them already. */
   addImages?: EvidenceImage[]
 }
+
+export type { OwnPart }
 
 export type ProjectAccess = 'head_auditor' | 'auditor'
 
@@ -91,13 +72,12 @@ export interface AuditData {
   listDuplicateGroups?(projectId: string): Promise<string[][]>
   getProjectAccess(projectId: string, userId: string, role: string): Promise<ProjectAccess | null>
   getSubmissionStatus(projectId: string): Promise<SubmissionStatus | null>
+  /** What of the project this person does. Optional: without it every person has every item. */
+  getOwnPart?(projectId: string, userId: string): Promise<OwnPart>
   /** Moves a draft project to "in progress". Any other stays as it is. */
   activateProject(projectId: string): Promise<void>
+  /** Saves the answer of this auditor. No other auditor's answer to the item is read or changed. */
   applyAnswer(input: ApplyAnswerInput): Promise<AppliedAnswer>
-  /** False when a person's answer is there, or came at that very moment: theirs stays. */
-  fillAnswer(input: FillAnswerInput): Promise<boolean>
-  /** Takes back an answer the AI filled in. False when it is no longer the AI's. */
-  withdrawFill(input: WithdrawFillInput): Promise<boolean>
 }
 
 export interface AuditDb {
@@ -135,35 +115,16 @@ function adminClient(opts: AuditDataOptions): SupabaseClient {
 
 interface ResultRow {
   resultId: string
-  userId: string
   notes: string | null
   findings: string | null
   evidenceImages: EvidenceImage[] | null
 }
 
-/** The deciding auditor's row first, then the others in a fixed order. */
-function orderRows(rows: ResultRow[], userId: string): ResultRow[] {
-  return [...rows].sort((a, b) => {
-    if ((a.userId === userId) !== (b.userId === userId)) return a.userId === userId ? -1 : 1
-    return a.resultId < b.resultId ? -1 : a.resultId > b.resultId ? 1 : 0
-  })
-}
-
-/** Every distinct finding, kept in order and joined by a blank line, so nobody's text is lost. */
-function mergeFindings(rows: ResultRow[], fallback: string | undefined): string | null {
-  const distinct = [...new Set(rows.map((r) => r.findings?.trim() ?? '').filter((f) => f !== ''))]
-  if (distinct.length > 0) return distinct.join('\n\n')
-  return fallback?.trim() ? fallback : null
-}
-
-/**
- * The deciding auditor's photos after an accept: their own first, then the new ones that no row of the
- * item already has (by name). Photos are shown per auditor, so no photo is ever copied between rows.
- */
-function ownImagesWith(rows: ResultRow[], own: ResultRow | undefined, added: EvidenceImage[]): EvidenceImage[] {
-  const existingNames = new Set(rows.flatMap((r) => r.evidenceImages ?? []).map((m) => m.name))
+/** The auditor's photos after an accept: their own first, then the new ones they don't have yet (by name). */
+function imagesWith(own: readonly EvidenceImage[], added: readonly EvidenceImage[]): EvidenceImage[] {
+  const existingNames = new Set(own.map((m) => m.name))
   const fresh = added.filter((image, i) => !existingNames.has(image.name) && added.findIndex((a) => a.name === image.name) === i)
-  return [...(own?.evidenceImages ?? []), ...fresh]
+  return [...own, ...fresh]
 }
 
 /** Postgres: invalid text representation, as for an id that is not a uuid. Such an id matches no project. */
@@ -181,9 +142,6 @@ function evidenceSourceOf(value: string | null | undefined): AssessItem['evidenc
   return value === 'product' || value === 'documents' ? value : undefined
 }
 
-/** Postgres: a second row for the same project, item and person. */
-const DUPLICATE_KEY = '23505'
-
 const PROJECT_INFO = 'projectId, projectTitle, smPlatform, headAuditorId'
 const platformKey = (name: string): string => name.trim().toLowerCase()
 
@@ -194,17 +152,6 @@ function toProjectInfo(row: ProjectRow): ProjectInfo {
 function noAccessOrThrow(error: { message: string; code?: string }): null {
   if (error.code === INVALID_TEXT_REPRESENTATION) return null
   throw new Error(`Could not check project access: ${error.message}`)
-}
-
-interface AnswerFilter<Q> {
-  eq(column: string, value: string): Q
-  is(column: string, value: null): Q
-}
-
-/** Only the AI's answer as it wrote it: in the holder's name, with its own findings and nobody's note. */
-function untouchedFill<Q extends AnswerFilter<Q>>(query: Q, holderId: string, findings: string | null): Q {
-  const held = query.eq('userId', holderId).is('notes', null)
-  return findings === null ? held.is('findings', null) : held.eq('findings', findings)
 }
 
 export function createAuditData(opts: AuditDataOptions = {}): AuditData {
@@ -326,98 +273,41 @@ export function createAuditData(opts: AuditDataOptions = {}): AuditData {
       return data ? ((data as { submissionStatus: SubmissionStatus }).submissionStatus ?? null) : null
     },
 
-    async fillAnswer(input) {
-      const { projectId, itemId, holderId } = input
-      const results = () => adminClient(opts).from('Audit_Result')
-      const fail = (error: { message: string }): never => {
-        throw new Error(`Could not fill in the answer for the item: ${error.message}`)
-      }
-      const answer = { result: input.result, findings: input.findings, evidenceImages: input.images, timeSubmitted: new Date().toISOString() }
-
-      if (input.replacing) {
-        const update = results().update(answer).eq('projectId', projectId).eq('itemId', itemId)
-        const { data, error } = await untouchedFill(update, holderId, input.replacing.findings).select('resultId')
-        if (error) fail(error)
-        return (data ?? []).length > 0
-      }
-
-      const added = await results().insert({ projectId, itemId, userId: holderId, guidelineId: input.guidelineId, notes: null, ...answer }).select('resultId')
-      if (added.error?.code === DUPLICATE_KEY) return false
-      if (added.error) fail(added.error)
-      const mine = (added.data as { resultId: string }[])[0].resultId
-
-      // A person may have answered since the item was looked at: then theirs is the only one that stays.
-      const rows = await results().select('resultId,userId').eq('projectId', projectId).eq('itemId', itemId)
-      if (rows.error) fail(rows.error)
-      const now = (rows.data ?? []) as { resultId: string; userId: string }[]
-      if (now.every((r) => r.resultId === mine)) return now.some((r) => r.userId === holderId)
-      const removed = await results().delete().eq('resultId', mine).eq('userId', holderId)
-      if (removed.error) fail(removed.error)
-      return false
-    },
-
-    async withdrawFill({ projectId, itemId, holderId, findings }) {
-      const removal = adminClient(opts).from('Audit_Result').delete().eq('projectId', projectId).eq('itemId', itemId)
-      const { data, error } = await untouchedFill(removal, holderId, findings).select('resultId')
-      if (error) throw new Error(`Could not take back the answer for the item: ${error.message}`)
-      return (data ?? []).length > 0
+    async getOwnPart(projectId, userId) {
+      // Loaded on first use, as the database service is.
+      const { readOwnPart } = await import('../assignments/storedAccess.js')
+      return readOwnPart(projectId, userId)
     },
 
     async applyAnswer(input) {
       const { projectId, itemId, userId, guidelineId, result } = input
       const client = adminClient(opts)
-      const accepting = input.findingsIfEmpty !== undefined || input.addImages !== undefined
 
-      const readRows = async (columns: string, what: string): Promise<ResultRow[]> => {
-        const read = await client.from('Audit_Result').select(columns).eq('projectId', projectId).eq('itemId', itemId)
+      const readOwn = async (columns: string, what: string): Promise<ResultRow | undefined> => {
+        const read = await client.from('Audit_Result').select(columns).eq('projectId', projectId).eq('itemId', itemId).eq('userId', userId)
         if (read.error) throw new Error(`Could not read the ${what} for the item: ${read.error.message}`)
-        return (read.data ?? []) as unknown as ResultRow[]
+        return ((read.data ?? []) as unknown as ResultRow[])[0]
       }
 
-      // The deciding auditor's notes, so the upsert does not blank them.
-      const before = await readRows('resultId,userId,notes', 'notes')
-      const ownBefore = before.find((r) => r.userId === userId)
-      await (await db()).upsertAuditResult(projectId, itemId, userId, guidelineId, result, input.notes ?? ownBefore?.notes ?? '')
+      // The auditor's notes, so the upsert does not blank them.
+      const before = await readOwn('resultId,notes', 'notes')
+      await (await db()).upsertAuditResult(projectId, itemId, userId, guidelineId, result, input.notes ?? before?.notes ?? '')
 
-      // Read after the upsert, so anything saved while it ran is merged rather than overwritten.
-      const stored = orderRows(await readRows('resultId,userId,findings,evidenceImages', 'findings and photos'), userId)
-      const typed = input.typedFindings?.trim() ? input.typedFindings : undefined
-      // What the auditor typed stands in for their own stored text (the box they edited showed it).
-      const rows = typed === undefined ? stored : stored.map((r) => (r.userId === userId ? { ...r, findings: typed } : r))
-      const own = rows.find((r) => r.userId === userId)
-
-      const fail = (e: { message: string } | null) => {
-        if (e) throw new Error(`Could not save the answer for the item: ${e.message}`)
-      }
-      const itemRows = () => client.from('Audit_Result').update({ result }).eq('projectId', projectId).eq('itemId', itemId)
-
-      if (!accepting && typed !== undefined) {
-        fail((await itemRows()).error)
-        const mine = await client.from('Audit_Result').update({ findings: typed }).eq('projectId', projectId).eq('itemId', itemId).eq('userId', userId)
-        fail(mine.error)
-        return { itemId, status: result, findings: typed, evidenceImages: own?.evidenceImages ?? [] }
-      }
-
+      // Read after the upsert, which may have made an earlier answer of the AI the auditor's own.
+      const own = await readOwn('resultId,findings,evidenceImages', 'findings and photos')
+      const ownFindings = own?.findings ?? null
       const ownImages = own?.evidenceImages ?? []
-      if (!accepting) {
-        // An empty row of the auditor's own (new, or left empty by a failed earlier try) would otherwise
-        // show empty findings next to a real finding on another row. Only findings are copied, never photos.
-        const findings = mergeFindings(rows, undefined)
-        const ownEmpty = !own?.findings?.trim() && ownImages.length === 0
-        fail((await itemRows()).error)
-        if (!ownEmpty || findings === null) return { itemId, status: result, findings: own?.findings ?? null, evidenceImages: ownImages }
-        const mine = await client.from('Audit_Result').update({ findings }).eq('projectId', projectId).eq('itemId', itemId).eq('userId', userId)
-        fail(mine.error)
-        return { itemId, status: result, findings, evidenceImages: ownImages }
-      }
+      const firstWritten = [input.typedFindings, ownFindings, input.findingsIfEmpty].find((text) => text?.trim())
+      const findings = firstWritten ?? ownFindings
+      const evidenceImages = imagesWith(ownImages, input.addImages ?? [])
 
-      const findings = mergeFindings(rows, input.findingsIfEmpty)
-      const evidenceImages = ownImagesWith(rows, own, input.addImages ?? [])
-      const write = await client.from('Audit_Result').update({ result, findings }).eq('projectId', projectId).eq('itemId', itemId)
-      fail(write.error)
-      if (evidenceImages.length > ownImages.length) {
-        const mine = await client.from('Audit_Result').update({ evidenceImages }).eq('projectId', projectId).eq('itemId', itemId).eq('userId', userId)
-        fail(mine.error)
+      const patch = {
+        ...(findings !== ownFindings ? { findings } : {}),
+        ...(evidenceImages.length > ownImages.length ? { evidenceImages } : {}),
+      }
+      if (Object.keys(patch).length > 0) {
+        const { error } = await client.from('Audit_Result').update(patch).eq('projectId', projectId).eq('itemId', itemId).eq('userId', userId)
+        if (error) throw new Error(`Could not save the answer for the item: ${error.message}`)
       }
       return { itemId, status: result, findings, evidenceImages }
     },

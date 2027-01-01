@@ -14,6 +14,7 @@ import { relevantFailedPages } from './failedPages.js'
 import { createGithubFetcher, type GithubFetcher } from './repoFetch.js'
 import { executeRepoRun } from './repoRunner.js'
 import { createRobotsChecker } from './robots.js'
+import { pickedItems } from './itemRun.js'
 import { planCategories, unfinishedCategories, type Category } from './runPlan.js'
 import { assessAndStore, type BatchContext, type TokenMeter } from './runnerAssess.js'
 import { runTimeoutMsOf } from './runStart.js'
@@ -225,10 +226,13 @@ async function execute(ctx: RunCtx): Promise<void> {
   await updateRun(ctx, { status: 'assessing', pagesTotal: pages.length, pagesDone: pages.length })
 
   const { items, platform } = await loadChecklist(ctx)
+  // One that names its items is an auditor's own part of a divided checklist.
+  const isPart = ctx.run.checkedItemIds.length > 0
+  const checked = isPart ? pickedItems(items, ctx.run.checkedItemIds) : items
   // Items linked as the same requirement are assessed once. A re-assess of the unfinished plans from the earlier run, so it keeps every item.
   const wholePlan = isCapture || ctx.run.scope !== 'unfinished'
-  const duplicates = planDuplicates(items, wholePlan ? await readDuplicateGroups(ctx) : [])
-  const categories = dropTwins(await categoriesToAssess(ctx, items), duplicates.twinIds)
+  const duplicates = planDuplicates(checked, wholePlan ? await readDuplicateGroups(ctx) : [])
+  const categories = dropTwins(await categoriesToAssess(ctx, checked), duplicates.twinIds)
   await updateRun(ctx, { categoriesTotal: categories.length })
 
   const batch: BatchContext = {
@@ -245,7 +249,7 @@ async function execute(ctx: RunCtx): Promise<void> {
     if (!progress.unassessed.includes(key)) progress.unassessed.push(key)
   }
 
-  const notKept = isCapture ? [] : await carryForward(ctx, items, new Set(progress.created.map((s) => s.itemId)))
+  const notKept = isCapture && !isPart ? [] : await carryForward(ctx, items, new Set(progress.created.map((s) => s.itemId)), { anyCapture: isPart })
   const unassessed = [...progress.unassessed, ...notKept.filter((key) => !progress.unassessed.includes(key))]
   await autoMatchAnswers(ctx, progress.created)
 

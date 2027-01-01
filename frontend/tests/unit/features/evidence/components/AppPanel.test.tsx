@@ -141,20 +141,17 @@ describe('App source in the evidence panel', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: /app \(test accounts\)/i })).toBeChecked())
   })
 
-  it('saves the app address and login domains and shows a server sentence on 400', async () => {
+  it('saves the app address and shows a server sentence on 400', async () => {
     const user = userEvent.setup()
     m.saveAppSource.mockResolvedValueOnce({ app: setup().app! })
     await renderOpen(<Harness role="head_auditor" />)
     await openApp(user)
     const address = screen.getByLabelText(/app address/i)
-    const domains = screen.getByLabelText(/login domains/i)
     expect(address).toHaveValue('https://app.example')
     await user.clear(address)
     await user.type(address, 'https://new.example')
-    await user.clear(domains)
-    await user.type(domains, 'a.example{Enter}b.example')
     await user.click(screen.getByRole('button', { name: /save app address/i }))
-    expect(m.saveAppSource).toHaveBeenCalledWith('p1', 'https://new.example', ['a.example', 'b.example'])
+    expect(m.saveAppSource).toHaveBeenCalledWith('p1', 'https://new.example', [])
     await waitFor(() => expect(m.getAppSetup).toHaveBeenCalledTimes(2))
 
     m.saveAppSource.mockRejectedValueOnce(new EvidenceApiError(400, 'That address points at a private network.'))
@@ -162,7 +159,7 @@ describe('App source in the evidence panel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('That address points at a private network.')
   })
 
-  it('confirms a saved app address near the button, and clears it when either field is edited', async () => {
+  it('confirms a saved app address near the button, and clears it when the address is edited', async () => {
     const user = userEvent.setup()
     m.saveAppSource.mockResolvedValue({ app: { appUrl: 'https://new.example', loginDomains: [], updatedAt: '2026-11-11T09:00:00.000Z' } })
     await renderOpen(<Harness role="head_auditor" />)
@@ -175,11 +172,6 @@ describe('App source in the evidence panel', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Saved: https://new.example')
 
     await user.type(address, '/x')
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /save app address/i }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Saved:')
-    await user.type(screen.getByLabelText(/login domains/i), 'a.example')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
@@ -204,12 +196,12 @@ describe('App source in the evidence panel', () => {
     expect(password).toHaveAttribute('autocomplete', 'new-password')
     await user.type(screen.getByLabelText(/account name/i), 'Adult')
     await user.type(screen.getByLabelText(/login name/i), 'adult@test.example')
-    await user.type(screen.getByLabelText(/display handles/i), 'adult1')
+    expect(screen.queryByLabelText(/handles/i)).not.toBeInTheDocument()
     await user.type(password, 'S3cret!pw')
     await user.click(screen.getByRole('button', { name: /save account/i }))
     expect(m.addTestAccount).toHaveBeenCalledWith(
       'p1',
-      expect.objectContaining({ label: 'Adult', loginName: 'adult@test.example', password: 'S3cret!pw', handles: ['adult1'] }),
+      expect.objectContaining({ label: 'Adult', loginName: 'adult@test.example', password: 'S3cret!pw', handles: [] }),
     )
     await waitFor(() => expect(screen.queryByLabelText(/^password/i)).not.toBeInTheDocument())
     expect(document.body.innerHTML).not.toContain('S3cret!pw')
@@ -230,12 +222,13 @@ describe('App source in the evidence panel', () => {
     const password = screen.getByLabelText(/^password/i)
     expect(password).toHaveValue('')
     expect(password).toHaveAttribute('placeholder', 'Leave blank to keep the saved password')
-    expect(screen.getByLabelText(/display handles/i)).toHaveValue('teen15')
     await user.click(screen.getByRole('button', { name: /save account/i }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     const [url, init] = fetchMock.mock.calls[0]
     expect(String(url)).toContain('/test-accounts/a1')
     expect(JSON.parse(init.body as string)).not.toHaveProperty('password')
+    // The form has no field for them, so what was saved before stays.
+    expect(JSON.parse(init.body as string)).toMatchObject({ handles: ['teen15'] })
     vi.unstubAllGlobals()
   })
 

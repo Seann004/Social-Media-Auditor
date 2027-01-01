@@ -1,5 +1,6 @@
 /** Starting a repo run: the AI checks the picked checklist items against the code of a public GitHub repository. */
 import { REPO_MAX_ITEMS_PER_RUN, REPO_PROMPT_VERSION } from './config.js'
+import { notOwnRefusal } from './ownPart.js'
 import type { RepoRepository } from './repoRepository.js'
 import { createAndQueue, type Prepared, type RunStartDeps, type StartOutcome } from './runStart.js'
 
@@ -16,7 +17,7 @@ export function startRepoRun(
   userId: string,
   itemIds: string[],
 ): Promise<StartOutcome> {
-  return createAndQueue(deps, { projectId, userId, scope: 'all' }, async () => {
+  return createAndQueue(deps, { projectId, userId, scope: 'all' }, async (own) => {
     if ((await deps.repoRepo.getRepoSource(projectId)) === null) return refusal('Ask the head auditor to save the repository address.')
     const picked = new Set(itemIds)
     if (picked.size === 0) return refusal('Pick at least one checklist item to check in the code.')
@@ -24,6 +25,8 @@ export function startRepoRun(
     const checklist = await deps.audit.listChecklistItems(projectId)
     const known = new Set(checklist.map((i) => i.id))
     if ([...picked].some((id) => !known.has(id))) return refusal('One of the picked items is not on this checklist.')
+    const notOwn = notOwnRefusal(picked, own)
+    if (notOwn !== null) return { refusal: notOwn }
     return {
       source: 'repo',
       checkedItemIds: checklist.filter((i) => picked.has(i.id)).map((i) => i.id),

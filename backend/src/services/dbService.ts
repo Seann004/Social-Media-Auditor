@@ -13,7 +13,14 @@ function escapeHtml(value: string): string {
 import { supabase } from '../config/supabase.js'
 import { newestChecklistVersionId, projectRows, saveFirstVersion, templateItems, type Clone } from './checklistTemplate.js'
 
+import { assertMayAnswer } from '../features/assignments/storedAccess.js'
+import { afterAnswersChanged, afterAuditorsRemoved, afterItemsSwitched, giveNewItem } from '../features/assignments/followUp.js'
+import { WORK_ERRORS, type StoredWork } from '../features/assignments/repository.js'
+import { scoreBasis } from '../features/assignments/scoring.js'
+import { assertCanApprove, sendPartsBack } from '../features/assignments/submission.js'
+import { workRepository } from '../features/assignments/supabaseRepository.js'
 import { filledAnswersOf, heldAnswerFor, isFilledByAi, takeOverFilledAnswer } from './filledAnswers.js'
+import { fetchAllRows } from './paging.js'
 import type { AuditStatus, ChecklistItemStatus, Platform, Severity, SubmissionStatus, UserRole } from '../types/index.js'
 
 
@@ -222,6 +229,8 @@ export interface DbAuditReport {
   dueDate: string | null
 
   scorePercentage: number | null
+  /** The score is of the reader's own part of a divided project. */
+  ownPart: boolean
 
   guidelineIds: string[]
 
@@ -470,10 +479,43 @@ export interface ProjectComplianceSummary {
   percentage: number
   answered: number
   total: number
+  /** Only there when the figures are of the reader's own part of a divided project. */
+  ownPart?: true
 }
 
+/** An answer with who gave it, for a score. The AI's are only told apart in a divided project: elsewhere they count. */
+interface ScoredRow {
+  projectId: string
+  itemId: string
+  userId: string
+  guidelineId: string
+  result: string
+  filledByAi: boolean
+}
+
+async function fetchScoredRows(projectIds: string[], works: ReadonlyMap<string, StoredWork>): Promise<ScoredRow[]> {
+  const rows = await fetchAllRows<Omit<ScoredRow, 'filledByAi'>>((from, to) =>
+    supabase.from('Audit_Result').select('projectId, itemId, userId, guidelineId, result').in('projectId', projectIds).order('resultId').range(from, to))
+  const divided = projectIds.filter((pid) => works.get(pid)?.divided)
+  const filled = new Map(await Promise.all(divided.map(async (pid) => [pid, await filledAnswersOf(pid)] as const)))
+  return rows.map((row) => {
+    const held = filled.get(row.projectId)
+    return { ...row, filledByAi: held !== undefined && isFilledByAi(row, held) }
+  })
+}
+
+/** The head auditor's final answers that stand, by project and item. */
+async function fetchStandingResolutions(projectIds: string[]): Promise<Map<string, string>> {
+  const rows = await fetchAllRows<{ projectId: string; itemId: string; resolvedStatus: string; lookAgain?: boolean }>((from, to) =>
+    // Every column: `lookAgain` isn't there before migration 022.
+    supabase.from('Checklist_Resolution').select('*').in('projectId', projectIds).order('resolutionId').range(from, to))
+  return new Map(rows.filter((r) => r.lookAgain !== true).map((r) => [`${r.projectId}__${r.itemId}`, r.resolvedStatus]))
+}
+
+/** `viewerId`: who reads it. An auditor of a divided project gets their own part until approval. */
 export async function fetchProjectComplianceSummary(
-  projectIds: string[]
+  projectIds: string[],
+  viewerId?: string,
 ): Promise<Record<string, ProjectComplianceSummary>> {
   if (projectIds.length === 0) return {}
 
@@ -491,34 +533,33 @@ export async function fetchProjectComplianceSummary(
     const checklistIds = Array.from(checklistToProject.keys())
 
     const activeItemToProject = new Map<string, string>()
-    const totalByProject: Record<string, number> = {}
     if (checklistIds.length > 0) {
-      const { data: activeItems, error: itemsError } = await supabase
+      const activeItems = await fetchAllRows<{ itemId: string; checklistId: string }>((from, to) => supabase
         .from('Checklist_Item')
         .select('itemId,checklistId')
         .in('checklistId', checklistIds)
         .not('category', 'like', '__deactivated__%')
-      if (itemsError) throw itemsError
-      for (const item of (activeItems ?? []) as { itemId: string; checklistId: string }[]) {
+        .order('itemId')
+        .range(from, to))
+      for (const item of activeItems) {
         const pid = checklistToProject.get(item.checklistId)
         if (!pid) continue
         activeItemToProject.set(item.itemId, pid)
-        totalByProject[pid] = (totalByProject[pid] ?? 0) + 1
       }
     }
-    return { activeItemToProject, totalByProject }
+    return activeItemToProject
   }
 
-  const [{ activeItemToProject, totalByProject }, { data, error }, { data: resolutionRows, error: resError }] = await Promise.all([
-    loadActiveItems(),
-    supabase.from('Audit_Result').select('projectId,result,itemId').in('projectId', projectIds),
-    supabase.from('Checklist_Resolution').select('projectId, itemId, resolvedStatus').in('projectId', projectIds),
-  ])
-  if (error) throw error
-  if (resError) throw resError
+  const works = await workRepository.loadMany(projectIds)
+  const [allActive, allRows, resolutionsByProjectItem] = await Promise.all([loadActiveItems(), fetchScoredRows(projectIds, works), fetchStandingResolutions(projectIds)])
+  const basisOf = new Map(projectIds.map((pid) => [pid, scoreBasis(works.get(pid), viewerId)]))
+  const activeItemToProject = new Map([...allActive].filter(([itemId, pid]) => basisOf.get(pid)?.includes(itemId)))
+  const totalByProject: Record<string, number> = {}
+  for (const pid of activeItemToProject.values()) totalByProject[pid] = (totalByProject[pid] ?? 0) + 1
+  const rows = projectIds.flatMap((pid) => basisOf.get(pid)!.answers(allRows.filter((r) => r.projectId === pid)))
 
   const byProjectItem = new Map<string, Map<string, string[]>>()
-  for (const row of (data ?? []) as { projectId: string; result: string; itemId: string }[]) {
+  for (const row of rows) {
     if (!activeItemToProject.has(row.itemId)) continue
     if (!byProjectItem.has(row.projectId)) byProjectItem.set(row.projectId, new Map())
     const itemMap = byProjectItem.get(row.projectId)!
@@ -526,15 +567,10 @@ export async function fetchProjectComplianceSummary(
     itemMap.get(row.itemId)!.push(row.result)
   }
 
-  const resolutionsByProjectItem = new Map<string, string>()
-  for (const r of (resolutionRows ?? []) as { projectId: string; itemId: string; resolvedStatus: string }[]) {
-    resolutionsByProjectItem.set(`${r.projectId}__${r.itemId}`, r.resolvedStatus)
-  }
-
   const countsByProject = new Map<string, EffectiveScoreCounts>()
   for (const [projectId, itemMap] of byProjectItem) {
     const itemStatuses = Array.from(itemMap, ([itemId, statuses]) =>
-      ({ statuses, resolved: resolutionsByProjectItem.get(`${projectId}__${itemId}`) })
+      ({ statuses, resolved: basisOf.get(projectId)?.ownPart ? undefined : resolutionsByProjectItem.get(`${projectId}__${itemId}`) })
     )
     countsByProject.set(projectId, bucketItemStatuses(itemStatuses))
   }
@@ -546,6 +582,7 @@ export async function fetchProjectComplianceSummary(
       percentage: c ? scorePercentage(c) : 0,
       answered: c?.answered ?? 0,
       total: totalByProject[pid] ?? 0,
+      ...(basisOf.get(pid)?.ownPart ? { ownPart: true as const } : {}),
     }
   }
   return result
@@ -577,22 +614,15 @@ export async function addProjectMember(projectId: string, userId: string): Promi
 
 
 export async function removeProjectMember(projectId: string, userId: string): Promise<void> {
-
+  if (await isLocked(projectId)) throw WORK_ERRORS.membersLocked()
   const { error } = await supabase
-
     .from('Project_Member')
-
     .delete()
-
     .eq('projectId', projectId)
-
     .eq('userId', userId)
-
   if (error) throw error
-
+  await afterAuditorsRemoved(projectId, [userId])
 }
-
-
 
 export async function syncProjectMembers(projectId: string, userIds: string[]): Promise<void> {
   await assertProjectEditable(projectId)
@@ -628,6 +658,7 @@ export async function syncProjectMembers(projectId: string, userIds: string[]): 
       .eq('projectId', projectId)
       .in('userId', toRemove)
     if (error) throw error
+    await afterAuditorsRemoved(projectId, toRemove)
   }
   if (toAdd.length > 0) {
     const { error } = await supabase
@@ -1118,6 +1149,13 @@ export async function addProjectChecklistItem(projectId: string, guidelineId: st
 
   if (itemError) throw itemError
 
+  try {
+    await giveNewItem(projectId, { itemId: newItemId, guidelineId, category: item.category })
+  } catch (error) {
+    // The item is saved. The Assign work tab shows that nobody has it.
+    console.error('Could not give the new item to its auditors:', error)
+  }
+
   return newItemId
 
 }
@@ -1130,7 +1168,7 @@ export class EditLockedError extends Error {
   }
 }
 
-export async function assertProjectEditable(projectId: string): Promise<void> {
+async function isLocked(projectId: string): Promise<boolean> {
   const { data, error } = await supabase
     .from('Audit_Project')
     .select('submissionStatus')
@@ -1138,9 +1176,11 @@ export async function assertProjectEditable(projectId: string): Promise<void> {
     .single()
   if (error) throw error
   const status = (data as any)?.submissionStatus
-  if (status === 'pending_review' || status === 'approved') {
-    throw new EditLockedError()
-  }
+  return status === 'pending_review' || status === 'approved'
+}
+
+export async function assertProjectEditable(projectId: string): Promise<void> {
+  if (await isLocked(projectId)) throw new EditLockedError()
 }
 
 async function resolveProjectIdForItem(itemId: string): Promise<string | null> {
@@ -1188,6 +1228,7 @@ export class ResultNotFoundError extends Error {
 
 export async function saveAuditFindings(projectId: string, itemId: string, userId: string, findings: string): Promise<void> {
   await assertProjectEditable(projectId)
+  const work = await assertMayAnswer(projectId, itemId, userId)
   // Looking into the box of an answer the AI filled in changes nothing: it stays the AI's.
   const held = await heldAnswerFor(projectId, itemId, userId)
   if (held && ['', held.findings?.trim()].includes(findings.trim())) return
@@ -1202,10 +1243,13 @@ export async function saveAuditFindings(projectId: string, itemId: string, userI
   if (error) throw error
   if (!data || data.length === 0) throw new ResultNotFoundError()
   await takeOverFilledAnswer(projectId, itemId, userId, null)
+  // The AI's answer is a person's now.
+  if (held) await afterAnswersChanged(projectId, work, [itemId])
 }
 
 export async function saveEvidenceImages(projectId: string, itemId: string, userId: string, images: { url: string; name: string }[]): Promise<void> {
   await assertProjectEditable(projectId)
+  const work = await assertMayAnswer(projectId, itemId, userId)
   // A photo added to an answer the AI filled in goes beside the AI's own pictures.
   const held = await heldAnswerFor(projectId, itemId, userId)
   if (held && images.length === 0) return
@@ -1222,11 +1266,18 @@ export async function saveEvidenceImages(projectId: string, itemId: string, user
   if (error) throw error
   if (!data || data.length === 0) throw new ResultNotFoundError()
   await takeOverFilledAnswer(projectId, itemId, userId, null)
+  // The AI's answer is a person's now.
+  if (held) await afterAnswersChanged(projectId, work, [itemId])
 }
 
 
 export async function toggleProjectChecklistCategory(projectId: string, guidelineId: string, category: string, enabled: boolean): Promise<void> {
   await assertProjectEditable(projectId)
+  await switchCategory(projectId, guidelineId, category, enabled)
+  await afterItemsSwitched(projectId)
+}
+
+async function switchCategory(projectId: string, guidelineId: string, category: string, enabled: boolean): Promise<void> {
   const { data: checklist, error: clError } = await supabase
     .from('Checklist')
     .select('checklistId')
@@ -1334,6 +1385,7 @@ export async function deleteChecklistItem(itemId: string): Promise<void> {
   const { error } = await supabase.from('Checklist_Item').delete().eq('itemId', itemId)
 
   if (error) throw error
+  if (projectId) await afterItemsSwitched(projectId)
 
 }
 
@@ -1342,19 +1394,21 @@ export async function deleteChecklistItem(itemId: string): Promise<void> {
 
 
 
+export async function fetchUserNames(userIds: readonly string[]): Promise<Map<string, string>> {
+  if (userIds.length === 0) return new Map()
+  const { data, error } = await supabase.from('User').select('userId, userName').in('userId', [...userIds])
+  if (error) throw error
+  return new Map(((data ?? []) as { userId: string; userName: string }[]).map((u) => [u.userId, u.userName]))
+}
+
 export async function fetchAuditResults(projectId: string): Promise<DbAuditResult[]> {
 
-  const { data, error } = await supabase
-
+  const rows = await fetchAllRows<Omit<DbAuditResult, 'filledByAi'>>((from, to) => supabase
     .from('Audit_Result')
-
     .select('resultId,projectId,itemId,userId,guidelineId,result,notes,findings,timeSubmitted')
-
     .eq('projectId', projectId)
-
-  if (error) throw error
-
-  const rows = (data ?? []) as Omit<DbAuditResult, 'filledByAi'>[]
+    .order('resultId')
+    .range(from, to))
   if (rows.length === 0) return []
   const filled = await filledAnswersOf(projectId)
   return rows.map((row) => ({ ...row, filledByAi: isFilledByAi(row, filled) }))
@@ -1365,6 +1419,7 @@ export interface ItemEvidence {
   itemId: string
   userId: string
   images: { url: string; name: string }[]
+  filledByAi: boolean
 }
 
 export async function fetchEvidenceForItems(projectId: string, itemIds: string[]): Promise<ItemEvidence[]> {
@@ -1375,9 +1430,11 @@ export async function fetchEvidenceForItems(projectId: string, itemIds: string[]
     .eq('projectId', projectId)
     .in('itemId', itemIds)
   if (error) throw error
-  return ((data ?? []) as { itemId: string; userId: string; evidenceImages: { url: string; name: string }[] | null }[])
+  const rows = ((data ?? []) as { itemId: string; userId: string; evidenceImages: { url: string; name: string }[] | null }[])
     .filter((r) => r.evidenceImages && r.evidenceImages.length > 0)
-    .map((r) => ({ itemId: r.itemId, userId: r.userId, images: r.evidenceImages! }))
+  if (rows.length === 0) return []
+  const filled = await filledAnswersOf(projectId)
+  return rows.map((r) => ({ itemId: r.itemId, userId: r.userId, images: r.evidenceImages!, filledByAi: isFilledByAi(r, filled) }))
 }
 
 
@@ -1393,6 +1450,8 @@ export async function upsertAuditResult(
 
   await assertProjectEditable(projectId)
   guidelineId = await resolveItemGuidelineInProject(projectId, itemId)
+  const work = await assertMayAnswer(projectId, itemId, userId)
+  const before = work?.divided ? await fetchAuditResultStatus(projectId, itemId, userId) : null
   await takeOverFilledAnswer(projectId, itemId, userId, result)
 
   const { data: existing, error: existingError } = await supabase
@@ -1418,6 +1477,7 @@ export async function upsertAuditResult(
   }
   // The AI may have filled the item in meanwhile: only the auditor's answer stays.
   await takeOverFilledAnswer(projectId, itemId, userId, result)
+  if (before !== result) await afterAnswersChanged(projectId, work, [itemId])
 }
 
 /** The answer this auditor has saved for an item, or null when there is none. */
@@ -1479,19 +1539,6 @@ export function scorePercentage(c: EffectiveScoreCounts): number {
   return applicable > 0 ? Math.round((c.weightedCompliant / applicable) * 1000) / 10 : 0
 }
 
-async function fetchResolutionMap(projectId: string): Promise<Map<string, string>> {
-  const { data, error } = await supabase
-    .from('Checklist_Resolution')
-    .select('itemId, resolvedStatus')
-    .eq('projectId', projectId)
-  if (error) throw error
-  const map = new Map<string, string>()
-  for (const r of (data ?? []) as { itemId: string; resolvedStatus: string }[]) {
-    map.set(r.itemId, r.resolvedStatus)
-  }
-  return map
-}
-
 export async function resolveDisagreement(
   projectId: string,
   itemId: string,
@@ -1512,6 +1559,8 @@ export async function resolveDisagreement(
     throw new EditLockedError('This audit has been approved and can no longer be changed.')
   }
   await resolveItemGuidelineInProject(projectId, itemId)
+  // A new final answer settles the item again.
+  const settled = (await workRepository.load(projectId))?.divided ? { lookAgain: false } : {}
 
   const { data: existing, error: existingError } = await supabase
     .from('Checklist_Resolution')
@@ -1524,7 +1573,7 @@ export async function resolveDisagreement(
   if (existing) {
     const { error } = await supabase
       .from('Checklist_Resolution')
-      .update({ resolvedBy, resolvedStatus, notes: notes || null, resolvedAt: new Date().toISOString() })
+      .update({ resolvedBy, resolvedStatus, notes: notes || null, resolvedAt: new Date().toISOString(), ...settled })
       .eq('resolutionId', (existing as any).resolutionId)
     if (error) throw error
   } else {
@@ -1541,15 +1590,18 @@ export interface DbResolution {
   resolvedStatus: ChecklistItemStatus
   notes: string | null
   resolvedAt: string
+  /** An answer behind it changed after it was given: it doesn't stand until it is settled again. */
+  lookAgain: boolean
 }
 
+const RESOLUTION_COLUMNS = 'itemId, resolvedBy, resolvedStatus, notes, resolvedAt'
+
 export async function fetchResolutions(projectId: string): Promise<DbResolution[]> {
-  const { data, error } = await supabase
-    .from('Checklist_Resolution')
-    .select('itemId, resolvedBy, resolvedStatus, notes, resolvedAt')
-    .eq('projectId', projectId)
+  const work = await workRepository.load(projectId)
+  const columns = work === null ? RESOLUTION_COLUMNS : `${RESOLUTION_COLUMNS}, lookAgain`
+  const { data, error } = await supabase.from('Checklist_Resolution').select(columns).eq('projectId', projectId)
   if (error) throw error
-  return (data ?? []) as DbResolution[]
+  return ((data ?? []) as unknown as DbResolution[]).map((r) => ({ ...r, lookAgain: r.lookAgain === true }))
 }
 
 
@@ -1617,16 +1669,20 @@ export function meanPairwiseKappa(rows: { itemId: string; userId: string; result
   return { kappa: Math.round(mean * 1000) / 1000, sharedItems: shared.size }
 }
 
-export async function computeInterRaterReliability(projectId: string): Promise<InterRaterReliability> {
-  const { data, error } = await supabase
-    .from('Audit_Result')
-    .select('itemId, userId, guidelineId, result')
-    .eq('projectId', projectId)
-  if (error) throw error
+/** What an auditor of a divided project gets before approval: how far they agree would tell what the other answered. */
+const NO_AGREEMENT: InterRaterReliability = { kappa: null, sharedItems: 0, raterCount: 1, byGuideline: {} }
+
+export async function computeInterRaterReliability(projectId: string, viewerId?: string): Promise<InterRaterReliability> {
+  const works = await workRepository.loadMany([projectId])
+  const basis = scoreBasis(works.get(projectId), viewerId)
+  if (basis.ownPart) return NO_AGREEMENT
+  const answers = basis.answers(await fetchScoredRows([projectId], works))
+  // In a divided project an item that is off takes its answers along.
+  const on = works.get(projectId)?.divided ? new Set((await workRepository.items(projectId)).filter((i) => i.on).map((i) => i.itemId)) : null
 
   const filled = await filledAnswersOf(projectId)
   // The score compares people. An answer the AI filled in is nobody's yet.
-  const rows = ((data ?? []) as { itemId: string; userId: string; guidelineId: string; result: string }[]).filter((row) => !isFilledByAi(row, filled))
+  const rows = answers.filter((row) => !isFilledByAi(row, filled) && (on === null || on.has(row.itemId)))
   const byGuideline: Record<string, KappaResult> = {}
   for (const gid of new Set(rows.map((r) => r.guidelineId))) {
     byGuideline[gid] = meanPairwiseKappa(rows.filter((r) => r.guidelineId === gid))
@@ -1703,7 +1759,8 @@ export class IncompleteCoverageError extends Error {
   }
 }
 
-export async function reviewSubmission(projectId: string, approved: boolean, remarks: string): Promise<void> {
+/** `sendBackTo`: whose part of a divided project opens again when it is not approved. Everyone's when left out. */
+export async function reviewSubmission(projectId: string, approved: boolean, remarks: string, sendBackTo?: readonly string[]): Promise<void> {
 
   const { data: proj, error: projError } = await supabase
     .from('Audit_Project')
@@ -1715,9 +1772,13 @@ export async function reviewSubmission(projectId: string, approved: boolean, rem
     throw new AlreadySubmittedError('This audit is not awaiting review.')
   }
 
+  // Before the status: if that fails, the project still waits for review and can be sent back again.
+  if (!approved) await sendPartsBack(projectId, sendBackTo)
+
   if (approved) {
     const summary = await fetchProjectComplianceSummary([projectId])
     const coverage = summary[projectId]
+    await assertCanApprove(projectId, coverage ? coverage.total - coverage.answered : 0)
     if (!coverage || coverage.total === 0 || coverage.answered < coverage.total) {
       throw new IncompleteCoverageError()
     }
@@ -1764,7 +1825,7 @@ export async function reviewSubmission(projectId: string, approved: boolean, rem
 
 
 
-export async function fetchComplianceScores(projectId: string): Promise<DbComplianceScore[]> {
+export async function fetchComplianceScores(projectId: string, viewerId?: string): Promise<DbComplianceScore[]> {
   const { data: projectGuidelines, error: pgError } = await supabase
     .from('Guideline')
     .select('guidelineId')
@@ -1798,19 +1859,18 @@ export async function fetchComplianceScores(projectId: string): Promise<DbCompli
     items = itemsData ?? []
   }
 
-  const { data: auditResults, error: arError } = await supabase
-    .from('Audit_Result')
-    .select('itemId,result')
-    .eq('projectId', projectId)
-  if (arError) throw arError
+  const works = await workRepository.loadMany([projectId])
+  const basis = scoreBasis(works.get(projectId), viewerId)
+  items = items.filter((i) => basis.includes(i.itemId))
+  const auditResults = basis.answers(await fetchScoredRows([projectId], works))
 
   const byItem = new Map<string, string[]>()
-  for (const r of (auditResults ?? []) as { itemId: string; result: string }[]) {
+  for (const r of auditResults) {
     if (!byItem.has(r.itemId)) byItem.set(r.itemId, [])
     byItem.get(r.itemId)!.push(r.result)
   }
-  const resolutions = await fetchResolutionMap(projectId)
-  const reliability = await computeInterRaterReliability(projectId)
+  const resolutions = basis.ownPart ? new Map<string, string>() : await fetchStandingResolutions([projectId])
+  const reliability = await computeInterRaterReliability(projectId, viewerId)
 
   const scores: DbComplianceScore[] = []
   for (const guidelineId of guidelineIds) {
@@ -1821,7 +1881,7 @@ export async function fetchComplianceScores(projectId: string): Promise<DbCompli
     const clItems = items.filter((i) => i.checklistId === clId)
     const counts = bucketItemStatuses(
       clItems
-        .map((item) => ({ statuses: byItem.get(item.itemId) ?? [], resolved: resolutions.get(item.itemId) }))
+        .map((item) => ({ statuses: byItem.get(item.itemId) ?? [], resolved: resolutions.get(`${projectId}__${item.itemId}`) }))
         .filter((x) => x.statuses.length > 0)
     )
 
@@ -1936,7 +1996,7 @@ export async function fetchAuditReports(
     }
   }
   
-  const complianceSummary = await fetchProjectComplianceSummary(reportProjectIds)
+  const complianceSummary = await fetchProjectComplianceSummary(reportProjectIds, userId)
   
   const results = []
   for (const r of allReports) {
@@ -1960,6 +2020,7 @@ export async function fetchAuditReports(
       updatedAt: p.updatedAt,
       dueDate: p.dueDate,
       scorePercentage,
+      ownPart: complianceSummary[p.projectId]?.ownPart === true,
       guidelineIds,
     })
   }

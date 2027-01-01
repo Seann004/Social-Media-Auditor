@@ -74,7 +74,7 @@ function SkeletonRows() {
 }
 
 export default function ProjectsPage() {
-  const { projects, users, guidelines, complianceMap, projectItemCounts, currentUserId, initFromDb, loading, dbError } = useStore()
+  const { projects, users, guidelines, complianceMap, ownPartScores, projectItemCounts, currentUserId, initFromDb, loading, dbError } = useStore()
   const [filter, setFilter] = useState<Filter>('all')
   const currentUser = users.find((u) => u.id === currentUserId)
   const isHeadAuditor = currentUser?.role === 'head_auditor'
@@ -271,7 +271,7 @@ export default function ProjectsPage() {
                     </div>
 
                     <div className="hidden sm:block w-40 shrink-0">
-                      <p className="text-xs text-slate-400 mb-1">Compliance</p>
+                      <p className="text-xs text-slate-400 mb-1">{ownPartScores[project.id] ? 'Your part' : 'Compliance'}</p>
                       <ScoreBar pct={compliancePct} />
                     </div>
 

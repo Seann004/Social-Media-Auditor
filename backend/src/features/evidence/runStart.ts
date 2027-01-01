@@ -15,6 +15,7 @@ import {
   STALE_QUEUED_RUN_MS,
   STALE_RUN_MARGIN_MS,
 } from './config.js'
+import { ownItemsToCheck } from './ownPart.js'
 import type { RunQueue } from './queue.js'
 import type { RepoRepository } from './repoRepository.js'
 import { unfinishedRepoItems } from './repoRunPlan.js'
@@ -24,7 +25,7 @@ import type { EvidenceRun, RunKind, RunScope } from './types.js'
 
 export interface RunStartDeps {
   repo: EvidenceRepository
-  audit: Pick<AuditData, 'getSubmissionStatus' | 'listChecklistItems'>
+  audit: Pick<AuditData, 'getSubmissionStatus' | 'listChecklistItems' | 'getOwnPart'>
   queue: RunQueue
   acquire: (projectId: string) => (() => void) | null
   /** This server, by `serverName`: the runs it starts are its own. */
@@ -43,7 +44,7 @@ export interface RunStartDeps {
 
 export interface Refusal {
   ok: false
-  status: 400 | 404 | 409 | 429
+  status: 400 | 403 | 404 | 409 | 429
   error: string
 }
 
@@ -54,6 +55,7 @@ const RUN_IN_PROGRESS = 'A run is already in progress for this project.'
 /** The project's lock is held: by another start, or by a sign-in that is opened or checked. */
 export const PROJECT_BUSY = 'Something else is starting on this project. Try again in a moment.'
 const NOTHING_UNFINISHED = 'Nothing is unfinished.'
+const NONE_OF_YOURS = 'None of your items were in that run.'
 const NEVER_OPENED = 'The unchecked items were never opened in the app; start a new app run to check them.'
 const APP_NOT_CONFIGURED = "Checking inside the app isn't configured on this server."
 export const NEEDS_CLAUDE = 'App checks need Claude. Add a Claude key first.'
@@ -143,8 +145,11 @@ export async function dailyLimitRefusal({ repo, now }: Pick<RunStartDeps, 'repo'
   return refuse(429, `This project has used its ${dailyLimit} runs for today. Try again tomorrow.`)
 }
 
+/** Says what the run does. `own`: the items the auditor may check, null for every item. */
+export type Prepare = (own: string[] | null) => Promise<Prepared>
+
 /** The checks shared by a new run and a re-assess, then the run itself, all under the project's lock. */
-export async function createAndQueue(deps: RunStartDeps, plan: NewRunPlan, prepare: () => Promise<Prepared>): Promise<StartOutcome> {
+export async function createAndQueue(deps: RunStartDeps, plan: NewRunPlan, prepare: Prepare): Promise<StartOutcome> {
   const release = deps.acquire(plan.projectId)
   if (!release) return refuse(409, PROJECT_BUSY)
   try {
@@ -155,10 +160,12 @@ export async function createAndQueue(deps: RunStartDeps, plan: NewRunPlan, prepa
 }
 
 /** The same for a caller that holds the project's lock. */
-export async function createUnderLock(deps: RunStartDeps, plan: NewRunPlan, prepare: () => Promise<Prepared>): Promise<StartOutcome> {
+export async function createUnderLock(deps: RunStartDeps, plan: NewRunPlan, prepare: Prepare): Promise<StartOutcome> {
   const submitted = await submittedRefusal(deps, plan.projectId)
   if (submitted !== null) return submitted
-  const prepared = await prepare()
+  const own = await ownItemsToCheck(deps.audit, plan.projectId, plan.userId)
+  if (own.refusal !== null) return own.refusal
+  const prepared = await prepare(own.itemIds)
   if (prepared.refusal) return prepared.refusal
   if (await sweepStaleRuns(deps, plan.projectId)) return refuse(409, RUN_IN_PROGRESS)
   const overLimit = await dailyLimitRefusal(deps, plan.projectId)
@@ -179,11 +186,14 @@ export async function createUnderLock(deps: RunStartDeps, plan: NewRunPlan, prep
   return { ok: true, run }
 }
 
+/** A check of pages names its items only when it is not about all of them. */
+const limitedTo = (own: string[] | null): { checkedItemIds?: string[] } => (own === null ? {} : { checkedItemIds: own })
+
 /** A run that captures pages from the saved addresses, then assesses every category. */
 export function startRun(deps: RunStartDeps, projectId: string, userId: string): Promise<StartOutcome> {
-  return createAndQueue(deps, { projectId, userId, scope: 'all' }, async () => {
+  return createAndQueue(deps, { projectId, userId, scope: 'all' }, async (own) => {
     const source = await deps.repo.getSource(projectId)
-    if (source && source.startUrls.length > 0) return {}
+    if (source && source.startUrls.length > 0) return limitedTo(own)
     return { refusal: refuse(400, 'Save the website addresses to check before starting a run.') }
   })
 }
@@ -193,9 +203,9 @@ export function startRun(deps: RunStartDeps, projectId: string, userId: string):
  * runs. A run in progress may yet leave something unfinished, so that is what the auditor is told then.
  * When the earlier suggestions cannot be read this rejects, and no run is created.
  */
-async function refusalIfNothingUnfinished(deps: RunStartDeps, projectId: string, capturedInRunId: string): Promise<StartOutcome | null> {
+async function refusalIfNothingUnfinished(deps: RunStartDeps, projectId: string, capturedInRunId: string, own: string[] | null): Promise<StartOutcome | null> {
   if (await sweepStaleRuns(deps, projectId)) return refuse(409, RUN_IN_PROGRESS)
-  const items = await deps.audit.listChecklistItems(projectId)
+  const items = (await deps.audit.listChecklistItems(projectId)).filter((i) => own === null || own.includes(i.id))
   const planned = await unfinishedCategories(deps.repo, { projectId, capturedInRunId }, items, (err) => Promise.reject(err))
   return planned.length === 0 ? refuse(409, NOTHING_UNFINISHED) : null
 }
@@ -241,8 +251,10 @@ export function startReassess(
   runId: string,
   scope: RunScope,
 ): Promise<StartOutcome> {
-  return createAndQueue(deps, { projectId, userId, scope }, async () => {
-    const from = await deps.repo.getRun(runId)
+  return createAndQueue(deps, { projectId, userId, scope }, async (own) => {
+    const earlier = await deps.repo.getRun(runId)
+    // Only the auditor's own items of it are judged again.
+    const from = earlier && own !== null ? { ...earlier, checkedItemIds: earlier.checkedItemIds.filter((id) => own.includes(id)), uncheckedItemIds: earlier.uncheckedItemIds.filter((id) => own.includes(id)) } : earlier
     if (!from || from.projectId !== projectId) return { refusal: refuse(404, 'That run was not found.') }
     if (from.status !== 'completed' && from.status !== 'partial') {
       return { refusal: refuse(409, 'Only a finished run can be assessed again.') }
@@ -255,6 +267,7 @@ export function startReassess(
     }
     if (from.source === 'app' && deps.hasClaude === false) return { refusal: refuse(409, NEEDS_CLAUDE) }
     if (from.source === 'app' || from.source === 'repo') {
+      if (own !== null && from.checkedItemIds.length === 0) return { refusal: refuse(409, NONE_OF_YOURS) }
       const check = from.source === 'app' ? refusalIfNoAppItemUnfinished : refusalIfNoRepoItemUnfinished
       const refusal = scope === 'unfinished' ? await check(deps, from) : null
       if (refusal) return { refusal }
@@ -262,9 +275,9 @@ export function startReassess(
       return { capturedInRunId: from.capturedInRunId, source: from.source, checkedItemIds: from.checkedItemIds, promptVersion: from.promptVersion }
     }
     if (scope === 'unfinished') {
-      const refusal = await refusalIfNothingUnfinished(deps, projectId, from.capturedInRunId)
+      const refusal = await refusalIfNothingUnfinished(deps, projectId, from.capturedInRunId, own)
       if (refusal) return { refusal }
     }
-    return { capturedInRunId: from.capturedInRunId }
+    return { capturedInRunId: from.capturedInRunId, ...limitedTo(own) }
   })
 }

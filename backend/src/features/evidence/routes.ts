@@ -15,6 +15,8 @@ import {
   VIEWING_LINK_SECONDS,
 } from './config.js'
 import { DecisionError, recordDecision } from './decisions.js'
+import { WorkError } from '../assignments/repository.js'
+import { maySeeDecision, ownPartFor, ownSuggestions, runForPart } from './ownPart.js'
 import type { RunQueue } from './queue.js'
 import type { RepoRepository } from './repoRepository.js'
 import { repoSuggestionInfo, type RepoSuggestionInfo } from './repoSuggestionInfo.js'
@@ -217,10 +219,10 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     route(async (req, res) => {
       // A lost run is failed here too, so the page that polls can offer a new run.
       await sweepStaleRuns(runDeps, req.params.id)
-      const run = await repo.latestRun(req.params.id)
+      const [run, part] = await Promise.all([repo.latestRun(req.params.id), ownPartFor(audit, req.params.id, sessionOf(res).userId)])
       // An audit's pages are the hundreds of screens its visits saw, and nothing lists them.
       const pages = run && run.kind !== 'audit' ? await repo.listPageSummaries(run.capturedInRunId) : []
-      res.json({ run: run ? toRunView(run) : null, pages: pages.map(toPageView) })
+      res.json({ run: run ? toRunView(runForPart(part, run)) : null, pages: pages.map(toPageView) })
     }),
   )
 
@@ -229,7 +231,10 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     ...common,
     onProject(VIEW),
     route(async (req, res) => {
-      const { run, found } = await currentSuggestions(req.params.id)
+      const { userId } = sessionOf(res)
+      const [part, current] = await Promise.all([ownPartFor(audit, req.params.id, userId), currentSuggestions(req.params.id)])
+      const { run } = current
+      const found = ownSuggestions(part, current.found)
       if (!run) {
         res.json({ run: null, suggestions: [], decisions: [] })
         return
@@ -239,12 +244,13 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
       const summaries = pageIds.length > 0 ? await repo.getPageSummaries(pageIds) : []
       const pages = new Map<string, PageSummary>(summaries.map((p) => [p.id, p]))
       const [decisions, repoInfo, filledItemIds, screens] = await Promise.all([
-        latestDecisionViews(repo, req.params.id, found),
+        latestDecisionViews(repo, req.params.id, found, (d) => maySeeDecision(part, userId, d)),
         repoInfoOrNone(run.id, found),
         filledItemIdsOf(repo, req.params.id),
         screensOrNull(found, pageIds),
       ])
-      res.json({ run: toRunView(run), suggestions: found.map((s) => toSuggestionView(s, pages, repoInfo.get(s.id), screens)), decisions, filledItemIds })
+      const filled = filledItemIds.filter((id) => part.seesWhole || part.itemIds === null || part.itemIds.has(id))
+      res.json({ run: toRunView(runForPart(part, run)), suggestions: found.map((s) => toSuggestionView(s, pages, repoInfo.get(s.id), screens)), decisions, filledItemIds: filled })
     }),
   )
 
@@ -270,7 +276,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
       )
       res.json({ decision: toDecisionView(done.decision, suggestion.suggestedResult), answer: done.answer })
     } catch (err) {
-      if (!(err instanceof DecisionError)) throw err
+      if (!(err instanceof DecisionError || err instanceof WorkError)) throw err
       res.status(err.status).json({ error: err.message })
     }
   }

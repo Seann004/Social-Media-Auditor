@@ -8,9 +8,8 @@ import type { EvidenceRun } from './types.js'
 
 /** How far an audit of a whole checklist came. */
 export interface AuditOutcome {
-  /** The items the AI answered, and how many of these answers are filled in. */
+  /** The items the AI suggested an answer for. */
   answered: number
-  filled: number
   total: number
   /** Who pressed Stop, so that they aren't told what they know. */
   stoppedBy: string | null
@@ -38,10 +37,9 @@ function endingOf(status: EvidenceRun['status']): string {
   return status === 'completed' ? 'is finished' : 'has ended'
 }
 
-function whatWasAnswered({ answered, filled, total }: AuditOutcome): string {
-  const asked = `The AI answered ${answered} of ${total} ${total === 1 ? 'item' : 'items'}.`
-  if (filled === 0) return asked
-  return `${asked} ${filled === 1 ? '1 answer is' : `${filled} answers are`} filled in, for an auditor to keep or change.`
+function whatWasAnswered({ answered, total }: AuditOutcome): string {
+  const suggested = `The AI suggested an answer for ${answered} of ${total} ${total === 1 ? 'item' : 'items'}.`
+  return answered === 0 ? suggested : `${suggested} An auditor accepts or changes each one.`
 }
 
 export function createEvidenceNotices({ notifier, people, audit, appRepo }: EvidenceNoticesDeps): EvidenceNotices {

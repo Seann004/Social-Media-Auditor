@@ -5,6 +5,10 @@ import { pickCandidates } from './mappingCandidates.js'
 import { loadItemVectors } from './mappingEmbeddings.js'
 import { cosine, createEmbedder, type Embedder } from '../lib/embedder.js'
 import { supabase } from '../config/supabase.js'
+import { checkMayAnswer } from '../features/assignments/access.js'
+import { itemsFor } from '../features/assignments/counting.js'
+import { afterAnswersChanged } from '../features/assignments/followUp.js'
+import { workRepository } from '../features/assignments/supabaseRepository.js'
 import { reconcileEffectiveStatus, assertProjectEditable, upsertAuditResult } from './dbService.js'
 import { filledAnswersOf, isFilledByAi, takeOverFilledAnswer } from './filledAnswers.js'
 import { fetchAllRows } from './paging.js'
@@ -546,6 +550,15 @@ async function answeredItems(projectId: string, userId: string): Promise<Set<str
   return new Set(rows.filter((r) => r.userId === userId || isFilledByAi(r, filled)).map((r) => r.itemId))
 }
 
+/** Whether this auditor may answer an item now: in a divided project only their own, until they submit them. */
+async function answerableItems(projectId: string, userId: string): Promise<(itemId: string) => boolean> {
+  const work = await workRepository.load(projectId)
+  const own = work === null ? null : itemsFor(work, userId)
+  if (own === null) return () => true
+  if (work!.submittedBy.includes(userId)) return () => false
+  return (itemId) => own.has(itemId)
+}
+
 export async function fetchProjectSuggestions(projectId: string, userId: string): Promise<AnswerSuggestion[]> {
   const { data: project, error: projectError } = await supabase
     .from('Audit_Project')
@@ -564,14 +577,15 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
   const guidelineByChecklist = new Map(((checklists ?? []) as any[]).map((c) => [c.checklistId as string, c.guidelineId as string]))
   if (guidelineByChecklist.size === 0) return []
 
-  const items = await fetchAllIn<{ itemId: string; checklistId: string; originalItemId: string }>(Array.from(guidelineByChecklist.keys()), (ids, from, to) => supabase
+  const mayAnswer = await answerableItems(projectId, userId)
+  const items = (await fetchAllIn<{ itemId: string; checklistId: string; originalItemId: string }>(Array.from(guidelineByChecklist.keys()), (ids, from, to) => supabase
     .from('Checklist_Item')
     .select('itemId, checklistId, originalItemId')
     .in('checklistId', ids)
     .not('category', 'like', '__deactivated__%')
     .not('originalItemId', 'is', null)
     .order('itemId')
-    .range(from, to))
+    .range(from, to))).filter((i) => mayAnswer(i.itemId))
   if (items.length === 0) return []
 
   const [answered, dismissedRows, mappings] = await Promise.all([
@@ -629,9 +643,9 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
       .not('originalItemId', 'is', null)
       .order('itemId')
       .range(from, to)),
-    fetchAllIn<{ itemId: string; userId: string; result: string; findings: string | null; evidenceCount: number | null; timeSubmitted: string }>(sourceProjectIds, (ids, from, to) => supabase
+    fetchAllIn<{ projectId: string; itemId: string; userId: string; result: string; findings: string | null; evidenceCount: number | null; timeSubmitted: string }>(sourceProjectIds, (ids, from, to) => supabase
       .from('Audit_Result')
-      .select('itemId, userId, result, findings, evidenceCount, timeSubmitted')
+      .select('projectId, itemId, userId, result, findings, evidenceCount, timeSubmitted')
       .in('projectId', ids)
       .order('resultId')
       .range(from, to)),
@@ -643,8 +657,14 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
       .range(from, to)),
   ])
 
+  // Of another project that was divided, only the answers that counted.
+  const works = await workRepository.loadMany(sourceProjectIds.filter((id) => id !== projectId))
+  const counting = results.filter((r) => {
+    const work = works.get(r.projectId)
+    return !work?.divided || itemsFor(work, r.userId)?.has(r.itemId)
+  })
   const resultsByItem = new Map<string, typeof results>()
-  for (const r of results) {
+  for (const r of counting) {
     if (!resultsByItem.has(r.itemId)) resultsByItem.set(r.itemId, [])
     resultsByItem.get(r.itemId)!.push(r)
   }
@@ -700,7 +720,8 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
   return suggestions
 }
 
-async function fetchSourceEvidence(suggestions: AnswerSuggestion[]): Promise<Map<string, EvidenceImage[]>> {
+/** The pictures behind the suggested answers. Inside the auditor's own project: only their own. */
+async function fetchSourceEvidence(suggestions: AnswerSuggestion[], projectId: string, userId: string): Promise<Map<string, EvidenceImage[]>> {
   const out = new Map<string, EvidenceImage[]>()
   const withEvidence = suggestions.filter((s) => s.evidenceCount > 0)
   const byProject = new Map<string, AnswerSuggestion[]>()
@@ -711,9 +732,9 @@ async function fetchSourceEvidence(suggestions: AnswerSuggestion[]): Promise<Map
 
   for (const [sourceProjectId, list] of byProject) {
     const statusByItem = new Map(list.map((s) => [s.sourceItemId, s.suggestedStatus]))
-    const rows = await fetchAllIn<{ itemId: string; result: string; evidenceImages: EvidenceImage[] | null }>(Array.from(statusByItem.keys()), (ids, from, to) => supabase
+    const rows = await fetchAllIn<{ itemId: string; userId: string; result: string; evidenceImages: EvidenceImage[] | null }>(Array.from(statusByItem.keys()), (ids, from, to) => supabase
       .from('Audit_Result')
-      .select('itemId, result, evidenceImages')
+      .select('itemId, userId, result, evidenceImages')
       .eq('projectId', sourceProjectId)
       .in('itemId', ids)
       .gt('evidenceCount', 0)
@@ -722,6 +743,7 @@ async function fetchSourceEvidence(suggestions: AnswerSuggestion[]): Promise<Map
 
     for (const r of rows) {
       if (r.result !== statusByItem.get(r.itemId)) continue
+      if (sourceProjectId === projectId && r.userId !== userId) continue
       const key = `${sourceProjectId}|${r.itemId}`
       const images = out.get(key) ?? []
       for (const img of r.evidenceImages ?? []) {
@@ -749,13 +771,16 @@ export async function acceptSuggestions(
   from?: { sourceItemId?: string },
 ): Promise<AcceptedAnswer[]> {
   await assertProjectEditable(projectId)
+  const work = await workRepository.load(projectId)
+  // Asked for by the auditor: an item that isn't theirs any more is refused, not skipped.
+  if (!from && work !== null) for (const itemId of itemIds) checkMayAnswer(work, itemId, userId)
   const wanted = new Set(itemIds)
   const picked = (await fetchProjectSuggestions(projectId, userId))
     .filter((s) => wanted.has(s.itemId) && s.relation === 'equivalent')
     .filter((s) => !from || (s.sourceProjectId === projectId && (!from.sourceItemId || s.sourceItemId === from.sourceItemId)))
   if (picked.length === 0) return []
 
-  const evidence = await fetchSourceEvidence(picked)
+  const evidence = await fetchSourceEvidence(picked, projectId, userId)
   const now = new Date().toISOString()
   const rows = picked.map((s) => ({
     projectId,
@@ -780,6 +805,8 @@ export async function acceptSuggestions(
   for (const row of inserted) {
     if (filled.itemIds.has(row.itemId)) await takeOverFilledAnswer(projectId, row.itemId, userId, row.result)
   }
+
+  await afterAnswersChanged(projectId, work, inserted.map((r) => r.itemId))
 
   if (inserted.length > 0) {
     const bySource = new Map(picked.map((s) => [s.itemId, s]))
@@ -909,7 +936,8 @@ export async function fillInSameRequirement(
   const out: AcceptedAnswer[] = []
   let linked: string[]
   try {
-    linked = await sameRequirementTargets(projectId, answeredItemId)
+    const mayAnswer = await answerableItems(projectId, userId)
+    linked = (await sameRequirementTargets(projectId, answeredItemId)).filter(mayAnswer)
   } catch (error) {
     console.error(`Could not find the same-requirement items for ${answeredItemId}:`, error)
     return out

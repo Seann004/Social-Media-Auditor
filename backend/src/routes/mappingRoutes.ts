@@ -4,6 +4,7 @@ import * as mapping from '../services/mappingService.js'
 import * as review from '../services/mappingReview.js'
 import { requireAuth, requireRole } from '../middleware/auth.js'
 import { requireProjectAccess } from '../middleware/projectAccess.js'
+import { WorkError } from '../features/assignments/index.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_ACCEPT_ITEMS = 500
@@ -55,6 +56,9 @@ function sendError(res: Response, error: unknown) {
   }
   if (error instanceof mapping.SuggestionNotFoundError || error instanceof mapping.MappingNotFoundError) {
     return res.status(404).json({ error: error.message })
+  }
+  if (error instanceof WorkError) {
+    return res.status(error.status).json({ error: error.message })
   }
   if (error instanceof mapping.InvalidLinkError) {
     return res.status(400).json({ error: error.message })

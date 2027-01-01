@@ -97,6 +97,8 @@ export interface AuditResponse {
   disputedRating?: number
   /** An audit filled it in, and nobody has kept or changed it yet. It is held in the head auditor's name. */
   filledByAi?: boolean
+  /** In a divided project, an answer that does not count: the item is not that person's, or the AI filled it in. */
+  notCounted?: boolean
 }
 
 export interface ProjectScore {

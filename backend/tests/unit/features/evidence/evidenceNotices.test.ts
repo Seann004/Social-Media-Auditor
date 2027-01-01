@@ -98,7 +98,7 @@ describe('tellReconnect', () => {
 
 describe('tellAuditFinished', () => {
   const run = { id: 'run-1', projectId: 'p-1', startedBy: 'auditor-1', status: 'completed' as const, error: null }
-  const outcome = { answered: 31, filled: 12, total: 122, stoppedBy: null }
+  const outcome = { answered: 31, total: 122, stoppedBy: null }
   const toldWho = (): string[] => told().map((n) => n.userId).sort()
 
   beforeEach(() => {
@@ -114,7 +114,7 @@ describe('tellAuditFinished', () => {
         guidelineId: null,
         kind: 'audit_finished',
         title: 'The AI audit of TikTok audit is finished',
-        body: 'The AI answered 31 of 122 items. 12 answers are filled in, for an auditor to keep or change.',
+        body: 'The AI suggested an answer for 31 of 122 items. An auditor accepts or changes each one.',
         link: '/projects/p-1',
       })
     }
@@ -136,9 +136,9 @@ describe('tellAuditFinished', () => {
   })
 
   it.each([
-    ['partial', 'Stopped; 91 items not checked.', { answered: 1, filled: 1 }, 'has ended', 'The AI answered 1 of 122 items. 1 answer is filled in, for an auditor to keep or change. Stopped; 91 items not checked.'],
-    ['partial', '1 item could not be checked.', { answered: 0, filled: 0, total: 1 }, 'has ended', 'The AI answered 0 of 1 item. 1 item could not be checked.'],
-    ['failed', 'No screen of the app could be saved, so nothing was audited.', { answered: 0, filled: 0 }, "couldn't be done", 'No screen of the app could be saved, so nothing was audited.'],
+    ['partial', 'Stopped; 91 items not checked.', { answered: 1 }, 'has ended', 'The AI suggested an answer for 1 of 122 items. An auditor accepts or changes each one. Stopped; 91 items not checked.'],
+    ['partial', '1 item could not be checked.', { answered: 0, total: 1 }, 'has ended', 'The AI suggested an answer for 0 of 1 item. 1 item could not be checked.'],
+    ['failed', 'No screen of the app could be saved, so nothing was audited.', { answered: 0 }, "couldn't be done", 'No screen of the app could be saved, so nothing was audited.'],
   ] as const)('says how it went when it is %s: %s', async (status, error, over, ending, body) => {
     await notices().tellAuditFinished({ ...run, status, error }, { ...outcome, ...over })
     expect(told()[0]).toMatchObject({ title: `The AI audit of TikTok audit ${ending}`, body })

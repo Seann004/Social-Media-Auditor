@@ -7,6 +7,7 @@ import { areFresh, savedScreensOf } from './appLibrary.js'
 import { lockSetup, rememberSharedSetup, setupProjectOf, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
 import type { AuditData } from './auditData.js'
 import { APP_PROMPT_VERSION, LOCKED_SUBMISSION_STATUSES, MAX_STALE_SWEEP, SILENT_MS } from './config.js'
+import { ownItemsToCheck, unfinishedOwn } from './ownPart.js'
 import { createUnderLock, dailyLimitRefusal, isStale, PROJECT_BUSY, refuse, submittedRefusal, sweepStaleRuns, type Prepared, type Refusal, type RunStartDeps, type StartOutcome, type SweepDeps } from './runStart.js'
 import type { EvidenceRun, RunScope, RunStatus } from './types.js'
 
@@ -83,18 +84,19 @@ async function screensFor(deps: AutoAuditDeps, projectId: string, setup: Project
   return { refusal: null, isSavingNeeded: !areFresh(saved, connected, (deps.now ?? Date.now)()) }
 }
 
-/** The items on the checklist now, and those of them that the last audit didn't check, both in its order. */
-async function itemsOf({ audit, repo }: AutoAuditDeps, projectId: string): Promise<{ all: string[]; unfinished: string[] }> {
+/** The items on the checklist now, or `own` of them, and those of them that the last audit didn't check, both in its order. */
+async function itemsOf({ audit, repo }: AutoAuditDeps, projectId: string, own: string[] | null): Promise<{ all: string[]; unfinished: string[] }> {
+  if (own !== null) return { all: own, unfinished: await unfinishedOwn(repo, projectId, own) }
   const all = (await audit.listChecklistItems(projectId)).map((i) => i.id)
   const unchecked = new Set((await repo.latestAudit(projectId))?.uncheckedItemIds)
   return { all, unfinished: all.filter((id) => unchecked.has(id)) }
 }
 
-async function prepareAudit(deps: AutoAuditDeps, plan: { projectId: string; userId: string; scope: RunScope }, setup: ProjectSetup | null): Promise<Prepared> {
+async function prepareAudit(deps: AutoAuditDeps, plan: { projectId: string; userId: string; scope: RunScope }, setup: ProjectSetup | null, own: string[] | null): Promise<Prepared> {
   const { projectId, userId, scope } = plan
   const screens = await screensFor(deps, projectId, setup)
   if (screens.refusal !== null) return screens
-  const { all, unfinished } = await itemsOf(deps, projectId)
+  const { all, unfinished } = await itemsOf(deps, projectId, own)
   if (all.length === 0) return { refusal: refuse(409, NO_ITEMS) }
   const checkedItemIds = scope === 'unfinished' ? unfinished : all
   if (checkedItemIds.length === 0) return { refusal: refuse(409, NOTHING_LEFT) }
@@ -121,7 +123,7 @@ export async function startAudit(deps: AutoAuditDeps, projectId: string, userId:
   let outcome: StartOutcome
   try {
     const plan = { projectId, userId, scope }
-    outcome = await createUnderLock(deps, plan, () => prepareAudit(deps, plan, locked.setup))
+    outcome = await createUnderLock(deps, plan, (own) => prepareAudit(deps, plan, locked.setup, own))
   } finally {
     locked.release()
   }
@@ -174,12 +176,14 @@ function toOffer({ provider, maxUsd = auditMaxUsd() }: AutoAuditDeps, reason: st
 }
 
 /** What an audit of the project would cover and cost, and why it can't be started now, in the words of the refusal. `notSetUp`: what the server lacks. */
-export async function offerAudit(deps: AutoAuditDeps, projectId: string, notSetUp: string | null): Promise<AuditOffer> {
-  const { all, unfinished } = await itemsOf(deps, projectId)
+export async function offerAudit(deps: AutoAuditDeps, projectId: string, userId: string, notSetUp: string | null): Promise<AuditOffer> {
+  const own = await ownItemsToCheck(deps.audit, projectId, userId)
+  const { all, unfinished } = await itemsOf(deps, projectId, own.refusal === null ? own.itemIds : [])
   const reason = async (): Promise<string | null> => {
     if (notSetUp !== null) return notSetUp
     const submitted = await submittedRefusal(deps, projectId)
     if (submitted !== null) return submitted.error
+    if (own.refusal !== null) return own.refusal.error
     const screens = await screensFor(deps, projectId, await setupProjectOf(deps, projectId))
     if (screens.refusal !== null) return screens.refusal.error
     if (all.length === 0) return NO_ITEMS

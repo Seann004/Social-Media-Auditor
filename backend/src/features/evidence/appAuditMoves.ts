@@ -4,7 +4,7 @@
  */
 import { betterOf, answerFromSavedScreens, isSettled, keepEarlierAnswer, visitForMissingEvidence, whyNotAnswered, whyNotVisited, type AuditMemory, type SetAside, type Visit } from './appAuditItem.js'
 import { isAppLeft, usableNow, withReconnected, type AuditMove, type AuditState, type NextMoveInput } from './appAuditPlan.js'
-import { answerTwins, fillIn, fromStore, saveState, storeAnswer } from './appAuditStore.js'
+import { answerTwins, fromStore, saveState, storeAnswer } from './appAuditStore.js'
 import { visitTokenLimit } from './appBudget.js'
 import type { Judgement } from './appJudge.js'
 import type { AppRepository } from './appRepository.js'
@@ -133,8 +133,7 @@ async function store(turn: Turn, progress: Progress, item: AssessItem, judgement
 
   const stored = [answer, ...(await answerTwins(ctx, plan, answer, earlier, (id) => progress.results.has(id)))]
   const { state } = progress
-  // What is proven is kept before it is filled in: a turn that is cut off in between is finished by the next one.
-  const kept = await save(turn, {
+  return goOn(await save(turn, {
     ...progress,
     results: new Map([...progress.results, ...stored.map((s) => [s.itemId, s.suggestedResult] as const)]),
     state: {
@@ -143,9 +142,7 @@ async function store(turn: Turn, progress: Progress, item: AssessItem, judgement
       unsure: withoutId(state.unsure, item.id),
       proven: judgement.proven ? withId(state.proven, ...stored.map((s) => s.itemId)) : state.proven,
     },
-  })
-  const filled = await fillIn(ctx, kept.state.proven, stored)
-  return goOn(filled === 0 ? kept : await save(turn, { ...kept, state: { ...kept.state, filled: kept.state.filled + filled } }))
+  }))
 }
 
 /** Judges an item from the saved screens for the first time. What these don't settle waits until every item was read. */

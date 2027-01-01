@@ -47,7 +47,7 @@ export function createAutoAuditRouter(deps: AutoAuditRouterDeps): Router {
     onProject(RUN, ONLY_AUDITOR_RUNS),
     isOffered(404),
     route(async (req, res) => {
-      res.json(await offerAudit(deps, req.params.id, notSetUp))
+      res.json(await offerAudit(deps, req.params.id, sessionOf(res).userId, notSetUp))
     }),
   )
 
