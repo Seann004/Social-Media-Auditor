@@ -109,6 +109,12 @@ describe('DashboardPage', () => {
     expect(within(other).getByText('MA')).toBeInTheDocument()
   })
 
+  it("says that a score is only the reader's own part", () => {
+    setup('auditor', { ownPartScores: { p1: true } })
+    mount()
+    expect(screen.getAllByText('Your part')).toHaveLength(1)
+  })
+
   it('shows the three nearest deadlines with days left, today and overdue', () => {
     setup('head_auditor')
     mount()

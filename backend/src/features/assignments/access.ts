@@ -1,5 +1,5 @@
 /** What one person may change and see in a divided project. An undivided one has no limits. */
-import { hideOthersAnswers, itemsFor } from './counting.js'
+import { hideOthersAnswers, itemsFor, markUncounted } from './counting.js'
 import { WorkError, type StoredWork } from './repository.js'
 import type { AnswerRef, ProjectWork } from './types.js'
 
@@ -54,18 +54,23 @@ export function ownPartOf(work: StoredWork | null, userId: string): OwnPart {
 export interface ProjectView {
   items<T extends { itemId: string }>(items: readonly T[]): T[]
   answers<R extends AnswerRef>(rows: readonly R[]): R[]
+  /** The same, with a mark on those that don't count towards the score. */
+  results<R extends AnswerRef>(rows: readonly R[]): (R & { counts?: false })[]
   /** False until approval for an auditor of a divided project: final answers and the project's own scores stay away. */
   seesWhole: boolean
 }
 
-const SEES_ALL: ProjectView = { items: (items) => [...items], answers: (rows) => [...rows], seesWhole: true }
+const SEES_ALL: ProjectView = { items: (items) => [...items], answers: (rows) => [...rows], results: (rows) => [...rows], seesWhole: true }
 
 export function viewOf(work: StoredWork | null, userId: string): ProjectView {
-  if (!work?.divided || userId === work.headAuditorId || work.submissionStatus === APPROVED) return SEES_ALL
+  if (!work?.divided) return SEES_ALL
+  if (userId === work.headAuditorId || work.submissionStatus === APPROVED) return { ...SEES_ALL, results: (rows) => markUncounted(rows, work) }
   const own = itemsFor(work, userId) ?? new Set<string>()
+  const answers = <R extends AnswerRef>(rows: readonly R[]): R[] => hideOthersAnswers(rows, { userId, isHead: false }, work, work.submissionStatus)
   return {
     items: (items) => items.filter((i) => own.has(i.itemId)),
-    answers: (rows) => hideOthersAnswers(rows, { userId, isHead: false }, work, work.submissionStatus),
+    answers,
+    results: (rows) => markUncounted(answers(rows), work),
     seesWhole: false,
   }
 }

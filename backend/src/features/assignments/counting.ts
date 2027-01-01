@@ -12,6 +12,12 @@ export function countedAnswers<R extends AnswerRef>(rows: readonly R[], work: Pr
   return rows.filter((r) => !r.filledByAi && assigned.has(pairKey(r.itemId, r.userId)))
 }
 
+/** Marks the answers that don't count, so that whoever shows them can set them aside. */
+export function markUncounted<R extends AnswerRef>(rows: readonly R[], work: ProjectWork): (R & { counts?: false })[] {
+  const counted = new Set(countedAnswers(rows, work))
+  return rows.map((r) => (counted.has(r) ? r : { ...r, counts: false as const }))
+}
+
 /** The items an auditor does. Null: every item. */
 export function itemsFor(work: ProjectWork, userId: string): ReadonlySet<string> | null {
   if (!work.divided) return null

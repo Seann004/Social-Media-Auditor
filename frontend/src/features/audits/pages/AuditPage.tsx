@@ -26,8 +26,9 @@ import {
   XCircleIcon as XCircleFill,
   PlusIcon as Plus,
   LinkSimpleIcon as LinkSimple,
+  UsersThreeIcon as UsersThree,
 } from '@phosphor-icons/react'
-import { useStore, calcScore, reconcileResponse, answerFor } from '../../../store/useStore'
+import { useStore, calcScore, reconcileResponse, answerFor, standingStatus } from '../../../store/useStore'
 import { useProjectData } from '../../../hooks/useProjectData'
 import {
   saveEvidenceImages, fetchEvidenceForItems, fetchProjectReliability, type ProjectReliability,
@@ -61,6 +62,14 @@ import Button from '../../../components/ui/Button'
 import Modal from '../../../components/ui/Modal'
 import { formatPercent } from '../../../lib/scoreColor'
 import { reliabilityLabel } from '../../../lib/statusColors'
+import { reasonOr } from '../../../lib/refusal'
+import { useAssignments } from '../../assignments/useAssignments'
+import { isAuditorWork, isHeadWork } from '../../assignments/types'
+import { partsLeft } from '../../assignments/parts'
+import AssignWorkTab from '../../assignments/components/AssignWorkTab'
+import PartStatus from '../../assignments/components/PartStatus'
+import WaitingFor from '../../assignments/components/WaitingFor'
+import SendBackChoice from '../../assignments/components/SendBackChoice'
 
 const SEVERITY_OPTIONS: { value: Severity; label: string }[] = [
   { value: 'critical', label: 'Critical' },
@@ -143,7 +152,7 @@ function AuditPageContent() {
   } = useStore()
   const navigate = useNavigate()
 
-  const { checklistItems, scope: loadedScope, loading, error: loadError, reload } = useProjectData(id)
+  const { checklistItems, scope: loadedScope, loading, error: loadError, reload: reloadData } = useProjectData(id)
   const storeLoading = useStore((s) => s.loading)
   const responses = useStore((s) => s.responses)
   const allResponses = useStore((s) => s.allResponses)
@@ -160,6 +169,20 @@ function AuditPageContent() {
   const isHeadAuditor = currentUser?.role === 'head_auditor'
   const isAuditor = currentUser?.role === 'auditor'
   const isAdmin = currentUser?.role === 'admin'
+  const auditorIds = useMemo(
+    () => (project?.auditorIds ?? []).filter((uid) => users.find((u) => u.id === uid)?.role === 'auditor'),
+    [project?.auditorIds, users],
+  )
+  const assignments = useAssignments(isAuditor || isHeadAuditor ? id : undefined, auditorIds)
+  const { work } = assignments
+  const headWork = isHeadAuditor && isHeadWork(work) ? work : null
+  /** The auditor's own part of a divided project. Null: everyone does everything. */
+  const ownPart = isAuditor && isAuditorWork(work) && work.divided ? work : null
+  const parts = headWork?.divided ? partsLeft(headWork) : null
+  function reload() {
+    reloadData()
+    void assignments.refresh()
+  }
   const aiEvidence = useEvidence(id ?? '', { enabled: Boolean(id) && (isAuditor || isHeadAuditor) })
   // Read only: the evidence drawer asks for the kinds when it first opens.
   const itemKinds = useItemKinds(id ?? '', false)
@@ -269,7 +292,7 @@ function AuditPageContent() {
     }
   }, [categories, selectedCategory])
 
-  const [activeTab, setActiveTab] = useState<'checklist' | 'guidelines' | 'scope'>('checklist')
+  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'guidelines' | 'scope'>('checklist')
   const [showAddItemModal, setShowAddItemModal] = useState(false)
   const [newItemText, setNewItemText] = useState('')
   const [newItemSeverity, setNewItemSeverity] = useState<Severity>('minor')
@@ -310,8 +333,8 @@ function AuditPageContent() {
     try {
       await resolveDisagreement(id!, itemId, status, resolveNotes[itemId] ?? '')
       setAmendingResolutionId(null)
-    } catch {
-      setResolveError({ itemId, message: 'Failed to save the resolution. Check your connection and try again.' })
+    } catch (err) {
+      setResolveError({ itemId, message: reasonOr(err, 'Failed to save the resolution. Check your connection and try again.') })
     } finally {
       setResolvingItemId(null)
     }
@@ -335,6 +358,8 @@ function AuditPageContent() {
   const [showReviewPanel, setShowReviewPanel] = useState(false)
   const [confirmSubmit, setConfirmSubmit] = useState(false)
   const [reviewRemarks, setReviewRemarks] = useState('')
+  /** Whose part goes back on a rejection. Null: everyone's, until the head auditor chooses. */
+  const [sendBack, setSendBack] = useState<ReadonlySet<string> | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [reviewError, setReviewError] = useState<string | null>(null)
@@ -421,8 +446,8 @@ function AuditPageContent() {
   }, [activeGuidelineTab])
 
   const flaggedItems = useMemo(
-    () => checklistItems.filter((ci) => responses[`${id}__${ci.id}`]?.status === 'needs_review'),
-    [checklistItems, responses, id],
+    () => checklistItems.filter((ci) => responses[`${id}__${ci.id}`]?.status === 'needs_review' || resolutions[`${id}__${ci.id}`]?.lookAgain),
+    [checklistItems, responses, resolutions, id],
   )
   const [aiFilter, setAiFilter] = useState<'flagged' | 'filled' | null>(null)
   const flaggedByAiCounts = useMemo(
@@ -600,7 +625,7 @@ function AuditPageContent() {
           },
         ]
         nextAll[key] = rows
-        const reconciled = reconcileResponse(rows, state.resolutions[key]?.status)
+        const reconciled = reconcileResponse(rows, standingStatus(state.resolutions[key]))
         if (reconciled) nextResponses[key] = reconciled
       }
       return { allResponses: nextAll, responses: nextResponses }
@@ -671,7 +696,7 @@ function AuditPageContent() {
   }
 
   // Accept / override of AI suggestions (card and answer buttons). Only an auditor decides, and not on a locked audit.
-  const auditLocked = project?.submissionStatus === 'pending_review' || project?.submissionStatus === 'approved'
+  const auditLocked = project?.submissionStatus === 'pending_review' || project?.submissionStatus === 'approved' || (ownPart !== null && ownPart.mySubmittedAt !== null)
   // Blur saves still running: a decision waits for them, so none lands after it and brings the old answer back.
   const pendingSaves = useRef(new Set<Promise<unknown>>())
   function trackSave<T>(save: Promise<T>): Promise<T> {
@@ -687,7 +712,7 @@ function AuditPageContent() {
     isFilled: (itemId) => filledOn(itemId) !== null,
     getUnsavedFindings: (itemId) => {
       const typed = findingsValues[itemId]
-      return typed !== undefined && typed !== (responses[`${id}__${itemId}`]?.findings ?? '') ? typed : undefined
+      return typed !== undefined && typed !== (getResponse(itemId)?.findings ?? '') ? typed : undefined
     },
     getUnsavedNotes: (itemId) => {
       const typed = noteValues[itemId]
@@ -863,17 +888,22 @@ function AuditPageContent() {
     ? checklistItems.filter((ci) => enabledCategoryKeys.has(`${ci.guidelineId}__${ci.category}`))
     : checklistItems
   const incompleteItems = submittableItems.filter((ci) => {
-    const resp = responses[`${id}__${ci.id}`]
+    const resp = getResponse(ci.id)
+    // In a divided project, flagging an item for review is an answer, and the AI's is not.
+    if (ownPart) return !resp || resp.status === 'not_started' || resp.filledByAi === true
     return !resp || resp.status === 'not_started' || resp.status === 'needs_review'
   })
   const allAnswered = submittableItems.length > 0 && incompleteItems.length === 0
-  const canSubmit = isAuditor && allAnswered
+  const canSubmit = isAuditor && allAnswered && !auditLocked && !(assignments.isLoading && work === null)
     && (project.submissionStatus === 'not_submitted' || project.submissionStatus === 'rejected')
     && project.status === 'in_progress'
 
-  const answersLocked = project.submissionStatus === 'pending_review' || project.submissionStatus === 'approved'
+  const answersLocked = auditLocked
 
-  function getResponse(itemId: string) { return responses[`${id}__${itemId}`] }
+  /** What the item's answer is: in the own part of a divided project, this auditor's own; otherwise everyone's as one. */
+  function getResponse(itemId: string) { return ownPart ? getMyResponse(itemId) : responses[`${id}__${itemId}`] }
+  /** The answers that count. */
+  function getRaters(itemId: string): AuditResponse[] { return ownPart ? [] : getAllResponses(itemId).filter((r) => !r.notCounted) }
   function getAllResponses(itemId: string): AuditResponse[] { return allResponses[`${id}__${itemId}`] ?? [] }
   /** The auditor's own answer, or the one the AI filled in while they have none. */
   function getMyResponse(itemId: string) { return answerFor(getAllResponses(itemId), currentUserId) }
@@ -911,7 +941,7 @@ function AuditPageContent() {
       }
       const rows = [...(before.allResponses[key] ?? []).filter((r) => r.auditorId !== currentUserId), row]
       nextAll[key] = rows
-      const reconciled = reconcileResponse(rows, before.resolutions[key]?.status)
+      const reconciled = reconcileResponse(rows, standingStatus(before.resolutions[key]))
       if (reconciled) nextResponses[key] = reconciled
     }
     if (changed.length > 0) useStore.setState({ allResponses: nextAll, responses: nextResponses })
@@ -945,9 +975,9 @@ function AuditPageContent() {
       if (filledIn && filledIn.length > 0) showFilledIn(filledIn)
       // A partly-overlapping item is never filled in, but it now has an answer to show the auditor, so its card is loaded.
       else if ((linkedItems[itemId] ?? []).length > 0) loadSuggestions()
-    } catch {
+    } catch (err) {
       settle([])
-      setResponseError('Failed to save your response. Check your connection and try again.')
+      setResponseError(reasonOr(err, 'Failed to save your response. Check your connection and try again.'))
     }
   }
 
@@ -979,9 +1009,9 @@ function AuditPageContent() {
     try {
       showFilledIn(await trackSave(setResponse(id!, itemId, guidelineId, current.status, notes)))
       markSaved(key)
-    } catch {
+    } catch (err) {
       setFieldSaveState((prev) => ({ ...prev, [key]: 'error' }))
-      setFieldSaveError((prev) => ({ ...prev, [key]: "Couldn't save this note. Your text is still here. Click away and back to retry." }))
+      setFieldSaveError((prev) => ({ ...prev, [key]: `${reasonOr(err, "Couldn't save this note.")} Your text is still here. Click away and back to retry.` }))
     }
   }
 
@@ -1000,9 +1030,9 @@ function AuditPageContent() {
     try {
       await trackSave(saveFindings(id!, itemId, findings))
       markSaved(key)
-    } catch {
+    } catch (err) {
       setFieldSaveState((prev) => ({ ...prev, [key]: 'error' }))
-      setFieldSaveError((prev) => ({ ...prev, [key]: "Couldn't save these findings. Your text is still here. Click away and back to retry." }))
+      setFieldSaveError((prev) => ({ ...prev, [key]: `${reasonOr(err, "Couldn't save these findings.")} Your text is still here. Click away and back to retry.` }))
     }
   }
 
@@ -1068,6 +1098,7 @@ helpText: newItemHelp.trim() || undefined,
     setSubmitError(null)
     try {
       await submitForReview(id!)
+      await assignments.refresh()
     } catch (err) {
       setSubmitError(unwrapApiError(err))
     } finally {
@@ -1081,6 +1112,7 @@ helpText: newItemHelp.trim() || undefined,
     try {
       await reviewSubmission(id!, true, reviewRemarks)
       setShowReviewPanel(false)
+      void assignments.refresh()
     } catch (err) {
       setReviewError(err instanceof Error ? unwrapApiError(err) : 'Failed to approve this audit. Please try again.')
     } finally {
@@ -1092,8 +1124,10 @@ helpText: newItemHelp.trim() || undefined,
     setSubmitting(true)
     setReviewError(null)
     try {
-      await reviewSubmission(id!, false, reviewRemarks)
+      await reviewSubmission(id!, false, reviewRemarks, ...(parts ? [[...chosenToSendBack]] : []))
       setShowReviewPanel(false)
+      setSendBack(null)
+      void assignments.refresh()
     } catch (err) {
       setReviewError(err instanceof Error ? unwrapApiError(err) : 'Failed to reject this audit. Please try again.')
     } finally {
@@ -1109,6 +1143,7 @@ helpText: newItemHelp.trim() || undefined,
     setManageAuditorsError(null)
     try {
       await addAuditorToProject(id!, userId)
+      void assignments.refresh()
     } catch (err) {
       setManageAuditorsError(unwrapApiError(err))
     }
@@ -1118,6 +1153,8 @@ helpText: newItemHelp.trim() || undefined,
     setManageAuditorsError(null)
     try {
       await removeAuditorFromProject(id!, userId)
+      // In a divided project, their answers no longer count.
+      if (parts) reload()
     } catch (err) {
       setManageAuditorsError(unwrapApiError(err))
     }
@@ -1192,8 +1229,25 @@ helpText: newItemHelp.trim() || undefined,
 
 
 
+  const chosenToSendBack: ReadonlySet<string> = sendBack ?? new Set(parts?.holders ?? [])
+  const namesOf = (userIds: readonly string[]): string[] => userIds.map((uid) => users.find((u) => u.id === uid)?.name ?? 'an auditor')
+  const isOpen = project.submissionStatus === 'not_submitted' || project.submissionStatus === 'rejected'
+
   const availableToAdd = users.filter(
     (u) => u.role === 'auditor' && !project.auditorIds.includes(u.id),
+  )
+
+  const submitButton = (
+    <Button
+      variant="primary"
+      size="sm"
+      disabled={!canSubmit || submitting}
+      onClick={() => setConfirmSubmit(true)}
+      aria-describedby={!canSubmit && incompleteItems.length > 0 ? 'submit-blocked-reason' : undefined}
+    >
+      {submitting ? <Spinner size={13} className="animate-spin" /> : <PaperPlaneTilt size={13} />}
+      {ownPart ? 'Submit my part' : project.submissionStatus === 'rejected' ? 'Resubmit for Review' : 'Submit for Review'}
+    </Button>
   )
 
   return (
@@ -1245,18 +1299,7 @@ helpText: newItemHelp.trim() || undefined,
                   </Button>
                 </>
               )}
-              {isAuditor && (project.submissionStatus === 'not_submitted' || project.submissionStatus === 'rejected') && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!canSubmit || submitting}
-                  onClick={() => setConfirmSubmit(true)}
-                  aria-describedby={!canSubmit && incompleteItems.length > 0 ? 'submit-blocked-reason' : undefined}
-                >
-                  {submitting ? <Spinner size={13} className="animate-spin" /> : <PaperPlaneTilt size={13} />}
-                  {project.submissionStatus === 'rejected' ? 'Resubmit for Review' : 'Submit for Review'}
-                </Button>
-              )}
+              {isAuditor && isOpen && (ownPart ? <PartStatus work={ownPart}>{submitButton}</PartStatus> : submitButton)}
               {isAuditor && project.submissionStatus === 'pending_review' && (
                 <span className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg">
                   <Lock size={13} /> Submitted, waiting for the head auditor
@@ -1271,6 +1314,8 @@ helpText: newItemHelp.trim() || undefined,
             <WarningCircle size={13} weight="fill" className="shrink-0" /> {submitError}
           </p>
         )}
+        {isOpen && parts && <WaitingFor names={namesOf(parts.waitingFor)} unassigned={parts.unassigned} />}
+        {isOpen && ownPart && ownPart.mySubmittedAt !== null && <WaitingFor names={namesOf(ownPart.waitingFor)} unassigned={ownPart.unassigned} />}
         {project.notes && <p className="text-xs text-slate-400 mt-2 mb-2 max-w-xl leading-relaxed">{project.notes}</p>}
 
         <div className="flex items-center gap-5 mt-3 flex-wrap">
@@ -1279,7 +1324,7 @@ helpText: newItemHelp.trim() || undefined,
               <ScoreRing percentage={score.percentage} size={44} strokeWidth={4} showLabel={false} />
               <div>
                 <p className="font-sans text-sm font-semibold text-slate-800 tabular-nums leading-none">{formatPercent(score.percentage)}%</p>
-                <p className="text-2xs text-slate-400 mt-0.5">Compliance</p>
+                <p className="text-2xs text-slate-400 mt-0.5">{ownPart && project.submissionStatus !== 'approved' ? 'Your part' : 'Compliance'}</p>
               </div>
             </div>
             <div className="w-px h-8 bg-slate-200 hidden sm:block" />
@@ -1319,9 +1364,7 @@ helpText: newItemHelp.trim() || undefined,
                 </div>
               )
             })()}
-            {isAuditor
-              && (project.submissionStatus === 'not_submitted' || project.submissionStatus === 'rejected')
-              && !canSubmit && incompleteItems.length > 0 && (
+            {isAuditor && isOpen && !auditLocked && !canSubmit && incompleteItems.length > 0 && (
               <div id="submit-blocked-reason" className="col-span-2 sm:col-span-1 sm:max-w-[11rem]">
                 <p className="text-sm font-semibold text-slate-500 tabular-nums leading-none">
                   {incompleteItems.length} item{incompleteItems.length !== 1 ? 's' : ''} remaining
@@ -1504,11 +1547,12 @@ helpText: newItemHelp.trim() || undefined,
                     <textarea id="review-remarks" value={reviewRemarks} onChange={(e) => setReviewRemarks(e.target.value)}
                       placeholder="Provide feedback or reasons for your decision…" rows={3}
                       className="w-full text-sm text-slate-700 placeholder:text-slate-300 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 resize-none focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
+                    {parts && <SendBackChoice auditors={auditors.filter((u) => parts.holders.includes(u.id))} chosen={chosenToSendBack} onChange={setSendBack} />}
                     <div className="flex items-center gap-3 mt-4">
                       <Button variant="success" size="md" onClick={handleApprove} disabled={submitting}>
                         <CheckIcon size={14} weight="bold" /> Approve
                       </Button>
-                      <Button variant="danger" size="md" onClick={handleReject} disabled={submitting}>
+                      <Button variant="danger" size="md" onClick={handleReject} disabled={submitting || (parts !== null && chosenToSendBack.size === 0)}>
                         <XIcon size={14} weight="bold" /> Reject
                       </Button>
                     </div>
@@ -1624,7 +1668,7 @@ helpText: newItemHelp.trim() || undefined,
         projectId={project.id}
         role={currentUser?.role ?? 'admin'}
         evidence={aiEvidence}
-        locked={project.submissionStatus === 'pending_review' || project.submissionStatus === 'approved'}
+        locked={auditLocked}
         checklistItems={checklistItems}
       />
 
@@ -1633,6 +1677,7 @@ helpText: newItemHelp.trim() || undefined,
         <div className="flex items-center gap-0 border-b border-slate-200 bg-white px-3 md:px-8 overflow-x-auto scrollbar-none">
           {[
             { key: 'checklist', label: 'Checklist', icon: ListChecks },
+            ...(headWork || assignments.error ? [{ key: 'assign', label: 'Assign work', icon: UsersThree }] : []),
             { key: 'guidelines', label: 'Guidelines', icon: BookOpen },
             { key: 'scope', label: 'Scope / Features', icon: ListChecks },
           ].map(({ key, label, icon: Icon }) => (
@@ -1640,7 +1685,7 @@ helpText: newItemHelp.trim() || undefined,
               onClick={() => setActiveTab(key as typeof activeTab)}
               aria-current={activeTab === key ? 'true' : undefined}
               className={[
-                'flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors',
+                'flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0',
                 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600',
                 activeTab === key
                   ? 'border-blue-600 text-blue-700 bg-blue-50/40'
@@ -1650,6 +1695,11 @@ helpText: newItemHelp.trim() || undefined,
             </button>
           ))}
         </div>
+      )}
+
+      {isHeadAuditor && activeTab === 'assign' && (
+        <AssignWorkTab assignments={assignments} auditors={auditors.filter((u) => u.role === 'auditor')} guidelines={projectGuidelines}
+          onAddAuditor={() => setShowManageAuditors(true)} onOpenGuidelines={() => setActiveTab('guidelines')} onSaved={reloadData} />
       )}
 
       {isHeadAuditor && activeTab === 'guidelines' && (
@@ -2093,8 +2143,9 @@ helpText: newItemHelp.trim() || undefined,
                       const groupStatus = resp?.status ?? 'not_started'
                       const myResp = getMyResponse(ci.id)
                       const currentStatus = myResp?.status ?? 'not_started'
-                      const raters = getAllResponses(ci.id)
+                      const raters = getRaters(ci.id)
                       const resolution = resolutions[`${id}__${ci.id}`]
+                      const needsSettling = resolution?.lookAgain === true || (groupStatus === 'needs_review' && !resolution)
                       const notesOpen = expandedNotes.has(ci.id)
                       const currentNotes = noteValues[ci.id] ?? myResp?.notes ?? ''
                       const isEditing = editingItemId === ci.id
@@ -2175,6 +2226,16 @@ helpText: newItemHelp.trim() || undefined,
                                       <Flag size={9} weight="fill" /> {raters.length > 1 ? 'Auditors disagree' : 'Flagged'}
                                     </span>
                                   )}
+                                  {resolution?.lookAgain && (
+                                    <span className="flex items-center gap-1 text-2xs text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md font-medium">
+                                      <Flag size={9} weight="fill" /> Look again
+                                    </span>
+                                  )}
+                                  {ownPart?.sharedItemIds.includes(ci.id) && (
+                                    <span className="flex items-center gap-1 text-2xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium">
+                                      <UsersThree size={10} /> Also done by another auditor
+                                    </span>
+                                  )}
                                   {(() => {
                                     const clash = disagreeingLinks(linkedItems[ci.id] ?? [], myResp?.status, (otherId) => getMyResponse(otherId)?.status)
                                     if (clash.length === 0) return null
@@ -2221,10 +2282,12 @@ helpText: newItemHelp.trim() || undefined,
                                 {resolution && (
                                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                     <p className="inline-flex items-center gap-1 text-2xs text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-md">
-                                      Resolved by {users.find((u) => u.id === resolution.resolvedBy)?.name ?? 'Head auditor'}: {STATUS_LABELS[resolution.status]}
+                                      {resolution.lookAgain
+                                        ? 'Your earlier final answer'
+                                        : `Resolved by ${users.find((u) => u.id === resolution.resolvedBy)?.name ?? 'Head auditor'}`}: {STATUS_LABELS[resolution.status]}
                                       {resolution.notes ? `: ${resolution.notes}` : ''}
                                     </p>
-                                    {isHeadAuditor && amendingResolutionId !== ci.id && (
+                                    {isHeadAuditor && !resolution.lookAgain && amendingResolutionId !== ci.id && (
                                       <button type="button" onClick={() => setAmendingResolutionId(ci.id)}
                                         className="text-2xs font-medium text-violet-600 hover:text-violet-800 transition-colors">
                                         Change
@@ -2437,7 +2500,7 @@ helpText: newItemHelp.trim() || undefined,
                                 </button>
                                 <button type="button" onClick={() => handleImageClick(ci.id)}
                                   disabled={answersLocked}
-                                  title={answersLocked ? 'Locked while this audit is under review' : 'Attach image as evidence'}
+                                  title={answersLocked ? 'Locked after submitting' : 'Attach image as evidence'}
                                   className={['flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors',
                                     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600',
                                     (evidence[ci.id]?.length ?? 0) > 0 ? 'text-violet-600 bg-violet-50' : 'text-slate-400 hover:text-violet-600 hover:bg-violet-50',
@@ -2450,11 +2513,11 @@ helpText: newItemHelp.trim() || undefined,
                             </div>
                           )}
 
-                          {isHeadAuditor && !isEditing && ((groupStatus === 'needs_review' && !resolution) || amendingResolutionId === ci.id) && (
+                          {isHeadAuditor && !isEditing && (needsSettling || amendingResolutionId === ci.id) && (
                             <div className="mt-3 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 space-y-2">
                               <p className="text-xs font-semibold text-amber-800 flex items-center gap-1.5">
                                 <Flag size={12} weight="fill" />
-                                {raters.length > 1 ? 'Auditors disagree: resolve this item' : resolution ? 'Change resolution' : 'Flagged for review: resolve this item'}
+                                {resolution?.lookAgain ? 'An answer changed: give your final answer again' : raters.length > 1 ? 'Auditors disagree: resolve this item' : resolution ? 'Change resolution' : 'Flagged for review: resolve this item'}
                               </p>
                               <textarea
                                 value={resolveNotes[ci.id] ?? ''}
@@ -2491,7 +2554,7 @@ helpText: newItemHelp.trim() || undefined,
                           )}
 
                           {isHeadAuditor && !isEditing && groupStatus !== 'not_started'
-                            && !((groupStatus === 'needs_review' && !resolution) || amendingResolutionId === ci.id) && (
+                            && !(needsSettling || amendingResolutionId === ci.id) && (
                             <div className="mt-3 flex items-center gap-2">
                               <span className={['flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ring-1',
                                 groupStatus === 'compliant' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
@@ -2666,12 +2729,14 @@ helpText: newItemHelp.trim() || undefined,
         panelClassName="p-6"
         labelledBy="confirm-submit-title"
       >
-        <h3 id="confirm-submit-title" className="text-base font-bold text-slate-900 text-center mb-1">Submit for review?</h3>
+        <h3 id="confirm-submit-title" className="text-base font-bold text-slate-900 text-center mb-1">{ownPart ? 'Submit your part?' : 'Submit for review?'}</h3>
         <p className="text-sm text-slate-500 text-center mb-4">
-          Answers are locked for every auditor on this project until the head auditor reviews it.
+          {ownPart
+            ? 'Your answers are locked until the head auditor sends them back. Other auditors can go on with theirs.'
+            : 'Answers are locked for every auditor on this project until the head auditor reviews it.'}
         </p>
         <ul className="mb-6 divide-y divide-slate-100 border border-slate-200 rounded-lg">
-          {auditors.filter((u) => u.role === 'auditor').map((u) => {
+          {auditors.filter((u) => u.role === 'auditor' && (!ownPart || u.id === currentUserId)).map((u) => {
             const done = checklistItems.filter((ci) =>
               getAllResponses(ci.id).some((r) => r.auditorId === u.id && r.status !== 'not_started'),
             ).length

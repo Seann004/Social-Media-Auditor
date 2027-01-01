@@ -24,7 +24,12 @@ export interface ResolutionInfo {
   resolvedBy: string
   notes?: string
   resolvedAt: string
+  /** An answer changed after it was given: it no longer stands until it is settled again. */
+  lookAgain?: boolean
 }
+
+/** The final answer that stands, if any. */
+export const standingStatus = (resolution: ResolutionInfo | undefined): ChecklistItemStatus | undefined => (resolution?.lookAgain ? undefined : resolution?.status)
 
 
 const ROLE_COLORS: Record<string, string> = {
@@ -64,6 +69,7 @@ export function toAuditResponse(r: db.DbAuditResult): AuditResponse {
     auditorId: r.userId,
     updatedAt: r.timeSubmitted?.split('T')[0] ?? '',
     ...(r.filledByAi ? { filledByAi: true } : {}),
+    ...(r.counts === false ? { notCounted: true } : {}),
   }
 }
 
@@ -78,11 +84,13 @@ export function answerFor(rows: readonly AuditResponse[], userId: string): Audit
 const othersThan = (rows: readonly AuditResponse[], userId: string): AuditResponse[] => rows.filter((r) => !r.filledByAi && r.auditorId !== userId)
 
 /** An answer the AI filled in, as the auditor's own: with the AI's reason. */
-function takenOver({ filledByAi: _mark, ...row }: AuditResponse, userId: string): AuditResponse {
+function takenOver({ filledByAi: _mark, notCounted: _aside, ...row }: AuditResponse, userId: string): AuditResponse {
   return { ...row, auditorId: userId }
 }
 
-export function reconcileResponse(rows: AuditResponse[], resolvedStatus?: ChecklistItemStatus): AuditResponse | undefined {
+/** One answer out of everyone's that count. */
+export function reconcileResponse(allRows: AuditResponse[], resolvedStatus?: ChecklistItemStatus): AuditResponse | undefined {
+  const rows = allRows.filter((r) => !r.notCounted)
   if (rows.length === 0) return undefined
   const distinctStatuses = new Set(rows.map((r) => r.status))
   const status = resolvedStatus ?? (distinctStatuses.size === 1 ? rows[0].status : 'needs_review')
@@ -189,6 +197,8 @@ interface StoreState {
   allResponses: Record<string, AuditResponse[]>
   resolutions: Record<string, ResolutionInfo>
   complianceMap: Record<string, number>
+  /** Projects whose score in `complianceMap` is only the reader's own part. */
+  ownPartScores: Record<string, boolean>
   projectItemCounts: Record<string, { answered: number; total: number }>
   loading: boolean
   dbError: string | null
@@ -247,7 +257,8 @@ interface StoreState {
   }) => Promise<void>
 
   submitForReview: (projectId: string) => Promise<void>
-  reviewSubmission: (projectId: string, approved: boolean, remarks: string) => Promise<void>
+  /** `sendBackTo`: whose part of a divided project opens again when it is rejected. */
+  reviewSubmission: (projectId: string, approved: boolean, remarks: string, sendBackTo?: string[]) => Promise<void>
 
   deleteGuideline: (guidelineId: string) => Promise<void>
   addSyntheticGuideline: (guideline: Guideline, items: ChecklistItem[]) => Promise<void>
@@ -281,6 +292,7 @@ export const useStore = create<StoreState>()(
   allResponses: {},
   resolutions: {},
   complianceMap: {},
+  ownPartScores: {},
   projectItemCounts: {},
   loading: false,
   dbError: null,
@@ -306,7 +318,7 @@ export const useStore = create<StoreState>()(
     get().logout()
   },
 
-  logout: () => set({ isAuthenticated: false, authToken: null, currentUserId: '', projects: [], responses: {}, allResponses: {}, resolutions: {}, checklistItems: [], complianceMap: {}, projectItemCounts: {}, dbError: null }),
+  logout: () => set({ isAuthenticated: false, authToken: null, currentUserId: '', projects: [], responses: {}, allResponses: {}, resolutions: {}, checklistItems: [], complianceMap: {}, ownPartScores: {}, projectItemCounts: {}, dbError: null }),
 
   reloadAnswers: async (projectId) => {
     const myGen = (answersRequestGen[projectId] ?? 0) + 1
@@ -322,7 +334,7 @@ export const useStore = create<StoreState>()(
       const own = Object.entries(state.allResponses).filter((entry) => !isElsewhere(entry) && entry[1].some((r) => isOwn(r, currentUserId)))
       const rowsByKey = { ...loaded, ...Object.fromEntries(own) }
       const shown = Object.entries(rowsByKey).flatMap(([key, rows]) => {
-        const reconciled = reconcileResponse(rows, state.resolutions[key]?.status)
+        const reconciled = reconcileResponse(rows, standingStatus(state.resolutions[key]))
         return reconciled ? [[key, reconciled] as const] : []
       })
       const ownShown = own.flatMap(([key]) => (state.responses[key] ? [[key, state.responses[key]] as const] : []))
@@ -340,7 +352,7 @@ export const useStore = create<StoreState>()(
       const filled = answerFor(rows, state.currentUserId)
       if (!filled?.filledByAi) return state
       const next = [...othersThan(rows, state.currentUserId), takenOver(filled, state.currentUserId)]
-      const reconciled = reconcileResponse(next, state.resolutions[key]?.status)
+      const reconciled = reconcileResponse(next, standingStatus(state.resolutions[key]))
       return {
         allResponses: { ...state.allResponses, [key]: next },
         responses: reconciled ? { ...state.responses, [key]: reconciled } : state.responses,
@@ -371,7 +383,7 @@ export const useStore = create<StoreState>()(
           }
       // Mine first, so that it is the row shown when the dates tie.
       const rows = [myRow, ...othersThan(existingRows, currentUserId)]
-      const reconciled = reconcileResponse(rows, state.resolutions[key]?.status) ?? myRow
+      const reconciled = reconcileResponse(rows, standingStatus(state.resolutions[key])) ?? myRow
       return {
         allResponses: { ...state.allResponses, [key]: rows },
         responses: { ...state.responses, [key]: reconciled },
@@ -433,6 +445,7 @@ export const useStore = create<StoreState>()(
         complianceMap[pid] = s.percentage
         projectItemCounts[pid] = { answered: s.answered, total: s.total }
       }
+      const ownPartScores = Object.fromEntries(Object.entries(complianceSummary).map(([pid, s]) => [pid, s.ownPart === true]))
 
       const users: User[] = dbUsers.map((u) => ({
         id: u.userId,
@@ -465,7 +478,7 @@ export const useStore = create<StoreState>()(
           (ci) => !globalChecklistItems.some((gi) => gi.id === ci.id)
         )
         return {
-          users, projects, complianceMap, projectItemCounts,
+          users, projects, complianceMap, ownPartScores, projectItemCounts,
           guidelines: [...projectSpecificGuidelines, ...guidelines],
           checklistItems: [...projectSpecificItems, ...globalChecklistItems],
           loading: false,
@@ -600,7 +613,9 @@ export const useStore = create<StoreState>()(
   },
 
   submitForReview: async (projectId) => {
-    await db.submitForReview(projectId)
+    const outcome = await db.submitForReview(projectId)
+    // In a divided project, the project waits for the other parts.
+    if (outcome?.movedToReview === false) return
     set((state) => ({
       projects: state.projects.map((p) =>
         p.id === projectId
@@ -610,8 +625,8 @@ export const useStore = create<StoreState>()(
     }))
   },
 
-  reviewSubmission: async (projectId, approved, remarks) => {
-    await db.reviewSubmission(projectId, approved, remarks)
+  reviewSubmission: async (projectId, approved, remarks, sendBackTo) => {
+    await db.reviewSubmission(projectId, approved, remarks, ...(sendBackTo ? [sendBackTo] : []))
     set((state) => ({
       projects: state.projects.map((p) =>
         p.id === projectId
@@ -698,7 +713,6 @@ export const useStore = create<StoreState>()(
   saveFindings: async (projectId, itemId, findings) => {
     const { currentUserId } = get()
     await db.saveAuditFindings(projectId, itemId, currentUserId, findings)
-    const isTheAis = answerFor(get().allResponses[rkey(projectId, itemId)] ?? [], currentUserId)?.filledByAi === true
     get().takeOverAnswer(projectId, itemId)
     set((state) => {
       const key = rkey(projectId, itemId)
@@ -707,7 +721,7 @@ export const useStore = create<StoreState>()(
       const rows = state.allResponses[key]
       return {
         responses: { ...state.responses, [key]: { ...existing, findings } },
-        ...(isTheAis && rows ? { allResponses: { ...state.allResponses, [key]: rows.map((r) => (isOwn(r, currentUserId) ? { ...r, findings } : r)) } } : {}),
+        ...(rows ? { allResponses: { ...state.allResponses, [key]: rows.map((r) => (isOwn(r, currentUserId) ? { ...r, findings } : r)) } } : {}),
       }
     })
   },
@@ -759,7 +773,7 @@ export const useStore = create<StoreState>()(
         updatedAt: new Date().toISOString().split('T')[0],
       }
       const updatedRows = [...othersThan(existingRows, currentUserId), myRow]
-      const reconciled = reconcileResponse(updatedRows, state.resolutions[key]?.status)
+      const reconciled = reconcileResponse(updatedRows, standingStatus(state.resolutions[key]))
       return {
         allResponses: { ...state.allResponses, [key]: updatedRows },
         responses: reconciled ? { ...state.responses, [key]: reconciled } : state.responses,

@@ -180,3 +180,31 @@ describe('ReportsPage provenance badges', () => {
     })
   })
 })
+
+describe('ReportsPage of a divided project', () => {
+  const failing = async () => {
+    getSuggestions.mockResolvedValue(reply([]))
+    const { container } = render(<MemoryRouter><ReportsPage /></MemoryRouter>)
+    await userEvent.click(await screen.findByRole('button', { name: /Proj/ }))
+    await screen.findAllByText('Needs a contact')
+    return screenPane(container)
+  }
+
+  it('leaves out answers that do not count', async () => {
+    vi.mocked(db.fetchAuditResults).mockResolvedValue([{ ...result('i1', 'non_compliant'), counts: false }, result('i2', 'partially')] as never)
+    expect((await failing()).queryByText('Needs a policy')).toBeNull()
+  })
+
+  it('does not use a final answer that needs another look', async () => {
+    vi.mocked(db.fetchAuditResults).mockResolvedValue([result('i1', 'non_compliant'), result('i2', 'partially')] as never)
+    vi.mocked(db.fetchResolutions).mockResolvedValue([{ itemId: 'i1', resolvedStatus: 'compliant', notes: '', lookAgain: true }] as never)
+    expect((await failing()).getByText('Needs a policy')).toBeInTheDocument()
+  })
+
+  it("says that a score is only the auditor's own part", async () => {
+    vi.mocked(db.fetchAuditReports).mockResolvedValue([{ ...REPORT, ownPart: true }] as never)
+    await failing()
+    expect(screen.getByText('Your part')).toBeInTheDocument()
+    expect(screen.getByText('Score of your part')).toBeInTheDocument()
+  })
+})

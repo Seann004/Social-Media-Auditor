@@ -118,6 +118,29 @@ describe('what a person is sent', () => {
   })
 })
 
+describe('which answers count', () => {
+  beforeEach(() => { tables.Audit_Result = [answer(P, PI1, U.aud, 'compliant'), answer(P, PI1, U.aud2, 'non_compliant'), answer(P, PI3, U.aud2, 'compliant')] })
+  const marks = async (who: string) => Object.fromEntries((await get(who, 'results')).body.map((r: any) => [`${r.itemId}|${r.userId}`, r.counts ?? true]))
+
+  it('marks the answers of auditors who are not on the item', async () => {
+    divide({ [U.aud]: [PI1] })
+    const before = await marks(as.head)
+    expect(before[`${PI1}|${U.aud}`]).toBe(true)
+    expect(Object.entries(before).filter(([key]) => key !== `${PI1}|${U.aud}`).every(([, counts]) => counts === false)).toBe(true)
+  })
+
+  it('marks them after approval for an auditor too', async () => {
+    divide({ [U.aud]: [PI1] })
+    project().submissionStatus = 'approved'
+    expect(Object.values(await marks(as.aud))).toContain(false)
+  })
+
+  it('marks nothing in an undivided project', async () => {
+    Object.assign(project(), { workDivided: false })
+    expect(Object.values(await marks(as.head))).not.toContain(false)
+  })
+})
+
 describe('linked items', () => {
   const PI4 = id(46)
   beforeEach(() => {

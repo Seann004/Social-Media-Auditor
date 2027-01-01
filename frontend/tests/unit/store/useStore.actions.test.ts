@@ -588,3 +588,64 @@ describe('reloadLibraryGuideline', () => {
     expect(guidelines.map((g) => [g.id, g.categories])).toEqual([['g1', ['New']], ['g2', []]])
   })
 })
+
+describe('a divided project', () => {
+  const aside = { notCounted: true } as const
+
+  it('leaves out answers that do not count', () => {
+    const rows = [resp('i1', 'compliant', { auditorId: 'u2' }), resp('i1', 'non_compliant', { auditorId: 'u3', ...aside })]
+    expect(reconcileResponse(rows)?.status).toBe('compliant')
+    expect(reconcileResponse([resp('i1', 'compliant', aside)])).toBeUndefined()
+  })
+
+  it('makes an answer of the AI count once the auditor takes it over', () => {
+    const filled = resp('i1', 'compliant', { auditorId: 'head', filledByAi: true, ...aside })
+    useStore.setState({ currentUserId: 'u1', allResponses: { p1__i1: [filled] }, responses: {}, resolutions: {} } as never)
+    useStore.getState().takeOverAnswer('p1', 'i1')
+    expect(useStore.getState().responses.p1__i1).toMatchObject({ status: 'compliant', auditorId: 'u1' })
+  })
+
+  it('keeps the project open when other parts are still missing', async () => {
+    m(db.submitForReview).mockResolvedValue({ success: true, movedToReview: false, waitingFor: ['u2'], unassigned: 0 } as never)
+    useStore.setState({ projects: [project()] })
+    await useStore.getState().submitForReview('p1')
+    expect(useStore.getState().projects[0]).toMatchObject({ submissionStatus: 'not_submitted', status: 'in_progress' })
+  })
+
+  it('moves the project to review with the last part', async () => {
+    m(db.submitForReview).mockResolvedValue({ success: true, movedToReview: true, waitingFor: [], unassigned: 0 } as never)
+    useStore.setState({ projects: [project()] })
+    await useStore.getState().submitForReview('p1')
+    expect(useStore.getState().projects[0].submissionStatus).toBe('pending_review')
+  })
+
+  it('sends back only the parts that were chosen', async () => {
+    m(db.reviewSubmission).mockResolvedValue(undefined as never)
+    useStore.setState({ projects: [project({ submissionStatus: 'pending_review' })] })
+    await useStore.getState().reviewSubmission('p1', false, 'Look at 2.1', ['u2'])
+    expect(db.reviewSubmission).toHaveBeenCalledWith('p1', false, 'Look at 2.1', ['u2'])
+  })
+
+  it('no longer asks for another look once the final answer is given again', async () => {
+    m(db.resolveDisagreement).mockResolvedValue(undefined as never)
+    m(db.fetchProjectComplianceSummary).mockResolvedValue({})
+    useStore.setState({
+      currentUserId: 'head', responses: {}, allResponses: { p1__i1: [resp('i1', 'compliant')] },
+      resolutions: { p1__i1: { status: 'non_compliant', resolvedBy: 'head', resolvedAt: '2026-01-01', lookAgain: true } },
+    } as never)
+    await useStore.getState().resolveDisagreement('p1', 'i1', 'partially', '')
+    expect(useStore.getState().resolutions.p1__i1.lookAgain).toBeFalsy()
+    expect(useStore.getState().responses.p1__i1.status).toBe('partially')
+  })
+
+  it('remembers which scores are only the own part', async () => {
+    m(db.fetchAllUsers).mockResolvedValue([])
+    m(db.fetchGuidelines).mockResolvedValue([])
+    m(db.fetchLibraryItems).mockResolvedValue([])
+    m(db.fetchUserProjects).mockResolvedValue([dbProject('p1'), dbProject('p2')] as never)
+    m(db.fetchProjectComplianceSummary).mockResolvedValue({ p1: { percentage: 70, answered: 6, total: 6, ownPart: true }, p2: { percentage: 50, answered: 1, total: 2 } })
+    useStore.setState({ currentUserId: 'u1' })
+    await useStore.getState().initFromDb()
+    expect(useStore.getState().ownPartScores).toEqual({ p1: true, p2: false })
+  })
+})

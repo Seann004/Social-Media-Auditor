@@ -520,7 +520,7 @@ app.delete('/api/checklist/items/:id', requireAuth, requireRole('head_auditor'),
 app.get('/api/projects/:id/results', requireAuth, requireProjectAccess('id'), async (req, res) => {
   try {
     const [view, results] = await Promise.all([readView(req.params.id, req.user!.userId), db.fetchAuditResults(req.params.id)])
-    res.json(view.answers(results))
+    res.json(view.results(results))
   } catch (error) {
     sendError(res, error)
   }

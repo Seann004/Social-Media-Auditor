@@ -60,6 +60,8 @@ export interface DbAuditResult {
   timeSubmitted: string
   /** An audit filled it in, and no auditor has kept or changed it yet. */
   filledByAi?: boolean
+  /** In a divided project, an answer that does not count: the item is not that person's, or the AI filled it in. */
+  counts?: false
 }
 
 export interface ItemEvidence {
@@ -104,6 +106,8 @@ export interface DbAuditReport {
   updatedAt: string
   dueDate: string | null
   scorePercentage: number | null
+  /** The score is of the reader's own part, not of the project. */
+  ownPart?: boolean
   guidelineIds: string[]
 }
 
@@ -202,6 +206,8 @@ export interface ProjectComplianceSummary {
   percentage: number
   answered: number
   total: number
+  /** The score is of the reader's own part, not of the project. */
+  ownPart?: boolean
 }
 
 export async function fetchProjectComplianceSummary(
@@ -231,6 +237,8 @@ export interface DbResolution {
   resolvedStatus: ChecklistItemStatus
   notes: string | null
   resolvedAt: string
+  /** An answer changed after it was given: it no longer stands until it is settled again. */
+  lookAgain?: boolean
 }
 
 export async function fetchResolutions(projectId: string): Promise<DbResolution[]> {
@@ -425,16 +433,27 @@ export async function upsertAuditResult(
   return res?.filledIn ?? []
 }
 
-export async function submitForReview(projectId: string): Promise<void> {
-  await request(`/projects/${projectId}/submit`, {
+/** What submitting did. In a project that is not divided, only `success`: everything is in. */
+export interface SubmitOutcome {
+  success: boolean
+  movedToReview?: boolean
+  /** Auditors whose part is still missing. */
+  waitingFor?: string[]
+  /** Items nobody is assigned to. */
+  unassigned?: number
+}
+
+export async function submitForReview(projectId: string): Promise<SubmitOutcome> {
+  return request<SubmitOutcome>(`/projects/${projectId}/submit`, {
     method: 'POST',
   })
 }
 
-export async function reviewSubmission(projectId: string, approved: boolean, remarks: string): Promise<void> {
+/** `sendBackTo`: whose part of a divided project opens again when it is not approved. */
+export async function reviewSubmission(projectId: string, approved: boolean, remarks: string, sendBackTo?: string[]): Promise<void> {
   await request(`/projects/${projectId}/review`, {
     method: 'POST',
-    body: JSON.stringify({ approved, remarks }),
+    body: JSON.stringify({ approved, remarks, sendBackTo }),
   })
 }
 
