@@ -179,8 +179,10 @@ export async function latestDecisionViews(
   repo: EvidenceRepository,
   projectId: string,
   known: readonly Suggestion[],
+  /** Which decisions the person may see: the latest of those is shown. */
+  maySee: (decision: Decision) => boolean = () => true,
 ): Promise<DecisionView[]> {
-  const latest = [...latestDecisionPerItem(await repo.listDecisions(projectId)).values()]
+  const latest = [...latestDecisionPerItem((await repo.listDecisions(projectId)).filter(maySee)).values()]
   const summaries = summariesWithin(known)
   const missing = [...new Set(latest.map((d) => d.suggestionId).filter((id) => !summaries.has(id)))]
   if (missing.length > 0) {

@@ -27,6 +27,29 @@ export function checkMayAnswer(work: ProjectWork, itemId: string, userId: string
   if (work.submittedBy.includes(userId)) throw new PartSubmittedError()
 }
 
+/** An auditor's own part of a project, for the AI checks they start. */
+export interface OwnPart {
+  /** Null: every item. */
+  itemIds: ReadonlySet<string> | null
+  /** Those of them that another auditor does too. */
+  sharedItemIds: ReadonlySet<string>
+  submitted: boolean
+  /** False until approval for an auditor of a divided project. */
+  seesWhole: boolean
+}
+
+export function ownPartOf(work: StoredWork | null, userId: string): OwnPart {
+  if (!work?.divided || userId === work.headAuditorId) return { itemIds: null, sharedItemIds: new Set(), submitted: false, seesWhole: true }
+  const itemIds = itemsFor(work, userId) ?? new Set<string>()
+  const others = work.assignments.filter((a) => a.userId !== userId && itemIds.has(a.itemId))
+  return {
+    itemIds,
+    sharedItemIds: new Set(others.map((a) => a.itemId)),
+    submitted: work.submittedBy.includes(userId),
+    seesWhole: work.submissionStatus === APPROVED,
+  }
+}
+
 /** What a person may be sent of a project. */
 export interface ProjectView {
   items<T extends { itemId: string }>(items: readonly T[]): T[]

@@ -4,6 +4,7 @@ import { isWindowInUse, WINDOW_OPEN } from './appSignInLive.js'
 import type { AssessItem } from './assess.js'
 import { APP_MAX_ITEMS_PER_RUN, APP_PROMPT_VERSION } from './config.js'
 import { lockReason, missingSetup, type SetupAccount } from './itemPlace.js'
+import { notOwnRefusal } from './ownPart.js'
 import { createUnderLock, NEEDS_CLAUDE, PROJECT_BUSY, type Prepared, type RunStartDeps, type StartOutcome } from './runStart.js'
 
 const WINDOW_OPEN_ELSEWHERE = 'A sign-in window is open on the project these test accounts belong to. Finish or cancel it there first.'
@@ -46,7 +47,7 @@ export async function startAppRun(deps: AppRunDeps, projectId: string, userId: s
   const locked = await lockSetup(deps, projectId)
   if (locked === null) return { ok: false, status: 409, error: PROJECT_BUSY }
   const { setup } = locked
-  const prepare = async (): Promise<Prepared> => {
+  const prepare = async (own: string[] | null): Promise<Prepared> => {
     if (deps.hasClaude === false) return refusal(NEEDS_CLAUDE, 409)
     const refused = await setupRefusal(deps, projectId, setup)
     if (refused !== null) return refused
@@ -56,6 +57,8 @@ export async function startAppRun(deps: AppRunDeps, projectId: string, userId: s
     const checklist = await deps.audit.listChecklistItems(projectId)
     const items = checklist.filter((i) => picked.has(i.id))
     if (items.length < picked.size) return refusal('One of the picked items is not on this checklist.')
+    const notOwn = notOwnRefusal(picked, own)
+    if (notOwn !== null) return { refusal: notOwn }
     const notReady = itemRefusal(items, setup?.accounts ?? [])
     if (notReady !== null) return notReady
     // Before the run is made, so that the project holding the accounts sees from its first moment on that they are in use.

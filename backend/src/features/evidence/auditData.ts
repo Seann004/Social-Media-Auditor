@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseAdmin } from '../../config/supabaseAdmin.js'
 import type { DbAuditResult, DbChecklistItem } from '../../services/dbService.js'
 import type { ChecklistItemStatus, SubmissionStatus } from '../../types/index.js'
+import type { OwnPart } from '../assignments/access.js'
 import { buildGroups, type GroupEdge } from '../../services/mappingGroups.js'
 import type { AssessItem } from './assess.js'
 import type { AnswerStatus } from './types.js'
@@ -47,6 +48,8 @@ export interface ApplyAnswerInput {
   addImages?: EvidenceImage[]
 }
 
+export type { OwnPart }
+
 export type ProjectAccess = 'head_auditor' | 'auditor'
 
 export interface ProjectInfo {
@@ -69,6 +72,8 @@ export interface AuditData {
   listDuplicateGroups?(projectId: string): Promise<string[][]>
   getProjectAccess(projectId: string, userId: string, role: string): Promise<ProjectAccess | null>
   getSubmissionStatus(projectId: string): Promise<SubmissionStatus | null>
+  /** What of the project this person does. Optional: without it every person has every item. */
+  getOwnPart?(projectId: string, userId: string): Promise<OwnPart>
   /** Moves a draft project to "in progress". Any other stays as it is. */
   activateProject(projectId: string): Promise<void>
   /** Saves the answer of this auditor. No other auditor's answer to the item is read or changed. */
@@ -266,6 +271,12 @@ export function createAuditData(opts: AuditDataOptions = {}): AuditData {
         .maybeSingle()
       if (error) throw new Error(`Could not read the submission status: ${error.message}`)
       return data ? ((data as { submissionStatus: SubmissionStatus }).submissionStatus ?? null) : null
+    },
+
+    async getOwnPart(projectId, userId) {
+      // Loaded on first use, as the database service is.
+      const { readOwnPart } = await import('../assignments/storedAccess.js')
+      return readOwnPart(projectId, userId)
     },
 
     async applyAnswer(input) {
