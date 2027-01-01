@@ -1,5 +1,5 @@
 import type { Page } from 'playwright'
-import { cardHoverPoint, chooseOption, DEAD_WORLD_ERROR, elementPoint, focusElement, focusMenuOpener, followLink, hoverPoint, markSecretField, opensNewTab, type Point } from './appRead.js'
+import { cardHoverPoint, chooseOption, DEAD_WORLD_ERROR, didOpen, elementPoint, focusElement, focusOpener, followLink, hoverPoint, markSecretField, opensNewTab, type Point } from './appRead.js'
 import type { AppAction, AppSource, TestAccount } from './appTypes.js'
 import { gotoGuarded } from './browser.js'
 import { APP_ACTION_TIMEOUT_MS, APP_HOVER_SETTLE_MS, APP_MIN_SECRET_CHARS } from './config.js'
@@ -52,8 +52,8 @@ export const PRESSED_BY_KEYBOARD = 'Pressed by keyboard, as the button was cover
 
 /**
  * Clicks the element where a person would: at once when nothing covers it; else after resting the mouse on it, then on the card it
- * sits on (a video shows its controls when hovered). A menu button still covered is pressed by keyboard, as a keyboard user would;
- * any other covered control is not pressed. The safety rules judged the control before this, however it is pressed.
+ * sits on (a video shows its controls when hovered). A menu button or a tab still covered (a notice may stay on top of it) is pressed by
+ * keyboard, as a keyboard user would; any other covered control is not pressed, nor is the notice's own button. The safety rules judged the control before this, however it is pressed.
  */
 async function clickElement(env: ActionEnv, ref: string, done: string): Promise<ActionResult> {
   const point =
@@ -62,9 +62,16 @@ async function clickElement(env: ActionEnv, ref: string, done: string): Promise<
     await env.page.mouse.click(point.x, point.y)
     return ok(done)
   }
-  if (!(await focusMenuOpener(requireWorld(env), ref))) return fail(COVERED)
+  const world = requireWorld(env)
+  if (!(await focusOpener(world, ref))) return fail(COVERED)
   await env.page.keyboard.press('Enter')
-  return ok(PRESSED_BY_KEYBOARD)
+  await new Promise((resolve) => setTimeout(resolve, APP_HOVER_SETTLE_MS))
+  // Only this element could take the key, so a page that is gone by now was left by it.
+  const hasOpened = await didOpen(world).catch((err: unknown) => {
+    if (isPageChanged(err)) return true
+    throw err
+  })
+  return hasOpened ? ok(PRESSED_BY_KEYBOARD) : fail(COVERED)
 }
 
 /** Rests the mouse at `where` once, as a person would, for pages that show a control only on hover; then checks again. */

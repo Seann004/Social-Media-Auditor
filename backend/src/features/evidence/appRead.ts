@@ -127,9 +127,17 @@ export async function cardHoverPoint(world: IsolatedWorld, ref: string): Promise
   return pointSchema.parse(await world.evaluate(call('cardPoint', ref)))
 }
 
-/** Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section. False otherwise. */
-export async function focusMenuOpener(world: IsolatedWorld, ref: string): Promise<boolean> {
-  return z.boolean().parse(await world.evaluate(call('focusMenuOpener', ref)))
+/**
+ * Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section. False otherwise.
+ * The next Enter then reaches this element or nothing (see didOpen).
+ */
+export async function focusOpener(world: IsolatedWorld, ref: string): Promise<boolean> {
+  return z.boolean().parse(await world.evaluate(call('focusOpener', ref)))
+}
+
+/** Whether the Enter pressed after focusOpener opened its element. */
+export async function didOpen(world: IsolatedWorld): Promise<boolean> {
+  return z.boolean().parse(await world.evaluate(call('didOpen')))
 }
 
 /** False when the ref is stale or the element would not take the focus. */

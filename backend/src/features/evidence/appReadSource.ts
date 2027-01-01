@@ -642,19 +642,49 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? { x, y } : null
   }
 
-  // Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section: such a press shows
-  // more choices and changes nothing. Any other covered control stays unpressed.
-  const focusMenuOpener = (ref) => {
+  // Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section, a tab included: such a
+  // press shows more and changes nothing. Any other covered control stays unpressed. The next Enter reaches this element or
+  // nothing: a notice that takes the focus meanwhile never gets it, as its button may agree to something.
+  let awaited = null
+  const focusOpener = (ref) => {
     const entry = live(ref)
     if (!entry) return false
+    const isTab = clean(dom.getAttribute(entry.el, 'role')).toLowerCase() === 'tab'
     const popup = clean(dom.getAttribute(entry.el, 'aria-haspopup')).toLowerCase()
     const opensMore = (popup !== '' && popup !== 'false') || dom.getAttribute(entry.el, 'aria-expanded') !== null
     const editable =
       dom.matches(entry.el, 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [type="submit"], form *') ||
       ['textbox', 'combobox', 'searchbox'].includes(clean(dom.getAttribute(entry.el, 'role')).toLowerCase())
-    if (!opensMore || editable) return false
+    if ((!opensMore && !isTab) || editable) return false
     dom.focus(entry.el)
-    return dom.activeElement(document) === entry.el
+    if (dom.activeElement(document) !== entry.el) return false
+    awaited?.stop()
+    const onKey = (event) => {
+      if (event.key !== 'Enter') return
+      press.stop()
+      press.landed = event.composedPath()[0] === entry.el
+      if (press.landed) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    // Enter is sure to press a real button or link. Another tab shows it only by being selected afterwards.
+    const press = { el: entry.el, landed: false, isSure: !isTab || dom.matches(entry.el, 'button, a[href]'), stop: () => removeEventListener('keydown', onKey, true) }
+    addEventListener('keydown', onKey, true)
+    awaited = press
+    return true
+  }
+
+  // Whether the Enter that focusOpener waited for opened its element. One that the page drew again counts by its name.
+  const didOpen = () => {
+    const press = awaited
+    awaited = null
+    press?.stop()
+    if (!press || !press.landed) return false
+    const isSelected = (el) => dom.getAttribute(el, 'aria-selected') === 'true'
+    if (press.isSure || isSelected(press.el)) return true
+    if (dom.isConnected(press.el)) return false
+    const name = clean(dom.textContent(press.el))
+    return name !== '' && Array.from(dom.querySelectorAll(document, '[role="tab"]')).some((el) => isSelected(el) && clean(dom.textContent(el)) === name)
   }
 
   const focus = (ref) => {
@@ -761,5 +791,5 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return painted.length
   }
 
-  globalThis.__evidenceApp = { read, point, hoverPoint, cardPoint, focus, focusMenuOpener, choose, follow, opensNewTab, markSecret, mask, unmask }
+  globalThis.__evidenceApp = { read, point, hoverPoint, cardPoint, focus, focusOpener, didOpen, choose, follow, opensNewTab, markSecret, mask, unmask }
 })()`

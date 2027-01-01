@@ -299,6 +299,64 @@ describe('actions', () => {
     expect(await session.page.textContent('#status')).toBe('')
   })
 
+  it.each([
+    ['a real button', 'Account'],
+    ['one that says it was opened', 'Ads'],
+    ['one that is drawn again as it opens', 'Family'],
+  ])('a tab that a notice covers is opened by keyboard: %s', async (_kind, name) => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-tabs`)
+
+    expect(await onControl(session, 'tab', name, 'click')).toEqual({ ok: true, detail: PRESSED_BY_KEYBOARD })
+
+    expect(await session.page.textContent('#status')).toBe(`${name} open`)
+  })
+
+  it('a covered tab that loads another page is opened by keyboard', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-tabs`)
+
+    expect(await onControl(session, 'tab', 'Screen time', 'click')).toEqual({ ok: true, detail: PRESSED_BY_KEYBOARD })
+
+    await vi.waitFor(() => expect(new URL(session.page.url()).pathname).toBe('/explore'))
+  })
+
+  it.each(['Account', 'Ads'])("never presses the button of a notice that takes the focus from the tab: %s", async (name) => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-tabs?grabs=1`)
+
+    expect(await onControl(session, 'tab', name, 'click')).toEqual({ ok: false, detail: COVERED })
+
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await session.page.textContent('#status')).toBe('')
+  })
+
+  it("never presses it when the focus is taken between SafetyAudit's look and its key", async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-tabs`)
+    const { ref } = find(await session.read(), 'tab', 'Account')
+    const press = session.page.keyboard.press.bind(session.page.keyboard)
+    vi.spyOn(session.page.keyboard, 'press').mockImplementationOnce(async (key) => {
+      await session.page.focus('#agree')
+      await press(key)
+    })
+
+    expect(await session.execute({ type: 'click', ref })).toEqual({ ok: false, detail: COVERED })
+    expect(await session.page.textContent('#status')).toBe('')
+    // The block is only for that one key.
+    await session.page.keyboard.press('Enter')
+    expect(await session.page.textContent('#status')).toBe('Terms agreed open')
+  })
+
+  it('a covered tab that does not answer the keyboard is not said to be opened', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-tabs`)
+
+    expect(await onControl(session, 'tab', 'Statistics', 'click')).toEqual({ ok: false, detail: COVERED })
+
+    expect(await session.page.textContent('#status')).toBe('')
+  })
+
   it('a button gone from the page still fails as covered after every try', async () => {
     const session = await teenSignedIn()
     await session.gotoInApp(`${world.social.url}/covered-card?stuck=1`)

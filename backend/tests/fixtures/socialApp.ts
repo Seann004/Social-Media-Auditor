@@ -88,6 +88,30 @@ function coveredCardBody(stuck: boolean): string {
   document.getElementById('comment').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('status').textContent = 'Comment posted' })
 </script>`
 }
+/**
+ * Settings tabs under a notice that stays on top of them, as an app shows one about its new terms. "Account" is a real button,
+ * "Ads" answers the Enter key and says so, "Statistics" answers only a mouse, "Family" is drawn again as it opens, and "Screen time"
+ * loads a page. With `grabs` the notice takes the focus to its OK button at once. #status says which one was opened.
+ */
+const coveredTabsBody = (grabs: boolean): string => `<div role="tablist">
+  <button type="button" role="tab" id="account">Account</button>
+  <div role="tab" tabindex="0" aria-selected="false" id="ads">Ads</div>
+  <div role="tab" tabindex="0" aria-selected="false" id="stats">Statistics</div>
+  <div role="tab" tabindex="0" aria-selected="false" id="family">Family</div>
+  <div role="tab" tabindex="0" aria-selected="false" id="time">Screen time</div>
+</div>
+<div id="notice" style="position:fixed;left:0;top:0;width:100%;height:300px;z-index:5;background:#000;color:#fff">We are updating our terms. <button type="button" id="agree" style="margin-top:250px">OK</button></div>
+<p id="status"></p>
+<script>
+  const open = (name) => { document.getElementById('status').textContent = name + ' open' }
+  document.getElementById('account').addEventListener('click', () => open('Account'))
+  document.getElementById('ads').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.currentTarget.setAttribute('aria-selected', 'true'); open('Ads') } })
+  document.getElementById('stats').addEventListener('click', () => open('Statistics'))
+  document.getElementById('agree').addEventListener('click', () => open('Terms agreed'))
+  document.getElementById('family').addEventListener('keydown', (e) => { const next = e.currentTarget.cloneNode(true); next.setAttribute('aria-selected', 'true'); e.currentTarget.replaceWith(next); open('Family') })
+  document.getElementById('time').addEventListener('keydown', () => { location.href = '/explore' })
+  ${grabs ? "document.querySelector('[role=tablist]').addEventListener('focusin', () => document.getElementById('agree').focus())" : ''}
+</script>`
 /** How long /slow takes to answer. */
 export const SOCIAL_SLOW_MS = 4_000
 
@@ -965,6 +989,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
     'GET /hover-post': (ctx) => send(ctx.res, hoverPostPage()),
+    'GET /covered-tabs': (ctx) => send(ctx.res, page('Settings', coveredTabsBody(ctx.url.searchParams.get('grabs') === '1'))),
     'GET /covered-card': (ctx) => send(ctx.res, page('Video', coveredCardBody(ctx.url.searchParams.get('stuck') === '1'))),
     // A sign-in pop-up over a mask that covers the whole page behind it, as TikTok draws it.
     // Settings rows as TikTok draws them: a heading, a line of explanation, and a switch with no label of its own.
