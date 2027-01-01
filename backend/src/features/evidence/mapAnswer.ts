@@ -8,7 +8,8 @@ import { APP_NO_STEPS_REASON, confirmClaims, STEP_LINE_POSITION, unprovenRule, t
 import { dayOf } from './dayOf.js'
 import { stepsOfWalks } from './appLibrary.js'
 import { readMapPages, withoutNames, type AppMap, type MapPage } from './appMap.js'
-import { SETTINGS_SWEEP_DONE } from './appSteps.js'
+import { isQuoteVerified } from './quotes.js'
+import { pathOf, SETTINGS_SWEEP_DONE } from './appSteps.js'
 import type { AgentAccount, AppStep, StoppedBy } from './appTypes.js'
 import type { AssessedItem, AssessItem } from './assess.js'
 import type { ClaimRests, QuoteAccount } from './claimCheck.js'
@@ -178,6 +179,26 @@ interface Found {
 
 const notHigh = (confidence: AssessedItem['confidence']): AssessedItem['confidence'] => (confidence === 'high' ? 'medium' : confidence)
 
+const MIN_TELLING_CHARS = 30
+
+/** The quotes, each moved from a page of an earlier visit to the newest saved screen of that account that says the same, if one does. */
+function onNewestPages(quotes: AssessedItem['quotes'], map: AppMap, sent: readonly Passage[]): AssessedItem['quotes'] {
+  const pageOf = new Map(map.pages.map((p) => [p.pageId, p]))
+  const passageOf = new Map(sent.map((p) => [p.id, p]))
+  return quotes.map((quote) => {
+    const from = passageOf.get(quote.passageId ?? '')
+    const older = pageOf.get(from?.pageId ?? '')
+    if (older?.otherVisit !== true) return quote
+    // A few words (such as Who can see this) may stand in another section too.
+    const isTelling = quote.text.trim().length >= MIN_TELLING_CHARS
+    const newest = sent.find((p) => {
+      const page = pageOf.get(p.pageId)
+      return page?.kind === 'screen' && page.otherVisit !== true && page.lookedOnly !== true && page.account === older.account && pathOf(page.url) === pathOf(older.url) && (isTelling ? isQuoteVerified(quote.text, p.text) : p.text === from?.text)
+    })
+    return newest === undefined ? quote : { ...quote, passageId: newest.id }
+  })
+}
+
 /** For an answer that the newest saved visit didn't show. */
 const shownEarlier = ({ savedAt }: MapPage): string => `The app showed this on an earlier visit (${dayOf(savedAt)}), and not on the newest saved one.`
 
@@ -289,7 +310,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     takesCloseUp: (p) => p.position !== STEP_LINE_POSITION,
     defaultItem: (itemId) => itemId === item.id && isAboutDefault(`${item.name ?? ''} ${item.text}`),
   }
-  const quotes = answer.reply.quotes.map((q) => ({ passageId: book.passageOf.get(q.passageId)?.id ?? null, text: q.text }))
+  const quotes = onNewestPages(answer.reply.quotes.map((q) => ({ passageId: book.passageOf.get(q.passageId)?.id ?? null, text: q.text })), map, selected)
   const found = findingOf(input, book, answer, quotes, asked, reading.leftOut)
   const results = await confirmClaims(ctx, item, [assessedOf(input, answer.reply, quotes, found)], meter, accountsOf(input), { rests: found.rests, ...(found.jpegs.length === 0 ? {} : { pictures: found.jpegs }) })
 

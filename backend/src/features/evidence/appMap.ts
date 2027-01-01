@@ -12,7 +12,9 @@ import { pagesOf } from './appRunSetup.js'
 import { isFullSweep, pathOf } from './appSteps.js'
 import type { AppStep, TestAccount } from './appTypes.js'
 import { estimateTokens, type AssessItem } from './assess.js'
-import { clicksFromStart } from './pageClicks.js'
+import { LOOKED_ONLY } from './appLookOnly.js'
+import { pageAddressOrNone } from './pageAddress.js'
+import { clicksFromStart, clicksToLinked } from './pageClicks.js'
 import { queryOf } from './runnerAssess.js'
 import { endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { PageSummary, Passage } from './types.js'
@@ -33,6 +35,8 @@ export interface MapPage {
   clicks?: number
   /** The app showed the page like this on another visit, and differently on the newest. */
   otherVisit?: boolean
+  /** A deletion or download screen that was read while everything the app tried to send was stopped. */
+  lookedOnly?: boolean
 }
 
 /** SafetyAudit's own record that it opened every settings section of an account. */
@@ -83,13 +87,16 @@ async function screenPages(ctx: RunCtx, memory: AuditMemory): Promise<MapPage[]>
   const passagesOf = (pageId: string): Passage[] => (memory.passages.get(pageId) ?? []).filter((p) => p.position !== STEP_LINE_POSITION)
   const rankable = [...accountOf].map(([pageId, account]) => ({ pageId, accountKey: account ?? '', passages: passagesOf(pageId) }))
   const ofOtherVisits = new Set(memory.screens.walks.flatMap((w) => w.otherVisits.map((s) => s.pageId)))
+  const lookedOnly = new Set(steps.filter((s) => s.line.includes(LOOKED_ONLY)).map((s) => s.pageId))
   return withoutChrome(rankable).map(({ pageId, passages }) => {
-    const page = pageOf(summaries.get(pageId), pageId, { kind: 'screen', account: accountOf.get(pageId) ?? null, passages })
+    const saved = pageOf(summaries.get(pageId), pageId, { kind: 'screen', account: accountOf.get(pageId) ?? null, passages })
+    const page = lookedOnly.has(pageId) ? { ...saved, lookedOnly: true } : saved
     return ofOtherVisits.has(pageId) ? { ...page, otherVisit: true } : page
   })
 }
 
-async function publicPages(ctx: RunCtx, { help, outdated }: AuditMemory): Promise<MapPage[]> {
+/** With every address of each page: the one it was linked at may have sent on to another. */
+async function publicPages(ctx: RunCtx, { help, outdated }: AuditMemory): Promise<{ page: MapPage; addresses: string[] }[]> {
   const ids = [...new Set((help?.sources ?? []).flatMap((s) => [...s.pageIds]))].filter((id) => !outdated?.has(id))
   if (ids.length === 0) return []
   const { repo } = ctx.deps
@@ -98,7 +105,7 @@ async function publicPages(ctx: RunCtx, { help, outdated }: AuditMemory): Promis
   const summaryOf = new Map(summaries.map((s) => [s.id, s]))
   return ids.map((id) => {
     const page = pageOf(summaryOf.get(id), id, { kind: 'help', account: null, passages: byPage.get(id) ?? [] })
-    return { ...page, kind: officialKind(page.url) }
+    return { page: { ...page, kind: officialKind(page.url) }, addresses: [summaryOf.get(id)?.url, summaryOf.get(id)?.finalUrl].flatMap((a) => a ?? []) }
   })
 }
 
@@ -108,15 +115,21 @@ function sweepsOf(memory: AuditMemory): Sweep[] {
     .flatMap((s) => (memory.passages.get(s.pageId as string) ?? []).filter((p) => p.position === STEP_LINE_POSITION).map((passage) => ({ account: s.accountLabel, passage })))
 }
 
-/** How many clicks each saved screen is from the start, by page id. Without them the pages still answer the item, so a failure only leaves them out. */
-async function clicksOf(ctx: RunCtx, memory: AuditMemory): Promise<Map<string, number>> {
+interface Clicks {
+  /** To each saved screen, by page id. */
+  screens: ReadonlyMap<string, number>
+  /** To each address that a saved screen links to. */
+  linked: ReadonlyMap<string, number>
+}
+
+/** How many clicks each page is from the start. Without them the pages still answer the item, so a failure only leaves them out. */
+async function clicksOf(ctx: RunCtx, memory: AuditMemory): Promise<Clicks> {
   const steps = screensOf(memory).filter((s) => !isFullSweep(s))
   try {
     const [summaries, outlines] = await Promise.all([pagesOf(ctx, steps), ctx.deps.repo.getPageOutlines(steps.flatMap((s) => s.pageId ?? []))])
     // A walk begins by opening the app afresh. A later switch takes an account up again wherever it had been left.
     const starts = new Set(memory.screens.walks.map((w) => w.steps[0]).filter((s) => s?.action.type === 'switch_account'))
-    return clicksFromStart(
-      steps.map((step) => ({
+    const recorded = steps.map((step) => ({
         runId: step.runId,
         itemId: step.itemId,
         position: step.position,
@@ -127,22 +140,27 @@ async function clicksOf(ctx: RunCtx, memory: AuditMemory): Promise<Map<string, n
         action: step.action,
         done: step.outcome === 'done',
         outline: outlines[step.pageId as string] ?? '',
-      })),
-    )
+    }))
+    const screensAt = clicksFromStart(recorded)
+    return { screens: screensAt, linked: clicksToLinked(recorded, screensAt) }
   } catch (err) {
     await endIfRunGone(ctx)
     logRunProblem(ctx, 'Could not count the clicks to the saved pages', err)
-    return new Map()
+    return { screens: new Map(), linked: new Map() }
   }
 }
 
 async function gather(ctx: RunCtx, memory: AuditMemory): Promise<AppMap> {
   const [screens, others, clicks] = await Promise.all([screenPages(ctx, memory), publicPages(ctx, memory), clicksOf(ctx, memory)])
   const counted = screens.map((page) => {
-    const count = clicks.get(page.pageId)
+    const count = clicks.screens.get(page.pageId)
     return count === undefined ? page : { ...page, clicks: count }
   })
-  return { pages: withoutRepeats([...counted, ...others]), sweeps: sweepsOf(memory) }
+  const linked = others.map(({ page, addresses }) => {
+    const counts = addresses.flatMap((a) => clicks.linked.get(pageAddressOrNone(a)) ?? [])
+    return counts.length === 0 ? page : { ...page, clicks: Math.min(...counts) }
+  })
+  return { pages: withoutRepeats([...counted, ...linked]), sweeps: sweepsOf(memory) }
 }
 
 /** The map of each memory that is still in use: items that know the same are answered from the same map. */

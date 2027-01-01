@@ -9,6 +9,8 @@ import type { AppRepository } from './appRepository.js'
 import { isLogInPage, isVisitorsPage, looksLikeVisitorsPage, showsSignInForm, type PasswordGate } from './appConnection.js'
 import { ensureSignedIn } from './appConnectionCheck.js'
 import { besidePasswordField, isCredentialField, SIGN_IN_CONTROL, saysSignInLockedOut, sendsSignIn, signInButtonOf } from './appFields.js'
+import { canOnlyLook } from './browser.js'
+import { dataRightsIn, LOOKED_ONLY, nextInLook } from './appLookOnly.js'
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
@@ -36,7 +38,7 @@ import {
 } from './appSteps.js'
 import type { AgentAccount, AppAction, AppChange, AppElement, AppSource, AppStep, AppView, StoppedBy } from './appTypes.js'
 import type { AssessItem } from './assess.js'
-import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_HELP_SEARCHES, APP_MAX_SIGN_IN_STEPS, APP_TOUR_MAX_SECTIONS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, APP_UNREADABLE_REPLIES_BEFORE_STOP, SECOND_LOOK_MS } from './config.js'
+import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_HELP_SEARCHES, APP_MAX_SIGN_IN_STEPS, APP_TOUR_MAX_SECTIONS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, LOOK_MAX_READ_ON, APP_UNREADABLE_REPLIES_BEFORE_STOP, SECOND_LOOK_MS } from './config.js'
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import type { TokenMeter } from './runnerAssess.js'
 import type { StopReason } from './runnerFinish.js'
@@ -99,6 +101,8 @@ export interface CheckInput {
    * paths the account has seen or tried so far. Each is opened as the walk opens a page, with what it leads to in the settings.
    */
   pagesAfterWalk?: (opened: ReadonlySet<string>) => readonly string[]
+  /** Whether each account's deletion and data-download screens are read last, without sending anything (see appLookOnly.ts). */
+  looksAtDataRights?: boolean
 }
 
 export interface CheckDeps {
@@ -298,6 +302,10 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let sweptAccounts: ReadonlySet<string> = new Set()
   /** The sweep's last click opened a pop-up section, which may still cover the page. */
   let sweptPopup = false
+  /** The settings walk is done and written down: running out of time after it costs only what comes after. */
+  let isWalkOver = false
+  /** The way to the deletion and download screens (key to its name and page), noted during the walk. */
+  let dataRights: ReadonlyMap<string, { name: string; url: string }> = new Map()
   /** The block page that stopped the check, once one did. */
   let blockedAt: { url: string; detail: string } | null = null
   /** Per link outside the settings area, the settings pages (paths) that showed it: on two, it is a menu entry. */
@@ -460,7 +468,11 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     // A link whose name sounds destructive is never opened by the sweep, but it is named as skipped. A settings section that only
     // speaks of removing content ("Automated post deletion") is opened to be read, when its address opens: the rules refuse any click
     // on it. A family or wellbeing link outside settings gets no such exception.
-    if (!visitors) noteSettingsTabs(at)
+    if (!visitors) {
+      noteSettingsTabs(at)
+      const ways = dataRightsIn(at).map((el) => [accountKey(el.name.trim().toLowerCase()), { name: el.name, url: at.url }] as const)
+      dataRights = new Map([...ways, ...dataRights])
+    }
     const found = [...inSettings.map((el) => ({ el, section: true })), ...places.map((el) => ({ el, section: false }))].filter(({ el }) => el.href !== null)
     if (found.length === 0) return
     const next = new Map(settingsLinks)
@@ -1064,6 +1076,62 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     await walkSections()
   }
 
+  /** Presses a control of a page that is only looked at, and records what it showed. False when it can't go on from there. */
+  async function pressInLook(current: AppSession, el: AppElement): Promise<boolean> {
+    const before = view
+    const action: AppAction = { type: 'click', ref: el.ref }
+    const result = await current.execute(action)
+    view = await readView()
+    const asksProof = view !== null && detectBlock(view) !== null
+    const isNew = result.ok && !asksProof && view !== null && (before === null || readingOf(before) !== readingOf(view))
+    const shown = isNew ? view : null
+    const detail = !result.ok ? result.detail : asksProof ? 'The app asked for a check here, so it was read no further.' : `${LOOKED_ONLY}.`
+    await record({ action, outcome: result.ok && !asksProof ? 'done' : 'failed', detail, refusalReason: null, view: shown, describedOn: before, screenshot: shown === null ? null : await shoot() })
+    return isNew
+  }
+
+  /** Opens the settings again and presses the way to one deletion or download flow, then Continue as far as that leads. */
+  async function lookThrough(current: AppSession, way: { name: string; url: string }): Promise<void> {
+    await current.gotoInApp(way.url)
+    view = await readView()
+    const el = view === null || detectBlock(view) !== null ? undefined : dataRightsIn(view).find(({ name }) => name === way.name)
+    if (el === undefined) return
+    // A step of its own: the clicks to these screens are counted from the page before them.
+    await record({ action: { type: 'open_link', url: way.url }, outcome: 'done', detail: '', refusalReason: null, view, screenshot: await shoot() })
+    await current.lookOnly(async () => {
+      let isNew = await pressInLook(current, el)
+      for (let pressed = 0; isNew && pressed < LOOK_MAX_READ_ON && !signal.aborted; pressed += 1) {
+        const next = view === null ? null : nextInLook(view)
+        if (next === null) return
+        isNew = await pressInLook(current, next)
+      }
+    })
+  }
+
+  /** Reads the account's deletion and download screens. What goes wrong here never costs the walk before it. */
+  async function lookAtDataRights(who: AgentAccount): Promise<void> {
+    const ways = [...dataRights].filter(([key]) => key.startsWith(accountKey(''))).map(([, way]) => way)
+    if (ways.length === 0 || signal.aborted) return
+    isWalkOver = true
+    const wasSignedInBefore = pool.isSignedIn(who.id)
+    // As the walk left it, before screens that may ask for the password.
+    await pool.saveSignIns()
+    for (const way of ways) {
+      const current = session()
+      if (signal.aborted || current === null) return
+      try {
+        await lookThrough(current, way)
+      } catch (err) {
+        console.error(`[appCheck] run ${input.run.id}: could not read the deletion or download screens of ${who.label}`, err instanceof Error ? err.name : 'error')
+      }
+      // A screen that asks for the password again was taken for the log-in. Whether the app really signed the account out, its settings tell.
+      pool.noteSignedIn(who.id, wasSignedInBefore)
+      const reopened = await current.gotoInApp(way.url).then(({ blockedReason }) => blockedReason === null, () => false)
+      view = reopened ? await readView() : null
+      if (view === null || isLogInPage(view) || detectBlock(view) !== null) return
+    }
+  }
+
   /** Tours one account's settings: its sections are opened from the page in view, or else from the app's start page. */
   async function tourAccount(who: AgentAccount): Promise<void> {
     await switchAccount({ type: 'switch_account', account: who.label })
@@ -1085,6 +1153,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (await walkSections()) return
     await recordFullSweep()
     await openPagesAfterWalk()
+    if (input.looksAtDataRights === true && canOnlyLook()) await lookAtDataRights(who)
   }
 
   /** The settings tour (see `CheckInput.tour`): untouched accounts first. Its steps cost the AI none of its own. */
@@ -1108,7 +1177,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   if (input.tour === true && deps.autoOpenSettings === true) await runSettingsTour()
   if (blockedAt !== null) return outcome({ stoppedBy: blockedAt })
-  if (item === null || plan === null) return outcome(signal.aborted ? { stop: 'timeout' } : {})
+  if (item === null || plan === null) return outcome(signal.aborted && !isWalkOver ? { stop: 'timeout' } : {})
 
   if (plan.missingAccount !== null) {
     const detail = `This item ${plan.missingAccount}, and the project has none: the check goes on with the accounts it has.`

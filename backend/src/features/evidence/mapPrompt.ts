@@ -47,6 +47,7 @@ Rules:
 10. "holdsFromStart" is the label of a "help" or "policy" passage that you quote, when that quote says that what the item asks holds for its people without their doing anything: it is set so for them, or they don't have the feature or can't change it. What they may choose themselves doesn't. Otherwise null.
 11. Write "reason" for someone who sees only page titles: call a page by its title, never by its "page" or passage label.
 12. "otherVisit" marks a page as the app showed it on an earlier visit, at that time: the app shows this page in more than one version. What only that version shows counts like any other page. Where versions show the same setting differently, go by the page without the mark, else by the latest.
+13. "lookedOnly" marks a screen of the way to delete the account or download its data. SafetyAudit stopped everything the app tried to send there, and never pressed the last step. Use what the screen says; an error, an empty part or a missing next step there may come from that, so it proves nothing, and neither does how many steps were seen.
 
 ${PROOF_MODEL}
 
@@ -120,7 +121,7 @@ export function bookOf(map: AppMap, passages: readonly Passage[], { platform, ac
     const label = `S${pageOf.size + 1}`
     pageOf.set(label, page)
     const age = readingAgeOf(page)
-    return [{ page: label, kind: page.kind, title: withoutNames(page.title, names), address: withoutNames(pathOf(page.url), names), account: page.account, ...(age === null ? {} : { readingAge: age }), ...(page.clicks === undefined ? {} : { clicksFromStart: page.clicks }), ...(page.otherVisit === true ? { otherVisit: page.savedAt.slice(0, 16) } : {}), passages: sent.map(labelled) }]
+    return [{ page: label, kind: page.kind, title: withoutNames(page.title, names), address: withoutNames(pathOf(page.url), names), account: page.account, ...(age === null ? {} : { readingAge: age }), ...(page.lookedOnly === true ? { lookedOnly: true } : {}), ...(page.clicks === undefined ? {} : { clicksFromStart: page.clicks }), ...(page.otherVisit === true ? { otherVisit: page.savedAt.slice(0, 16) } : {}), passages: sent.map(labelled) }]
   })
   const records = map.sweeps.map(({ account, passage }) => ({ account, ...labelled(passage) }))
   const data = { platform, testAccounts: accounts.map(accountLine), pages, records }

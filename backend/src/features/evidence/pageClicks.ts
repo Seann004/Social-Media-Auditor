@@ -93,3 +93,17 @@ export function clicksFromStart(recorded: readonly ClickStep[]): Map<string, num
   }
   return clicksTo
 }
+
+/** The clicks to each address that a screen links to, counted on from that screen: for pages that are read without the app. */
+export function clicksToLinked(recorded: readonly ClickStep[], clicks: ReadonlyMap<string, number>): Map<string, number> {
+  const to = new Map<string, number>()
+  for (const { pageId, done, outline } of recorded) {
+    const here = clicks.get(pageId)
+    if (!done || here === undefined) continue
+    for (const line of outline.split('\n')) {
+      const address = pageAddressOrNone(linkOf(line) ?? '')
+      if (address !== '') to.set(address, Math.min(here + 1, to.get(address) ?? Infinity))
+    }
+  }
+  return to
+}

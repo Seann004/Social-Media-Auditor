@@ -22,6 +22,10 @@ export interface SavedPage {
   outcome?: AppStepOutcome
   /** What the step did. By default it opened the page. */
   action?: AppAction
+  /** What the step's line says at its end. */
+  note?: string
+  /** Where its address sent the browser on to. */
+  movedTo?: string
 }
 
 export const SAVED_APP = 'https://www.app.test'
@@ -56,12 +60,12 @@ export async function finishedSaving({ repo }: SavedStores, { app, who, project 
 const addressOf = (at: string): string => new URL(at, SAVED_APP).href
 
 /** One page with its text, as a step's page or a help page is stored. `line`: the step's own line, its first passage. */
-async function addPage({ repo }: SavedStores, runId: string, { at, title, texts = [], controls }: SavedPage, line: string | null): Promise<string> {
+async function addPage({ repo }: SavedStores, runId: string, { at, title, texts = [], controls, movedTo }: SavedPage, line: string | null): Promise<string> {
   const screenshotPath = `shots/${encodeURIComponent(at)}.jpg`
   await repo.upload(screenshotPath, Buffer.from('a picture'))
   const page = await repo.addPage(runId, {
     url: addressOf(at),
-    finalUrl: null,
+    finalUrl: movedTo ?? null,
     httpStatus: 200,
     accessStatus: 'ok',
     accessDetail: null,
@@ -83,7 +87,7 @@ export async function savePages(stores: SavedStores, runId: string, who: Pick<Te
   const steps: AppStep[] = []
   for (const page of pages) {
     const position = await nextPosition(stores, runId)
-    const line = `Step ${position} (${who.label}): opened ${page.at}`
+    const line = `Step ${position} (${who.label}): opened ${page.at}${page.note === undefined ? '' : ` → ${page.note}`}`
     steps.push(
       await stores.appRepo.addStep({
         runId,

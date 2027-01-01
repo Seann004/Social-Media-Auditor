@@ -192,6 +192,7 @@ async function walk(ctx: RunCtx, setup: CheckSetup, who: TestAccount): Promise<C
     onView: (view) => {
       views = [...views, view]
     },
+    looksAtDataRights: true,
     pagesAfterWalk: (opened) => mainPagesOf(views, opened, { appUrl: setup.source.appUrl, handles: who.handles }),
   })
   return outcome
