@@ -150,8 +150,8 @@ cd frontend && npm run dev
 | Role | Permissions |
 |---|---|
 | **Admin** | Manage global guidelines, run AI generator. No access to audit projects. |
-| **Head Auditor** | Create and delete audit projects, assign auditors, configure guidelines and scope per project, enable/disable checklist categories, review and approve/reject submissions. |
-| **Auditor** | Answer checklist items, record findings and notes, upload evidence, submit completed audits for review. |
+| **Head Auditor** | Create and delete audit projects, assign auditors, configure guidelines and scope per project, enable/disable checklist categories, review and approve/reject submissions. Set up the AI checks: the app address, test accounts and code repository. |
+| **Auditor** | Answer checklist items, record findings and notes, upload evidence, run the AI checks and decide on their suggestions, submit completed audits for review. |
 
 ---
 
@@ -296,7 +296,7 @@ On the audit page the feature takes one slim bar: the source, a status (*Needs s
 - **If the AI fails, nothing is guessed.** A category the AI could not assess is listed as "not assessed", and **Re-assess unfinished** runs just those again.
 - `robots.txt` is respected. Only a Head Auditor can record that the platform gave permission to skip it (a tick box and a note on the panel).
 - No captcha solving and no getting around blocks. A page that needs a login, or that blocks the server, is reported as one that could not be read.
-- Only the auditor roles see the panel. It is locked, like the answers, once an audit is submitted for review or approved.
+- Only the auditor roles see the panel. The Head Auditor sets the checks up there, and an Auditor runs them. It is locked, like the answers, once an audit is submitted for review or approved.
 
 ### Limits
 
@@ -385,7 +385,7 @@ On the same panel there is a second source, **App (test accounts)**. Here the AI
    ```
 
    All three results must be filled in (not null). That means migration 001 is already applied. Then run `002_app_evidence.sql`. It only adds tables and columns, so running it twice does no harm. The new tables have row level security and no policies, so only the server can use them.
-3. **Use the panel.** Choose **App (test accounts)**, save the app address (and any extra login domains, for example a single sign-on page), add the test accounts, tick the items to check, and press **Run app check**. Auditors and the Head Auditor can set up and start a run. Only an Auditor can accept or override.
+3. **Use the panel.** The Head Auditor opens **AI set-up**, chooses **App (test accounts)**, saves the app address (and any extra login domains, for example a single sign-on page), and adds and connects the test accounts. An Auditor on the project then opens **AI evidence**, ticks the items to check, and presses **Run app check**. The server refuses the other role. Both can watch a check and see its answers and proof. Only an Auditor can clear a bot check, accept or override.
 
 ### Safety rules
 
