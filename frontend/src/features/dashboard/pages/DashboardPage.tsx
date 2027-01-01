@@ -380,11 +380,7 @@ export default function DashboardPage() {
                 {!othersOnline && (
                   <p className="px-4 py-2 text-2xs text-slate-400">No one else online</p>
                 )}
-                {teamCard.rows.map(({ user: u, online }) => {
-                  const projectCount = projects.filter(
-                    (p) => p.auditorIds.includes(u.id) && p.status === 'in_progress',
-                  ).length
-                  return (
+                {teamCard.rows.map(({ user: u, online }) => (
                     <div key={u.id} data-testid="team-member" className="flex items-center gap-3 px-4 py-3">
                       <div className="relative shrink-0">
                         <AuditorAvatar user={u} size="sm" />
@@ -402,14 +398,8 @@ export default function DashboardPage() {
                           {u.role.replace('_', ' ')}
                         </p>
                       </div>
-                      {projectCount > 0 && (
-                        <span className="text-2xs text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md font-medium ring-1 ring-blue-200">
-                          {projectCount} active
-                        </span>
-                      )}
                     </div>
-                  )
-                })}
+                ))}
                 {teamCard.hasMore && (
                   <button
                     type="button"

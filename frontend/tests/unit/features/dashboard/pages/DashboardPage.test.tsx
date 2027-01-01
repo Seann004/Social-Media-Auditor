@@ -134,14 +134,12 @@ describe('DashboardPage', () => {
     expect(within(rows[2]).getByText('13 Mar')).toBeInTheDocument()
   })
 
-  it('shows the team with active audit counts to a head auditor only', () => {
+  it('shows the team to a head auditor only', () => {
     setup('head_auditor')
     const { unmount } = mount()
     const team = within(teamCard())
     expect(team.getByText('Andy Auditor')).toBeInTheDocument()
     expect(team.queryByText('Ada Admin')).toBeNull()
-    const andy = team.getByText('Andy Auditor').closest('div.flex') as HTMLElement
-    expect(within(andy).getByText('4 active')).toBeInTheDocument()
     unmount()
     setup('auditor')
     mount()
@@ -253,12 +251,10 @@ describe('DashboardPage', () => {
       expect(within(teamCard()).queryByText('No one else online')).toBeNull()
     })
 
-    it('keeps the active audit badges next to the right people', () => {
+    it('shows no active audit badge on team members', () => {
       setup('head_auditor', { onlineUserIds: ['a1'] })
       mount()
-      const rows = within(teamCard()).getAllByTestId('team-member')
-      expect(within(rows[0]).getByText('4 active')).toBeInTheDocument()
-      expect(within(rows[0]).getByText('Andy Auditor')).toBeInTheDocument()
+      expect(within(teamCard()).queryByText(/\d+ active/)).toBeNull()
     })
   })
 })
