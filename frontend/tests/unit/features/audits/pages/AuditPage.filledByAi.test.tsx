@@ -342,7 +342,9 @@ describe('for the head auditor', () => {
   it('carries the mark once, without the AI card', async () => {
     mount([filled('i1')], { me: HEAD })
     expect(await screen.findByText(/^Filled in by AI ·/)).toBeInTheDocument()
-    await screen.findAllByText(/suggestions? ·/)
+    // Nothing on the head auditor's page says that the suggestions have loaded, so wait for the load itself.
+    await waitFor(() => expect(suggestions).toHaveBeenCalled())
+    await act(async () => { await suggestions.mock.results[0].value; await new Promise((done) => setTimeout(done, 0)) })
     expect(screen.queryByRole('region', { name: 'AI suggestion' })).toBeNull()
     expect(screen.getAllByText(/^Filled in by AI ·/)).toHaveLength(1)
     expect(row().queryByText('Manual')).toBeNull()

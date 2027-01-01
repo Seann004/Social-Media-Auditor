@@ -269,7 +269,7 @@ test.describe('Core audit workflow', () => {
     await page.getByRole('link', { name: 'Back to Audits' }).click()
     const listed = projectLink(page, 'Spring Teen Audit')
     await expect(listed).toBeVisible()
-    await expect(listed).toContainText('TikTok')
+    await expect(listed.getByTitle('TikTok')).toBeVisible()
     await expect(listed).toContainText('In Progress')
     await expect(listed).toContainText(`0/${CORE_ITEMS.length} items`)
 
