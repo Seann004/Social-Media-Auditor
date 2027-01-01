@@ -3,6 +3,7 @@
  * In an undivided project, or without migration 022, these do nothing.
  */
 import { auditorsWithGaps, assigneesForNewItem } from './plan.js'
+import { moveToReviewWhenReady } from './submission.js'
 import { workRepository as store } from './supabaseRepository.js'
 import type { ProjectWork } from './types.js'
 
@@ -18,7 +19,7 @@ export async function giveNewItem(projectId: string, { itemId, guidelineId, cate
   await store.raiseRevision(projectId, work.revision)
 }
 
-/** After items were switched on or off: a submitted part with an unanswered item opens again. */
+/** After items were switched on or off, or deleted: a submitted part with an unanswered item opens again, and the project may be complete now. */
 export async function afterItemsSwitched(projectId: string): Promise<void> {
   const work = await store.load(projectId)
   if (!work?.divided) return
@@ -27,6 +28,7 @@ export async function afterItemsSwitched(projectId: string): Promise<void> {
   const [items, answers] = await Promise.all([store.items(projectId), store.answers(projectId)])
   const gaps = auditorsWithGaps(work.assignments, answers, new Set(items.filter((i) => i.on).map((i) => i.itemId)))
   await store.reopenParts(projectId, work.submittedBy.filter((userId) => gaps.has(userId)))
+  await moveToReviewWhenReady(projectId)
 }
 
 /** After an auditor's answer to these items changed: final answers given before it no longer stand. */
@@ -40,4 +42,5 @@ export async function afterAuditorsRemoved(projectId: string, userIds: readonly 
   if (!work?.divided || userIds.length === 0) return
   await store.dropAuditors(projectId, userIds)
   await store.raiseRevision(projectId, work.revision)
+  await moveToReviewWhenReady(projectId)
 }

@@ -204,6 +204,14 @@ describe('fetchProjectSuggestions', () => {
     })
   })
 
+  it('takes only the answers that counted from a project that was divided', async () => {
+    Object.assign(tables.Audit_Project[0], { workDivided: true, workRevision: 1 })
+    tables.Item_Assignment = [{ projectId: 'P1', itemId: 'p1a', userId: 'user-2' }]
+    expect(await mapping.fetchProjectSuggestions('P2', USER)).toEqual([])
+    tables.Audit_Result.push({ resultId: 'r2', projectId: 'P1', itemId: 'p1a', userId: 'user-2', result: 'non_compliant', findings: null, evidenceCount: 0, timeSubmitted: '2026-03-02T00:00:00Z' })
+    expect(await mapping.fetchProjectSuggestions('P2', USER)).toMatchObject([{ itemId: 'p2a', suggestedStatus: 'non_compliant' }])
+  })
+
   it('suggests nothing for items with no link', async () => {
     const ids = (await mapping.fetchProjectSuggestions('P2', USER)).map((s) => s.itemId)
     expect(ids).not.toContain('p2b')

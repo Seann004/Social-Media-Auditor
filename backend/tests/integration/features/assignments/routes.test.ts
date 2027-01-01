@@ -46,7 +46,7 @@ describe('GET /api/projects/:id/work', () => {
   it('gives an auditor only what is theirs', async () => {
     divide({ [U.aud]: [PI1, PI2], [U.aud2]: [PI2, PI3] }, [U.aud])
     const res = await read(as.aud)
-    expect(res.body).toEqual({ available: true, divided: true, myItemCount: 2, mySubmittedAt: '2027-01-02T00:00:00Z', sharedItemIds: [PI2] })
+    expect(res.body).toEqual({ available: true, divided: true, myItemCount: 2, mySubmittedAt: '2027-01-02T00:00:00Z', sharedItemIds: [PI2], waitingFor: [U.aud2], unassigned: 0 })
   })
 
   it("doesn't count an auditor's item that is off", async () => {
@@ -182,13 +182,20 @@ describe('changes of the checklist in a divided project', () => {
   })
 
   it('keeps who does a section that is switched off and on, and reopens a part that has a gap then', async () => {
-    divide({ [U.aud]: [PI1, PI3], [U.aud2]: [PI2] }, [U.aud, U.aud2])
+    divide({ [U.aud]: [PI1, PI3], [U.aud2]: [PI2] }, [U.aud])
     tables.Audit_Result = [answer(P, PI2, U.aud2, 'compliant')]
     await toggle(false)
-    expect(submitters()).toEqual([U.aud, U.aud2].sort())
+    expect(submitters()).toEqual([U.aud])
     await toggle(true)
     expect(holdersOf(PI1)).toEqual([U.aud])
-    expect(submitters()).toEqual([U.aud2])
+    expect(submitters()).toEqual([])
+  })
+
+  it('moves the project to review when the last section without an auditor is switched off', async () => {
+    divide({ [U.aud2]: [PI2] }, [U.aud2])
+    tables.Audit_Result = [answer(P, PI2, U.aud2, 'compliant')]
+    await toggle(false)
+    expect(tables.Audit_Project.find((p) => p.projectId === P)!.submissionStatus).toBe('pending_review')
   })
 
   it('assigns nothing to a new auditor', async () => {

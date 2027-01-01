@@ -3,9 +3,11 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod'
 import { requireAuth, requireRole } from '../../middleware/auth.js'
 import { requireProjectAccess, requireProjectOwner } from '../../middleware/projectAccess.js'
-import { compareReferences } from '../../services/dbService.js'
+import { compareReferences, fetchAuditResults, fetchUserNames } from '../../services/dbService.js'
 import { planAssignmentChange } from './plan.js'
 import { WORK_ERRORS, WorkError, type ListedItem, type StoredWork } from './repository.js'
+import { auditorSummaries } from './auditorResults.js'
+import { moveToReviewWhenReady, partsStateOf } from './submission.js'
 import { workRepository as store } from './supabaseRepository.js'
 import type { ChangeEffects, WorkChange } from './types.js'
 
@@ -44,8 +46,8 @@ function readChange(body: unknown): { revision: number; change: WorkChange } {
 const inOrder = (items: readonly ListedItem[]): ListedItem[] => [...items].sort((a, b) => compareReferences(a.reference, b.reference))
 
 async function headView(projectId: string, work: StoredWork) {
-  const { divided, revision, assignments, submittedBy } = work
-  return { available: true, divided, revision, items: inOrder(await store.items(projectId)), assignments, submittedBy }
+  const { divided, revision, assignments, submittedBy, submissionStatus } = work
+  return { available: true, divided, revision, items: inOrder(await store.items(projectId)), assignments, submittedBy, submissionStatus }
 }
 
 async function auditorView(projectId: string, work: StoredWork, userId: string) {
@@ -53,7 +55,7 @@ async function auditorView(projectId: string, work: StoredWork, userId: string) 
   const assigned = work.assignments.filter((a) => on.has(a.itemId))
   const mine = new Set(assigned.filter((a) => a.userId === userId).map((a) => a.itemId))
   const shared = new Set(assigned.filter((a) => a.userId !== userId && mine.has(a.itemId)).map((a) => a.itemId))
-  return { available: true, divided: work.divided, myItemCount: work.divided ? mine.size : on.size, mySubmittedAt: work.submittedAt[userId] ?? null, sharedItemIds: [...shared] }
+  return { available: true, divided: work.divided, myItemCount: work.divided ? mine.size : on.size, mySubmittedAt: work.submittedAt[userId] ?? null, sharedItemIds: [...shared], ...(work.divided ? await partsStateOf(work) : { waitingFor: [], unassigned: 0 }) }
 }
 
 /** Checks a change against the project as it is now, and works out what it would do. */
@@ -90,9 +92,23 @@ export function createAssignmentsRouter(): Router {
     const projectId = String(req.params.id)
     const { revision, change, effects } = await weigh(projectId, req.body)
     await store.save(projectId, req.user!.userId, revision, change, effects)
+    await moveToReviewWhenReady(projectId)
     const work = await store.load(projectId)
     if (work === null) throw WORK_ERRORS.unavailable()
     return res.json(await headView(projectId, work))
+  }))
+
+  router.get('/projects/:id/auditor-results', ...headOnly, handle(async (req, res) => {
+    const projectId = String(req.params.id)
+    const [work, submissionStatus, items, rows, members] = await Promise.all([
+      store.load(projectId), store.submissionStatus(projectId), store.items(projectId), fetchAuditResults(projectId), store.members(projectId),
+    ])
+    const names = await fetchUserNames([...new Set([...members, ...rows.map((r) => r.userId)])])
+    const on = new Set(items.filter((i) => i.on).map((i) => i.itemId))
+    res.json({
+      auditors: auditorSummaries({ work, submissionStatus, items, rows, members, nameOf: (userId) => names.get(userId) ?? 'Unknown' }),
+      filledByAi: rows.filter((r) => r.filledByAi && on.has(r.itemId)).length,
+    })
   }))
 
   return router

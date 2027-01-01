@@ -1,7 +1,7 @@
 import { supabase } from '../../config/supabase.js'
 import { filledAnswersOf, isFilledByAi } from '../../services/filledAnswers.js'
 import { fetchAllRows } from '../../services/paging.js'
-import { WORK_ERRORS, type ListedItem, type WorkRepository } from './repository.js'
+import { WORK_ERRORS, type ListedItem, type StoredWork, type WorkRepository } from './repository.js'
 import type { Assignment } from './types.js'
 
 const OFF_MARK = '__deactivated__'
@@ -39,26 +39,58 @@ const toItem = (row: ItemRow, guidelineId: string): ListedItem => {
   }
 }
 
+interface ProjectRow {
+  projectId: string
+  workDivided?: boolean
+  workRevision?: number
+  headAuditorId: string | null
+  submissionStatus: string
+}
+
+interface SubmissionRow {
+  projectId: string
+  userId: string
+  submittedAt: string
+}
+
+/** Null for a row without the columns of migration 022. */
+function toWork(row: ProjectRow, assignments: readonly Assignment[], submissions: readonly SubmissionRow[]): StoredWork | null {
+  if (typeof row.workDivided !== 'boolean') return null
+  return {
+    projectId: row.projectId, divided: row.workDivided, revision: row.workRevision ?? 0, headAuditorId: row.headAuditorId, submissionStatus: row.submissionStatus,
+    assignments: assignments.map(({ itemId, userId }) => ({ itemId, userId })),
+    submittedBy: submissions.map((s) => s.userId),
+    submittedAt: Object.fromEntries(submissions.map((s) => [s.userId, s.submittedAt])),
+  }
+}
+
+function byProject<T extends { projectId: string }>(rows: readonly T[]): ReadonlyMap<string, T[]> {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) groups.set(row.projectId, [...(groups.get(row.projectId) ?? []), row])
+  return groups
+}
+
 export const workRepository: WorkRepository = {
   async load(projectId) {
-    const { data, error } = await supabase.from('Audit_Project').select('workDivided, workRevision, headAuditorId, submissionStatus').eq('projectId', projectId).maybeSingle()
-    if (error && NOT_THERE.includes(error.code)) return null
-    throwOn(error)
-    const project = data as { workDivided?: boolean; workRevision?: number; headAuditorId: string | null; submissionStatus: string } | null
-    if (typeof project?.workDivided !== 'boolean') return null
-    const about = { revision: project.workRevision ?? 0, headAuditorId: project.headAuditorId, submissionStatus: project.submissionStatus }
-    if (!project.workDivided) return { ...about, divided: false, assignments: [], submittedBy: [], submittedAt: {} }
+    return (await workRepository.loadMany([projectId])).get(projectId) ?? null
+  },
 
-    const [assignments, submissions] = await Promise.all([
-      fetchAllRows<Assignment>((from, to) => supabase.from('Item_Assignment').select('itemId, userId').eq('projectId', projectId).order('itemId').order('userId').range(from, to)),
-      fetchAllRows<{ userId: string; submittedAt: string }>((from, to) => supabase.from('Auditor_Submission').select('userId, submittedAt').eq('projectId', projectId).order('userId').range(from, to)),
+  async loadMany(projectIds) {
+    if (projectIds.length === 0) return new Map()
+    const { data, error } = await supabase.from('Audit_Project').select('projectId, workDivided, workRevision, headAuditorId, submissionStatus').in('projectId', [...projectIds])
+    if (error && NOT_THERE.includes(error.code)) return new Map()
+    throwOn(error)
+    const projects = (data ?? []) as ProjectRow[]
+    const divided = projects.filter((p) => p.workDivided === true).map((p) => p.projectId)
+    const [assignments, submissions] = divided.length === 0 ? [[], []] : await Promise.all([
+      fetchAllRows<Assignment & { projectId: string }>((from, to) => supabase.from('Item_Assignment').select('projectId, itemId, userId').in('projectId', divided).order('itemId').order('userId').range(from, to)),
+      fetchAllRows<SubmissionRow>((from, to) => supabase.from('Auditor_Submission').select('projectId, userId, submittedAt').in('projectId', divided).order('projectId').order('userId').range(from, to)),
     ])
-    return {
-      ...about, divided: true,
-      assignments: assignments.map(({ itemId, userId }) => ({ itemId, userId })),
-      submittedBy: submissions.map((s) => s.userId),
-      submittedAt: Object.fromEntries(submissions.map((s) => [s.userId, s.submittedAt])),
-    }
+    const [assignmentsOf, submissionsOf] = [byProject(assignments), byProject(submissions)]
+    return new Map(projects.flatMap((p) => {
+      const work = toWork(p, assignmentsOf.get(p.projectId) ?? [], submissionsOf.get(p.projectId) ?? [])
+      return work === null ? [] : [[p.projectId, work] as const]
+    }))
   },
 
   async items(projectId) {
@@ -81,6 +113,12 @@ export const workRepository: WorkRepository = {
 
   async settled(projectId) {
     const { data, error } = await supabase.from('Checklist_Resolution').select('itemId').eq('projectId', projectId)
+    throwOn(error)
+    return ((data ?? []) as { itemId: string }[]).map((r) => r.itemId)
+  },
+
+  async toLookAt(projectId) {
+    const { data, error } = await supabase.from('Checklist_Resolution').select('itemId').eq('projectId', projectId).eq('lookAgain', true)
     throwOn(error)
     return ((data ?? []) as { itemId: string }[]).map((r) => r.itemId)
   },
@@ -119,6 +157,12 @@ export const workRepository: WorkRepository = {
     throwOn(error)
   },
 
+  async submissionStatus(projectId) {
+    const { data, error } = await supabase.from('Audit_Project').select('submissionStatus').eq('projectId', projectId).single()
+    throwOn(error)
+    return (data as { submissionStatus: string }).submissionStatus
+  },
+
   async submitPart(projectId, userId) {
     const { error } = await supabase.from('Auditor_Submission').upsert({ projectId, userId, submittedAt: new Date().toISOString() }, { onConflict: 'projectId,userId', ignoreDuplicates: true })
     throwOn(error)
@@ -128,6 +172,20 @@ export const workRepository: WorkRepository = {
     if (userIds.length === 0) return
     const { error } = await supabase.from('Auditor_Submission').delete().eq('projectId', projectId).in('userId', [...userIds])
     throwOn(error)
+  },
+
+  async moveToReview({ projectId, revision, headAuditorId }) {
+    const { data, error } = await supabase
+      .from('Audit_Project')
+      .update({ submissionStatus: 'pending_review', projectStatus: 'under_review', updatedAt: new Date().toISOString() })
+      .eq('projectId', projectId).eq('workRevision', revision).in('submissionStatus', ['not_submitted', 'rejected'])
+      .select('projectId')
+    throwOn(error)
+    if (!data || data.length === 0) return false
+    const report = await supabase.from('Audit_Report').upsert({ projectId, userId: headAuditorId }, { onConflict: 'projectId', ignoreDuplicates: true })
+    // The list of reports makes a missing one itself.
+    if (report.error) console.error(`[assignments] Could not write the report of project ${projectId}:`, report.error)
+    return true
   },
 
   async raiseRevision(projectId, from) {

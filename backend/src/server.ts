@@ -15,7 +15,7 @@ import { requireProjectAccess, requireProjectOwner, requireChecklistItemProjectA
 import { createEvidenceModule } from './features/evidence/index.js'
 import { createGuidelineTracking } from './features/guidelineTracking/index.js'
 import { createGeneratorRouter } from './features/generator/routes.js'
-import { createAssignmentsRouter, readView, WorkError } from './features/assignments/index.js'
+import { createAssignmentsRouter, readView, submitPart, WorkError } from './features/assignments/index.js'
 
 if (!process.env.JWT_SECRET) {
   console.error('FATAL: JWT_SECRET is not set. Refusing to start because every request would silently fail auth.')
@@ -206,7 +206,7 @@ app.get('/api/projects/compliance-summary', requireAuth, async (req, res) => {
     }
     const requestedIds = idsString.split(',')
     const ids = await filterAccessibleProjectIds(req.user!.userId, requestedIds)
-    const summary = await db.fetchProjectComplianceSummary(ids)
+    const summary = await db.fetchProjectComplianceSummary(ids, req.user!.userId)
     res.json(summary)
   } catch (error) {
     sendError(res, error)
@@ -542,7 +542,7 @@ app.get('/api/projects/:id/evidence', requireAuth, requireProjectAccess('id'), a
 
 app.get('/api/projects/:id/reliability', requireAuth, requireProjectAccess('id'), async (req, res) => {
   try {
-    const reliability = await db.computeInterRaterReliability(req.params.id)
+    const reliability = await db.computeInterRaterReliability(req.params.id, req.user!.userId)
     res.json(reliability)
   } catch (error) {
     sendError(res, error)
@@ -600,8 +600,9 @@ app.post('/api/projects/:id/results', requireAuth, requireProjectAccess('id'), a
 
 app.post('/api/projects/:id/submit', requireAuth, requireRole('auditor'), requireProjectAccess('id'), async (req, res) => {
   try {
-    await db.submitForReview(req.params.id)
-    res.json({ success: true })
+    const part = await submitPart(req.params.id, req.user!.userId)
+    if (part === null) await db.submitForReview(req.params.id)
+    res.json({ success: true, ...part })
   } catch (error) {
     sendError(res, error)
   }
@@ -609,11 +610,14 @@ app.post('/api/projects/:id/submit', requireAuth, requireRole('auditor'), requir
 
 app.post('/api/projects/:id/review', requireAuth, requireRole('head_auditor'), requireProjectOwner('id'), async (req, res) => {
   try {
-    const { approved, remarks } = req.body
+    const { approved, remarks, sendBackTo } = req.body
     if (typeof approved !== 'boolean') {
       return res.status(400).json({ error: 'approved (boolean) is required.' })
     }
-    await db.reviewSubmission(req.params.id, approved, remarks)
+    if (sendBackTo !== undefined && !(Array.isArray(sendBackTo) && sendBackTo.every((id) => typeof id === 'string'))) {
+      return res.status(400).json({ error: 'sendBackTo must be a list of auditors.' })
+    }
+    await db.reviewSubmission(req.params.id, approved, remarks, sendBackTo)
     res.json({ success: true })
   } catch (error) {
     sendError(res, error)
@@ -622,7 +626,7 @@ app.post('/api/projects/:id/review', requireAuth, requireRole('head_auditor'), r
 
 app.get('/api/projects/:id/compliance-scores', requireAuth, requireProjectAccess('id'), async (req, res) => {
   try {
-    const scores = await db.fetchComplianceScores(req.params.id)
+    const scores = await db.fetchComplianceScores(req.params.id, req.user!.userId)
     res.json(scores)
   } catch (error) {
     sendError(res, error)

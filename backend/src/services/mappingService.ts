@@ -643,9 +643,9 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
       .not('originalItemId', 'is', null)
       .order('itemId')
       .range(from, to)),
-    fetchAllIn<{ itemId: string; userId: string; result: string; findings: string | null; evidenceCount: number | null; timeSubmitted: string }>(sourceProjectIds, (ids, from, to) => supabase
+    fetchAllIn<{ projectId: string; itemId: string; userId: string; result: string; findings: string | null; evidenceCount: number | null; timeSubmitted: string }>(sourceProjectIds, (ids, from, to) => supabase
       .from('Audit_Result')
-      .select('itemId, userId, result, findings, evidenceCount, timeSubmitted')
+      .select('projectId, itemId, userId, result, findings, evidenceCount, timeSubmitted')
       .in('projectId', ids)
       .order('resultId')
       .range(from, to)),
@@ -657,8 +657,14 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
       .range(from, to)),
   ])
 
+  // Of another project that was divided, only the answers that counted.
+  const works = await workRepository.loadMany(sourceProjectIds.filter((id) => id !== projectId))
+  const counting = results.filter((r) => {
+    const work = works.get(r.projectId)
+    return !work?.divided || itemsFor(work, r.userId)?.has(r.itemId)
+  })
   const resultsByItem = new Map<string, typeof results>()
-  for (const r of results) {
+  for (const r of counting) {
     if (!resultsByItem.has(r.itemId)) resultsByItem.set(r.itemId, [])
     resultsByItem.get(r.itemId)!.push(r)
   }
