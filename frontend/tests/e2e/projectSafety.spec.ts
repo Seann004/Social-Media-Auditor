@@ -141,7 +141,7 @@ async function expectNoItemsShown(page: Page): Promise<void> {
 }
 
 test.describe('Project safety', () => {
-  test('TC-10 (FR-006): an assigned auditor opening a project sees its platform, guideline, status, notes and checklist', async ({ page, baseURL }) => {
+  test('TC-10 (FR-006): an assigned auditor opening a project sees its status, notes and checklist, and no platform or guideline tags', async ({ page, baseURL }) => {
     const { core, extra } = await setUp(page, baseURL, AUDITOR, { notes: PROJECT_NOTES })
     await page.goto('/projects')
     await page.getByRole('main').getByRole('link', { name: new RegExp(SEEDED_PROJECT.title) }).click()
@@ -149,7 +149,8 @@ test.describe('Project safety', () => {
 
     const main = page.getByRole('main')
     await expect(main.getByRole('heading', { name: SEEDED_PROJECT.title, level: 1 })).toBeVisible()
-    await expect(main.getByText(SEEDED_PROJECT.platform, { exact: true })).toBeVisible()
+    await expect(main.getByText(SEEDED_PROJECT.platform, { exact: true })).toHaveCount(0)
+    await expect(main.getByLabel(`Guideline: ${GUIDELINE.guidelineName}`)).toHaveCount(0)
     await expect(main.getByText('In Progress', { exact: true }).first()).toBeVisible()
     await expect(main.getByText(PROJECT_NOTES)).toBeVisible()
     await expectAllItemsShown(page)
@@ -162,9 +163,6 @@ test.describe('Project safety', () => {
     expect(extra.calls.filter((c) => !c.startsWith('GET ') && c !== fillIn)).toEqual([])
     expect(core.answers(SEEDED_PROJECT.id)).toEqual([])
     expect(core.violations).toEqual([])
-
-    // The guideline the project is audited against, checked last: by its name or short name (not the "OSC 1" clause references).
-    await expect(main.getByText(GUIDELINE.guidelineName).or(main.getByText(GUIDELINE.shortName, { exact: true })).first()).toBeVisible()
   })
 
   test('TC-16 (FR-010): disabling a category asks first, Cancel keeps it, and enabling brings its items back', async ({ page, baseURL }) => {

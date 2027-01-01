@@ -77,6 +77,16 @@ beforeEach(() => {
   vi.mocked(results.fetchAuditorResults).mockResolvedValue({ auditors: [], filledByAi: 0 })
 })
 
+describe('the top of an audit', () => {
+  it.each(['h', 'ali'])('shows the status, and no platform or guideline tags, to %s', async (as) => {
+    if (as === 'h') fetchWork.mockResolvedValue(headWork())
+    open({ as })
+    expect(await screen.findByText('In Progress')).toBeInTheDocument()
+    expect(screen.queryByText('X')).toBeNull()
+    expect(screen.queryByLabelText('Guideline: G')).toBeNull()
+  })
+})
+
 describe("an auditor's own part", () => {
   const bothAnswered = [answer('i1', 'ali', 'compliant'), answer('i2', 'ali', 'needs_review')]
 
