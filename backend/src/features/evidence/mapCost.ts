@@ -24,17 +24,23 @@ interface KeptText {
   kind: keyof typeof KEPT
 }
 
-/** The texts each run sent last that are kept for reuse, in their order, and when. */
-const lastSent = new WeakMap<TokenMeter, { texts: readonly KeptText[]; at: number }>()
+interface Sent {
+  texts: readonly KeptText[]
+  at: number
+}
+
+const MAX_SENT = 8
+/** The texts of each run's latest questions that are kept for reuse, in their order, and when they were sent. The newest first. */
+const lastSent = new WeakMap<TokenMeter, readonly Sent[]>()
 
 const keptTexts = (parts: readonly AiPart[]): KeptText[] =>
   parts.flatMap((p) => (p.type === 'text' && p.cache !== undefined ? [{ text: p.text, kind: p.cache === 'hour' ? ('hour' as const) : ('minutes' as const) }] : []))
 
 export function questionCost(meter: TokenMeter, system: string, parts: readonly AiPart[], now: number): number {
   const kept = keptTexts(parts)
-  const last = lastSent.get(meter)
+  const sent = lastSent.get(meter) ?? []
   // A text is only reused when everything before it is the same too.
-  const isReused = (at: number): boolean => last !== undefined && kept.slice(0, at + 1).every(({ text, kind }, i) => last.texts[i]?.text === text && now - last.at < KEPT[kind].forMs)
+  const isReused = (at: number): boolean => sent.some((last) => kept.slice(0, at + 1).every(({ text, kind }, i) => last.texts[i]?.text === text && now - last.at < KEPT[kind].forMs))
   const keptCost = kept.reduce((sum, { text, kind }, i) => sum + Math.ceil(estimateTokens(text) * (isReused(i) ? REUSED_TEXT_RATE : KEPT[kind].newRate)), 0)
   const others = parts.reduce((sum, p) => sum + (p.type === 'image' ? PICTURE_TOKENS : p.cache !== undefined ? 0 : estimateTokens(p.text)), 0)
   return keptCost + others + estimateTokens(system) + MAX_OUTPUT_TOKENS_PER_CALL
@@ -42,7 +48,7 @@ export function questionCost(meter: TokenMeter, system: string, parts: readonly 
 
 /** Remembers that these pages were sent, so that the next question about them counts at its lower price. */
 export function noteSent(meter: TokenMeter, parts: readonly AiPart[], now: number): void {
-  lastSent.set(meter, { texts: keptTexts(parts), at: now })
+  lastSent.set(meter, [{ texts: keptTexts(parts), at: now }, ...(lastSent.get(meter) ?? [])].slice(0, MAX_SENT))
 }
 
 /** What to keep back for judging an item after a visit: the saved pages at their lower price, and what the visit showed. */
