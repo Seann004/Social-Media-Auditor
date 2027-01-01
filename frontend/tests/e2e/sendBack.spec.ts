@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { CORE_ITEMS, SEEDED_PROJECT, seedCoreSession, switchCoreSession } from './coreStub'
-import { AUDITOR, HEAD, type TestUser } from './stubApi'
+import { AUDITOR, HEAD, openItem, type TestUser } from './stubApi'
 import { BLANK_PAGE, installWorkStub, itemId } from './workStub'
 
 const row = (page: Page, index: number) => page.locator('div.px-6.py-5').filter({ hasText: CORE_ITEMS[index].text })
@@ -15,6 +15,7 @@ async function openAs(page: Page, user: TestUser): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: SEEDED_PROJECT.title })).toBeVisible()
 }
 async function answer(page: Page, index: number, label: string): Promise<void> {
+  await openItem(page, CORE_ITEMS[index].text)
   const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/results'))
   await row(page, index).getByRole('button', { name: label, exact: true }).click()
   await saved
@@ -32,13 +33,11 @@ for (const width of [390, 768, 1280]) {
 
     // The auditor answers two questions and hasn't submitted.
     await page.goto(`/projects/${SEEDED_PROJECT.id}`)
-    await expect(page.getByText('Your head auditor can see your answers as you save them.')).toBeVisible()
     await answer(page, 0, 'Yes')
     await answer(page, 1, 'Yes')
 
     // 1. The head auditor sees those answers already, greyed as in progress.
     await openAs(page, HEAD)
-    await expect(page.getByText('Your head auditor can see your answers as you save them.')).toHaveCount(0)
     await tab(page, 'Results').click()
     await page.getByRole('button', { name: AUDITOR.userName }).click()
     await expect(page.getByText(`In progress: ${AUDITOR.userName} hasn't submitted yet. These answers can still change.`)).toBeVisible()
@@ -61,6 +60,8 @@ for (const width of [390, 768, 1280]) {
     await openAs(page, AUDITOR)
     await expect(page.getByText('The head auditor sent back 1 question')).toBeVisible()
     await expect(page.getByText('Submission Rejected')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: CORE_ITEMS[0].text })).toContainText('Sent back')
+    await openItem(page, CORE_ITEMS[0].text)
     await expect(row(page, 0).getByText(NOTE)).toBeVisible()
     await expectNoSidewaysScroll(page)
     await shot(page, `auditor-${width}`)

@@ -19,6 +19,8 @@ export interface OpenItemProps {
   item: ChecklistItem
   /** This auditor's own answer. */
   status: ChecklistItemStatus
+  /** Its answer counts: a flagged item still needs one. */
+  isDone: boolean
   isLocked: boolean
   /** A save of this item is under way. */
   isBusy: boolean
@@ -60,9 +62,9 @@ function AnswerButtons({ status, disabled, onAnswer }: { status: ChecklistItemSt
             disabled={disabled}
             aria-pressed={isActive}
             onClick={() => onAnswer(value)}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold ring-1 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? `${active} shadow-sm` : inactive}`}
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold ring-1 sm:gap-1.5 sm:px-2 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? `${active} shadow-sm` : inactive}`}
           >
-            <Icon size={15} weight={isActive ? 'fill' : 'regular'} /> {label}
+            <Icon size={15} weight={isActive ? 'fill' : 'regular'} className="shrink-0" /> {label}
           </button>
         )
       })}
@@ -137,7 +139,7 @@ export default function OpenItem(props: OpenItemProps) {
         <div className="ml-auto">
           {onNext
             ? <Button variant="secondary" size="sm" onClick={onNext}>Next <ArrowRight size={13} weight="bold" /></Button>
-            : !isLocked && <p role="status" className="text-xs font-medium text-slate-500">{isAnswered ? 'Every item is answered.' : 'This is the last item without an answer.'}</p>}
+            : !isLocked && <p role="status" className="text-xs font-medium text-slate-500">{props.isDone ? 'Every item is answered.' : 'This is the last item without an answer.'}</p>}
         </div>
       </div>
     </div>

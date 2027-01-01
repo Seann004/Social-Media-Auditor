@@ -110,6 +110,15 @@ describe('one item open at a time', () => {
     expect(isOpen('Is the birthday asked?')).toBe(true)
   })
 
+  it('keeps a filter that was chosen while the page was still loading', async () => {
+    let arrive: (v: never) => void = () => {}
+    vi.mocked(work.fetchWork).mockReturnValue(new Promise((r) => { arrive = r as never }))
+    open({ rows: [answer('i1', 'needs_review')] })
+    await userEvent.click(screen.getByRole('button', { name: 'Flagged 1' }))
+    await act(async () => { arrive(part()); await new Promise((r) => setTimeout(r, 30)) })
+    expect(screen.getByRole('button', { name: 'Flagged 1' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('closes the open item when another one is opened, and when it is clicked again', async () => {
     open()
     await opened('Is there an age limit?')

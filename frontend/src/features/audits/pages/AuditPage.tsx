@@ -23,7 +23,6 @@ import {
   SpinnerIcon as Spinner,
   LockIcon as Lock,
   ImageIcon as Image,
-  XCircleIcon as XCircleFill,
   PlusIcon as Plus,
   LinkSimpleIcon as LinkSimple,
   UsersThreeIcon as UsersThree,
@@ -421,7 +420,7 @@ function AuditPageContent() {
   const [openItemId, setOpenItemId] = useState<string | null>(null)
   const [itemFilter, setItemFilter] = useState<ItemFilter>('all')
   const [askedToSubmit, setAskedToSubmit] = useState(false)
-  // Set once an item was opened: the page opens the first one itself, unless the auditor was quicker.
+  // Set once an item was opened: the page opens the first one itself, unless the auditor chose something sooner.
   const hasOpenedFirst = useRef(false)
   // The AI's results are for the auditors, who answer with them: the head auditor's checklist leaves them out.
   const shownSuggestions = isHeadAuditor ? NO_SUGGESTIONS : aiEvidence.suggestionsByItem
@@ -439,12 +438,15 @@ function AuditPageContent() {
   const uncheckedFills = checklistItems.filter((ci) => filledOn(ci.id) !== null)
   const fillCount = checklistItems.filter((ci) => filledOn(ci.id) !== null || aiEvidence.filledItemIds.has(ci.id)).length
   const [showFlaggedList, setShowFlaggedList] = useState(false)
-  const [flaggedNavTarget, setFlaggedNavTarget] = useState<{ itemId: string; guidelineId: string; category: string; isQuiet: boolean } | null>(null)
+  const [flaggedNavTarget, setFlaggedNavTarget] = useState<{ itemId: string; guidelineId: string; category: string; isQuiet: boolean; isFirst: boolean } | null>(null)
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null)
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
-  /** Opens the item's section, and for an auditor the item. `isQuiet`: it is the next step, so it isn't pointed out. */
-  function goToItem(item: ChecklistItem, { isQuiet = false } = {}) {
+  /**
+   * Opens the item's section, and for an auditor the item. `isQuiet`: it is the next step, so it isn't pointed out.
+   * `isFirst`: the page opens it itself as it loads, and only scrolls when its line can't be seen.
+   */
+  function goToItem(item: ChecklistItem, { isQuiet = false, isFirst = false } = {}) {
     setShowFlaggedList(false)
     if (isAuditor) {
       hasOpenedFirst.current = true
@@ -453,7 +455,7 @@ function AuditPageContent() {
       if (entriesFor(entries.filter((e) => e.item.id === item.id), itemFilter).length === 0) setItemFilter('all')
     }
     setActiveTab('checklist')
-    setFlaggedNavTarget({ itemId: item.id, guidelineId: item.guidelineId, category: item.category, isQuiet })
+    setFlaggedNavTarget({ itemId: item.id, guidelineId: item.guidelineId, category: item.category, isQuiet, isFirst })
     if (item.guidelineId !== activeGuidelineTab) {
       setActiveGuidelineTab(item.guidelineId)
     } else if (item.category !== selectedCategory) {
@@ -472,8 +474,10 @@ function AuditPageContent() {
     const target = flaggedNavTarget
     const t = setTimeout(() => {
       const el = itemRefs.current[target.itemId]
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: target.isQuiet ? 'nearest' : 'center' })
+      const line = el?.querySelector('h3')?.getBoundingClientRect()
+      const isLineInView = line !== undefined && line.top >= 0 && line.bottom <= window.innerHeight
+      if (el && !(target.isFirst && isLineInView)) {
+        el.scrollIntoView({ behavior: 'smooth', block: target.isFirst ? 'start' : target.isQuiet ? 'nearest' : 'center' })
         if (!target.isQuiet) {
           setHighlightedItemId(target.itemId)
           setTimeout(() => setHighlightedItemId(null), 2200)
@@ -604,7 +608,7 @@ function AuditPageContent() {
     if (!isListReady || hasOpenedFirst.current) return
     hasOpenedFirst.current = true
     const first = nextUnanswered(entries, null)
-    if (first && !auditLocked) goToItem(first.item, { isQuiet: true })
+    if (first && !auditLocked) goToItem(first.item, { isQuiet: true, isFirst: true })
   }, [isListReady])
 
   function applyAcceptedAnswers(accepted: AcceptedAnswer[]) {
@@ -728,11 +732,6 @@ function AuditPageContent() {
   })
 
   // The store, compliance and evidence panel are updated by the flow; this is the page's own state.
-  /** Answer buttons are off on a locked audit, and while a decision for the item is posting. */
-  function answersDisabled(itemId: string): boolean {
-    return auditLocked || responseFlow.isBusy(itemId)
-  }
-
   function handleDecided(itemId: string, answer: AppliedAnswer) {
     const { findings } = pageUpdateAfterDecision(answer)
     if (findings !== undefined) setFindingsValues((prev) => ({ ...prev, [itemId]: findings }))
@@ -1270,6 +1269,7 @@ helpText: newItemHelp.trim() || undefined,
   const listedCount = isAuditor ? shownEntries.length : itemsInCategory.length
 
   function chooseFilter(filter: ItemFilter) {
+    hasOpenedFirst.current = true
     setItemFilter(filter)
     const listed = filter === 'all' ? shownEntriesOfSection(selectedCategory) : entriesFor(entries, filter)
     if (!listed.some((e) => e.item.id === openItemId)) setOpenItemId(null)
@@ -1281,10 +1281,12 @@ helpText: newItemHelp.trim() || undefined,
     setFlaggedNavTarget(null) // a jump to an item that is still on its way would bring the old section back
     setSelectedCategory(category)
     if (!isAuditor) return
+    hasOpenedFirst.current = true
     setItemFilter('all')
     setOpenItemId(shownEntriesOfSection(category).find((e) => !e.isAnswered)?.item.id ?? null)
   }
   function chooseGuideline(guidelineId: string) {
+    hasOpenedFirst.current = true
     const first = entries.find((e) => e.item.guidelineId === guidelineId && !e.isAnswered)
     setItemFilter('all')
     if (first) return goToItem(first.item, { isQuiet: true })
@@ -1313,7 +1315,7 @@ helpText: newItemHelp.trim() || undefined,
 
   const isMine = (photo: { auditorId: string }) => photo.auditorId === currentUserId
 
-  function renderOpenItem({ item: ci }: ListEntry) {
+  function renderOpenItem({ item: ci, isAnswered: isDone }: ListEntry) {
     const group = getResponse(ci.id)
     const mine = getMyResponse(ci.id)
     const raters = getRaters(ci.id)
@@ -1327,6 +1329,7 @@ helpText: newItemHelp.trim() || undefined,
       <OpenItem
         item={ci}
         status={mine?.status ?? 'not_started'}
+        isDone={isDone}
         isLocked={auditLocked}
         isBusy={responseFlow.isBusy(ci.id)}
         answers={raters.map((r) => ({
