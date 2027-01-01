@@ -270,7 +270,6 @@ describe('the auditor: runs', () => {
   })
 
   it.each([
-    ['no address', { app: null, accounts: [] }, 'Ask the head auditor to save the app address.'],
     ['no accounts', { accounts: [] }, 'Ask the head auditor to add a test account.'],
     ['only signed-out accounts', { accounts: [signedOut] }, 'Ask the head auditor to reconnect a test account.'],
   ])('says whom to ask with %s', async (_what, over, sentence) => {
@@ -330,12 +329,24 @@ describe('the auditor: runs', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('says whom to ask without a code repository', async () => {
+  it('shows one note and no steps without a code repository', async () => {
     const user = await auditor()
     await user.click(screen.getByRole('radio', { name: /code repository/i }))
-    expect(await screen.findByText('Ask the head auditor to save the repository address.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Check the code' })).toBeDisabled()
+    expect(await screen.findByText("The head auditor hasn't set up the code repository yet. Ask them to add it, then come back here.")).toBeInTheDocument()
+    expect(screen.queryByText('Set up')).toBeNull()
+    expect(screen.queryByText('Items and run')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Check the code' })).toBeNull()
     expect(screen.queryByLabelText('Repository address')).toBeNull()
+  })
+
+  it('shows one note and no steps without an app address', async () => {
+    m.getAppSetup.mockResolvedValue(makeAppSetup({ app: null, accounts: [] }))
+    await auditor()
+    expect(await screen.findByText("The head auditor hasn't set up the app yet. Ask them to add it, then come back here.")).toBeInTheDocument()
+    expect(screen.queryByText('Set up')).toBeNull()
+    expect(screen.queryByText('Items and run')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run app check' })).toBeNull()
+    expect(screen.queryByLabelText('App address')).toBeNull()
   })
 
   it('sees the saved repository, without a form', async () => {
@@ -350,7 +361,7 @@ describe('the auditor: runs', () => {
   it('sees a repository that was saved meanwhile once the drawer is opened again', async () => {
     const user = await auditor()
     await user.click(screen.getByRole('radio', { name: /code repository/i }))
-    expect(await screen.findByText('No repository saved yet.')).toBeInTheDocument()
+    expect(await screen.findByText("The head auditor hasn't set up the code repository yet. Ask them to add it, then come back here.")).toBeInTheDocument()
     m.getRepoSource.mockResolvedValue({ repo: { repoUrl: 'https://github.com/o/n', branch: null, updatedAt: '' } })
     await user.click(screen.getByRole('button', { name: 'Close AI evidence' }))
     await user.click(screen.getByRole('button', { name: 'Open AI evidence' }))

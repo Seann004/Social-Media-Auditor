@@ -270,20 +270,19 @@ describe('App source in the evidence panel', () => {
     expect(screen.getByRole('checkbox', { name: 'Item 6' })).toBeEnabled()
   })
 
-  it('Run is disabled with the appRunBlocker sentence until ready, then starts an app run with the picked ids', async () => {
+  it('shows the not-set-up note until the app is saved, then starts an app run with the picked ids', async () => {
     const user = userEvent.setup()
     m.getAppSetup.mockResolvedValue(setup({ app: null, accounts: [] }))
     m.startAppRun.mockResolvedValue({ run: makeRun({ source: 'app', status: 'queued' }) })
     await renderOpen(<Harness />)
     await user.click(await screen.findByRole('radio', { name: /app \(test accounts\)/i }))
-    await user.click(await screen.findByRole('button', { name: 'Check only some items' }))
-    const run = await screen.findByRole('button', { name: /run app check/i })
-    expect(run).toBeDisabled()
-    expect(screen.getByText('Ask the head auditor to save the app address.')).toBeInTheDocument()
+    expect(await screen.findByText("The head auditor hasn't set up the app yet. Ask them to add it, then come back here.")).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /run app check/i })).toBeNull()
     // The head auditor sets it up meanwhile: opening the drawer again shows it.
     m.getAppSetup.mockResolvedValue(setup())
     await user.click(screen.getByRole('button', { name: 'Close AI evidence' }))
     await openDrawer()
+    await user.click(await screen.findByRole('button', { name: 'Check only some items' }))
     expect(await screen.findByText('Pick at least one item.')).toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: 'Item 2' }))
     await user.click(screen.getByRole('checkbox', { name: 'Item 9' }))
