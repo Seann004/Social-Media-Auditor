@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { auditEstimate, auditMaxUsd, auditTokenCap, itemTokenLimit, ONE_STEP_TOKENS, runCostCap, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
+import { auditEstimate, auditMaxUsd, auditTokenCap, itemTokenLimit, looksWithin, MIN_LOOK_TOKENS, ONE_STEP_TOKENS, runCostCap, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
 import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM, AUDIT_VISIT_TOKENS } from '../../../../src/features/evidence/config.js'
 
 describe('what a run of picked items may cost', () => {
@@ -46,6 +46,19 @@ describe('itemTokenLimit', () => {
 
   it('keeps one step back, so a check that passes its share by one step leaves its judge under the cap', () => {
     expect(itemTokenLimit({ used: 0, runCap: 300_000, itemsLeft: 1, judgeReserve: 0 })).toBe(300_000 - ONE_STEP_TOKENS)
+  })
+})
+
+describe('looksWithin', () => {
+  const ask = { used: 400_000, judgeReserve: 15_000, reserve: 0 }
+  it('counts only the looks that leave room for some steps and the judge', () => {
+    expect(looksWithin({ ...ask, runCap: 400_000 + 2 * (15_000 + MIN_LOOK_TOKENS), itemsLeft: 4 })).toBe(2)
+    expect(looksWithin({ ...ask, runCap: 900_000, itemsLeft: 3 })).toBe(3)
+  })
+
+  it('is none when what is left pays for no look', () => {
+    expect(looksWithin({ ...ask, runCap: 411_000, itemsLeft: 3 })).toBe(0)
+    expect(looksWithin({ ...ask, runCap: 300_000, itemsLeft: 3 })).toBe(0)
   })
 })
 

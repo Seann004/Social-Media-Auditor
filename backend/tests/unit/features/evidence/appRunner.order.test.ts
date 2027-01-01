@@ -171,6 +171,41 @@ describe('the order of a run', () => {
       expect(stored[0]?.flags.map((f) => f.type)).toContain('not_seen_in_app')
     })
 
+    it('is judged from what the app showed and the page that states it, not from every saved page again', async () => {
+      const read: string[][] = []
+      kit.judge.current = replying((input, id) => {
+        if (id === 'i1') read.push(input.passages.map((p) => p.text))
+        return quoting(input, isClaim)
+      })
+      kit.scripts.i1 = [OPEN_APP]
+      await kit.run({ checkedItemIds: ['i1'] })
+      expect(read).toHaveLength(2)
+      expect(read[0]).toEqual(expect.arrayContaining([FILTERS, CLAIM]))
+      expect(read[1]).toContain(CLAIM)
+      expect(read[1]).not.toContain(FILTERS)
+      expect(read[1]?.some((text) => isAppText(text) && !isClaim(text))).toBe(true)
+    })
+
+    it('is not judged again from what was opened for another item before the app is opened for it', async () => {
+      const judgedItems: string[] = []
+      kit.judge.current = replying((input, id) => (judgedItems.push(id), quoting(input, isClaim)))
+      kit.scripts.i1 = [OPEN_APP]
+      kit.scripts.i2 = [OPEN_APP]
+      await kit.run({ checkedItemIds: ['i1', 'i2'] })
+      expect(judgedItems).toEqual(['i1', 'i2', 'i1', 'i2'])
+    })
+
+    it('keeps its answer and says so when there is no budget left to open the app for it', async () => {
+      kit.judge.current = replying((input) => quoting(input, isClaim))
+      kit.judgeTokens.current = 250_000
+      const run = await kit.run({ checkedItemIds: ['i1'] })
+      expect(kit.prompts).toEqual([])
+      const [stored] = await kit.suggestions(run.id)
+      expect(stored?.suggestedResult).toBe('yes')
+      expect(stored?.reason).toContain('This check did not get to look for it in the app.')
+      expect(run.status).toBe('completed')
+    })
+
     it('loses the mark once the app shows it', async () => {
       kit.judge.current = replying((input) => (input.passages.some((p) => isAppText(p.text) && !isClaim(p.text)) ? quoting(input, (text) => isAppText(text) && !isClaim(text)) : quoting(input, isClaim)))
       kit.scripts.i1 = [OPEN_APP]

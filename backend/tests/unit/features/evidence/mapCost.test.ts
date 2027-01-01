@@ -12,6 +12,13 @@ const question: AiPart = { type: 'text', text: 'The question' }
 const MINUTE = 60_000
 
 describe('questionCost', () => {
+  it('still counts the saved pages at their lower price after a question about other pages', () => {
+    const meter = createMeter()
+    noteSent(meter, [saved, question], 0)
+    noteSent(meter, [later('Only a few pages.'), question], MINUTE)
+    expect(questionCost(meter, '', [saved, question], 2 * MINUTE)).toBeLessThan(questionCost(createMeter(), '', [saved, question], 0) / 2)
+  })
+
   it('counts the saved pages at a tenth after they were sent, also with new pages behind them', () => {
     const meter = createMeter()
     const first = questionCost(meter, '', [saved, question], 0)
