@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowSquareOutIcon, ArrowsClockwiseIcon, GlobeIcon } from '@phosphor-icons/react'
+import { ArrowSquareOutIcon, ArrowsClockwiseIcon, GlobeIcon, LinkSimpleIcon } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import { checkTone, FREQUENCY_LABEL, shownTime, WAIT_FOR_CHECK } from '../format'
 import type { Frequency, GuidelineSource } from '../types'
@@ -18,6 +18,8 @@ interface SourceCardProps {
   onFrequency: (frequency: Frequency) => Promise<void>
   onSetUp: () => void
   onStop: () => void
+  /** Given when this guideline has no questions: an admin can link it to a library checklist. */
+  onLink?: () => void
   /** The PDFs that checks found, below the settings. */
   children?: ReactNode
 }
@@ -41,21 +43,30 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 }
 
 /** Where the official document is, how often it is checked, and how the last check went. */
-export default function SourceCard({ source, publisher, isAdmin, checking, disabled, onCheck, onFrequency, onSetUp, onStop, children }: SourceCardProps) {
+export default function SourceCard({ source, publisher, isAdmin, checking, disabled, onCheck, onFrequency, onSetUp, onStop, onLink, children }: SourceCardProps) {
   return (
     <section aria-labelledby="source-title" className={`${CARD} p-5 md:p-6`}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h2 id="source-title" className="flex items-center gap-2 text-base font-semibold text-slate-900">
           <GlobeIcon size={18} className="text-blue-600" aria-hidden />Tracking settings
         </h2>
-        {isAdmin && source && (
+        {isAdmin && (onLink || source) && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" size="xs" onClick={onStop} disabled={disabled}>Stop tracking</Button>
-            <Button variant="secondary" size="xs" onClick={onSetUp} disabled={disabled}>Change website</Button>
-            <Button size="xs" onClick={onCheck} disabled={disabled}>
-              <ArrowsClockwiseIcon size={14} weight="bold" className={checking ? 'animate-spin' : ''} aria-hidden />
-              {checking ? 'Checking…' : 'Check now'}
-            </Button>
+            {onLink && (
+              <Button variant="ghost" size="xs" onClick={onLink} disabled={disabled}>
+                <LinkSimpleIcon size={14} aria-hidden />Link to a library checklist
+              </Button>
+            )}
+            {source && (
+              <>
+                <Button variant="ghost" size="xs" onClick={onStop} disabled={disabled}>Stop tracking</Button>
+                <Button variant="secondary" size="xs" onClick={onSetUp} disabled={disabled}>Change website</Button>
+                <Button size="xs" onClick={onCheck} disabled={disabled}>
+                  <ArrowsClockwiseIcon size={14} weight="bold" className={checking ? 'animate-spin' : ''} aria-hidden />
+                  {checking ? 'Checking…' : 'Check now'}
+                </Button>
+              </>
+            )}
           </div>
         )}
       </div>

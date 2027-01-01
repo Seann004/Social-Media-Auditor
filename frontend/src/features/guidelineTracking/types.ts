@@ -364,3 +364,18 @@ export interface ChecklistDraft {
 export type DraftQuestionEdit = Partial<Pick<VersionQuestion, 'itemDescription' | 'category' | 'severity' | 'reference'>>
 export type NewDraftQuestion = Pick<VersionQuestion, 'itemDescription' | 'category' | 'severity'> & { reference: string | null }
 export interface SavedChecklistVersion { saved: { id: string; number: string }; list: ChecklistVersionList }
+
+/** A library checklist a guideline without questions can be linked to. */
+export interface LinkCandidate {
+  guidelineId: string
+  guidelineName: string
+  questionCount: number
+  /** This guideline's version numbers whose PDF the candidate has too. */
+  samePdfs: number[]
+}
+
+export interface LinkCandidates {
+  /** Why this guideline cannot be linked right now. */
+  blocked: string | null
+  candidates: LinkCandidate[]
+}
