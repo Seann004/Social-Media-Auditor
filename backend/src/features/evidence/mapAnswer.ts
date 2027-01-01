@@ -5,6 +5,8 @@
 import { callAiJson, type AiPart } from './aiCall.js'
 import type { AuditMemory } from './appAuditItem.js'
 import { APP_NO_STEPS_REASON, confirmClaims, STEP_LINE_POSITION, unprovenRule, type Judgement } from './appJudge.js'
+import { dayOf } from './dayOf.js'
+import { stepsOfWalks } from './appLibrary.js'
 import { readMapPages, withoutNames, type AppMap, type MapPage } from './appMap.js'
 import { SETTINGS_SWEEP_DONE } from './appSteps.js'
 import type { AgentAccount, AppStep, StoppedBy } from './appTypes.js'
@@ -176,15 +178,20 @@ interface Found {
 
 const notHigh = (confidence: AssessedItem['confidence']): AssessedItem['confidence'] => (confidence === 'high' ? 'medium' : confidence)
 
+/** For an answer that the newest saved visit didn't show. */
+const shownEarlier = ({ savedAt }: MapPage): string => `The app showed this on an earlier visit (${dayOf(savedAt)}), and not on the newest saved one.`
+
 /** The answer as every judge gives it, with its quotes still to be stored. */
 function assessedOf({ item, map }: MapAnswerInput, reply: MapReply, quotes: AssessedItem['quotes'], { decision, needsPerson, pictures }: Pick<Found, 'decision' | 'needsPerson' | 'pictures'>): AssessedItem {
   const { result, basis, reason } = decision
   const isByAbsence = basis === 'absence'
+  const quoted = new Set(quotes.map((q) => q.passageId))
+  const earlier = isByAbsence ? undefined : map.pages.find((p) => p.otherVisit === true && p.passages.some((x) => quoted.has(x.id)))
   const seenIn = pictures.length === 0 ? undefined : `Seen in the picture of ${pictures.map((p) => `"${p.title}"`).join(', ')}.`
   return {
     itemId: item.id,
     suggestedResult: result,
-    reason: result === null ? withAddition(reason, reply.reason) : withAddition(reply.reason, seenIn),
+    reason: result === null ? withAddition(reason, reply.reason) : withAddition(withAddition(reply.reason, seenIn), earlier === undefined ? undefined : shownEarlier(earlier)),
     // What isn't there can't be quoted: the record that everything was opened stands in for it.
     quotes: isByAbsence ? map.sweeps.map(({ passage }) => ({ passageId: passage.id, text: passage.text })) : quotes,
     evidenceSufficient: result !== null,
@@ -273,7 +280,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
   const answer: Reply = { ...given, reply: { ...given.reply, reason: withTitles(given.reply.reason, book, memory.names) } }
 
   const selected: Passage[] = [...book.passageOf.values()]
-  const walked = memory.screens.walks.flatMap((w) => w.steps)
+  const walked = stepsOfWalks(memory.screens.walks)
   const asked: Round = {
     selected,
     found: new Map([[item.id, selected.length]]),
@@ -293,13 +300,15 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
   const isAnswered = results[0]?.suggestedResult !== null
   const proof = results.flatMap((r) => (isAnswered ? draftQuotes(r, byId, round) : [])).flatMap((d) => (d.verified && d.passage !== undefined ? [{ pageId: d.passage.pageId, text: d.text }] : []))
   const result = results[0]?.suggestedResult ?? null
+  const isFromEarlier = map.pages.some((p) => p.otherVisit === true && proof.some((q) => q.pageId === p.pageId))
   const judgement = (highlighter: Highlighter | null): Judgement => ({
     result,
     // What a picture shows can't be quoted, and looking in the app again would show the same picture.
     verifiedAnswer: !isDoubted && (hasVerifiedAnswer(round, item.id) || (isByPicture && (result === 'yes' || result === 'no'))),
     backed: !isDoubted && (hasBackedAnswer(round, item.id) || isByPicture),
-    proven: isProvenAnswer(round, batch, item.id),
+    proven: !isFromEarlier && isProvenAnswer(round, batch, item.id),
     proof,
+    isByAbsence: found.rests.on === 'search',
     store: async (addition) => (await storeRound(ctx, round, batch, highlighter, addition))[0] ?? null,
     hold: async () => {
       const paths = await takeCloseUps(ctx, round, highlighter)

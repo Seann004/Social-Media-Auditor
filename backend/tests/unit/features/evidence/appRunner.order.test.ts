@@ -133,6 +133,18 @@ describe('the order of a run', () => {
     expect(answersOf(await kit.suggestions(run.id))).toEqual([['i1', 'partially']])
   })
 
+  it('keeps an answer that a page showed when a look in the app finds nothing, and says to check it', async () => {
+    const BEFORE = 'Posts with bad words are always hidden.'
+    await savePages(kit, saving.id, world.teen, [{ at: `${world.social.url}/filters`, title: 'Filters', texts: [BEFORE] }])
+    kit.judge.current = replying((input, id) => (input.passages.some((p) => p.text === BEFORE) ? quoting(input, (text) => text === BEFORE) : nothing(id)))
+    kit.scripts.i1 = [OPEN_APP]
+    const run = await kit.run({ checkedItemIds: ['i1'] })
+    expect(kit.prompts.length).toBeGreaterThan(0)
+    const [stored] = await kit.suggestions(run.id)
+    expect(stored?.suggestedResult).toBe('yes')
+    expect(stored?.reason).toContain('Check this answer yourself.')
+  })
+
   it('judges every answer again whose page turns out to have changed, not only the first', async () => {
     const BEFORE = 'Posts with bad words are always hidden.'
     kit = await createAppRunKit(world)

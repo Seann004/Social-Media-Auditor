@@ -213,6 +213,7 @@ const judgementOf = (result: Judgement['result'], { verified = false, backed = v
 
 describe('which of two judgements an item keeps: that of the saved screens, or that of the visit', () => {
   const PARTLY_FOUND = judgementOf('partially', { backed: true })
+  const SHOWN: Judgement = { ...judgementOf('yes'), proof: [{ pageId: 'page-1', text: 'Private account' }] }
   it.each<[string, Judgement | null, Judgement | null, 'first' | 'second' | 'none']>([
     ['a yes or no of the visit whose quote was found', PARTLY_FOUND, judgementOf('no', { verified: true }), 'second'],
     ['a "not applicable" of the visit', PARTLY_FOUND, judgementOf('not_applicable'), 'second'],
@@ -223,6 +224,8 @@ describe('which of two judgements an item keeps: that of the saved screens, or t
     ["the visit's reason when neither has an answer", judgementOf(null), judgementOf(null), 'second'],
     ['the first when the visit could not be judged', judgementOf(null), null, 'first'],
     ['the visit when the first is not known any more', null, judgementOf(null), 'second'],
+    ['what a page showed, when the visit only found nothing', SHOWN, { ...judgementOf('no', { verified: true }), isByAbsence: true }, 'first'],
+    ['the visit when that saw the opposite', SHOWN, judgementOf('no', { verified: true }), 'second'],
     ['nothing when there is none', null, null, 'none'],
   ])('%s', (_what, first, second, expected) => {
     expect(betterOf(first, second)).toBe({ first, second, none: null }[expected])

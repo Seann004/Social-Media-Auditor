@@ -26,7 +26,12 @@ export interface SavedWalk {
   /** When the account's newest walk began: this one, or a later one that was cut short. */
   triedAt: string
   steps: AppStep[]
+  /** Settings pages as the app showed them on earlier visits, where they hold what this walk's don't. None until withOtherVisits. */
+  otherVisits: AppStep[]
 }
+
+/** Every saved step, the newest visit of an account last. */
+export const stepsOfWalks = (walks: readonly SavedWalk[]): AppStep[] => walks.flatMap((w) => [...w.otherVisits, ...w.steps])
 
 export interface SavedScreens {
   /** At most one per account, in the order of the accounts. */
@@ -41,7 +46,7 @@ export interface SavedScreens {
   pageCount: number
 }
 
-interface LibraryDeps {
+export interface LibraryDeps {
   repo: EvidenceRepository
   appRepo: AppRepository
 }
@@ -64,7 +69,7 @@ function stepsOfRuns(appRepo: AppRepository): StepsOfRun {
 }
 
 /** The steps without those whose page shows a setting that the walk itself changed: it was put back afterwards. */
-async function withoutChanged({ repo, appRepo }: LibraryDeps, runId: string, accountId: string, steps: AppStep[]): Promise<AppStep[]> {
+export async function withoutChanged({ repo, appRepo }: LibraryDeps, runId: string, accountId: string, steps: AppStep[]): Promise<AppStep[]> {
   const changed = (await appRepo.listChanges(runId)).filter((c) => c.accountId === accountId).map((c) => pathOf(c.pageUrl))
   if (changed.length === 0) return steps
   const pages = await repo.listPageSummaries(runId)
@@ -87,6 +92,7 @@ async function newestWalkOf(deps: LibraryDeps, savings: readonly Saving[], who: 
       isComplete: isComplete(saving),
       triedAt: (tried[0] as Saving).run.createdAt,
       steps: (await withoutChanged(deps, saving.run.id, who.id, own)).map((s) => ({ ...s, accountLabel: who.label })),
+      otherVisits: [],
     }
   }
   return null
