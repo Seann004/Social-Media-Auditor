@@ -1244,6 +1244,7 @@ helpText: newItemHelp.trim() || undefined,
     setSaveGuidelinesError(null)
     try {
       await syncProjectGuidelines(id!, selectedGuidelineIds)
+      setShowManageGuidelines(false)
       reload()
     } catch (err) {
       setSaveGuidelinesError(unwrapApiError(err))
@@ -1759,15 +1760,16 @@ helpText: newItemHelp.trim() || undefined,
                 <p className="text-sm text-slate-500">Regulatory frameworks applied to this audit project.</p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {guidelinesDirty && (
+                {guidelinesDirty ? (
                   <Button variant="primary" size="sm" onClick={handleSaveGuidelines} disabled={savingGuidelines}>
                     {savingGuidelines ? <Spinner size={13} className="animate-spin" /> : <CheckIcon size={13} weight="bold" />}
                     Save Changes
                   </Button>
+                ) : (
+                  <Button variant="secondary" size="sm" onClick={() => setShowManageGuidelines((v) => !v)} aria-expanded={showManageGuidelines}>
+                    {showManageGuidelines ? 'Done' : <><Plus size={13} /> Manage Guidelines</>}
+                  </Button>
                 )}
-                <Button variant="secondary" size="sm" onClick={() => setShowManageGuidelines((v) => !v)} aria-expanded={showManageGuidelines}>
-                  <Plus size={13} /> {showManageGuidelines ? 'Done' : 'Manage Guidelines'}
-                </Button>
               </div>
             </div>
             {saveGuidelinesError && (
@@ -1778,7 +1780,7 @@ helpText: newItemHelp.trim() || undefined,
 
             {selectedGuidelineIds.length === 0 ? (
               <p className="text-sm text-slate-400 py-10 text-center border border-dashed border-slate-200 rounded-xl mb-6">
-                No guidelines selected. Click "Manage Guidelines" to add some.
+                {showManageGuidelines ? 'No guidelines selected. Tick one in the list below.' : 'No guidelines selected. Click "Manage Guidelines" to add some.'}
               </p>
             ) : (
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white mb-6">
@@ -1798,7 +1800,11 @@ helpText: newItemHelp.trim() || undefined,
                           <ListChecks size={12} /> Edit Checklist
                         </button>
                         <button type="button"
-                          onClick={() => setSelectedGuidelineIds((prev) => prev.filter((x) => x !== g.id))}
+                          onClick={() => {
+                            setSelectedGuidelineIds((prev) => prev.filter((x) => x !== g.id))
+                            // The list is where it can be ticked again before saving.
+                            setShowManageGuidelines(true)
+                          }}
                           className="p-1 rounded-md text-slate-300 hover:text-rose-500 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
                           title="Remove" aria-label={`Remove ${g.name}`}>
                           <XIcon size={14} weight="bold" />

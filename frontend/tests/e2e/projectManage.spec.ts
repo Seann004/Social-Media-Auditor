@@ -263,6 +263,40 @@ test.describe('Managing an existing project', () => {
     expect(stub.violations).toEqual([])
   })
 
+  test('the Guidelines tab shows one button at a time: manage, done, or save', async ({ page }) => {
+    const stub = await installCoreStub(page, { project: 'in_progress' })
+    await installManageOverlay(page, stub)
+    await seedCoreSession(page, HEAD)
+    await openProject(page)
+    await tab(page, 'Guidelines').click()
+    const buttons = page.getByRole('button', { name: /^(Manage Guidelines|Done|Save Changes)$/ })
+    const second = page.locator('label').filter({ hasText: SECOND_GUIDELINE.guidelineName })
+
+    await expect(buttons).toHaveText(['Manage Guidelines'])
+    await buttons.click()
+    await expect(buttons).toHaveText(['Done'])
+    await second.click()
+    await expect(buttons).toHaveText(['Save Changes'])
+    // Taking the tick off again leaves nothing to save.
+    await second.click()
+    await expect(buttons).toHaveText(['Done'])
+    await buttons.click()
+    await expect(buttons).toHaveText(['Manage Guidelines'])
+
+    // Removing a guideline opens the list, so that it can be ticked again.
+    await page.getByRole('button', { name: `Remove ${GUIDELINE.guidelineName}` }).click()
+    await expect(buttons).toHaveText(['Save Changes'])
+    await page.locator('label').filter({ hasText: GUIDELINE.guidelineName }).click()
+    await expect(buttons).toHaveText(['Done'])
+
+    // Saving closes the list.
+    await second.click()
+    await buttons.click()
+    await expect(buttons).toHaveText(['Manage Guidelines'])
+    await expect(second).toHaveCount(0)
+    expect(stub.violations).toEqual([])
+  })
+
   test('TC-19 (FR-012): an Auditor is added by search and another removed, and the team list shows both changes', async ({ page }) => {
     const stub = await installCoreStub(page, { project: 'in_progress' })
     const overlay = await installManageOverlay(page, stub)
