@@ -48,7 +48,7 @@ for (const width of [390, 768, 1280]) {
     await expectNoSidewaysScroll(page)
     await expect(tab(page, 'Save')).toBeInViewport()
     await tab(page, 'Save').click()
-    await expect(page.getByText(`Waiting for ${AUDITOR.userName} and ${SECOND_AUDITOR.userName}`)).toBeVisible()
+    await expect(tab(page, 'Save')).toBeDisabled()
     expect(stub.work().assignments).toHaveLength(5)
 
     // Each auditor sees and submits only their own part.
@@ -98,7 +98,7 @@ for (const width of [390, 768, 1280]) {
     // One part goes back. The other stays submitted.
     await page.getByRole('checkbox', { name: AUDITOR.userName }).uncheck()
     await tab(page, 'Reject').click()
-    await expect(page.getByText(`Waiting for ${SECOND_AUDITOR.userName}`)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Review Submission' })).toHaveCount(0)
     expect(stub.work().submittedBy).toEqual([AUDITOR.userId])
 
     await openAs(page, SECOND_AUDITOR)

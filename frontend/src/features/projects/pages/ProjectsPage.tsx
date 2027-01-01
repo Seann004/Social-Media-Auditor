@@ -74,7 +74,7 @@ function SkeletonRows() {
 }
 
 export default function ProjectsPage() {
-  const { projects, users, guidelines, complianceMap, ownPartScores, projectItemCounts, currentUserId, initFromDb, loading, dbError } = useStore()
+  const { projects, users, complianceMap, ownPartScores, projectItemCounts, currentUserId, initFromDb, loading, dbError } = useStore()
   const [filter, setFilter] = useState<Filter>('all')
   const currentUser = users.find((u) => u.id === currentUserId)
   const isHeadAuditor = currentUser?.role === 'head_auditor'
@@ -231,9 +231,6 @@ export default function ProjectsPage() {
             {sorted.map((project) => {
               const itemCounts = projectItemCounts[project.id] ?? { answered: 0, total: 0 }
               const compliancePct = complianceMap[project.id] ?? 0
-              const guidelineNames = project.guidelineIds
-                .map((gid) => guidelines.find((g) => g.id === gid)?.shortName)
-                .filter(Boolean) as string[]
               const auditors = project.auditorIds
                 .map((uid) => users.find((u) => u.id === uid))
                 .filter(Boolean) as typeof users
@@ -246,6 +243,7 @@ export default function ProjectsPage() {
                     className="flex items-center gap-5 px-6 py-5 hover:bg-slate-50 transition-colors group focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600"
                   >
                     <div
+                      title={project.platform}
                       className={`w-9 h-9 rounded-lg ${platformColor(project.platform)} flex items-center justify-center shrink-0`}
                     >
                       <span className="text-white text-2xs font-bold">
@@ -255,19 +253,6 @@ export default function ProjectsPage() {
 
                     <div className="flex-1 min-w-0">
                       <p className="text-base font-semibold text-slate-800 leading-tight truncate" title={project.name}>{project.name}</p>
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        <span className="text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium">
-                          {project.platform}
-                        </span>
-                        {guidelineNames.map((name) => (
-                          <span
-                            key={name}
-                            className="text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium"
-                          >
-                            {name}
-                          </span>
-                        ))}
-                      </div>
                     </div>
 
                     <div className="hidden sm:block w-40 shrink-0">

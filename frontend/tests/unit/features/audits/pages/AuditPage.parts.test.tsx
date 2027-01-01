@@ -77,6 +77,16 @@ beforeEach(() => {
   vi.mocked(results.fetchAuditorResults).mockResolvedValue({ auditors: [], filledByAi: 0 })
 })
 
+describe('the top of an audit', () => {
+  it.each(['h', 'ali'])('shows the status, and no platform or guideline tags, to %s', async (as) => {
+    if (as === 'h') fetchWork.mockResolvedValue(headWork())
+    open({ as })
+    expect(await screen.findByText('In Progress')).toBeInTheDocument()
+    expect(screen.queryByText('X')).toBeNull()
+    expect(screen.queryByLabelText('Guideline: G')).toBeNull()
+  })
+})
+
 describe("an auditor's own part", () => {
   const bothAnswered = [answer('i1', 'ali', 'compliant'), answer('i2', 'ali', 'needs_review')]
 
@@ -185,10 +195,11 @@ describe('the head auditor of a divided project', () => {
     expect(screen.queryByRole('button', { name: 'Assign work' })).toBeNull()
   })
 
-  it('sees whose part is missing, and how many items nobody has', async () => {
+  it('has no line about whose part is missing: the Results and Assign work tabs say it', async () => {
     fetchWork.mockResolvedValue(headWork({ items: [workItem('i1'), workItem('i2'), workItem('i3')], submittedBy: ['ali'] }))
     open({ as: 'h' })
-    expect(await screen.findByText('Waiting for Mei · 1 item has nobody assigned')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Assign work' })).toBeInTheDocument()
+    expect(screen.queryByText(/Waiting for|nobody assigned/)).toBeNull()
   })
 
   it('chooses whose part goes back, with everyone ticked at first', async () => {

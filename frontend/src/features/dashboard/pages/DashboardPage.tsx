@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { ArrowRightIcon as ArrowRight } from '@phosphor-icons/react'
@@ -6,6 +6,7 @@ import GuidelinesPage from '../../guidelines/pages/GuidelinesPage'
 import { useStore } from '../../../store/useStore'
 import StatusBadge from '../../audits/components/StatusBadge'
 import AuditorAvatar from '../../../components/ui/AuditorAvatar'
+import { teamCardRows } from '../teamCard'
 import { platformColor, platformInitial } from '../../../lib/platformColors'
 import { scoreColor, formatPercent } from '../../../lib/scoreColor'
 import { AUDIT_STATUS_COLOR } from '../../../lib/statusColors'
@@ -105,7 +106,8 @@ function ScoreBar({ pct, color }: { pct: number; color: string }) {
 }
 
 export default function DashboardPage() {
-  const { projects, users, currentUserId, guidelines, complianceMap, ownPartScores, initFromDb, loading, dbError } = useStore()
+  const { projects, users, currentUserId, complianceMap, ownPartScores, initFromDb, loading, dbError, onlineUserIds } = useStore()
+  const [teamOpen, setTeamOpen] = useState(false)
   const currentUser = users.find((u) => u.id === currentUserId)
   const location = useLocation()
 
@@ -133,6 +135,8 @@ export default function DashboardPage() {
     .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))
     .slice(0, 3)
   const auditTeam = users.filter((u) => u.role !== 'admin')
+  const teamCard = teamCardRows(auditTeam, onlineUserIds, teamOpen)
+  const othersOnline = onlineUserIds.some((id) => id !== currentUserId && auditTeam.some((u) => u.id === id))
 
   // Compare due dates against the user's local calendar day (not UTC).
   const now = new Date()
@@ -299,9 +303,6 @@ export default function DashboardPage() {
             ) : (
               recentProjects.map((project) => {
                 const scorePct = complianceMap[project.id] ?? 0
-                const projGuidelines = project.guidelineIds
-                  .map((gid) => guidelines.find((g) => g.id === gid))
-                  .filter(Boolean) as typeof guidelines
                 const auditors = project.auditorIds
                   .map((uid) => users.find((u) => u.id === uid))
                   .filter(Boolean) as typeof users
@@ -314,6 +315,7 @@ export default function DashboardPage() {
                     className="flex items-center gap-4 px-5 py-5 hover:bg-slate-50 transition-colors group focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600"
                   >
                     <div
+                      title={project.platform}
                       className={`w-8 h-8 rounded-lg ${platformColor(project.platform)} flex items-center justify-center shrink-0`}
                     >
                       <span className="text-white text-2xs font-bold">
@@ -323,19 +325,6 @@ export default function DashboardPage() {
 
                     <div className="flex-1 min-w-0">
                       <p className="text-base font-medium text-slate-800 truncate">{project.name}</p>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium">
-                          {project.platform}
-                        </span>
-                        {projGuidelines.map((g) => (
-                          <span
-                            key={g.id}
-                            className="text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium"
-                          >
-                            {g.shortName}
-                          </span>
-                        ))}
-                      </div>
                     </div>
 
                     <div className="hidden sm:flex flex-col items-end gap-1">
@@ -368,29 +357,43 @@ export default function DashboardPage() {
         <motion.div variants={item} className="space-y-5">
           {isHeadAuditor && (
             <div>
-              <h2 className="text-base font-semibold text-slate-800 tracking-tight mb-3">Team</h2>
+              <div className="flex items-baseline justify-between mb-3">
+                <h2 className="text-base font-semibold text-slate-800 tracking-tight">Team</h2>
+                <span className="text-xs text-slate-400">{teamCard.onlineCount} online</span>
+              </div>
               <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 overflow-hidden shadow-none">
-                {auditTeam.map((u) => {
-                  const projectCount = projects.filter(
-                    (p) => p.auditorIds.includes(u.id) && p.status === 'in_progress',
-                  ).length
-                  return (
-                    <div key={u.id} className="flex items-center gap-3 px-4 py-3">
-                      <AuditorAvatar user={u} size="sm" />
+                {!othersOnline && (
+                  <p className="px-4 py-2 text-2xs text-slate-400">No one else online</p>
+                )}
+                {teamCard.rows.map(({ user: u, online }) => (
+                    <div key={u.id} data-testid="team-member" className="flex items-center gap-3 px-4 py-3">
+                      <div className="relative shrink-0">
+                        <AuditorAvatar user={u} size="sm" />
+                        {online && (
+                          <span
+                            role="img"
+                            aria-label="Online"
+                            className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
+                          />
+                        )}
+                      </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm text-slate-700 font-medium truncate">{u.name}</p>
+                        <p data-testid="team-name" className="text-sm text-slate-700 font-medium truncate">{u.name}</p>
                         <p className="text-2xs text-slate-400 capitalize">
                           {u.role.replace('_', ' ')}
                         </p>
                       </div>
-                      {projectCount > 0 && (
-                        <span className="text-2xs text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md font-medium ring-1 ring-blue-200">
-                          {projectCount} active
-                        </span>
-                      )}
                     </div>
-                  )
-                })}
+                ))}
+                {teamCard.hasMore && (
+                  <button
+                    type="button"
+                    onClick={() => setTeamOpen((open) => !open)}
+                    className="w-full px-4 py-2.5 text-xs text-blue-600 hover:text-blue-700 font-medium flex items-center justify-center gap-1 transition-colors"
+                  >
+                    {teamOpen ? 'Show less' : `View all (${auditTeam.length})`}
+                  </button>
+                )}
               </div>
             </div>
           )}

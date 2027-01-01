@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The shell subscribes to Supabase realtime; that hook is tested on its own.
 vi.mock('../../src/hooks/useRealtimeGuidelines', () => ({ useRealtimeGuidelines: vi.fn() }))
+vi.mock('../../src/hooks/useTeamPresence', () => ({ useTeamPresence: vi.fn() }))
 // The generator page loads the PDF reader, which needs browser APIs jsdom lacks.
 vi.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: {}, getDocument: vi.fn() }))
 vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: 'pdf.worker.js' }))

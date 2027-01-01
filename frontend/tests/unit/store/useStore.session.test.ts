@@ -131,3 +131,26 @@ describe('applyServerAnswer', () => {
     expect(useStore.getState().responses['p1__i1'].status).toBe('needs_review')
   })
 })
+
+describe('online list (who has the app open now)', () => {
+  it('starts empty and stores the ids it is given', () => {
+    useStore.setState({ onlineUserIds: [] } as never)
+    expect(useStore.getState().onlineUserIds).toEqual([])
+    useStore.getState().setOnlineUserIds(['u1', 'u2'])
+    expect(useStore.getState().onlineUserIds).toEqual(['u1', 'u2'])
+  })
+
+  it('is cleared by logout', () => {
+    useStore.getState().login('u1', 'Alice A', 'auditor', 'tok')
+    useStore.getState().setOnlineUserIds(['u1', 'u2'])
+    useStore.getState().logout()
+    expect(useStore.getState().onlineUserIds).toEqual([])
+  })
+
+  it('is not saved with the session', () => {
+    useStore.getState().login('u1', 'Alice A', 'auditor', 'tok')
+    useStore.getState().setOnlineUserIds(['u1'])
+    const saved = JSON.parse(localStorage.getItem('safetyaudit-session') ?? '{}')
+    expect(saved.state).not.toHaveProperty('onlineUserIds')
+  })
+})

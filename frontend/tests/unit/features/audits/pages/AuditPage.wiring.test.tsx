@@ -197,7 +197,9 @@ describe('page wiring (should hold)', () => {
   })
   it('W7 Head Auditor sees no AI card, no answer buttons and no decision', async () => {
     setup({ role: 'head_auditor', responses: { p1__i1: resp('non_compliant') } }); mount()
-    await screen.findAllByText(/suggestions? ·/)
+    // Nothing on the head auditor's page says that the suggestions have loaded, so wait for the load itself.
+    await waitFor(() => expect(sugg).toHaveBeenCalled())
+    await act(async () => { await sugg.mock.results[0].value; await new Promise((done) => setTimeout(done, 0)) })
     expect(screen.queryByRole('region', { name: 'AI suggestion' })).toBeNull()
     expect(within(rowOf('Item one')).queryByRole('button', { name: /Accept|Override|Keep/ })).toBeNull()
     expect(within(rowOf('Item one')).queryByRole('button', { name: /^Yes$/ })).toBeNull()

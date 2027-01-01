@@ -1300,14 +1300,6 @@ helpText: newItemHelp.trim() || undefined,
           <div>
             <h1 className="text-lg font-semibold text-slate-900 tracking-tight">{project.name}</h1>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
-              <span className="text-xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md font-medium">{project.platform}</span>
-              {/* The guidelines this project is audited against (UC-4), for every role and however many there are. */}
-              {projectGuidelines.map((g) => (
-                <span key={g.id} title={g.name} aria-label={`Guideline: ${g.name}`}
-                  className="text-xs text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md font-medium">
-                  {g.shortName}
-                </span>
-              ))}
               {(project.submissionStatus === 'not_submitted' || project.submissionStatus === 'rejected') && (
                 <StatusBadge type="audit" status={project.status} />
               )}
@@ -1352,7 +1344,6 @@ helpText: newItemHelp.trim() || undefined,
             <WarningCircle size={13} weight="fill" className="shrink-0" /> {submitError}
           </p>
         )}
-        {isOpen && parts && <WaitingFor names={namesOf(parts.waitingFor)} unassigned={parts.unassigned} />}
         {isOpen && ownPart && ownPart.mySubmittedAt !== null && <WaitingFor names={namesOf(ownPart.waitingFor)} unassigned={ownPart.unassigned} />}
         {project.notes && <p className="text-xs text-slate-400 mt-2 mb-2 max-w-xl leading-relaxed">{project.notes}</p>}
 
@@ -1859,7 +1850,7 @@ helpText: newItemHelp.trim() || undefined,
               <span className="text-2xs font-semibold text-slate-400 uppercase tracking-widest shrink-0">Guideline</span>
               <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
                 {projectGuidelines.map((g) => (
-                  <button key={g.id} type="button"
+                  <button key={g.id} type="button" title={g.name}
                     onClick={() => setActiveGuidelineTab(g.id)}
                     aria-current={activeGuidelineTab === g.id ? 'true' : undefined}
                     className={[
