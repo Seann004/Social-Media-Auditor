@@ -26,6 +26,8 @@ export interface ClaimRests {
   finding: Finding
   /** The highest measured reading age of the quoted pages, for an item about plain wording. */
   readingAge?: number
+  /** The clicks from the start page to the quoted page that is furthest from it, for an item about finding something. */
+  clicksFromStart?: number
   /** For a search: every page that was read, as "kind: title". */
   searched?: readonly string[]
 }
@@ -68,7 +70,7 @@ const MAX_SEARCHED = 300
 export const CLAIM_CHECK_SYSTEM_PROMPT = `You check one claim made by another assistant about a checklist item, using only the quotes given.
 The claim is the answer to the item as written: for a question, "yes" or "no" answers the question; for a statement, "yes" means it is true and "no" that it is false. Decide whether the quotes, read on their own, show that answer.
 When "notFound" is true, the claim rests on the feature not being found ("no" for an item asking whether it exists, or "yes" for an item asking whether it is off or not offered): the quotes show where the other assistant looked (such as the full list of settings sections), not a sentence saying the feature is missing. Then answer "supports" if those places plausibly cover where such a feature would be and nothing in the quotes shows the feature.
-"rests", when it is there, says what the claim rests on. "quote": the quotes. "picture": the pictures sent with this message, which count as quotes. "search": every page listed in "searched" was read and none showed it. Then answer "supports" only if those pages and the sections opened are where such a feature would be and no title or section names it or something like it, else "not_shown". The claim "not_applicable" means the item asks how something works that the app doesn't have. "readingAge" is measured: ${LIMITS.readingAge} or lower is plain wording, higher isn't.
+"rests", when it is there, says what the claim rests on. "quote": the quotes. "picture": the pictures sent with this message, which count as quotes. "search": every page listed in "searched" was read and none showed it. Then answer "supports" only if those pages and the sections opened are where such a feature would be and no title or section names it or something like it, else "not_shown". The claim "not_applicable" means the item asks how something works that the app doesn't have. "readingAge" is measured: ${LIMITS.readingAge} or lower is plain wording, higher isn't. "clicksFromStart" is counted: ${LIMITS.clicks} or fewer is easy to find, but only when the quotes are of the page to be found; when they only name an entry on the way there, answer "not_shown".
 Be strict. "supports" needs every part of the item: who it is about, how much, when, and by default or not. Words about the same subject that leave a part open are "not_shown".
 - "supports": the quotes plainly show the claim.
 - "not_shown": the quotes are about something else, are unclear, or only show part of it.

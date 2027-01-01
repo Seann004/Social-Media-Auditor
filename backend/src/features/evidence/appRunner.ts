@@ -15,6 +15,7 @@ import type { AssessItem } from './assess.js'
 import { endItemRun, judgeOrStop, pickedItems, withResult, type Progress } from './itemRun.js'
 import { withPassageCache } from './passageCache.js'
 import { createMeter, isRunGone, loadChecklist, logRunProblem, RunFailure, RunGoneError, updateRun, type RunCtx } from './runnerShared.js'
+import { watchServerMemory } from './serverMemory.js'
 import type { PageSummary } from './types.js'
 
 export { blockWaitSetting, memoryStepsOf, seenScreenLines } from './appRunSetup.js'
@@ -39,10 +40,12 @@ async function checkAndJudge(ctx: RunCtx): Promise<void> {
   await updateRun(ctx, { categoriesTotal: checked.length })
   const meter = createMeter()
   const setup = await openCheckSetup(ctx, { platform, items: checked, runCap: runTokenCap(checked.length), meter })
+  const endMemoryWatch = watchServerMemory(ctx.run.id)
   let progress: Progress
   try {
     progress = await checkItems(ctx, setup, checked, await memoryOf(ctx, platform))
   } finally {
+    await endMemoryWatch()
     await closeCheckSetup(ctx, setup)
   }
   const own = new Set(progress.created.map((s) => s.itemId))

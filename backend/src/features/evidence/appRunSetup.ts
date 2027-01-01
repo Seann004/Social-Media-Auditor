@@ -57,6 +57,8 @@ export interface CheckSetup {
 /** The help addresses this run has read from, and how many more help pages it may read. */
 export interface HelpState {
   read: ReadonlySet<string>
+  /** Help pages that earlier runs saved a short while ago: they aren't read again. */
+  saved?: ReadonlySet<string>
   pagesLeft: number
 }
 
@@ -236,8 +238,8 @@ export async function checkInApp(ctx: RunCtx, setup: CheckSetup, input: InAppInp
  * step of the item, after its own steps. Gives the item's steps with that step, and what is left of the run's help reading.
  */
 async function readHelpAfter(ctx: RunCtx, setup: CheckSetup, item: AssessItem, outcome: { steps: AppStep[]; helpLinks: HelpLink[] }, help: HelpState) {
-  const reading = await readHelpPages(ctx, { links: outcome.helpLinks, appUrl: setup.source.appUrl, items: setup.items, alreadyRead: help.read, pagesLeft: help.pagesLeft, before: () => restApp(ctx, setup) })
-  const next: HelpState = { read: new Set([...help.read, ...reading.started, ...reading.read]), pagesLeft: help.pagesLeft - reading.visited }
+  const reading = await readHelpPages(ctx, { links: outcome.helpLinks, appUrl: setup.source.appUrl, items: setup.items, alreadyRead: help.read, saved: help.saved, pagesLeft: help.pagesLeft, before: () => restApp(ctx, setup) })
+  const next: HelpState = { ...help, read: new Set([...help.read, ...reading.started, ...reading.read]), pagesLeft: help.pagesLeft - reading.visited }
   const step = await recordHelpRead(ctx, setup.appRepo, reading, { itemId: item.id, position: outcome.steps.length + 1 })
   return { steps: step === null ? outcome.steps : [...outcome.steps, step], help: next }
 }

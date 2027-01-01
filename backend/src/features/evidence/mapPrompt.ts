@@ -42,7 +42,8 @@ Rules:
 5. If the app and the platform's own statements disagree, set "conflicting" to true and say so.
 6. "isOpinion" is true when people could look at the same page and still disagree, such as whether something is clear, easy, prominent or manipulative.
 7. "readingAge" beside a page is measured, not guessed: the age at which a reader follows its text. For whether wording is plain or fit for teenagers, ${LIMITS.readingAge} or lower is plain and higher isn't.
-8. When the words can't settle the item but the look of a page could (a colour, a size, an icon, which option is chosen), name up to ${MAP_MAX_PICTURES} pages in "wantPictures", and you are asked again with their pictures. Once you have them, put the pages whose picture shows your finding in "pictureProof".
+8. "clicksFromStart" beside a page is counted, not guessed: the fewest clicks to it from the app's start page. For whether something is easy to find, ${LIMITS.clicks} or fewer is easy. Quote the page itself. A higher number, or none, settles nothing.
+9. When the words can't settle the item but the look of a page could (a colour, a size, an icon, which option is chosen), name up to ${MAP_MAX_PICTURES} pages in "wantPictures", and you are asked again with their pictures. Once you have them, put the pages whose picture shows your finding in "pictureProof".
 
 ${PROOF_MODEL}
 
@@ -104,7 +105,7 @@ export function bookOf(map: AppMap, passages: readonly Passage[], { platform, ac
     const label = `S${pageOf.size + 1}`
     pageOf.set(label, page)
     const age = readingAgeOf(page)
-    return [{ page: label, kind: page.kind, title: withoutNames(page.title, names), address: withoutNames(pathOf(page.url), names), account: page.account, ...(age === null ? {} : { readingAge: age }), passages: sent.map(labelled) }]
+    return [{ page: label, kind: page.kind, title: withoutNames(page.title, names), address: withoutNames(pathOf(page.url), names), account: page.account, ...(age === null ? {} : { readingAge: age }), ...(page.clicks === undefined ? {} : { clicksFromStart: page.clicks }), passages: sent.map(labelled) }]
   })
   const records = map.sweeps.map(({ account, passage }) => ({ account, ...labelled(passage) }))
   const data = { platform, testAccounts: accounts.map(accountLine), pages, records }

@@ -234,6 +234,9 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
     async getPageSummaries(ids) {
       return ids.length === 0 ? [] : copy(pages.filter((p) => ids.includes(p.id)).map(summaryOf))
     },
+    async getPageOutlines(ids) {
+      return Object.fromEntries(pages.flatMap((p) => (ids.includes(p.id) && typeof p.accessibilitySnapshot === 'string' ? [[p.id, p.accessibilitySnapshot]] : [])))
+    },
     async searchPassages(capturedInRunId, query, limit) {
       const wanted = terms(query)
       if (wanted.size === 0 || limit <= 0) return []

@@ -382,6 +382,10 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
       const rows = await readByIds('getPageSummaries', ids, (group) => admin.from('Evidence_Page').select(PAGE_SUMMARY_COLUMNS).in('id', group))
       return rows as PageSummary[]
     },
+    async getPageOutlines(ids) {
+      const rows = await readByIds('getPageOutlines', ids, (group) => admin.from('Evidence_Page').select('id, accessibilitySnapshot').in('id', group))
+      return Object.fromEntries((rows as { id: string; accessibilitySnapshot: unknown }[]).flatMap((r) => (typeof r.accessibilitySnapshot === 'string' ? [[r.id, r.accessibilitySnapshot]] : [])))
+    },
     async searchPassages(capturedInRunId, query, limit) {
       const rows = unwrap(
         'searchPassages',

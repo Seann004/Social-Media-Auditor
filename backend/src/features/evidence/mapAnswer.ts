@@ -7,13 +7,14 @@ import type { AuditMemory } from './appAuditItem.js'
 import { APP_NO_STEPS_REASON, confirmClaims, STEP_LINE_POSITION, unprovenRule, type Judgement } from './appJudge.js'
 import { readMapPages, withoutNames, type AppMap, type MapPage } from './appMap.js'
 import { SETTINGS_SWEEP_DONE } from './appSteps.js'
-import type { AppStep, StoppedBy } from './appTypes.js'
+import type { AgentAccount, AppStep, StoppedBy } from './appTypes.js'
 import type { AssessedItem, AssessItem } from './assess.js'
 import type { ClaimRests, QuoteAccount } from './claimCheck.js'
 import { MAP_MAX_INPUT_TOKENS, MAP_MAX_PICTURES, MAX_OUTPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
 import type { ItemPlace } from './itemPlaceTypes.js'
 import { noteSent, OverBudgetError, questionCost } from './mapCost.js'
+import { LIMITS } from './fixedMeasures.js'
 import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture } from './mapPrompt.js'
 import { decideResult, placeIsComplete, type Decision } from './resultRule.js'
 import { draftQuotes, hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, storeRound, storeSuggestion, takeCloseUps, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
@@ -109,7 +110,47 @@ function accountsOf({ map, memory }: MapAnswerInput): (passageId: string | null)
   }
 }
 
-const isMeasured = (place: ItemPlace | null, quoted: readonly MapPage[]): boolean => place?.measure === 'plain' && quoted.length > 0 && quoted.every((p) => readingAgeOf(p) !== null)
+/** The clicks to the quoted page that is furthest from the start. Null when the way to one of them isn't known. */
+const clicksToAll = (quoted: readonly MapPage[]): number | null => {
+  const counted = quoted.flatMap((p) => p.clicks ?? [])
+  return counted.length === 0 || counted.length < quoted.length ? null : Math.max(...counted)
+}
+
+/** An item that asks whether something is easy to find, and nothing more: doing something takes more than the way to its page. */
+const EASY_TO_FIND = /\beas(?:y to (?:find|locate|reach)|ily (?:found|located|reached|accessible))\s*[.?]?\s*$/i
+/** It asks for more, or for the opposite. */
+const ASKS_MORE = /\b(?:not|hard|difficult|hidden|buried|fails?|without|prominent\w*|clear\w*|plain|visible|intelligible|concise)\b/i
+
+/**
+ * Whether a fixed measure settles the item. For finding something only a short way to it does: it is no proof of a "no", and
+ * there may be a shorter way than a long one.
+ */
+function isMeasured(item: AssessItem, place: ItemPlace | null, quoted: readonly MapPage[], decision: Decision, finding: MapReply['finding']): boolean {
+  if (place?.measure === 'plain') return quoted.length > 0 && quoted.every((p) => readingAgeOf(p) !== null)
+  const isShown = finding === 'shown' && decision.basis === 'proof'
+  return place?.measure === 'steps' && isShown && EASY_TO_FIND.test(item.text) && !ASKS_MORE.test(item.text) && (clicksToAll(quoted) ?? Infinity) <= LIMITS.clicks
+}
+
+/** Whether the account is as old as the item needs: a teenager's defaults say nothing of an adult's. */
+function isOfAge({ ageGroup }: Pick<AgentAccount, 'ageGroup'>, place: ItemPlace | null): boolean {
+  const needs = place?.needs ?? []
+  const asksMinor = needs.includes('child') || needs.includes('young')
+  const asksAdult = needs.includes('adult')
+  return asksMinor === asksAdult || (ageGroup === 'adult') === asksAdult
+}
+
+/**
+ * Whether the proof shows the default itself, and not only what one account is set to now: the platform states it, or every
+ * quoted screen is an untouched account's (SafetyAudit never changes one), of the age the item is about.
+ */
+function showsDefault({ map, memory, place }: MapAnswerInput, quoted: readonly { page: MapPage; text: string }[], isBySearch: boolean): boolean {
+  const untouched = new Set(memory.accounts.filter((a) => a.untouched === true && isOfAge(a, place)).map((a) => a.label))
+  const isUntouched = (account: string | null): boolean => account !== null && untouched.has(account)
+  if (isBySearch) return map.sweeps.length > 0 && map.sweeps.every((s) => isUntouched(s.account))
+  const screens = quoted.filter(({ page }) => page.kind === 'screen')
+  if (screens.length > 0 && screens.every(({ page }) => isUntouched(page.account))) return true
+  return quoted.some(({ page, text }) => page.kind !== 'screen' && isAboutDefault(text))
+}
 
 /** Whether the item asks for an opinion: as it was sorted, or as the AI says of one that isn't sorted yet. */
 const asksOpinion = (place: ItemPlace | null, reply: MapReply): boolean => (place === null ? reply.isOpinion : place.measure !== 'none')
@@ -122,6 +163,8 @@ interface Found {
   pictures: readonly MapPage[]
   jpegs: readonly Buffer[]
   rests: ClaimRests
+  /** Whether the proof shows a default itself (showsDefault). */
+  isDefaultShown: boolean
 }
 
 const notHigh = (confidence: AssessedItem['confidence']): AssessedItem['confidence'] => (confidence === 'high' ? 'medium' : confidence)
@@ -164,12 +207,17 @@ function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply,
     isPlatformWord: place?.group === 'word',
   })
   const { finding } = reply
-  if (decision.result === null) return { decision, needsPerson: null, pictures: [], jpegs: [], rests: { on: 'quote', finding } }
+  if (decision.result === null) return { decision, needsPerson: null, pictures: [], jpegs: [], rests: { on: 'quote', finding }, isDefaultShown: false }
   const isBySearch = decision.basis === 'absence'
   // A quote beside a picture may be about something else: the picture still needs a person's eyes.
   const isByPicture = shown.length > 0 && !isBySearch
   const quotedPages = map.pages.filter((page) => verified.some((d) => d.passage?.pageId === page.pageId))
-  const isOpinion = asksOpinion(place, reply) && !isMeasured(place, quotedPages)
+  const isOpinion = asksOpinion(place, reply) && !isMeasured(input.item, place, quotedPages, decision, finding)
+  const proof = [
+    ...verified.flatMap(({ passage, text }) => map.pages.filter((page) => page.pageId === passage?.pageId).map((page) => ({ page, text }))),
+    ...(isByPicture ? shown.map(({ page }) => ({ page, text: '' })) : []),
+  ]
+  const clicks = place?.measure === 'steps' ? clicksToAll(quotedPages) : null
   const readingAges = place?.measure === 'plain' ? quotedPages.flatMap((p) => readingAgeOf(p) ?? []) : []
   return {
     decision,
@@ -178,7 +226,8 @@ function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply,
     jpegs: isByPicture ? shown.map((s) => s.jpeg) : [],
     rests: isBySearch
       ? { on: 'search', finding, searched: map.pages.map((p) => `${p.kind}: ${withoutNames(p.title, memory.names)}`) }
-      : { on: isByPicture ? 'picture' : 'quote', finding, ...(readingAges.length === 0 ? {} : { readingAge: Math.max(...readingAges) }) },
+      : { on: isByPicture ? 'picture' : 'quote', finding, ...(readingAges.length === 0 ? {} : { readingAge: Math.max(...readingAges) }), ...(clicks === null ? {} : { clicksFromStart: clicks }) },
+    isDefaultShown: showsDefault(input, proof, isBySearch),
   }
 }
 
@@ -227,7 +276,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
   const found = findingOf(input, book, answer, quotes, asked, reading.leftOut)
   const results = await confirmClaims(ctx, item, [assessedOf(input, answer.reply, quotes, found)], meter, accountsOf(input), { rests: found.rests, ...(found.jpegs.length === 0 ? {} : { pictures: found.jpegs }) })
 
-  const round: Round = { ...asked, results }
+  const round: Round = { ...asked, results, ...(found.isDefaultShown ? { defaultItem: undefined } : {}) }
   const isDoubted = results[0]?.secondCheckUnconfirmed === true
   const isByPicture = found.pictures.length > 0
   const byId = new Map(selected.map((p) => [p.id, p]))

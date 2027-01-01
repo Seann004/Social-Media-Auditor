@@ -1,5 +1,5 @@
 /**
- * Fixed measures for items that ask for an opinion: how old a reader must be, how many clicks a page is away, and how two
+ * Fixed measures for items that ask for an opinion: how old a reader must be, and how two
  * buttons compare. Plain arithmetic, so the same screen always gives the same answer.
  */
 
@@ -29,18 +29,6 @@ export function readingAge(text: string): number | null {
   const syllables = words.reduce((sum, w) => sum + syllablesOf(w), 0)
   const grade = 0.39 * (words.length / sentences) + 11.8 * (syllables / words.length) - 15.59
   return Math.max(AGE_AT_GRADE_0, Math.round(grade + AGE_AT_GRADE_0))
-}
-
-/** The fewest clicks between two pages. `links`: the addresses each page links to. Null when no way is known. */
-export function clicksTo(links: ReadonlyMap<string, readonly string[]>, from: string, to: string): number | null {
-  const seen = new Set([from])
-  let front = [from]
-  for (let clicks = 0; front.length > 0; clicks++) {
-    if (front.includes(to)) return clicks
-    front = [...new Set(front.flatMap((at) => links.get(at) ?? []))].filter((at) => !seen.has(at))
-    front.forEach((at) => seen.add(at))
-  }
-  return null
 }
 
 export interface ButtonLook {

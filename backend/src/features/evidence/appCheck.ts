@@ -539,16 +539,26 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     // A pop-up the sweep opened may cover the page: the page is opened again to close it before the next section.
     const popupOpen = sweptPopup
     sweptPopup = false
-    if (view === null || popupOpen || pathOf(view.url) !== pathOf(tab.url)) {
+    const isReopened = view === null || popupOpen || pathOf(view.url) !== pathOf(tab.url)
+    if (isReopened) {
       const page = await openInWalk(tab.url, key)
       if (page !== 'opened') return page
       if (autoOpenSteps >= openLimit) return 'not_opened'
     }
     const wanted = tab.name.trim().toLowerCase()
-    const el = view?.elements.find((e) => sectionKindOf(e) === (tab.tab ?? 'tab') && e.name.trim().toLowerCase() === wanted)
+    const find = (): AppElement | undefined => view?.elements.find((e) => sectionKindOf(e) === (tab.tab ?? 'tab') && e.name.trim().toLowerCase() === wanted)
+    const el = find()
     if (el === undefined) return 'not_opened'
     await act({ type: 'click', ref: el.ref })
     autoOpenSteps += 1
+    // A menu that opened as a section may cover the next one: opening the page again closes it.
+    if (steps.at(-1)?.outcome === 'failed' && !isReopened && autoOpenSteps + 1 < openLimit) {
+      const page = await openInWalk(tab.url, key)
+      const again = find()
+      if (page !== 'opened' || again === undefined) return page === 'opened' ? 'not_opened' : page
+      await act({ type: 'click', ref: again.ref })
+      autoOpenSteps += 1
+    }
     sweptPopup = (tab.tab ?? 'tab') === 'popup'
     return walked(key)
   }

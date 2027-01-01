@@ -77,3 +77,14 @@ describe('the text of saved pages', () => {
     expect(await cached.getRun(run.id)).toBeNull()
   })
 })
+
+describe('the controls of saved pages', () => {
+  it('are read once per page, also of a page without any', async () => {
+    const { repo, ids } = await worldWith(2)
+    const spy = vi.spyOn(repo, 'getPageOutlines').mockImplementation(async (pageIds) => (pageIds.includes(ids[0] as string) ? { [ids[0] as string]: 'e1 link "Home"' } : {}))
+    const cached = withPassageCache(repo)
+    expect(await cached.getPageOutlines(ids)).toEqual({ [ids[0] as string]: 'e1 link "Home"' })
+    expect(await cached.getPageOutlines(ids)).toEqual({ [ids[0] as string]: 'e1 link "Home"' })
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+})
