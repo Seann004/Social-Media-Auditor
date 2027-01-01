@@ -62,6 +62,10 @@ export const MAX_CHARS_PER_PASSAGE = 4_000
 export const MAX_PASSAGES_PER_ITEM = 5
 export const MAX_HIGHLIGHTS_PER_SUGGESTION = 2
 export const JPEG_QUALITY = 70
+/** The tallest picture of a page, in pixels. One of all of a long policy page (34,000) took about 480 MB for a moment, one this tall about 90 MB. */
+export const MAX_SCREENSHOT_HEIGHT = 10_000
+/** And the widest. */
+export const MAX_SCREENSHOT_WIDTH = 2_560
 /** Context kept around a highlighted quote in its close-up, in CSS pixels. */
 export const HIGHLIGHT_PADDING_PX = 80
 /** How many places a quote is tried at before it is left out, when its words occur more than once. */
@@ -203,6 +207,10 @@ export const APP_MIN_SECRET_CHARS = 4
 
 // Timing
 export const APP_ACTION_TIMEOUT_MS = 30_000
+/** How long the browser's own error page may take to come after an address that failed to load. */
+export const APP_ERROR_PAGE_MS = 1_000
+/** How long the browser may take to give back memory after an action: the check goes on without it. */
+export const APP_EASE_MEMORY_MS = 5_000
 export const APP_SETTLE_MS = 500
 export const APP_NETWORK_IDLE_WAIT_MS = 2_000
 /** A page is steady once it shows something and has not changed, with no request in flight, for this long. */

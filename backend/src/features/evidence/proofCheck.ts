@@ -121,6 +121,8 @@ async function lookAsVisitor(ctx: RunCtx, page: MapPage): Promise<CapturedPageDa
 async function reopenPublic(ctx: RunCtx, setup: ProofSetup, { page, quotes }: Proof, memory: AuditMemory): Promise<{ state: ProofState; memory: AuditMemory }> {
   const saysSo = (data: CapturedPageData): boolean => quotes.every((q) => passagesOf(data).some((p) => isQuoteVerified(q, p.text)))
   const there = { state: 'there' as const, memory: { ...memory, reopened: new Set([...(memory.reopened ?? []), page.pageId]) } }
+  // A long policy page beside an open app is the most a small server has to hold.
+  await setup.pool.rest()
   const first = await lookAsVisitor(ctx, page)
   if (first === null) return { state: 'not_opened', memory }
   if (saysSo(first)) return there
@@ -134,6 +136,10 @@ async function reopenPublic(ctx: RunCtx, setup: ProofSetup, { page, quotes }: Pr
 }
 
 const isReadInRun = (ctx: RunCtx, { help }: AuditMemory, pageId: string): boolean => (help?.sources ?? []).some((s) => s.runId === ctx.run.id && s.pageIds.has(pageId))
+
+/** Whether this run opened the page already, for this item or another. */
+const isOpenedInRun = (ctx: RunCtx, memory: AuditMemory, pageId: string): boolean =>
+  stepOf(memory, pageId)?.runId === ctx.run.id || memory.reopened?.has(pageId) === true || isReadInRun(ctx, memory, pageId)
 
 export interface ProofCheck {
   state: ProofState
@@ -149,8 +155,8 @@ export async function proofStillThere(ctx: RunCtx, setup: ProofSetup, itemId: st
   const unopened: MapPage[] = []
   for (const proof of proofsOf(judgement, map).slice(0, MAX_PAGES)) {
     const { page } = proof
+    if (isOpenedInRun(ctx, known, page.pageId)) continue
     const step = stepOf(known, page.pageId)
-    if (step?.runId === ctx.run.id || known.reopened?.has(page.pageId) === true || isReadInRun(ctx, known, page.pageId)) continue
     const who = setup.agents.find((a) => a.id === step?.accountId && setup.connected.has(a.id))
     const isPublic = page.kind !== 'screen'
     if ((!isPublic && (step === undefined || who === undefined)) || ctx.signal.aborted) {
@@ -190,10 +196,19 @@ function savedOn(pages: readonly MapPage[]): string | null {
   return days.length === 0 ? null : `This rests on a page saved on ${dayOf(days[0] as string)}, which was not opened again.`
 }
 
+/** The sentence for an answer that is stored before the pages it rests on are opened again. */
+export function unopenedNote(ctx: RunCtx, judgement: Judgement, map: AppMap, memory: AuditMemory): string | null {
+  return savedOn(proofsOf(judgement, map).map(({ page }) => page).filter((page) => !isOpenedInRun(ctx, memory, page.pageId)))
+}
+
 /** Answers the item from every saved page, and once more when the page its answer rests on has changed since. */
 export async function answerWithLiveProof(ctx: RunCtx, setup: ProofSetup, input: Omit<MapAnswerInput, 'map'>): Promise<LiveAnswer> {
+  return confirmWithLiveProof(ctx, setup, input, await answerFromMap(ctx, { ...input, map: await appMapOf(ctx, input.memory) }))
+}
+
+/** Opens the pages this answer rests on again, and judges the item once more when one has changed since it was saved. */
+export async function confirmWithLiveProof(ctx: RunCtx, setup: ProofSetup, input: Omit<MapAnswerInput, 'map'>, judgement: Judgement): Promise<LiveAnswer> {
   const map = await appMapOf(ctx, input.memory)
-  const judgement = await answerFromMap(ctx, { ...input, map })
   const check = await proofStillThere(ctx, setup, input.item.id, judgement, map, input.memory)
   if (check.state !== 'gone') return { judgement, memory: check.memory, addition: savedOn(check.unopened) }
   const newMap = await appMapOf(ctx, check.memory)

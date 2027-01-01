@@ -7,6 +7,7 @@ import { leftChangedLine, runCheck, type CheckDeps, type CheckInput, type CheckO
 import { createPasswordGate } from './appConnection.js'
 import { createVisitorPage } from './appConnectionCheck.js'
 import type { HelpLink } from './appHelpLinks.js'
+import { logServerMemory } from './serverMemory.js'
 import { helpPagesOfRuns, readHelpPages, type HelpPages, type HelpReadResult } from './appHelpPages.js'
 import { searchHelp } from './appHelpSearch.js'
 import type { AppRepository } from './appRepository.js'
@@ -187,6 +188,13 @@ export interface InAppInput extends Pick<CheckInput, 'firstPosition' | 'onView' 
   itemTokenLimit?: number
 }
 
+/** Saves the sign-ins and closes the app's pages until they are needed again, which frees the most memory a run can. Never throws. */
+export async function restApp(ctx: RunCtx, { pool }: Pick<CheckSetup, 'pool'>): Promise<void> {
+  await logServerMemory(ctx.run.id, 'with the app open')
+  await pool.rest()
+  await logServerMemory(ctx.run.id, 'with the app closed')
+}
+
 /** One check inside the app, then the help pages its pages linked to. A check that was stopped reads none. */
 export async function checkInApp(ctx: RunCtx, setup: CheckSetup, input: InAppInput): Promise<{ outcome: CheckOutcome; steps: AppStep[]; help: HelpState | null }> {
   const { item, help } = input
@@ -228,7 +236,7 @@ export async function checkInApp(ctx: RunCtx, setup: CheckSetup, input: InAppInp
  * step of the item, after its own steps. Gives the item's steps with that step, and what is left of the run's help reading.
  */
 async function readHelpAfter(ctx: RunCtx, setup: CheckSetup, item: AssessItem, outcome: { steps: AppStep[]; helpLinks: HelpLink[] }, help: HelpState) {
-  const reading = await readHelpPages(ctx, { links: outcome.helpLinks, appUrl: setup.source.appUrl, items: setup.items, alreadyRead: help.read, pagesLeft: help.pagesLeft })
+  const reading = await readHelpPages(ctx, { links: outcome.helpLinks, appUrl: setup.source.appUrl, items: setup.items, alreadyRead: help.read, pagesLeft: help.pagesLeft, before: () => restApp(ctx, setup) })
   const next: HelpState = { read: new Set([...help.read, ...reading.started, ...reading.read]), pagesLeft: help.pagesLeft - reading.visited }
   const step = await recordHelpRead(ctx, setup.appRepo, reading, { itemId: item.id, position: outcome.steps.length + 1 })
   return { steps: step === null ? outcome.steps : [...outcome.steps, step], help: next }

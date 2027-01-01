@@ -211,18 +211,18 @@ describe('a check inside the app that was ended elsewhere', () => {
     expect(logged).toEqual([])
   })
 
-  it('drops an answer that waited for the end of the run', async () => {
+  it('keeps the answer stored before it was ended, and stores nothing after', async () => {
     kit.judge.current = (input) => ({ results: input.items.map((i) => judged(i.id, { suggestedResult: null })), missingItemIds: [], tokensUsed: 100 })
     kit.scripts.i1 = signIn('Teen 15')
     const { runId, ended } = await endedAfter([], 'i3')
     // i1 after its visit; i3 from the pages that visit saved, before it is looked for.
     expect(kit.judged.map((j) => j.items[0].id)).toEqual(['i1', 'i3'])
-    expect(await kit.suggestions(runId)).toEqual([])
+    expect((await kit.suggestions(runId)).map((s) => s.itemId)).toEqual(['i1'])
     expect(await kit.repo.getRun(runId)).toEqual(ended)
     expect(logged).toEqual([])
   })
 
-  it('drops it also when it is ended while that answer is judged again', async () => {
+  it('changes no stored answer when it is ended while one is judged again', async () => {
     const run = await kit.repo.createRun({ projectId: PROJECT_ID, startedBy: 'u1', scope: 'all', source: 'app', checkedItemIds: ['i1', 'i3'] })
     kit.scripts.i1 = signIn('Teen 15')
     // Its page is new, so i1 is judged again with it once both items were looked for.
@@ -231,11 +231,13 @@ describe('a check inside the app that was ended elsewhere', () => {
     kit.judge.current = (input) => {
       if (input.items[0]?.id === 'i1') ofFirst += 1
       if (ofFirst === 2) abandonRun(run.id)
-      return { results: input.items.map((i) => judged(i.id, { suggestedResult: ofFirst === 2 ? 'yes' : null })), missingItemIds: [], tokensUsed: 100 }
+      const [page] = input.passages.filter((p) => p.text.split(/\s+/).length >= 3)
+      const better = { suggestedResult: 'yes' as const, quotes: page === undefined ? [] : [{ passageId: page.id, text: page.text }] }
+      return { results: input.items.map((i) => judged(i.id, ofFirst === 2 ? better : { suggestedResult: null })), missingItemIds: [], tokensUsed: 100 }
     }
     await runEvidenceJob(run.id, kit.deps)
     expect(ofFirst).toBe(2)
-    expect(await kit.suggestions(run.id)).toEqual([])
+    expect((await kit.suggestions(run.id)).map((s) => [s.itemId, s.suggestedResult])).toEqual([['i1', null], ['i3', null]])
     expect(logged).toEqual([])
   })
 

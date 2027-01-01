@@ -40,6 +40,14 @@ describe('restoreChanges', () => {
     expect(await kit.appRepo.listChanges(RUN.id)).toEqual(restored)
   })
 
+  it('tries once more when the app does not open the first time', async () => {
+    await kit.check([...signIn('Teen 15'), openPath('/settings'), on('switch', 'Private account', 'toggle'), FINISH])
+    await kit.pool.rest()
+    vi.spyOn(kit.pool, 'reopened').mockRejectedValueOnce(new Error('too slow'))
+    expect((await restore()).map((c) => c.restored)).toEqual([true])
+    expect(world.social.state().privateAccount.teen15).toBe(true)
+  })
+
   it('puts a checkbox back and clicks its Save control, verified after reload', async () => {
     await kit.check([...signIn('Teen 15'), openPath('/settings'), on('checkbox', 'Show activity status'), on('button', 'Save'), FINISH])
     expect(world.social.state().activityStatus.teen15).toBe(false)
@@ -68,6 +76,14 @@ describe('restoreChanges', () => {
     const restored = await restore(AbortSignal.abort())
     expect(restored.map((c) => [c.restored, c.restoreDetail])).toEqual([[false, 'The run ran out of time before this could be put back.']])
     expect((await kit.appRepo.listChanges(RUN.id))[0].restoreDetail).toBe('The run ran out of time before this could be put back.')
+  })
+
+  it('opens an account that rests again, so that its setting is put back', async () => {
+    await kit.check([...signIn('Teen 15'), openPath('/settings'), on('switch', 'Private account', 'toggle'), FINISH])
+    await kit.pool.rest()
+    const restored = await restore()
+    expect(restored.map((c) => [c.restored, c.restoreDetail])).toEqual([[true, 'Put back.']])
+    expect(world.social.state().privateAccount.teen15).toBe(true)
   })
 
   it('records that the session was not available when it is gone', async () => {

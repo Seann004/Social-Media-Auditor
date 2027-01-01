@@ -10,7 +10,7 @@ import { groupByPage, liveHighlighter, type Judgement } from './appJudge.js'
 import { pickSavedScreens, savedScreensOf, type SavedScreens } from './appLibrary.js'
 import { appMapOf } from './appMap.js'
 import type { AppRepository } from './appRepository.js'
-import { changedAccountsOf, checkInApp, helpPagesOf, memoryStepsOf, pagesOf, putBack, seenScreenLines, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
+import { changedAccountsOf, checkInApp, helpPagesOf, memoryStepsOf, pagesOf, putBack, restApp, seenScreenLines, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
 import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import type { ProjectSetup } from './appSharedSetup.js'
 import { isFullSweep } from './appSteps.js'
@@ -201,7 +201,7 @@ async function judgeVisit(ctx: RunCtx, setup: CheckSetup, item: AssessItem, know
   const isCutOff = stop === 'timeout' || stoppedBy !== null
   if (isCutOff && !steps.some(isScreenSaved)) return { judgement: null, stop: null }
   const { meter, runCap: cap } = setup
-  const highlighter = liveHighlighter(ctx, setup.pool, steps, await pagesOf(ctx, steps))
+  const highlighter = liveHighlighter(ctx, setup.pool, steps, await pagesOf(ctx, steps), { ...setup.source, accounts: setup.agents })
   const judged = await judgeOrStop(ctx, { meter, maxTokens: cap }, async () => {
     const judgement = await answerAfterCheck(ctx, setup.appRepo, known, { item, steps, stoppedBy, highlighter, meter, cap })
     // Its close-ups are taken now, while its pages are still open.
@@ -270,7 +270,7 @@ export async function visitForMissingEvidence(ctx: RunCtx, setup: CheckSetup, it
   } finally {
     stillChanged = await putBack(ctx, setup, item.id)
     // An app may renew a sign-in while it is used: none is lost with a server that stops.
-    await pool.saveSignIns()
+    await restApp(ctx, setup)
   }
   return { ...visit, leftChanged: [...input.leftChanged.filter((c) => c.itemId !== item.id), ...stillChanged] }
 }

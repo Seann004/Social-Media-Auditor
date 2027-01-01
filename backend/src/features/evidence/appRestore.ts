@@ -81,12 +81,23 @@ async function restoreOne(session: AppSession, change: AppChange, safety: Safety
     : { restored: false, detail: RESTORE_DETAILS.didNotStay }
 }
 
+/** The account's session. A page that doesn't open is tried once more: the setting would stay changed without it. */
+async function sessionOf(pool: AppSessionPool, accountId: string, signal: AbortSignal): Promise<AppSession | null> {
+  try {
+    return await pool.reopened(accountId)
+  } catch (err) {
+    if (signal.aborted) throw err
+    return pool.reopened(accountId)
+  }
+}
+
 async function attempt(pool: AppSessionPool, change: AppChange, signal: AbortSignal, safety: SafetyContext): Promise<Result> {
   if (signal.aborted) return { restored: false, detail: RESTORE_DETAILS.outOfTime }
-  const session = change.accountId === null ? null : pool.get(change.accountId)
-  if (session === null) return { restored: false, detail: unavailable(change) }
   const currentAccount = safety.accounts.find((a) => a.id === change.accountId) ?? null
   try {
+    // It may rest: its page is opened again for this.
+    const session = change.accountId === null ? null : await sessionOf(pool, change.accountId, signal)
+    if (session === null) return { restored: false, detail: unavailable(change) }
     return await restoreOne(session, change, { ...safety, currentAccount })
   } catch (err) {
     console.error(`[appRestore] run ${change.runId}: could not put back "${change.control}" for ${change.accountLabel}`, err instanceof Error ? err.name : 'error')

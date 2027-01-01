@@ -149,6 +149,9 @@ describe('executeAppRun, a capture run', () => {
     const step = (n: number) => ({ currentStep: n, tokensUsed: expect.any(Number) })
     const progress = patches.filter((p) => 'currentItemId' in p || 'currentStep' in p)
     expect(progress).toEqual([
+      // Every item is first answered from the saved pages.
+      { currentItemId: 'i1', currentStep: 0 },
+      { currentItemId: 'i3', currentStep: 0 },
       // Each check's first finish is refused as too early (step 2) and the second is accepted (step 3): the screens saved
       // before didn't answer the item, so they don't count as looked for.
       { currentItemId: 'i1', currentStep: 0 },

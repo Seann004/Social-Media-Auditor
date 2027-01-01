@@ -15,7 +15,8 @@ import { isAboutDefault } from './flags.js'
 import { normaliseForMatch } from './quotes.js'
 import { hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, queryOf, storeRound, takeCloseUps, storeSuggestion, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { highlightKey } from './runnerHighlights.js'
-import { isFullSweep } from './appSteps.js'
+import { checkAction, type SafetyContext } from './appSafety.js'
+import { isFullSweep, restoreAddress } from './appSteps.js'
 import { unconfirmedClaim, withdrawnClaim, type AccountQuote, type ClaimCheckInput, type QuoteAccount } from './claimCheck.js'
 import { abortable, isGroqLimit, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { PageSummary, Passage, SuggestedResult, Suggestion } from './types.js'
@@ -483,6 +484,26 @@ async function photograph(ctx: RunCtx, session: AppSession, quote: string, pageU
   }
 }
 
+/** What the safety rules need to know before a stored address is opened again. */
+type CheckedApp = Pick<SafetyContext, 'accounts' | 'appUrl' | 'loginDomains'>
+
+/** The session of an account that rests, back on this page. Null when it can't be had: the card then shows the step's picture. */
+async function reopenAt(ctx: RunCtx, pool: AppSessionPool, accountId: string, pageUrl: string, app: CheckedApp): Promise<AppSession | null> {
+  try {
+    const address = restoreAddress(pageUrl)
+    const currentAccount = app.accounts.find((a) => a.id === accountId) ?? null
+    if (!checkAction({ type: 'open_link', url: address }, null, { ...app, currentAccount }).allowed) return null
+    const session = await pool.reopened(accountId)
+    if (session === null) return null
+    if ((await session.gotoInApp(address)).blockedReason !== null) return null
+    await session.read()
+    return session
+  } catch (err) {
+    logRunProblem(ctx, `Could not open ${pageUrl} again for a close-up`, err)
+    return null
+  }
+}
+
 /** Each account's newest recorded step page: the only page of that account the live session can still show. */
 function newestPageOfEach(steps: AppStep[]): Map<string, string> {
   const newest = new Map<string, AppStep>()
@@ -498,13 +519,14 @@ function newestPageOfEach(steps: AppStep[]): Map<string, string> {
  * Close-ups from the live sessions. A quote is photographed only on its account's newest step page,
  * and only while that session is still on the page's address, so the picture is of the page the
  * quote came from (an older step on the same address may no longer look the same). A quote that
- * cannot be photographed is left out. Never rejects and never opens a browser.
+ * cannot be photographed is left out. An account that rests gets its page back first, at that address. Never rejects.
  */
 export function liveHighlighter(
   ctx: RunCtx,
   pool: AppSessionPool,
   steps: AppStep[],
   pages: ReadonlyMap<string, PageSummary>,
+  app: CheckedApp,
 ): Highlighter {
   const accountOfPage = newestPageOfEach(steps)
   return async (quotesByPage) => {
@@ -512,9 +534,10 @@ export function liveHighlighter(
     for (const [pageId, quotes] of quotesByPage) {
       const page = pages.get(pageId)
       const accountId = accountOfPage.get(pageId) ?? null
-      const session = accountId === null ? null : pool.get(accountId)
-      if (!page || session === null) continue
+      if (!page || accountId === null || quotes.length === 0 || ctx.signal.aborted) continue
       const pageUrl = page.finalUrl ?? page.url
+      const session = pool.get(accountId) ?? (await reopenAt(ctx, pool, accountId, pageUrl, app))
+      if (session === null) continue
       for (const quote of quotes) {
         if (ctx.signal.aborted || !isStillOn(session, pageUrl)) break
         const path = await photograph(ctx, session, quote, pageUrl)
