@@ -19,6 +19,7 @@ vi.mock('../../../../../src/lib/db', async (orig) => ({
   saveAuditFindings: vi.fn(),
   submitForReview: vi.fn(),
   reviewSubmission: vi.fn(),
+  resolveDisagreement: vi.fn(),
   fetchEvidenceForItems: vi.fn(async () => []),
   fetchAnswerSuggestions: vi.fn(async () => []),
   fetchSimilarItems: vi.fn(async () => []),
@@ -38,6 +39,7 @@ vi.mock('../../../../../src/features/assignments/api', () => ({ fetchWork: vi.fn
 import { useStore } from '../../../../../src/store/useStore'
 import * as db from '../../../../../src/lib/db'
 import * as work from '../../../../../src/features/assignments/api'
+import * as results from '../../../../../src/features/auditorResults/api'
 import AuditPage from '../../../../../src/features/audits/pages/AuditPage'
 
 const fetchWork = vi.mocked(work.fetchWork)
@@ -72,6 +74,7 @@ beforeEach(() => {
   reloadPage.mockReset()
   for (const m of [fetchWork, vi.mocked(db.upsertAuditResult), vi.mocked(db.saveAuditFindings), vi.mocked(db.submitForReview), vi.mocked(db.reviewSubmission)]) m.mockReset()
   fetchWork.mockResolvedValue(auditorWork())
+  vi.mocked(results.fetchAuditorResults).mockResolvedValue({ auditors: [], filledByAi: 0 })
 })
 
 describe("an auditor's own part", () => {
@@ -202,36 +205,56 @@ describe('the head auditor of a divided project', () => {
     await waitFor(() => expect(db.reviewSubmission).toHaveBeenCalledWith('p1', false, '', ['mei']))
   })
 
-  it('reads the findings of each auditor, with their name, where they disagree', async () => {
-    fetchWork.mockResolvedValue(headWork())
-    open({ as: 'h', rows: [answer('i1', 'ali', 'non_compliant', { findings: 'No link option' }), answer('i1', 'mei', 'compliant', { findings: 'Found under Family' })] })
-    const findings = within(await rowOf('Item one').findByRole('list', { name: 'Findings' }))
-    expect(findings.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['AliNo link option', 'MeiFound under Family'])
-  })
+  const disputed = [answer('i1', 'ali', 'non_compliant', { findings: 'No link option' }), answer('i1', 'mei', 'compliant', { findings: 'Found under Family' })]
+  const figures = (userId: string, name: string, status: string) => ({
+    userId, name, onProject: true, assigned: 1, done: 1, compliant: 0, partially: 0, nonCompliant: 1, notApplicable: 0, flagged: 0, score: 0, kappa: null, sharedItems: 0, status,
+  }) as never
 
-  it('is asked to look again at a final answer, and sees the earlier one', async () => {
-    fetchWork.mockResolvedValue(headWork())
-    open({ as: 'h', rows: [answer('i1', 'ali', 'compliant')], resolutions: { p1__i1: { status: 'partially', notes: 'Only on phones', resolvedBy: 'h', resolvedAt: '2027-01-01', lookAgain: true } } })
-    const row = rowOf('Item one')
-    expect(await row.findByText('Look again')).toBeInTheDocument()
-    expect(row.getByText(/Your earlier final answer: Partially/)).toHaveTextContent('Only on phones')
-    expect(row.getByText('An answer changed: give your final answer again')).toBeInTheDocument()
-    expect(row.getByLabelText('Resolution note')).toBeInTheDocument()
-  })
-
-  it('does not call it a disagreement when the other answer does not count', async () => {
-    fetchWork.mockResolvedValue(headWork())
-    open({ as: 'h', rows: [answer('i1', 'ali', 'compliant'), answer('i1', 'mei', 'non_compliant', { notCounted: true })] })
-    await screen.findByRole('button', { name: 'Assign work' })
-    expect(rowOf('Item one').queryByText(/Mei/)).toBeNull()
-  })
-
-  it('sees who gave a single answer, and who added a picture', async () => {
+  it('sees only the items in the checklist, and no answer, finding, picture or score', async () => {
     fetchWork.mockResolvedValue(headWork())
     vi.mocked(db.fetchEvidenceForItems).mockResolvedValueOnce([{ itemId: 'i1', userId: 'mei', images: [{ url: 'https://x/a.png', name: 'shot' }] }])
-    open({ as: 'h', rows: [answer('i1', 'ali', 'compliant')] })
-    expect(await rowOf('Item one').findByText('Ali: Yes')).toBeInTheDocument()
-    expect(await rowOf('Item one').findByText('Added by Mei')).toBeInTheDocument()
+    open({ as: 'h', rows: disputed, resolutions: { p1__i1: { status: 'partially', resolvedBy: 'h', resolvedAt: '2027-01-01', lookAgain: true } } })
+    await screen.findByRole('button', { name: 'Results' })
+    const row = rowOf('Item one')
+    for (const result of [/Ali/, /Mei/, /No link option/, /Look again/, /disagree/, /final answer/i, /Findings/, /Evidence/]) expect(row.queryByText(result)).toBeNull()
+    expect(screen.queryByRole('button', { name: /View shot/ })).toBeNull()
+    for (const score of ['Compliance', 'Answered', 'Passing', 'Failing']) expect(screen.queryByText(score)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Flagged/ })).toBeNull()
+    expect(screen.queryByText(/\d\/2/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add Item' })).toBeInTheDocument()
+  })
+
+  it('settles a disagreement in the Results tab once both have submitted', async () => {
+    fetchWork.mockResolvedValue(headWork({ submittedBy: ['ali', 'mei'], submissionStatus: 'pending_review' }))
+    vi.mocked(results.fetchAuditorResults).mockResolvedValue({ auditors: [figures('ali', 'Ali', 'submitted'), figures('mei', 'Mei', 'submitted')], filledByAi: 0 })
+    vi.mocked(db.resolveDisagreement).mockRejectedValueOnce(refused('The audit is locked.', 403)).mockResolvedValue(undefined as never)
+    open({ as: 'h', submissionStatus: 'pending_review', rows: disputed })
+    useStore.setState((s) => ({ responses: { ...s.responses, p1__i1: { ...s.responses.p1__i1, status: 'needs_review' } } }) as never)
+    await userEvent.click(await screen.findByRole('button', { name: 'Review Submission' }))
+    const region = within(await screen.findByRole('region', { name: 'Needs your final answer (1)' }))
+    expect(region.getByText('No link option')).toBeInTheDocument()
+    await userEvent.click(region.getByRole('button', { name: 'No' }))
+    expect(await region.findByRole('alert')).toHaveTextContent('The audit is locked.')
+    await userEvent.click(region.getByRole('button', { name: 'No' }))
+    expect(await screen.findByRole('region', { name: 'Your final answers (1)' })).toBeInTheDocument()
+    // Every part is in, so the score of the whole project shows here, and not in the checklist.
+    expect(screen.getByText('Compliance')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Checklist' }))
+    expect(screen.queryByText('Compliance')).toBeNull()
+  })
+
+  it('has no score of the whole project in Results while a part is missing', async () => {
+    fetchWork.mockResolvedValue(headWork({ submittedBy: ['ali'] }))
+    open({ as: 'h', rows: disputed })
+    await userEvent.click(await screen.findByRole('button', { name: 'Results' }))
+    expect(screen.queryByText('Compliance')).toBeNull()
+  })
+
+  it('reads and settles answers in the checklist on a server without the Results tab', async () => {
+    fetchWork.mockRejectedValue(refused('Not found', 404))
+    open({ as: 'h', rows: disputed })
+    expect(await rowOf('Item one').findByText('Ali: No')).toBeInTheDocument()
+    expect(within(rowOf('Item one').getByRole('list', { name: 'Findings' })).getAllByRole('listitem')).toHaveLength(2)
   })
 
   it('has a Results tab, which an auditor never has', async () => {

@@ -1,6 +1,7 @@
 import { CaretRightIcon as CaretRight } from '@phosphor-icons/react'
 import { formatPercent, scoreColor } from '../../../lib/scoreColor'
 import { reliabilityLabel } from '../../../lib/statusColors'
+import { hasResults } from '../auditorItems'
 import type { AuditorSummary } from '../types'
 
 interface Props {
@@ -16,11 +17,14 @@ const STATUS: Record<AuditorSummary['status'], { label: string; badge: string }>
 
 const HEAD = 'px-3 py-2.5 text-right text-xs font-semibold text-slate-500 whitespace-nowrap'
 const CELL = 'px-3 py-3 text-right text-sm text-slate-700 tabular-nums whitespace-nowrap'
+const LATER = <span className="text-slate-400" title="Shown after they submit for review">–</span>
 /** Kept for wider screens: a phone shows these after opening the auditor. */
 const WIDE = 'hidden lg:table-cell'
 const NOTHING = <span className="text-slate-400">n/a</span>
 
 function Row({ auditor: a, onOpen }: { auditor: AuditorSummary; onOpen: () => void }) {
+  const isIn = hasResults(a)
+  const count = (n: number) => (isIn ? n : LATER)
   return (
     <tr className="hover:bg-slate-50 transition-colors cursor-pointer" onClick={onOpen}>
       <th scope="row" className="px-4 md:px-6 py-3 text-left font-normal">
@@ -30,14 +34,14 @@ function Row({ auditor: a, onOpen }: { auditor: AuditorSummary; onOpen: () => vo
         </button>
       </th>
       <td className={CELL}>{a.onProject ? `${a.done}/${a.assigned}` : a.done}</td>
-      <td className={`${CELL} ${WIDE}`}>{a.compliant}</td>
-      <td className={`${CELL} ${WIDE}`}>{a.partially}</td>
-      <td className={`${CELL} ${WIDE}`}>{a.nonCompliant}</td>
-      <td className={`${CELL} ${WIDE}`}>{a.notApplicable}</td>
-      <td className={`${CELL} ${WIDE}`}>{a.flagged}</td>
-      <td className={CELL}>{a.score === null ? NOTHING : <span className={`font-semibold ${scoreColor(a.score).text}`}>{formatPercent(a.score)}%</span>}</td>
-      <td className={`${CELL} hidden md:table-cell`} title={a.kappa === null ? 'No items shared with another auditor' : `${reliabilityLabel(a.kappa).label}, over ${a.sharedItems} shared ${a.sharedItems === 1 ? 'item' : 'items'}`}>
-        {a.kappa === null ? NOTHING : a.kappa.toFixed(2)}
+      <td className={`${CELL} ${WIDE}`}>{count(a.compliant)}</td>
+      <td className={`${CELL} ${WIDE}`}>{count(a.partially)}</td>
+      <td className={`${CELL} ${WIDE}`}>{count(a.nonCompliant)}</td>
+      <td className={`${CELL} ${WIDE}`}>{count(a.notApplicable)}</td>
+      <td className={`${CELL} ${WIDE}`}>{count(a.flagged)}</td>
+      <td className={CELL}>{!isIn ? LATER : a.score === null ? NOTHING : <span className={`font-semibold ${scoreColor(a.score).text}`}>{formatPercent(a.score)}%</span>}</td>
+      <td className={`${CELL} hidden md:table-cell`} title={!isIn ? undefined : a.kappa === null ? 'No items shared with another auditor' : `${reliabilityLabel(a.kappa).label}, over ${a.sharedItems} shared ${a.sharedItems === 1 ? 'item' : 'items'}`}>
+        {!isIn ? LATER : a.kappa === null ? NOTHING : a.kappa.toFixed(2)}
       </td>
       <td className="pl-3 pr-4 md:pr-6 py-3 text-right whitespace-nowrap">
         {a.onProject && <span className={`inline-block px-2 py-0.5 rounded-md text-2xs font-medium ${STATUS[a.status].badge}`}>{STATUS[a.status].label}</span>}

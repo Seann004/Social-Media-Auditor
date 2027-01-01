@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { CaretRightIcon as CaretRight } from '@phosphor-icons/react'
 import { fetchEvidenceForItems, type ItemEvidence } from '../../../lib/db'
 import type { ResolutionInfo } from '../../../store/useStore'
+import type { DecisionView } from '../../evidence/types'
 import type { Section } from '../auditorItems'
 import type { Picture } from '../types'
 import AnswerCard from './AnswerCard'
@@ -13,12 +14,14 @@ interface Props {
   isOpen: boolean
   onToggle: () => void
   finalAnswerOf: (itemId: string) => ResolutionInfo | undefined
+  decisionOf: (itemId: string) => DecisionView | undefined
+  isSubmitted: (userId: string) => boolean
   nameOf: (userId: string) => string
   onViewPicture: (picture: Picture) => void
 }
 
 /** A section of an auditor's results. Its pictures are read when it is open. */
-export default function SectionAnswers({ projectId, userId, section, isOpen, onToggle, finalAnswerOf, nameOf, onViewPicture }: Props) {
+export default function SectionAnswers({ projectId, userId, section, isOpen, onToggle, finalAnswerOf, decisionOf, isSubmitted, nameOf, onViewPicture }: Props) {
   const [evidence, setEvidence] = useState<ItemEvidence[]>([])
   const [hasFailed, setHasFailed] = useState(false)
   const itemKey = section.items.map(({ item }) => item.id).join()
@@ -46,7 +49,8 @@ export default function SectionAnswers({ projectId, userId, section, isOpen, onT
         <div className="border-t border-slate-100 divide-y divide-slate-100">
           {hasFailed && <p role="alert" className="px-4 md:px-6 py-2.5 text-xs text-rose-700 bg-rose-50">The pictures of this section couldn't be loaded.</p>}
           {section.items.map((entry) => (
-            <AnswerCard key={entry.item.id} entry={entry} pictures={picturesOf(entry.item.id)} finalAnswer={finalAnswerOf(entry.item.id)} nameOf={nameOf} onViewPicture={onViewPicture} />
+            <AnswerCard key={entry.item.id} entry={entry} pictures={picturesOf(entry.item.id)} finalAnswer={finalAnswerOf(entry.item.id)}
+              decision={decisionOf(entry.item.id)} isSubmitted={isSubmitted} nameOf={nameOf} onViewPicture={onViewPicture} />
           ))}
         </div>
       )}
