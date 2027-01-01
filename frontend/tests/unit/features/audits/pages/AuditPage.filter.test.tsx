@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -93,8 +93,9 @@ describe('flagged filter, counts and provenance on the audit page', () => {
 
   it('has no AI filter and no flagged counts for the Head Auditor, who sees no AI results in the checklist', async () => {
     setup({ role: 'head_auditor' }); mount()
-    // The set-up bar names the suggestions once they have loaded.
-    await screen.findAllByText(/suggestions? ·/)
+    // Nothing on the head auditor's page says that the suggestions have loaded, so wait for the load itself.
+    await waitFor(() => expect(sugg).toHaveBeenCalled())
+    await act(async () => { await sugg.mock.results[0].value; await new Promise((done) => setTimeout(done, 0)) })
     expect(screen.queryByRole('button', { name: /Flagged by AI only/ })).toBeNull()
     expect(screen.queryByLabelText(/flagged by AI/)).toBeNull()
     expect(screen.queryByRole('option', { name: /flagged by AI/ })).toBeNull()
