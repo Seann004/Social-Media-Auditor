@@ -72,12 +72,15 @@ describe('ProjectsPage', () => {
     expect(await screen.findByText('TikTok audit')).toBeInTheDocument()
     expect(screen.getByText('4 total · 1 active')).toBeInTheDocument()
     expect(rowNames()).toEqual(['/projects/p2', '/projects/p1', '/projects/p4', '/projects/p3'])
-    // Row details: compliance, progress, due date, guideline names and status.
+    // Row details: compliance, progress, due date and status.
     const row = screen.getByText('TikTok audit').closest('a') as HTMLElement
+    // No tags under the name: the platform is on its icon, and the guidelines are inside the audit.
+    expect(within(row).queryByText('TikTok')).toBeNull()
+    expect(within(row).queryByText('EDPB')).toBeNull()
+    expect(within(row).getByTitle('TikTok')).toBeInTheDocument()
     expect(within(row).getByText('87.5%')).toBeInTheDocument()
     expect(within(row).getByText('2/3 items')).toBeInTheDocument()
     expect(within(row).getByText('24 Dec')).toBeInTheDocument()
-    expect(within(row).getByText('EDPB')).toBeInTheDocument()
     expect(within(row).getByText('In Progress')).toBeInTheDocument()
     expect(within(row).getByTitle('Hana Head')).toBeInTheDocument()
     expect(within(row).getByTitle('Andy Auditor')).toBeInTheDocument()
