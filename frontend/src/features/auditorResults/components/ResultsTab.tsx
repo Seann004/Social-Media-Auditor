@@ -2,12 +2,15 @@ import { useMemo, useState } from 'react'
 import { SpinnerIcon as Spinner, WarningCircleIcon as WarningCircle } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import type { ResolutionInfo } from '../../../store/useStore'
-import type { AuditResponse, ChecklistItem, Guideline } from '../../../types'
+import type { AuditResponse, ChecklistItem, ChecklistItemStatus, Guideline } from '../../../types'
 import type { Assignment } from '../../assignments/types'
+import type { DecisionView } from '../../evidence/types'
+import { itemsToSettle } from '../finalAnswers'
 import type { Picture } from '../types'
 import { useAuditorResults } from '../useAuditorResults'
 import AuditorDetail from './AuditorDetail'
 import AuditorTable from './AuditorTable'
+import FinalAnswers from './FinalAnswers'
 
 interface Props {
   projectId: string
@@ -19,11 +22,17 @@ interface Props {
   divided: boolean
   assignments: readonly Assignment[]
   guidelines: readonly Guideline[]
+  /** The auditors' answers to an item as one. */
+  groupStatusOf: (itemId: string) => ChecklistItemStatus | undefined
+  /** What was decided on the AI's suggestion for an item. */
+  decisionOf: (itemId: string) => DecisionView | undefined
+  isApproved: boolean
+  onResolve: (itemId: string, status: ChecklistItemStatus, note: string) => Promise<void>
   onViewPicture: (picture: Picture) => void
 }
 
-/** What each auditor did. For the head auditor, and read-only. */
-export default function ResultsTab({ projectId, items, answers, finalAnswers, divided, assignments, guidelines, onViewPicture }: Props) {
+/** What each auditor did, once they submitted it, and the final answers. For the head auditor. */
+export default function ResultsTab({ projectId, items, answers, finalAnswers, divided, assignments, guidelines, groupStatusOf, decisionOf, isApproved, onResolve, onViewPicture }: Props) {
   const { results, error, reload } = useAuditorResults(projectId)
   const [openId, setOpenId] = useState<string | null>(null)
   const project = useMemo(() => ({ projectId, items, answers, divided, assignments }), [projectId, items, answers, divided, assignments])
@@ -32,17 +41,20 @@ export default function ResultsTab({ projectId, items, answers, finalAnswers, di
   const left = auditors.filter((a) => !a.onProject)
   const opened = auditors.find((a) => a.userId === openId)
   const filled = results?.filledByAi ?? 0
+  const isSubmitted = (userId: string): boolean => auditors.some((a) => a.userId === userId && a.status === 'submitted')
+  const nameOf = (userId: string): string => auditors.find((a) => a.userId === userId)?.name ?? 'Another auditor'
+  const settle = itemsToSettle({ projectId, items, answers, finalAnswers, groupStatusOf, isSubmitted, divided })
 
   return (
     <div>
       <div className="px-4 md:px-8 py-6 md:py-8 w-full max-w-6xl">
         {opened ? (
           <AuditorDetail key={opened.userId} project={project} auditor={opened} guidelines={guidelines} finalAnswerOf={(itemId) => finalAnswers[`${projectId}__${itemId}`]}
-            nameOf={(userId) => auditors.find((a) => a.userId === userId)?.name ?? 'Another auditor'} onBack={() => setOpenId(null)} onViewPicture={onViewPicture} />
+            decisionOf={decisionOf} isSubmitted={isSubmitted} nameOf={nameOf} onBack={() => setOpenId(null)} onViewPicture={onViewPicture} />
         ) : (
           <>
             <h2 className="text-base font-semibold text-slate-800 mb-1">Results</h2>
-            <p className="text-sm text-slate-500 mb-5 max-w-2xl">What each auditor answered. Open an auditor to read their answers, findings and pictures.</p>
+            <p className="text-sm text-slate-500 mb-5 max-w-2xl">What each auditor submitted for review. Open an auditor to read their answers, findings and pictures.</p>
             {error && (
               <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-rose-600">
                 <WarningCircle size={16} weight="fill" className="shrink-0" /> {error}
@@ -53,7 +65,8 @@ export default function ResultsTab({ projectId, items, answers, finalAnswers, di
             {results && current.length === 0 && (
               <p className="py-10 px-6 text-center text-sm text-slate-500 bg-white border border-dashed border-slate-200 rounded-xl">No auditors on this project yet</p>
             )}
-            {current.length > 0 && <AuditorTable auditors={current} onOpen={setOpenId} />}
+            {current.length > 0 && <div className="mb-8"><AuditorTable auditors={current} onOpen={setOpenId} /></div>}
+            {results && <FinalAnswers open={settle.open} settled={settle.settled} isApproved={isApproved} nameOf={nameOf} onResolve={onResolve} />}
             {filled > 0 && (
               <p className="mt-3 text-sm text-slate-500">{filled} {filled === 1 ? 'answer was' : 'answers were'} filled in by the AI earlier, and {filled === 1 ? 'is' : 'are'} not counted as any auditor's.</p>
             )}

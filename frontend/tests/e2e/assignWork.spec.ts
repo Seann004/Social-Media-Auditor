@@ -63,15 +63,39 @@ for (const width of [390, 768, 1280]) {
     await expect(page.getByText(`Waiting for ${SECOND_AUDITOR.userName}`)).toBeVisible()
     await expect(row(page, 0).getByRole('button', { name: 'Yes', exact: true })).toBeDisabled()
 
+    // The head auditor reads only what was submitted, and only in Results.
+    await openAs(page, HEAD)
+    await expect(tab(page, 'Results')).toBeVisible()
+    await expect(row(page, 0)).toBeVisible()
+    await expect(page.getByText(new RegExp(`${AUDITOR.userName}: `))).toHaveCount(0)
+    await expect(page.getByText('Compliance', { exact: true })).toHaveCount(0)
+    await tab(page, 'Results').click()
+    await page.getByRole('button', { name: AUDITOR.userName }).click()
+    await expect(page.getByRole('article')).toHaveCount(2)
+    await page.getByRole('button', { name: 'All auditors' }).click()
+    await page.getByRole('button', { name: SECOND_AUDITOR.userName }).click()
+    await expect(page.getByText(`${SECOND_AUDITOR.userName} has not submitted for review yet.`)).toBeVisible()
+    await expectNoSidewaysScroll(page)
+
     await openAs(page, SECOND_AUDITOR)
     await expect(row(page, 0)).toHaveCount(0)
     await expect(row(page, 1).getByText('Also done by another auditor')).toBeVisible()
-    for (const [index, label] of [[1, 'No'], [2, 'Yes'], [3, 'Partially']] as const) await answer(page, index, label)
+    for (const [index, label] of [[1, 'Yes'], [2, 'Yes'], [3, 'Partially']] as const) await answer(page, index, label)
     await submitPart(page)
 
-    // One part goes back. The other stays submitted.
+    // They answered item 2 differently. The head auditor settles it in Results.
     await openAs(page, HEAD)
     await page.getByRole('button', { name: 'Review Submission' }).click()
+    const settling = page.getByRole('region', { name: 'Needs your final answer (1)' })
+    await expect(settling).toContainText(CORE_ITEMS[1].text)
+    await expect(settling).toContainText(`${AUDITOR.userName}: Non-Compliant`)
+    await expectNoSidewaysScroll(page)
+    await settling.getByLabel('Resolution note').fill('Checked it myself')
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/settle-${width}.png`, fullPage: true })
+    await settling.getByRole('button', { name: 'No', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Your final answers (1)' })).toContainText('Checked it myself')
+
+    // One part goes back. The other stays submitted.
     await page.getByRole('checkbox', { name: AUDITOR.userName }).uncheck()
     await tab(page, 'Reject').click()
     await expect(page.getByText(`Waiting for ${SECOND_AUDITOR.userName}`)).toBeVisible()
@@ -88,7 +112,7 @@ for (const width of [390, 768, 1280]) {
     // The results of each auditor.
     await tab(page, 'Results').click()
     await expect(page.getByRole('row', { name: new RegExp(`${AUDITOR.userName}.*2/2.*50%.*Submitted`) })).toBeVisible()
-    await expect(page.getByRole('row', { name: new RegExp(`${SECOND_AUDITOR.userName}.*3/3.*66\\.7%.*Submitted`) })).toBeVisible()
+    await expect(page.getByRole('row', { name: new RegExp(`${SECOND_AUDITOR.userName}.*3/3.*100%.*Submitted`) })).toBeVisible()
     await expectNoSidewaysScroll(page)
     await page.getByRole('button', { name: SECOND_AUDITOR.userName }).click()
     await expect(page.getByRole('article')).toHaveCount(3)
@@ -97,7 +121,7 @@ for (const width of [390, 768, 1280]) {
 
     // After approval an auditor sees everyone's answers.
     await openAs(page, AUDITOR)
-    await expect(row(page, 1).getByText(`${SECOND_AUDITOR.userName}: No`)).toBeVisible()
+    await expect(row(page, 1).getByText(`${SECOND_AUDITOR.userName}: Yes`)).toBeVisible()
     expect(stub.answers(SEEDED_PROJECT.id).some((a) => a.itemId === itemId('a3') && a.userId === AUDITOR.userId)).toBe(false)
     expect(stub.violations).toEqual([])
   })

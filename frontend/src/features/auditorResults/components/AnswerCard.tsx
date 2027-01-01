@@ -1,6 +1,8 @@
 import { CHECKLIST_STATUS_COLOR } from '../../../lib/statusColors'
 import type { ResolutionInfo } from '../../../store/useStore'
 import StatusBadge from '../../audits/components/StatusBadge'
+import ProvenanceBadge from '../../evidence/components/ProvenanceBadge'
+import type { DecisionView } from '../../evidence/types'
 import type { AuditorItem } from '../auditorItems'
 import type { Picture } from '../types'
 
@@ -8,6 +10,9 @@ interface Props {
   entry: AuditorItem
   pictures: readonly Picture[]
   finalAnswer: ResolutionInfo | undefined
+  /** What was decided on the AI's suggestion, by anyone. */
+  decision: DecisionView | undefined
+  isSubmitted: (userId: string) => boolean
   nameOf: (userId: string) => string
   onViewPicture: (picture: Picture) => void
 }
@@ -23,7 +28,8 @@ function Text({ label, children }: { label: string; children: string | undefined
 }
 
 /** One item as the auditor answered it. Read-only. */
-export default function AnswerCard({ entry: { item, mine, others }, pictures, finalAnswer, nameOf, onViewPicture }: Props) {
+export default function AnswerCard({ entry: { item, mine, others }, pictures, finalAnswer, decision, isSubmitted, nameOf, onViewPicture }: Props) {
+  const shownOthers = others.filter((r) => isSubmitted(r.auditorId))
   return (
     <article aria-label={item.itemCode ?? item.text} className="px-4 md:px-6 py-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -32,6 +38,7 @@ export default function AnswerCard({ entry: { item, mine, others }, pictures, fi
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {mine?.notCounted && <span className="text-2xs text-slate-500">No longer counts</span>}
+          {mine && decision?.userId === mine.auditorId && <ProvenanceBadge decision={decision} currentStatus={mine.status} />}
           {mine ? <StatusBadge type="checklist" status={mine.status} /> : <span className="text-xs text-slate-400">Not answered yet</span>}
         </div>
       </div>
@@ -47,9 +54,9 @@ export default function AnswerCard({ entry: { item, mine, others }, pictures, fi
           ))}
         </div>
       )}
-      {(others.length > 0 || finalAnswer) && (
+      {(shownOthers.length > 0 || finalAnswer) && (
         <div className="mt-3 flex flex-col gap-1 text-xs text-slate-500">
-          {others.map((r) => <p key={r.auditorId}>{nameOf(r.auditorId)}: {CHECKLIST_STATUS_COLOR[r.status].label}</p>)}
+          {shownOthers.map((r) => <p key={r.auditorId}>{nameOf(r.auditorId)}: {CHECKLIST_STATUS_COLOR[r.status].label}</p>)}
           {finalAnswer && (
             <p className="text-violet-700">
               Final answer: {CHECKLIST_STATUS_COLOR[finalAnswer.status].label}{finalAnswer.notes ? `. ${finalAnswer.notes}` : ''}{finalAnswer.lookAgain ? ' (look again: an answer changed)' : ''}

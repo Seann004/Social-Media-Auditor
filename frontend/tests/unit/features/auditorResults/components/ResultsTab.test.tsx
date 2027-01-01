@@ -33,10 +33,14 @@ const ANSWERS = {
 const GUIDELINES = [{ id: 'g1', name: 'Children Code' }, { id: 'g2', name: 'Age Act' }] as Guideline[]
 const assignments = [...['a1', 'a2', 'b1', 'c1'].map((itemId) => ({ itemId, userId: 'ali' })), { itemId: 'a1', userId: 'mei' }]
 const onViewPicture = vi.fn()
+const onResolve = vi.fn()
+/** Both auditors have submitted. */
+const bothIn = () => fetchResults.mockResolvedValue({ auditors: [ALI, { ...MEI, done: 1, nonCompliant: 1, score: 0, status: 'submitted' }], filledByAi: 0 })
 
 const open = async (over: Partial<Parameters<typeof ResultsTab>[0]> = {}) => {
   render(<ResultsTab projectId="p1" items={ITEMS} answers={ANSWERS} finalAnswers={{ p1__a1: { status: 'partially', resolvedBy: 'h', resolvedAt: '2027-01-02', notes: 'Half of it' } }}
-    divided assignments={assignments} guidelines={GUIDELINES} onViewPicture={onViewPicture} {...over} />)
+    divided assignments={assignments} guidelines={GUIDELINES} onViewPicture={onViewPicture}
+    groupStatusOf={() => 'compliant'} decisionOf={() => undefined} isApproved={false} onResolve={onResolve} {...over} />)
   await waitFor(() => expect(screen.queryByText('Loading the results…')).toBeNull())
 }
 const row = (name: string) => screen.getByRole('button', { name }).closest('tr') as HTMLElement
@@ -59,10 +63,11 @@ describe('the Results tab', () => {
   })
 
   it('says n/a without a score or shared items', async () => {
+    fetchResults.mockResolvedValue({ auditors: [ALI, { ...MEI, status: 'submitted' }], filledByAi: 0 })
     await open()
     expect(row('Mei')).toHaveTextContent('0/2')
     expect(within(row('Mei')).getAllByText('n/a')).toHaveLength(2)
-    expect(row('Mei')).toHaveTextContent('Not started')
+    expect(row('Mei')).toHaveTextContent('Submitted')
   })
 
   it('lists someone who was removed apart, with their answers', async () => {
@@ -101,6 +106,7 @@ describe('the Results tab', () => {
   })
 
   it('shows the other answers and the final answer of a shared item', async () => {
+    bothIn()
     await open()
     await openAuditor('Ali')
     expect(card('A1').getByText(/Mei: Non-Compliant/)).toBeInTheDocument()
@@ -127,6 +133,7 @@ describe('the Results tab', () => {
   })
 
   it('counts every item for everyone in a project that is not divided', async () => {
+    bothIn()
     await open({ divided: false, assignments: [] })
     await openAuditor('Mei')
     expect(screen.getAllByRole('article').length).toBe(2)
@@ -139,6 +146,97 @@ describe('the Results tab', () => {
     expect(screen.queryByRole('checkbox')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'All auditors' }))
     expect(row('Ali')).toBeInTheDocument()
+  })
+
+  it('keeps the answers and the score of an auditor back until they submit', async () => {
+    fetchResults.mockResolvedValue({ auditors: [{ ...ALI, status: 'in_progress' }, MEI], filledByAi: 0 })
+    await open()
+    expect(row('Ali')).toHaveTextContent('6/6')
+    expect(row('Ali')).toHaveTextContent('In progress')
+    expect(row('Ali')).not.toHaveTextContent('70%')
+    await openAuditor('Ali')
+    expect(screen.getByText('6 of 6 done')).toBeInTheDocument()
+    expect(screen.getByText('Ali has not submitted for review yet. Their answers show here once they do.')).toBeInTheDocument()
+    expect(screen.queryByRole('article')).toBeNull()
+  })
+
+  it("leaves another auditor's answer out of a shared item until that auditor submits", async () => {
+    await open()
+    await openAuditor('Ali')
+    expect(card('A1').queryByText(/Mei/)).toBeNull()
+  })
+
+  it('says that the AI suggested an answer, only for the auditor who decided on it', async () => {
+    bothIn()
+    const decision = { id: 'd', suggestionId: 's', itemId: 'a1', userId: 'ali', decision: 'accepted', finalResult: 'compliant', overrideReason: null, origin: 'card', decidedAt: '', suggestedResult: 'yes' } as const
+    await open({ decisionOf: (itemId) => (itemId === 'a1' ? decision : undefined) })
+    await openAuditor('Ali')
+    expect(card('A1').getByText('AI suggested Yes · accepted')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'All auditors' }))
+    await openAuditor('Mei')
+    expect(card('A1').queryByText(/AI suggested/)).toBeNull()
+  })
+
+  it('asks for a final answer where submitted auditors disagree, with what each found', async () => {
+    bothIn()
+    onResolve.mockResolvedValue(undefined)
+    await open({ finalAnswers: {}, groupStatusOf: (itemId) => (itemId === 'a1' ? 'needs_review' : 'compliant') })
+    const region = within(screen.getByRole('region', { name: 'Needs your final answer (1)' }))
+    expect(region.getByText('Text of a1')).toBeInTheDocument()
+    expect(region.getByText('Ali: Compliant')).toBeInTheDocument()
+    expect(region.getByText('Mei: Non-Compliant')).toBeInTheDocument()
+    expect(region.getByText('Found it in settings')).toBeInTheDocument()
+    await userEvent.type(region.getByLabelText('Resolution note'), 'Ali is right')
+    await userEvent.click(region.getByRole('button', { name: 'Yes' }))
+    expect(onResolve).toHaveBeenCalledWith('a1', 'compliant', 'Ali is right')
+  })
+
+  it('does not ask for a final answer while one of them has not submitted', async () => {
+    await open({ finalAnswers: {}, groupStatusOf: () => 'needs_review' })
+    const region = within(screen.getByRole('region', { name: /Needs your final answer/ }))
+    expect(region.queryByText('Text of a1')).toBeNull()
+    expect(region.getByText('Text of b1')).toBeInTheDocument()
+  })
+
+  it('asks for a final answer before anyone submits in a project that is not divided, as they cannot submit without it', async () => {
+    fetchResults.mockResolvedValue({ auditors: [{ ...ALI, status: 'in_progress' }, { ...MEI, status: 'in_progress' }], filledByAi: 0 })
+    await open({ divided: false, assignments: [], finalAnswers: {}, groupStatusOf: (itemId) => (itemId === 'a1' ? 'needs_review' : 'compliant') })
+    const region = within(screen.getByRole('region', { name: 'Needs your final answer (1)' }))
+    expect(region.getByText('Mei: Non-Compliant')).toBeInTheDocument()
+  })
+
+  it('says why a final answer was refused, and keeps the note', async () => {
+    bothIn()
+    onResolve.mockRejectedValue(new Error('This audit has been approved.'))
+    await open({ finalAnswers: {}, groupStatusOf: (itemId) => (itemId === 'a1' ? 'needs_review' : 'compliant') })
+    await userEvent.type(screen.getByLabelText('Resolution note'), 'A note')
+    await userEvent.click(screen.getByRole('button', { name: 'No' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('This audit has been approved.')
+    expect(screen.getByLabelText('Resolution note')).toHaveValue('A note')
+  })
+
+  it('asks again when an answer changed after the final answer', async () => {
+    bothIn()
+    await open({ finalAnswers: { p1__a1: { status: 'partially', resolvedBy: 'h', resolvedAt: '', lookAgain: true } } })
+    const region = within(screen.getByRole('region', { name: 'Needs your final answer (1)' }))
+    expect(region.getByText('An answer changed. Your earlier final answer was Partially Compliant.')).toBeInTheDocument()
+  })
+
+  it('lists the final answers given, to change until approval', async () => {
+    bothIn()
+    await open()
+    const region = within(screen.getByRole('region', { name: 'Your final answers (1)' }))
+    expect(region.getByText(/Partially Compliant/)).toHaveTextContent('Half of it')
+    await userEvent.click(region.getByRole('button', { name: 'Change' }))
+    await userEvent.click(region.getByRole('button', { name: 'N/A' }))
+    expect(onResolve).toHaveBeenCalledWith('a1', 'not_applicable', 'Half of it')
+  })
+
+  it('has no change button once approved', async () => {
+    bothIn()
+    await open({ isApproved: true })
+    expect(screen.getByRole('region', { name: 'Your final answers (1)' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change' })).toBeNull()
   })
 
   it('says when there are no auditors', async () => {

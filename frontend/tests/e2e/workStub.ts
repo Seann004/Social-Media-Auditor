@@ -30,6 +30,8 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
   project().memberIds.push(SECOND_AUDITOR.userId)
   let work: WorkState = { divided: false, revision: 0, assignments: [], off: [], submittedBy: [] }
 
+  let finalAnswers: { itemId: string; resolvedBy: string; resolvedStatus: string; notes: string; resolvedAt: string; lookAgain: boolean }[] = []
+
   const isOn = (id: string) => !work.off.includes(id)
   const has = (userId: string, id: string) => isOn(id) && (!work.divided || work.assignments.some((a) => a.itemId === id && a.userId === userId))
   const itemsOf = (userId: string) => ALL_ITEMS.filter((id) => has(userId, id))
@@ -73,6 +75,11 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
     Object.assign(project(), approved ? { submissionStatus: 'approved', projectStatus: 'completed' } : { submissionStatus: 'rejected', projectStatus: 'in_progress', submissionRemarks: remarks })
     return json(route, { success: true })
   }
+  const settle = (route: Route, id: string) => {
+    const { status, notes } = route.request().postDataJSON() as { status: string; notes: string }
+    finalAnswers = [...finalAnswers.filter((f) => f.itemId !== id), { itemId: id, resolvedBy: HEAD.userId, resolvedStatus: status, notes, resolvedAt: '2027-01-02T10:00:00.000Z', lookAgain: false }]
+    return json(route, { success: true })
+  }
   const saveWork = (route: Route) => {
     const change = route.request().postDataJSON() as { revision: number; assignments: Assignment[]; off: string[]; on: string[] }
     if (change.revision !== work.revision) return json(route, { error: 'Someone changed the work meanwhile. Reload to see it.' }, 409)
@@ -93,9 +100,14 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
     const request = route.request()
     const userId = (request.headers()['authorization'] ?? '').replace('Bearer e2e-token-', '')
     const isHead = userId === HEAD.userId
-    const address = new URL(request.url()).pathname.split(`/${PROJECT}/`).slice(1).join(`/${PROJECT}/`)
-    if (request.method() === 'PUT' && address.startsWith('work/items/')) return switchItem(route, address.slice('work/items/'.length))
-    switch (`${request.method()} /${address}`) {
+    // Item ids hold the project id too, so only the first one is cut off.
+    const rest = new URL(request.url()).pathname.split(`/projects/${PROJECT}`)[1]
+    const settled = /^\/results\/([^/]+)\/resolve$/.exec(rest)
+    if (settled && request.method() === 'POST' && isHead) return settle(route, settled[1])
+    const switched = /^\/work\/items\/([^/]+)$/.exec(rest)
+    if (switched && request.method() === 'PUT' && isHead) return switchItem(route, switched[1])
+    switch (`${request.method()} ${rest}`) {
+      case 'GET /resolutions': return json(route, finalAnswers)
       case 'GET /work': return json(route, isHead ? headView() : auditorView(userId))
       case 'POST /work/preview': return json(route, NO_EFFECTS)
       case 'PUT /work': return saveWork(route)

@@ -192,6 +192,8 @@ function AuditPageContent() {
     reloadData()
     void assignments.refresh()
   }
+  /** The head auditor reads results in the Results tab, so their checklist holds only the items. Not on a server without that tab. */
+  const isItemsOnly = isHeadAuditor && (headWork !== null || (work === null && assignments.isLoading))
   const aiEvidence = useEvidence(id ?? '', { enabled: Boolean(id) && (isAuditor || isHeadAuditor) })
   // Read only: the evidence drawer asks for the kinds when it first opens.
   const itemKinds = useItemKinds(id ?? '', false)
@@ -338,6 +340,15 @@ function AuditPageContent() {
   const [resolvingItemId, setResolvingItemId] = useState<string | null>(null)
   const [resolveError, setResolveError] = useState<{ itemId: string; message: string } | null>(null)
   const [amendingResolutionId, setAmendingResolutionId] = useState<string | null>(null)
+
+  /** From the Results tab, which shows the reason of a refusal. */
+  async function saveFinalAnswer(itemId: string, status: ChecklistItemStatus, note: string): Promise<void> {
+    try {
+      await resolveDisagreement(id!, itemId, status, note)
+    } catch (err) {
+      throw new Error(reasonOr(err, 'Failed to save the final answer. Check your connection and try again.'))
+    }
+  }
 
   async function handleResolve(itemId: string, status: ChecklistItemStatus) {
     setResolveError(null)
@@ -891,11 +902,19 @@ function AuditPageContent() {
     return !resp || resp.status === 'not_started' || resp.status === 'needs_review'
   })
   const allAnswered = submittableItems.length > 0 && incompleteItems.length === 0
+  function openTab(tab: typeof activeTab) {
+    // Auditors may have answered since the page was opened.
+    if (tab === 'results' && activeTab !== 'results') reload()
+    setActiveTab(tab)
+  }
+
   const canSubmit = isAuditor && allAnswered && !auditLocked && !(assignments.isLoading && work === null)
     && (project.submissionStatus === 'not_submitted' || project.submissionStatus === 'rejected')
     && project.status === 'in_progress'
 
   const answersLocked = auditLocked
+  // The whole project's score says something once every part is in.
+  const showsScore = !isItemsOnly || (activeTab === 'results' && (isApproved || project.submissionStatus === 'pending_review'))
 
   /** What the item's answer is: in the own part of a divided project, this auditor's own; otherwise everyone's as one. */
   function getResponse(itemId: string) { return ownPart ? getMyResponse(itemId) : responses[`${id}__${itemId}`] }
@@ -1337,7 +1356,7 @@ helpText: newItemHelp.trim() || undefined,
         {project.notes && <p className="text-xs text-slate-400 mt-2 mb-2 max-w-xl leading-relaxed">{project.notes}</p>}
 
         <div className="flex items-center gap-5 mt-3 flex-wrap">
-          <div className="grid grid-cols-2 gap-x-5 gap-y-3 sm:flex sm:items-center sm:gap-5">
+          {showsScore && <div className="grid grid-cols-2 gap-x-5 gap-y-3 sm:flex sm:items-center sm:gap-5">
             <div className="flex items-center gap-2">
               <ScoreRing percentage={score.percentage} size={44} strokeWidth={4} showLabel={false} />
               <div>
@@ -1396,9 +1415,9 @@ helpText: newItemHelp.trim() || undefined,
                 </button>
               </div>
             )}
-          </div>
+          </div>}
 
-          {flaggedItems.length > 0 && (
+          {!isItemsOnly && flaggedItems.length > 0 && (
             <div className="relative">
               <button
                 type="button"
@@ -1546,7 +1565,12 @@ helpText: newItemHelp.trim() || undefined,
                 <p className="text-sm font-semibold text-amber-800 mb-0.5">Audit Submitted for Review</p>
                 <p className="text-xs text-amber-700">Review the findings and approve or reject this submission.</p>
               </div>
-              <button type="button" onClick={() => { setShowReviewPanel((v) => !v); setReviewError(null) }}
+              <button type="button" onClick={() => {
+                // The decision is made from the results.
+                if (!showReviewPanel && headWork) openTab('results')
+                setShowReviewPanel((v) => !v)
+                setReviewError(null)
+              }}
                 aria-expanded={showReviewPanel}
                 className="shrink-0 flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-800 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600">
                 {showReviewPanel ? 'Hide Review' : 'Review Submission'}
@@ -1699,11 +1723,7 @@ helpText: newItemHelp.trim() || undefined,
             { key: 'guidelines', label: 'Guidelines', icon: BookOpen },
           ].map(({ key, label, icon: Icon }) => (
             <button key={key} type="button"
-              onClick={() => {
-                // Auditors may have answered since the page was opened.
-                if (key === 'results' && activeTab !== 'results') reload()
-                setActiveTab(key as typeof activeTab)
-              }}
+              onClick={() => openTab(key as typeof activeTab)}
               aria-current={activeTab === key ? 'true' : undefined}
               className={[
                 'flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0',
@@ -1725,7 +1745,9 @@ helpText: newItemHelp.trim() || undefined,
 
       {activeTab === 'results' && headWork && (
         <ResultsTab projectId={project.id} items={checklistItems} answers={allResponses} finalAnswers={resolutions} divided={headWork.divided}
-          assignments={headWork.assignments} guidelines={projectGuidelines} onViewPicture={setLightbox} />
+          assignments={headWork.assignments} guidelines={projectGuidelines} onViewPicture={setLightbox}
+          groupStatusOf={(itemId) => responses[`${id}__${itemId}`]?.status} decisionOf={(itemId) => aiEvidence.decisionsByItem.get(itemId)}
+          isApproved={isApproved} onResolve={saveFinalAnswer} />
       )}
 
       {isHeadAuditor && activeTab === 'guidelines' && (
@@ -1876,7 +1898,7 @@ helpText: newItemHelp.trim() || undefined,
                     const flaggedByAi = flaggedByAiIn(sub.guidelineId, sub.originalCategory)
                     return (
                       <option key={sub.originalCategory} value={sub.originalCategory}>
-                        {sIdx + 1}.{subIdx + 1} {sub.subcategoryName}{!sub.enabled && isHeadAuditor ? ' (Deactivated)' : cs.applicable > 0 ? ` (${cs.percentage.toFixed(0)}%)` : ''}{flaggedByAi > 0 ? ` (${flaggedByAi} flagged by AI)` : ''}
+                        {sIdx + 1}.{subIdx + 1} {sub.subcategoryName}{!sub.enabled && isHeadAuditor ? ' (Deactivated)' : !isItemsOnly && cs.applicable > 0 ? ` (${cs.percentage.toFixed(0)}%)` : ''}{flaggedByAi > 0 ? ` (${flaggedByAi} flagged by AI)` : ''}
                       </option>
                     )
                   })}
@@ -1958,7 +1980,10 @@ helpText: newItemHelp.trim() || undefined,
                                         </span>
                                       )}
                                     </div>
-                                    {sub.enabled && (
+                                    {sub.enabled && isItemsOnly && (
+                                      <p className="text-2xs text-slate-500 tabular-nums">{sub.catScore.total} item{sub.catScore.total === 1 ? '' : 's'}</p>
+                                    )}
+                                    {sub.enabled && !isItemsOnly && (
                                       <div className="flex items-center gap-1.5">
                                         <div className="relative h-0.5 flex-1 bg-slate-100 rounded-full overflow-hidden">
                                           <div className="absolute inset-y-0 left-0 rounded-full origin-left bg-blue-500"
@@ -1999,7 +2024,7 @@ helpText: newItemHelp.trim() || undefined,
                         : 'Select a category'}
                     </h2>
                     <div className="flex flex-wrap items-center gap-2">
-                      {(uncheckedFills.length > 0 || filteringByFill) && (
+                      {!isItemsOnly && (uncheckedFills.length > 0 || filteringByFill) && (
                         <AiFilledToggle active={filteringByFill} count={uncheckedFills.length} onToggle={() => setAiFilter(filteringByFill ? null : 'filled')} />
                       )}
                       {hasSuggestions && <FlaggedFilterToggle active={filteringByAi} onToggle={() => setAiFilter(filteringByAi ? null : 'flagged')} />}
@@ -2024,7 +2049,7 @@ helpText: newItemHelp.trim() || undefined,
                   <p className="text-xs text-slate-400 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-5">
                     {answersLocked
                       ? 'This audit is locked while it is under review or approved, so checklist items can no longer be changed.'
-                      : 'You can edit, turn off or delete checklist items. An item you turn off is not audited, and keeps its answers. Responses are recorded by assigned auditors.'}
+                      : `You can edit, turn off or delete checklist items. An item you turn off is not audited, and keeps its answers.${isItemsOnly ? ' What auditors submit is in the Results tab.' : ' Responses are recorded by assigned auditors.'}`}
                   </p>
                 )}
 
@@ -2107,12 +2132,12 @@ helpText: newItemHelp.trim() || undefined,
                 ) : (
                   <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white overflow-hidden">
                     {categoryItems.map((ci, itemIdx) => {
-                      const resp = getResponse(ci.id)
+                      const resp = isItemsOnly ? undefined : getResponse(ci.id)
                       const groupStatus = resp?.status ?? 'not_started'
-                      const myResp = getMyResponse(ci.id)
+                      const myResp = isItemsOnly ? undefined : getMyResponse(ci.id)
                       const currentStatus = myResp?.status ?? 'not_started'
-                      const raters = getRaters(ci.id)
-                      const resolution = resolutions[`${id}__${ci.id}`]
+                      const raters = isItemsOnly ? [] : getRaters(ci.id)
+                      const resolution = isItemsOnly ? undefined : resolutions[`${id}__${ci.id}`]
                       const needsSettling = resolution?.lookAgain === true || (groupStatus === 'needs_review' && !resolution)
                       const notesOpen = expandedNotes.has(ci.id)
                       const currentNotes = noteValues[ci.id] ?? myResp?.notes ?? ''
@@ -2380,7 +2405,7 @@ helpText: newItemHelp.trim() || undefined,
                               kind={itemKinds.kinds.get(ci.id)}
                               onlyWord={itemPlaces.get(ci.id)?.group === 'word'}
                               resultRun={aiEvidence.resultRun}
-                              filledOn={filledOn(ci.id)}
+                              filledOn={isItemsOnly ? null : filledOn(ci.id)}
                             />
                           )}
 
@@ -2609,7 +2634,7 @@ helpText: newItemHelp.trim() || undefined,
                             <p className="mt-2 text-xs text-slate-500 bg-slate-50 rounded-md px-3 py-2 border border-slate-100 leading-relaxed max-w-[65ch]">{currentNotes}</p>
                           )}
 
-                          {(evidence[ci.id]?.length ?? 0) > 0 && (
+                          {!isItemsOnly && (evidence[ci.id]?.length ?? 0) > 0 && (
                             <div className="mt-3">
                               {!isAuditor && (
                                 <p className="text-2xs font-semibold text-slate-400 uppercase tracking-widest mb-1.5">Evidence</p>

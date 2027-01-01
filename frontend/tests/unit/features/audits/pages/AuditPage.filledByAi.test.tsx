@@ -355,10 +355,10 @@ describe('for the head auditor', () => {
     expect(row().queryByRole('button', { name: /Keep|Change/ })).toBeNull()
   })
 
-  it('stays the AI\'s beside an auditor\'s answer that came at the same moment', () => {
+  it('stays the AI\'s beside an auditor\'s answer that came at the same moment', async () => {
     mount([filled('i1')], { me: HEAD })
     act(() => useStore.setState({ allResponses: { p1__i1: [filled('i1'), own('i1', 'non_compliant')] } } as never))
-    expect(row().getByText('Filled in by AI: Yes')).toBeInTheDocument()
+    expect(await row().findByText('Filled in by AI: Yes')).toBeInTheDocument()
     expect(row().queryByText(/Hana Head|You:/)).toBeNull()
   })
 })

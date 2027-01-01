@@ -1,6 +1,10 @@
 /** The items of one auditor, with their own answer and everyone else's. */
 import type { AuditResponse, ChecklistItem, ChecklistItemStatus } from '../../types'
 import type { Assignment } from '../assignments/types'
+import type { AuditorSummary } from './types'
+
+/** An auditor's results show once they submitted. Someone who was removed submits nothing any more. */
+export const hasResults = (auditor: AuditorSummary): boolean => auditor.status === 'submitted' || !auditor.onProject
 
 export interface AuditorItem {
   item: ChecklistItem
