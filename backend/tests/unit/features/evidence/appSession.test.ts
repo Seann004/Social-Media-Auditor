@@ -13,6 +13,7 @@ vi.setConfig({ testTimeout: TEST_TIMEOUT_MS })
 
 const COVERED = 'The element was covered or had moved, so it was not clicked.'
 const PRESSED_BY_KEYBOARD = 'Pressed by keyboard, as the button was covered.'
+const SET_ASIDE = 'Clicked, with what covered it set aside for that moment.'
 const OUTSIDE = 'The app moved to an address outside it, so the page was left.'
 const LOGIN = 'teen.login@example.test'
 const LINK_OUTSIDE = 'The link led outside the app, so it was not followed.'
@@ -299,61 +300,135 @@ describe('actions', () => {
     expect(await session.page.textContent('#status')).toBe('')
   })
 
-  it.each([
-    ['a real button', 'Account'],
-    ['one that says it was opened', 'Ads'],
-    ['one that is drawn again as it opens', 'Family'],
-  ])('a tab that a notice covers is opened by keyboard: %s', async (_kind, name) => {
-    const session = await teenSignedIn()
-    await session.gotoInApp(`${world.social.url}/covered-tabs`)
+  describe('a tab that a notice covers', () => {
+    const openTabs = async (notice = ''): Promise<AppSession> => {
+      const session = await teenSignedIn()
+      await session.gotoInApp(`${world.social.url}/covered-tabs?notice=${notice}`)
+      return session
+    }
+    const status = (session: AppSession) => session.page.textContent('#status')
 
-    expect(await onControl(session, 'tab', name, 'click')).toEqual({ ok: true, detail: PRESSED_BY_KEYBOARD })
+    it.each(['Ads', 'Family'])('is clicked with the notice set aside, which is there again afterwards: %s', async (name) => {
+      const session = await openTabs()
 
-    expect(await session.page.textContent('#status')).toBe(`${name} open`)
-  })
+      expect(await onControl(session, 'tab', name, 'click')).toEqual({ ok: true, detail: SET_ASIDE })
 
-  it('a covered tab that loads another page is opened by keyboard', async () => {
-    const session = await teenSignedIn()
-    await session.gotoInApp(`${world.social.url}/covered-tabs`)
-
-    expect(await onControl(session, 'tab', 'Screen time', 'click')).toEqual({ ok: true, detail: PRESSED_BY_KEYBOARD })
-
-    await vi.waitFor(() => expect(new URL(session.page.url()).pathname).toBe('/explore'))
-  })
-
-  it.each(['Account', 'Ads'])("never presses the button of a notice that takes the focus from the tab: %s", async (name) => {
-    const session = await teenSignedIn()
-    await session.gotoInApp(`${world.social.url}/covered-tabs?grabs=1`)
-
-    expect(await onControl(session, 'tab', name, 'click')).toEqual({ ok: false, detail: COVERED })
-
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(await session.page.textContent('#status')).toBe('')
-  })
-
-  it("never presses it when the focus is taken between SafetyAudit's look and its key", async () => {
-    const session = await teenSignedIn()
-    await session.gotoInApp(`${world.social.url}/covered-tabs`)
-    const { ref } = find(await session.read(), 'tab', 'Account')
-    const press = session.page.keyboard.press.bind(session.page.keyboard)
-    vi.spyOn(session.page.keyboard, 'press').mockImplementationOnce(async (key) => {
-      await session.page.focus('#agree')
-      await press(key)
+      expect(await status(session)).toBe(`${name} open`)
+      expect(await session.page.evaluate(() => document.elementFromPoint(20, 20)?.id)).toBe('agree')
+      // Nothing holds back a later click.
+      await session.page.mouse.click(20, 20)
+      expect(await status(session)).toBe('Terms agreed')
     })
 
-    expect(await session.execute({ type: 'click', ref })).toEqual({ ok: false, detail: COVERED })
-    expect(await session.page.textContent('#status')).toBe('')
-    // The block is only for that one key.
-    await session.page.keyboard.press('Enter')
-    expect(await session.page.textContent('#status')).toBe('Terms agreed open')
+    it('may load another page', async () => {
+      const session = await openTabs()
+      expect(await onControl(session, 'tab', 'Screen time', 'click')).toEqual({ ok: true, detail: SET_ASIDE })
+      await vi.waitFor(() => expect(new URL(session.page.url()).pathname).toBe('/explore'))
+    })
+
+    it("stays unpressed under one that draws itself again, and so does the notice's own button", async () => {
+      const session = await openTabs('stubborn')
+      expect(await onControl(session, 'tab', 'Ads', 'click')).toEqual({ ok: false, detail: COVERED })
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(await status(session)).toBe('')
+    })
+
+    it('stays unpressed under a modal pop-up, which wants an answer', async () => {
+      const session = await openTabs()
+      const { ref } = find(await session.read(), 'tab', 'Ads')
+      await session.page.evaluate(() => document.getElementById('notice')!.setAttribute('aria-modal', 'true'))
+      expect(await session.execute({ type: 'click', ref })).toEqual({ ok: false, detail: COVERED })
+      expect(await status(session)).toBe('')
+    })
+
+    /** Changes the page after it was read, then clicks the "Ads" tab. */
+    const clickAdsAfter = async (change: () => void) => {
+      const session = await openTabs()
+      const { ref } = find(await session.read(), 'tab', 'Ads')
+      await session.page.evaluate(change)
+      return { session, result: await session.execute({ type: 'click', ref }) }
+    }
+
+    it('stays unpressed under a mask over the whole page, whose pop-up is not marked as modal', async () => {
+      const { session, result } = await clickAdsAfter(() => {
+        document.body.insertAdjacentHTML('beforeend', '<div id="mask" style="position:fixed;inset:0;z-index:9"></div><div role="dialog" style="position:fixed;top:400px;z-index:10">Log in</div>')
+      })
+      expect(result).toEqual({ ok: false, detail: COVERED })
+      expect(await status(session)).toBe('')
+    })
+
+    it('stays unpressed under a notice in a frame, whose own buttons cannot be guarded', async () => {
+      const { session, result } = await clickAdsAfter(() => {
+        document.getElementById('notice')!.innerHTML = '<iframe srcdoc="<button>OK</button>" style="position:absolute;inset:0;width:100%;height:100%"></iframe>'
+      })
+      expect(result).toEqual({ ok: false, detail: COVERED })
+      expect(await status(session)).toBe('')
+    })
+
+    it('leaves a notice that cannot be set aside as it was', async () => {
+      const { session, result } = await clickAdsAfter(() => {
+        const notice = document.getElementById('notice')!
+        notice.innerHTML = ''
+        notice.attachShadow({ mode: 'open' }).innerHTML = '<div style="position:absolute;inset:0;pointer-events:auto">New terms</div>'
+      })
+      expect(result).toEqual({ ok: false, detail: COVERED })
+      expect(await session.page.evaluate(() => document.getElementById('notice')!.style.pointerEvents)).toBe('')
+    })
+
+    it("lets the tab's own script click something else", async () => {
+      const { session, result } = await clickAdsAfter(() => {
+        const helper = document.createElement('a')
+        helper.addEventListener('click', () => { document.getElementById('status')!.textContent = 'Helper open' })
+        document.body.append(helper)
+        document.getElementById('ads')!.addEventListener('click', () => helper.click())
+      })
+      expect(result).toEqual({ ok: true, detail: SET_ASIDE })
+      expect(await status(session)).toBe('Helper open')
+    })
+
+    it('counts a tab that opens, and is drawn again, as the mouse goes down', async () => {
+      const { session, result } = await clickAdsAfter(() => {
+        const ads = document.getElementById('ads')!
+        ads.addEventListener('mousedown', () => { ads.replaceWith(ads.cloneNode(true)); document.getElementById('status')!.textContent = 'Ads down' })
+      })
+      expect(result).toEqual({ ok: true, detail: SET_ASIDE })
+      expect(await status(session)).toBe('Ads down')
+    })
+
+    it("a notice that comes back just before the click never gets it", async () => {
+      const session = await openTabs()
+      const { ref } = find(await session.read(), 'tab', 'Ads')
+      const click = session.page.mouse.click.bind(session.page.mouse)
+      vi.spyOn(session.page.mouse, 'click').mockImplementationOnce(async (x, y) => {
+        await session.page.evaluate(() => { for (const el of document.querySelectorAll<HTMLElement>('#notice, #agree')) el.style.setProperty('pointer-events', 'auto', 'important') })
+        await click(x, y)
+      })
+      expect(await session.execute({ type: 'click', ref })).toEqual({ ok: false, detail: COVERED })
+      expect(await status(session)).toBe('')
+    })
   })
 
-  it('a covered tab that does not answer the keyboard is not said to be opened', async () => {
+  it("the Enter key for a covered menu button never reaches another button that took the focus", async () => {
     const session = await teenSignedIn()
-    await session.gotoInApp(`${world.social.url}/covered-tabs`)
+    await session.gotoInApp(`${world.social.url}/covered-card?stuck=1`)
+    const { ref } = find(await session.read(), 'button', 'More options')
+    const press = session.page.keyboard.press.bind(session.page.keyboard)
+    vi.spyOn(session.page.keyboard, 'press').mockImplementationOnce(async (key) => {
+      await session.page.focus('#send')
+      await press(key)
+    })
+    expect(await session.execute({ type: 'click', ref })).toEqual({ ok: false, detail: COVERED })
+    expect(await session.page.textContent('#status')).toBe('')
+  })
 
-    expect(await onControl(session, 'tab', 'Statistics', 'click')).toEqual({ ok: false, detail: COVERED })
-
+  it('the Enter key never presses a button that the menu button passes the focus to', async () => {
+    const session = await teenSignedIn()
+    await session.gotoInApp(`${world.social.url}/covered-card?stuck=1`)
+    const { ref } = find(await session.read(), 'button', 'More options')
+    await session.page.evaluate(() => {
+      addEventListener('keydown', () => document.getElementById('send')!.focus())
+    })
+    expect(await session.execute({ type: 'click', ref })).toEqual({ ok: false, detail: COVERED })
     expect(await session.page.textContent('#status')).toBe('')
   })
 

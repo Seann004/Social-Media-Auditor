@@ -14,7 +14,7 @@ import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
 import { isClearableBlock, TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import { endWait, mayWait, startWait } from './liveRun.js'
-import { isSafetyPlaceLink, isSectionTitle, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry, isSettingsPage } from './appSafetyNav.js'
+import { isInbox, isSafetyPlaceLink, isSectionTitle, isSettingsEntryLink, isSettingsLink, isSettingsMenuEntry, isSettingsPage } from './appSafetyNav.js'
 import { plain } from './appSafetyText.js'
 import { nextReportFlow, reportDetail, type ReportFlow } from './appReportFlow.js'
 import { wasStillLoading, type AppSession, type AppSessionPool } from './appSession.js'
@@ -470,7 +470,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       const key = accountKey(pathOf(url))
       const readOnly = section && removesContentOnly(el.name) && addressOpens(url, at.url)
       const destructive = DESTRUCTIVE_ACTION.test(plain(el.name)) && !readOnly
-      if (SWEEP_SKIP.test(el.name) || SWEEP_SKIP.test(pathOf(url)) || destructive) skipped.set(key, el.name)
+      if (SWEEP_SKIP.test(el.name) || SWEEP_SKIP.test(pathOf(url)) || destructive || (isInbox(el) && !isSettingsLink(el, at))) skipped.set(key, el.name)
       else if (!next.has(key)) next.set(key, section ? { name: el.name, url } : { name: el.name, url, place: true })
     }
     settingsLinks = next
@@ -493,7 +493,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     let seen = seenPaths
     for (const { el, kind } of sections) {
       const key = tabKey(at.url, el.name)
-      if (SWEEP_SKIP.test(el.name) || DESTRUCTIVE_ACTION.test(plain(el.name)) || !isSectionTitle(el)) skipped.set(key, el.name)
+      if (SWEEP_SKIP.test(el.name) || DESTRUCTIVE_ACTION.test(plain(el.name)) || !isSectionTitle(el) || isInbox(el)) skipped.set(key, el.name)
       else if (!next.has(key)) next.set(key, { name: el.name, url: at.url, tab: kind })
       // A tab shown, or a section already open, counts as seen.
       if (el.state.selected === true || el.state.expanded === true) seen = new Set(seen).add(key)

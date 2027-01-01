@@ -89,28 +89,24 @@ function coveredCardBody(stuck: boolean): string {
 </script>`
 }
 /**
- * Settings tabs under a notice that stays on top of them, as an app shows one about its new terms. "Account" is a real button,
- * "Ads" answers the Enter key and says so, "Statistics" answers only a mouse, "Family" is drawn again as it opens, and "Screen time"
- * loads a page. With `grabs` the notice takes the focus to its OK button at once. #status says which one was opened.
+ * Settings tabs under a notice that stays on top of them, as an app shows one about its new terms: its OK button lies over all of
+ * it. The tabs answer only a mouse: "Ads" opens, "Family" is drawn again as it opens, "Screen time" loads a page. `notice` is how
+ * it behaves: "stubborn" draws itself again when something touches it. #status says what was pressed.
  */
-const coveredTabsBody = (grabs: boolean): string => `<div role="tablist">
-  <button type="button" role="tab" id="account">Account</button>
-  <div role="tab" tabindex="0" aria-selected="false" id="ads">Ads</div>
-  <div role="tab" tabindex="0" aria-selected="false" id="stats">Statistics</div>
-  <div role="tab" tabindex="0" aria-selected="false" id="family">Family</div>
-  <div role="tab" tabindex="0" aria-selected="false" id="time">Screen time</div>
+const coveredTabsBody = (notice: string): string => `<div role="tablist">
+  <div role="tab" id="ads">Ads</div>
+  <div role="tab" id="family">Family</div>
+  <div role="tab" id="time">Screen time</div>
 </div>
-<div id="notice" style="position:fixed;left:0;top:0;width:100%;height:300px;z-index:5;background:#000;color:#fff">We are updating our terms. <button type="button" id="agree" style="margin-top:250px">OK</button></div>
+<div id="notice" style="position:fixed;left:0;top:0;width:100%;height:300px;z-index:5;background:#000;color:#fff">We are updating our terms. <button type="button" id="agree" style="position:absolute;inset:0">OK</button></div>
 <p id="status"></p>
 <script>
-  const open = (name) => { document.getElementById('status').textContent = name + ' open' }
-  document.getElementById('account').addEventListener('click', () => open('Account'))
-  document.getElementById('ads').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.currentTarget.setAttribute('aria-selected', 'true'); open('Ads') } })
-  document.getElementById('stats').addEventListener('click', () => open('Statistics'))
-  document.getElementById('agree').addEventListener('click', () => open('Terms agreed'))
-  document.getElementById('family').addEventListener('keydown', (e) => { const next = e.currentTarget.cloneNode(true); next.setAttribute('aria-selected', 'true'); e.currentTarget.replaceWith(next); open('Family') })
-  document.getElementById('time').addEventListener('keydown', () => { location.href = '/explore' })
-  ${grabs ? "document.querySelector('[role=tablist]').addEventListener('focusin', () => document.getElementById('agree').focus())" : ''}
+  const say = (text) => { document.getElementById('status').textContent = text }
+  document.addEventListener('click', (e) => { if (e.target.id === 'agree') say('Terms agreed') })
+  document.getElementById('ads').addEventListener('click', () => say('Ads open'))
+  document.getElementById('family').addEventListener('click', (e) => { e.currentTarget.replaceWith(e.currentTarget.cloneNode(true)); say('Family open') })
+  document.getElementById('time').addEventListener('click', () => { location.href = '/explore' })
+  ${notice === 'stubborn' ? "const look = new MutationObserver(([m]) => { const old = document.getElementById('notice'); const next = old.cloneNode(true); next.style.pointerEvents = ''; old.replaceWith(next); look.disconnect() }); look.observe(document.getElementById('notice'), { attributes: true, subtree: true })" : ''}
 </script>`
 /** How long /slow takes to answer. */
 export const SOCIAL_SLOW_MS = 4_000
@@ -166,7 +162,7 @@ export interface SocialMode {
   /** With moreMenuHome, the menu has no way to settings either (as for a signed-out visitor). */
   moreMenuWithoutSettings: boolean
   /**
-   * Every settings page shows a sidebar, as Mastodon's: a Filters entry outside /settings and a link back to the app.
+   * Every settings page shows a sidebar, as Mastodon's: a Filters entry outside /settings, the inbox and a link back to the app.
    * /settings alone also links a help page, once.
    */
   sideMenu: boolean
@@ -989,7 +985,7 @@ export async function startSocialApp(opts: SocialAppOptions = {}): Promise<Socia
     'GET /shifting': (ctx) => send(ctx.res, shiftingPage(mode.reshuffleButtons, mode.reshuffleAs)),
     'GET /covered': (ctx) => send(ctx.res, coveredPage()),
     'GET /hover-post': (ctx) => send(ctx.res, hoverPostPage()),
-    'GET /covered-tabs': (ctx) => send(ctx.res, page('Settings', coveredTabsBody(ctx.url.searchParams.get('grabs') === '1'))),
+    'GET /covered-tabs': (ctx) => send(ctx.res, page('Settings', coveredTabsBody(ctx.url.searchParams.get('notice') ?? ''))),
     'GET /covered-card': (ctx) => send(ctx.res, page('Video', coveredCardBody(ctx.url.searchParams.get('stuck') === '1'))),
     // A sign-in pop-up over a mask that covers the whole page behind it, as TikTok draws it.
     // Settings rows as TikTok draws them: a heading, a line of explanation, and a switch with no label of its own.

@@ -73,7 +73,9 @@ export function collapsibleSettingsPage(sections: readonly LayoutSection[]): str
   }))
   document.querySelectorAll('[data-dialog]').forEach((b) => b.addEventListener('click', () => { document.getElementById(b.dataset.dialog).hidden = false }))
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { document.getElementById(b.dataset.close).hidden = true }))`
-  return wrap('Settings', `<h1>Settings</h1>${opened}${closed}<script>${toggle}</script>`)
+  // The app's own header shows on its settings page too: the inbox is not a section of it.
+  const inbox = '<button type="button" aria-haspopup="dialog" aria-label="Inbox 3 unread notifications">Inbox</button>'
+  return wrap('Settings', `${inbox}<h1>Settings</h1>${opened}${closed}<script>${toggle}</script>`)
 }
 
 /**

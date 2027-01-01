@@ -300,6 +300,9 @@ describe('runCheck: stopping', () => {
     expect(sweep).toHaveLength(1)
     expect(sweep[0].line).toMatch(/Opened:[^.]*Filters/)
     expect(sweep[0].line).not.toMatch(/Back to the app/)
+    // Opening the inbox would mark the account's messages as read.
+    expect(all).not.toMatch(/opened \/messages/)
+    expect(sweep[0].line).toMatch(/Skipped[^.]*Inbox/)
   })
 
   it('does not count a section whose page failed to load as opened, so no full-sweep step is recorded', async () => {
