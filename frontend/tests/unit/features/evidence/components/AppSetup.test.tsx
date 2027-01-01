@@ -39,6 +39,28 @@ describe('AppSetup: test account rows', () => {
   })
 })
 
+describe('AppSetup: login domains saved before', () => {
+  const withDomains = makeAppSetup({ app: { appUrl: 'https://app.example', loginDomains: ['login.example'], updatedAt: '' } })
+  const saveAs = async (address: string) => {
+    const user = userEvent.setup()
+    render(<AppSetup projectId="p1" setup={withDomains} onSaved={vi.fn()} />)
+    const field = screen.getByLabelText('App address')
+    await user.clear(field)
+    await user.type(field, address)
+    await user.click(screen.getByRole('button', { name: 'Save app address' }))
+  }
+
+  it('stay while the address stays on the same website', async () => {
+    await saveAs('https://app.example/home')
+    expect(saveAppSource).toHaveBeenCalledWith('p1', 'https://app.example/home', ['login.example'])
+  })
+
+  it.each(['https://other.example', 'not an address'])('go when the address becomes %s', async (address) => {
+    await saveAs(address)
+    expect(saveAppSource).toHaveBeenCalledWith('p1', address, [])
+  })
+})
+
 describe('AppSetup: the saved note', () => {
   it('shows "Saved" only once the panel has reloaded after the save', async () => {
     const user = userEvent.setup()

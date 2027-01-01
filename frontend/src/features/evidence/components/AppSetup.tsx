@@ -1,5 +1,5 @@
 import { Fragment, useId, useState } from 'react'
-import { CaretRightIcon as CaretRight, PlusIcon as Plus } from '@phosphor-icons/react'
+import { PlusIcon as Plus } from '@phosphor-icons/react'
 import { addTestAccount, deleteTestAccount, saveAppSource, sentenceOf, updateTestAccount } from '../api'
 import type { AppSetupResponse, SharedFromView, TestAccountInput, TestAccountView } from '../types'
 import { useConnectionCheck } from '../useConnectionCheck'
@@ -26,7 +26,15 @@ interface Props {
 
 const FIELD = 'w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50'
 
-const lines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '')
+const hostOf = (address: string): string | null => {
+  try {
+    return new URL(address).host
+  } catch {
+    return null
+  }
+}
+/** The login domains saved before. They have no field, so they stay only while the address stays on the same website. */
+const domainsFor = (address: string, app: AppSetupResponse['app']): string[] => (app && hostOf(address) === hostOf(app.appUrl) ? app.loginDomains : [])
 const IN_USE = "A check is using the test accounts. You can connect or check them once it's finished."
 const SAVING = "The app's screens are being saved. You can check this account once that's finished."
 const REPLACES_SHARED = 'The first account you add here replaces the shared ones.'
@@ -73,19 +81,15 @@ interface OwnProps extends Props {
   onKeepShared?: () => void
 }
 
-/** The project's own app address, login domains and test accounts. */
+/** The project's own app address and test accounts. */
 function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccounts = true, accountsInUse = false, savingScreens = false, onKeepShared }: OwnProps) {
   const accounts = setup.sharedFrom ? [] : setup.accounts
   const [appUrl, setAppUrl] = useState(setup.app?.appUrl ?? '')
-  const [domains, setDomains] = useState((setup.app?.loginDomains ?? []).join('\n'))
   const [sourceError, setSourceError] = useState<string | null>(null)
-  /** The address the server saved, shown until either field is edited. */
+  /** The address the server saved, shown until the field is edited. */
   const [savedUrl, setSavedUrl] = useState<string | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing>(null)
-  // Login domains are rarely needed: folded away unless some are saved.
-  const [advanced, setAdvanced] = useState(() => (setup.app?.loginDomains ?? []).length > 0)
-  const advancedId = useId()
   const signIn = useSignInWindow(projectId)
   const connection = useConnectionCheck(projectId, onSaved)
   const inUseId = useId()
@@ -93,9 +97,9 @@ function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccount
   const isInUse = ({ connection: state }: TestAccountView): boolean =>
     (accountsInUse && state !== 'needs_reconnect') || (savingScreens && state === 'connected')
 
-  /** Any edit to the address or the domains clears the "Saved" note: it no longer describes the form. */
-  function edit(set: (value: string) => void, value: string): void {
-    set(value)
+  /** Any edit to the address clears the "Saved" note: it no longer describes the form. */
+  function editUrl(value: string): void {
+    setAppUrl(value)
     setSavedUrl(null)
   }
 
@@ -104,7 +108,7 @@ function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccount
     setSourceError(null)
     setSavedUrl(null)
     try {
-      const { app } = await saveAppSource(projectId, appUrl.trim(), lines(domains))
+      const { app } = await saveAppSource(projectId, appUrl.trim(), domainsFor(appUrl.trim(), setup.app))
       await onSaved()
       // Only once all went well, so that "Saved" and an error never show together.
       setSavedUrl(app.appUrl)
@@ -147,35 +151,7 @@ function OwnSetup({ projectId, setup, onSaved, disabled = false, canWriteAccount
       <form onSubmit={(e) => void saveSource(e)} className="space-y-3">
         <div>
           <label htmlFor="app-url" className="mb-1 block text-xs font-medium text-slate-700">App address</label>
-          <input id="app-url" value={appUrl} onChange={(e) => edit(setAppUrl, e.target.value)} disabled={disabled} spellCheck={false} className={FIELD} />
-        </div>
-        <div>
-          <button
-            type="button"
-            onClick={() => setAdvanced((v) => !v)}
-            aria-expanded={advanced}
-            aria-controls={advancedId}
-            className="inline-flex items-center gap-1 rounded text-xs font-medium text-slate-600 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <CaretRight size={12} weight="bold" aria-hidden="true" className={`transition-transform motion-reduce:transition-none ${advanced ? 'rotate-90' : ''}`} />
-            Advanced
-          </button>
-          {advanced ? (
-            <div id={advancedId} className="mt-2">
-              <label htmlFor="app-login-domains" className="mb-1 block text-xs font-medium text-slate-700">Login domains (one per line)</label>
-              <textarea
-                id="app-login-domains"
-                rows={2}
-                value={domains}
-                onChange={(e) => edit(setDomains, e.target.value)}
-                disabled={disabled}
-                spellCheck={false}
-                aria-describedby="app-login-domains-help"
-                className={`${FIELD} font-mono text-xs`}
-              />
-              <p id="app-login-domains-help" className="mt-1 text-xs text-slate-500">Only needed if sign-in goes through another website.</p>
-            </div>
-          ) : null}
+          <input id="app-url" value={appUrl} onChange={(e) => editUrl(e.target.value)} disabled={disabled} spellCheck={false} className={FIELD} />
         </div>
         {sourceError ? <p role="alert" className="text-xs text-rose-600">{sourceError}</p> : null}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

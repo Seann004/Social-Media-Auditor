@@ -11,8 +11,6 @@ interface Props {
 const FIELD = 'w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500'
 const LABEL = 'mb-1 block text-xs font-medium text-slate-700'
 
-const lines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '')
-
 /** Add or edit one test account. The password is write-only: never filled in, cleared after saving. */
 export default function TestAccountForm({ initial, onSubmit, onCancel }: Props) {
   const [label, setLabel] = useState(initial?.label ?? '')
@@ -20,7 +18,6 @@ export default function TestAccountForm({ initial, onSubmit, onCancel }: Props) 
   const [age, setAge] = useState(initial?.age == null ? '' : String(initial.age))
   const [loginName, setLoginName] = useState(initial?.loginName ?? '')
   const [password, setPassword] = useState('')
-  const [handles, setHandles] = useState((initial?.handles ?? []).join('\n'))
   const [untouched, setUntouched] = useState(initial?.untouched ?? false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -40,7 +37,8 @@ export default function TestAccountForm({ initial, onSubmit, onCancel }: Props) 
       age: parsedAge !== null && Number.isFinite(parsedAge) ? parsedAge : null,
       loginName: loginName.trim(),
       password,
-      handles: lines(handles),
+      // No field for them: those saved before stay.
+      handles: initial?.handles ?? [],
       untouched,
     })
     setSaving(false)
@@ -98,10 +96,6 @@ export default function TestAccountForm({ initial, onSubmit, onCancel }: Props) 
             placeholder={initial ? 'Leave blank to keep the saved password' : undefined}
             className={FIELD}
           />
-        </div>
-        <div className="col-span-2">
-          <label htmlFor="acct-handles" className={LABEL}>Display handles (one per line)</label>
-          <textarea id="acct-handles" rows={2} value={handles} onChange={(e) => setHandles(e.target.value)} spellCheck={false} className={`${FIELD} font-mono text-xs`} />
         </div>
       </div>
       {error ? <p role="alert" className="text-xs text-rose-600">{error}</p> : null}
