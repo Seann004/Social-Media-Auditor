@@ -64,7 +64,7 @@ describe('findings and evidence', () => {
   it('fetchEvidenceForItems answers only answers with images, and [] for no items', async () => {
     tables.Audit_Result.push({ ...answer(P, PI2, U.aud, 'compliant'), evidenceImages: [{ url: 'a', name: 'b' }] }, { ...answer(P, PI1, U.aud2, 'compliant'), evidenceImages: null })
     expect(await db.fetchEvidenceForItems(P, [])).toEqual([])
-    expect(await db.fetchEvidenceForItems(P, [PI1, PI2])).toEqual([{ itemId: PI2, userId: U.aud, images: [{ url: 'a', name: 'b' }] }])
+    expect(await db.fetchEvidenceForItems(P, [PI1, PI2])).toEqual([{ itemId: PI2, userId: U.aud, images: [{ url: 'a', name: 'b' }], filledByAi: false }])
     failNext('Audit_Result')
     await expect(db.fetchEvidenceForItems(P, [PI1])).rejects.toBeTruthy()
   })

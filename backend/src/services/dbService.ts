@@ -13,8 +13,10 @@ function escapeHtml(value: string): string {
 import { supabase } from '../config/supabase.js'
 import { newestChecklistVersionId, projectRows, saveFirstVersion, templateItems, type Clone } from './checklistTemplate.js'
 
-import { afterAuditorsRemoved, afterItemsSwitched, giveNewItem } from '../features/assignments/followUp.js'
+import { assertMayAnswer } from '../features/assignments/storedAccess.js'
+import { afterAnswersChanged, afterAuditorsRemoved, afterItemsSwitched, giveNewItem } from '../features/assignments/followUp.js'
 import { WORK_ERRORS } from '../features/assignments/repository.js'
+import { workRepository } from '../features/assignments/supabaseRepository.js'
 import { filledAnswersOf, heldAnswerFor, isFilledByAi, takeOverFilledAnswer } from './filledAnswers.js'
 import type { AuditStatus, ChecklistItemStatus, Platform, Severity, SubmissionStatus, UserRole } from '../types/index.js'
 
@@ -1193,6 +1195,7 @@ export class ResultNotFoundError extends Error {
 
 export async function saveAuditFindings(projectId: string, itemId: string, userId: string, findings: string): Promise<void> {
   await assertProjectEditable(projectId)
+  const work = await assertMayAnswer(projectId, itemId, userId)
   // Looking into the box of an answer the AI filled in changes nothing: it stays the AI's.
   const held = await heldAnswerFor(projectId, itemId, userId)
   if (held && ['', held.findings?.trim()].includes(findings.trim())) return
@@ -1207,10 +1210,13 @@ export async function saveAuditFindings(projectId: string, itemId: string, userI
   if (error) throw error
   if (!data || data.length === 0) throw new ResultNotFoundError()
   await takeOverFilledAnswer(projectId, itemId, userId, null)
+  // The AI's answer is a person's now.
+  if (held) await afterAnswersChanged(projectId, work, [itemId])
 }
 
 export async function saveEvidenceImages(projectId: string, itemId: string, userId: string, images: { url: string; name: string }[]): Promise<void> {
   await assertProjectEditable(projectId)
+  const work = await assertMayAnswer(projectId, itemId, userId)
   // A photo added to an answer the AI filled in goes beside the AI's own pictures.
   const held = await heldAnswerFor(projectId, itemId, userId)
   if (held && images.length === 0) return
@@ -1227,6 +1233,8 @@ export async function saveEvidenceImages(projectId: string, itemId: string, user
   if (error) throw error
   if (!data || data.length === 0) throw new ResultNotFoundError()
   await takeOverFilledAnswer(projectId, itemId, userId, null)
+  // The AI's answer is a person's now.
+  if (held) await afterAnswersChanged(projectId, work, [itemId])
 }
 
 
@@ -1375,6 +1383,7 @@ export interface ItemEvidence {
   itemId: string
   userId: string
   images: { url: string; name: string }[]
+  filledByAi: boolean
 }
 
 export async function fetchEvidenceForItems(projectId: string, itemIds: string[]): Promise<ItemEvidence[]> {
@@ -1385,9 +1394,11 @@ export async function fetchEvidenceForItems(projectId: string, itemIds: string[]
     .eq('projectId', projectId)
     .in('itemId', itemIds)
   if (error) throw error
-  return ((data ?? []) as { itemId: string; userId: string; evidenceImages: { url: string; name: string }[] | null }[])
+  const rows = ((data ?? []) as { itemId: string; userId: string; evidenceImages: { url: string; name: string }[] | null }[])
     .filter((r) => r.evidenceImages && r.evidenceImages.length > 0)
-    .map((r) => ({ itemId: r.itemId, userId: r.userId, images: r.evidenceImages! }))
+  if (rows.length === 0) return []
+  const filled = await filledAnswersOf(projectId)
+  return rows.map((r) => ({ itemId: r.itemId, userId: r.userId, images: r.evidenceImages!, filledByAi: isFilledByAi(r, filled) }))
 }
 
 
@@ -1403,6 +1414,8 @@ export async function upsertAuditResult(
 
   await assertProjectEditable(projectId)
   guidelineId = await resolveItemGuidelineInProject(projectId, itemId)
+  const work = await assertMayAnswer(projectId, itemId, userId)
+  const before = work?.divided ? await fetchAuditResultStatus(projectId, itemId, userId) : null
   await takeOverFilledAnswer(projectId, itemId, userId, result)
 
   const { data: existing, error: existingError } = await supabase
@@ -1428,6 +1441,7 @@ export async function upsertAuditResult(
   }
   // The AI may have filled the item in meanwhile: only the auditor's answer stays.
   await takeOverFilledAnswer(projectId, itemId, userId, result)
+  if (before !== result) await afterAnswersChanged(projectId, work, [itemId])
 }
 
 /** The answer this auditor has saved for an item, or null when there is none. */
@@ -1522,6 +1536,8 @@ export async function resolveDisagreement(
     throw new EditLockedError('This audit has been approved and can no longer be changed.')
   }
   await resolveItemGuidelineInProject(projectId, itemId)
+  // A new final answer settles the item again.
+  const settled = (await workRepository.load(projectId))?.divided ? { lookAgain: false } : {}
 
   const { data: existing, error: existingError } = await supabase
     .from('Checklist_Resolution')
@@ -1534,7 +1550,7 @@ export async function resolveDisagreement(
   if (existing) {
     const { error } = await supabase
       .from('Checklist_Resolution')
-      .update({ resolvedBy, resolvedStatus, notes: notes || null, resolvedAt: new Date().toISOString() })
+      .update({ resolvedBy, resolvedStatus, notes: notes || null, resolvedAt: new Date().toISOString(), ...settled })
       .eq('resolutionId', (existing as any).resolutionId)
     if (error) throw error
   } else {
@@ -1551,15 +1567,18 @@ export interface DbResolution {
   resolvedStatus: ChecklistItemStatus
   notes: string | null
   resolvedAt: string
+  /** An answer behind it changed after it was given: it doesn't stand until it is settled again. */
+  lookAgain: boolean
 }
 
+const RESOLUTION_COLUMNS = 'itemId, resolvedBy, resolvedStatus, notes, resolvedAt'
+
 export async function fetchResolutions(projectId: string): Promise<DbResolution[]> {
-  const { data, error } = await supabase
-    .from('Checklist_Resolution')
-    .select('itemId, resolvedBy, resolvedStatus, notes, resolvedAt')
-    .eq('projectId', projectId)
+  const work = await workRepository.load(projectId)
+  const columns = work === null ? RESOLUTION_COLUMNS : `${RESOLUTION_COLUMNS}, lookAgain`
+  const { data, error } = await supabase.from('Checklist_Resolution').select(columns).eq('projectId', projectId)
   if (error) throw error
-  return (data ?? []) as DbResolution[]
+  return ((data ?? []) as unknown as DbResolution[]).map((r) => ({ ...r, lookAgain: r.lookAgain === true }))
 }
 
 

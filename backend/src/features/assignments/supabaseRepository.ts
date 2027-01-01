@@ -113,6 +113,12 @@ export const workRepository: WorkRepository = {
     }
   },
 
+  async lookAgain(projectId, itemIds) {
+    if (itemIds.length === 0) return
+    const { error } = await supabase.from('Checklist_Resolution').update({ lookAgain: true }).eq('projectId', projectId).in('itemId', [...itemIds])
+    throwOn(error)
+  },
+
   async submitPart(projectId, userId) {
     const { error } = await supabase.from('Auditor_Submission').upsert({ projectId, userId, submittedAt: new Date().toISOString() }, { onConflict: 'projectId,userId', ignoreDuplicates: true })
     throwOn(error)

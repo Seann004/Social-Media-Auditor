@@ -4,6 +4,7 @@
  */
 import { auditorsWithGaps, assigneesForNewItem } from './plan.js'
 import { workRepository as store } from './supabaseRepository.js'
+import type { ProjectWork } from './types.js'
 
 /** A new item goes to those who do every other item of its section. */
 export async function giveNewItem(projectId: string, { itemId, guidelineId, category }: { itemId: string; guidelineId: string; category: string }): Promise<void> {
@@ -26,6 +27,11 @@ export async function afterItemsSwitched(projectId: string): Promise<void> {
   const [items, answers] = await Promise.all([store.items(projectId), store.answers(projectId)])
   const gaps = auditorsWithGaps(work.assignments, answers, new Set(items.filter((i) => i.on).map((i) => i.itemId)))
   await store.reopenParts(projectId, work.submittedBy.filter((userId) => gaps.has(userId)))
+}
+
+/** After an auditor's answer to these items changed: final answers given before it no longer stand. */
+export async function afterAnswersChanged(projectId: string, work: ProjectWork | null, itemIds: readonly string[]): Promise<void> {
+  if (work?.divided) await store.lookAgain(projectId, itemIds)
 }
 
 /** After auditors were removed from the project: their answers stay, and no longer count. */

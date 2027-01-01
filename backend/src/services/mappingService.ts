@@ -5,6 +5,10 @@ import { pickCandidates } from './mappingCandidates.js'
 import { loadItemVectors } from './mappingEmbeddings.js'
 import { cosine, createEmbedder, type Embedder } from '../lib/embedder.js'
 import { supabase } from '../config/supabase.js'
+import { checkMayAnswer } from '../features/assignments/access.js'
+import { itemsFor } from '../features/assignments/counting.js'
+import { afterAnswersChanged } from '../features/assignments/followUp.js'
+import { workRepository } from '../features/assignments/supabaseRepository.js'
 import { reconcileEffectiveStatus, assertProjectEditable, upsertAuditResult } from './dbService.js'
 import { filledAnswersOf, isFilledByAi, takeOverFilledAnswer } from './filledAnswers.js'
 import { fetchAllRows } from './paging.js'
@@ -546,6 +550,15 @@ async function answeredItems(projectId: string, userId: string): Promise<Set<str
   return new Set(rows.filter((r) => r.userId === userId || isFilledByAi(r, filled)).map((r) => r.itemId))
 }
 
+/** Whether this auditor may answer an item now: in a divided project only their own, until they submit them. */
+async function answerableItems(projectId: string, userId: string): Promise<(itemId: string) => boolean> {
+  const work = await workRepository.load(projectId)
+  const own = work === null ? null : itemsFor(work, userId)
+  if (own === null) return () => true
+  if (work!.submittedBy.includes(userId)) return () => false
+  return (itemId) => own.has(itemId)
+}
+
 export async function fetchProjectSuggestions(projectId: string, userId: string): Promise<AnswerSuggestion[]> {
   const { data: project, error: projectError } = await supabase
     .from('Audit_Project')
@@ -564,14 +577,15 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
   const guidelineByChecklist = new Map(((checklists ?? []) as any[]).map((c) => [c.checklistId as string, c.guidelineId as string]))
   if (guidelineByChecklist.size === 0) return []
 
-  const items = await fetchAllIn<{ itemId: string; checklistId: string; originalItemId: string }>(Array.from(guidelineByChecklist.keys()), (ids, from, to) => supabase
+  const mayAnswer = await answerableItems(projectId, userId)
+  const items = (await fetchAllIn<{ itemId: string; checklistId: string; originalItemId: string }>(Array.from(guidelineByChecklist.keys()), (ids, from, to) => supabase
     .from('Checklist_Item')
     .select('itemId, checklistId, originalItemId')
     .in('checklistId', ids)
     .not('category', 'like', '__deactivated__%')
     .not('originalItemId', 'is', null)
     .order('itemId')
-    .range(from, to))
+    .range(from, to))).filter((i) => mayAnswer(i.itemId))
   if (items.length === 0) return []
 
   const [answered, dismissedRows, mappings] = await Promise.all([
@@ -749,6 +763,9 @@ export async function acceptSuggestions(
   from?: { sourceItemId?: string },
 ): Promise<AcceptedAnswer[]> {
   await assertProjectEditable(projectId)
+  const work = await workRepository.load(projectId)
+  // Asked for by the auditor: an item that isn't theirs any more is refused, not skipped.
+  if (!from && work !== null) for (const itemId of itemIds) checkMayAnswer(work, itemId, userId)
   const wanted = new Set(itemIds)
   const picked = (await fetchProjectSuggestions(projectId, userId))
     .filter((s) => wanted.has(s.itemId) && s.relation === 'equivalent')
@@ -780,6 +797,8 @@ export async function acceptSuggestions(
   for (const row of inserted) {
     if (filled.itemIds.has(row.itemId)) await takeOverFilledAnswer(projectId, row.itemId, userId, row.result)
   }
+
+  await afterAnswersChanged(projectId, work, inserted.map((r) => r.itemId))
 
   if (inserted.length > 0) {
     const bySource = new Map(picked.map((s) => [s.itemId, s]))
@@ -909,7 +928,8 @@ export async function fillInSameRequirement(
   const out: AcceptedAnswer[] = []
   let linked: string[]
   try {
-    linked = await sameRequirementTargets(projectId, answeredItemId)
+    const mayAnswer = await answerableItems(projectId, userId)
+    linked = (await sameRequirementTargets(projectId, answeredItemId)).filter(mayAnswer)
   } catch (error) {
     console.error(`Could not find the same-requirement items for ${answeredItemId}:`, error)
     return out

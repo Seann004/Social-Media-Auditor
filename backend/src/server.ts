@@ -15,7 +15,7 @@ import { requireProjectAccess, requireProjectOwner, requireChecklistItemProjectA
 import { createEvidenceModule } from './features/evidence/index.js'
 import { createGuidelineTracking } from './features/guidelineTracking/index.js'
 import { createGeneratorRouter } from './features/generator/routes.js'
-import { createAssignmentsRouter, WorkError } from './features/assignments/index.js'
+import { createAssignmentsRouter, readView, WorkError } from './features/assignments/index.js'
 
 if (!process.env.JWT_SECRET) {
   console.error('FATAL: JWT_SECRET is not set. Refusing to start because every request would silently fail auth.')
@@ -427,8 +427,8 @@ app.get('/api/guidelines/:id/items', requireAuth, async (req, res) => {
 
 app.get('/api/projects/:id/checklist', requireAuth, requireProjectAccess('id'), async (req, res) => {
   try {
-    const items = await db.fetchProjectChecklistItems(req.params.id)
-    res.json(items)
+    const [view, items] = await Promise.all([readView(req.params.id, req.user!.userId), db.fetchProjectChecklistItems(req.params.id)])
+    res.json(view.items(items))
   } catch (error) {
     sendError(res, error)
   }
@@ -519,8 +519,8 @@ app.delete('/api/checklist/items/:id', requireAuth, requireRole('head_auditor'),
 
 app.get('/api/projects/:id/results', requireAuth, requireProjectAccess('id'), async (req, res) => {
   try {
-    const results = await db.fetchAuditResults(req.params.id)
-    res.json(results)
+    const [view, results] = await Promise.all([readView(req.params.id, req.user!.userId), db.fetchAuditResults(req.params.id)])
+    res.json(view.answers(results))
   } catch (error) {
     sendError(res, error)
   }
@@ -533,8 +533,8 @@ app.get('/api/projects/:id/evidence', requireAuth, requireProjectAccess('id'), a
       return res.status(400).json({ error: 'itemIds query parameter is required.' })
     }
     const itemIds = itemIdsParam.split(',').filter(Boolean)
-    const evidence = await db.fetchEvidenceForItems(req.params.id, itemIds)
-    res.json(evidence)
+    const [view, evidence] = await Promise.all([readView(req.params.id, req.user!.userId), db.fetchEvidenceForItems(req.params.id, itemIds)])
+    res.json(view.answers(evidence).map(({ filledByAi: _filled, ...rest }) => rest))
   } catch (error) {
     sendError(res, error)
   }
@@ -551,8 +551,8 @@ app.get('/api/projects/:id/reliability', requireAuth, requireProjectAccess('id')
 
 app.get('/api/projects/:id/resolutions', requireAuth, requireProjectAccess('id'), async (req, res) => {
   try {
-    const resolutions = await db.fetchResolutions(req.params.id)
-    res.json(resolutions)
+    const view = await readView(req.params.id, req.user!.userId)
+    res.json(view.seesWhole ? await db.fetchResolutions(req.params.id) : [])
   } catch (error) {
     sendError(res, error)
   }

@@ -28,6 +28,8 @@ export interface WorkRepository {
   assign(projectId: string, itemId: string, userIds: readonly string[]): Promise<void>
   /** Takes the items and the submitted part of these auditors away. */
   dropAuditors(projectId: string, userIds: readonly string[]): Promise<void>
+  /** The head auditor must settle the final answers of these items again. Items without one are left alone. */
+  lookAgain(projectId: string, itemIds: readonly string[]): Promise<void>
   submitPart(projectId: string, userId: string): Promise<void>
   reopenParts(projectId: string, userIds: readonly string[]): Promise<void>
   /** Makes a save from a page opened before now be refused. */
@@ -36,7 +38,7 @@ export interface WorkRepository {
 
 /** Something about the work that the person can put right. `status` is the answer's HTTP status. */
 export class WorkError extends Error {
-  constructor(message: string, readonly status: 400 | 404 | 409) {
+  constructor(message: string, readonly status: 400 | 403 | 404 | 409) {
     super(message)
     this.name = 'WorkError'
   }
