@@ -89,23 +89,24 @@ describe('the sticky action bar', () => {
   })
 
   it('shows why Run is disabled beside it, as its description', async () => {
-    m.getAppSetup.mockResolvedValue(setup({ app: null }))
+    m.getAppSetup.mockResolvedValue(setup({ accounts: [] }))
     const dialog = await renderOpen()
     await openPicker()
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
     const run = within(bar).getByRole('button', { name: 'Run app check' })
     expect(run).toBeDisabled()
-    expect(run).toHaveAccessibleDescription('Ask the head auditor to save the app address.')
-    expect(within(bar).getByText('Ask the head auditor to save the app address.')).toBeInTheDocument()
+    expect(run).toHaveAccessibleDescription('Ask the head auditor to add a test account.')
+    expect(within(bar).getByText('Ask the head auditor to add a test account.')).toBeInTheDocument()
   })
 
   it('gives the repository reason for "Check the code"', async () => {
     const user = userEvent.setup()
+    m.getRepoSource.mockResolvedValue({ repo: { repoUrl: 'https://github.com/o/n', branch: null, updatedAt: '' } })
     const dialog = await renderOpen()
     await user.click(within(dialog).getByRole('radio', { name: 'Code repository' }))
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
-    expect(within(bar).getByText('0 items · no repository saved')).toBeInTheDocument()
-    expect(within(bar).getByRole('button', { name: 'Check the code' })).toHaveAccessibleDescription('Ask the head auditor to save the repository address.')
+    expect(within(bar).getByText('0 items · repository saved')).toBeInTheDocument()
+    expect(within(bar).getByRole('button', { name: 'Check the code' })).toHaveAccessibleDescription('Pick at least one item.')
   })
 
   it('has no button on a locked audit, only the reason', async () => {

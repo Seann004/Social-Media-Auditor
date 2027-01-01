@@ -14,6 +14,7 @@ import AppSetup from './AppSetup'
 import DrawerStep, { SetupStep } from './DrawerStep'
 import LiveRunView from './LiveRunView'
 import RunFooter from './RunFooter'
+import NotSetUpNote from './NotSetUpNote'
 import SetupOnlyNote from './SetupOnlyNote'
 import SetupView from './SetupView'
 import SharedSetupNote from './SharedSetupNote'
@@ -50,7 +51,9 @@ function AppSummary({ setup }: { setup: AppSetupResponse }) {
 
 /** The App branch of the drawer. Two components, because a head auditor may not ask for what running needs. */
 export default function AppRunSection(props: Props) {
-  return props.mode === 'setup' ? <AppSetUp {...props} /> : <AppRun {...props} />
+  if (props.mode === 'setup') return <AppSetUp {...props} />
+  // Nothing to look at or pick until the head auditor has saved an app address.
+  return props.setup.app === null ? <NotSetUpNote source="app" /> : <AppRun {...props} />
 }
 
 /** The live view. An audit waits for nobody, so there is nothing to clear in one. */
