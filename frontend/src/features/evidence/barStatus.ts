@@ -30,6 +30,9 @@ export interface BarInput {
 /** Shown on the bar (behind an info button) and at the top of the drawer. */
 export const SUGGESTIONS_NOTE = 'The AI only suggests. Nothing is answered until you accept or override it.'
 
+/** The same place for a head auditor, who sets the checks up and doesn't decide on their answers. */
+export const SETUP_NOTE = 'You set up what the AI checks use. An auditor on this project runs the checks and decides on each answer.'
+
 /** The short name of each source, as the bar shows it. */
 export const SOURCE_LABEL: Record<RunSource, string> = { app: 'App', repo: 'Code repository', pages: 'Public pages' }
 

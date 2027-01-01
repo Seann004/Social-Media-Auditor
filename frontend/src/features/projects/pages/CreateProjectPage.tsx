@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
@@ -17,25 +17,11 @@ import { useStore } from '../../../store/useStore'
 import type { Platform } from '../../../types'
 import AuditorAvatar from '../../../components/ui/AuditorAvatar'
 import { buttonClasses } from '../../../components/ui/Button'
-import { sentenceOf, startAudit } from '../../evidence/api'
-import type { AuditNotStartedState } from '../../evidence/components/AuditNotStarted'
-import AutoAuditTick from '../../evidence/components/AutoAuditTick'
-import { useNewProjectOffer } from '../../evidence/useWholeAudit'
 import { platformColor, platformTextColor } from '../../../lib/platformColors'
 
 const PLATFORM_OPTIONS: Platform[] = [
   'TikTok', 'Instagram', 'Facebook', 'Snapchat', 'YouTube', 'Discord', 'X (Twitter)',
 ]
-
-/** Starts the audit of a project that was created just now. A refusal is told on its own page: the project is there. */
-async function auditNewProject(projectId: string): Promise<AuditNotStartedState | undefined> {
-  try {
-    await startAudit(projectId, 'all')
-    return undefined
-  } catch (err) {
-    return { auditNotStarted: sentenceOf(err) }
-  }
-}
 
 const container = {
   hidden: { opacity: 0 },
@@ -68,11 +54,6 @@ export default function CreateProjectPage() {
 
   const effectivePlatform = isOther ? customPlatform.trim() : (platform ?? '')
   const totalItems = selectedGuidelines.reduce((sum, gid) => sum + (guidelines.find((g) => g.id === gid)?.itemCount ?? 0), 0)
-  const auditOffer = useNewProjectOffer(currentUser?.role === 'head_auditor' ? effectivePlatform : '', totalItems)
-  const [isTicked, setIsTicked] = useState(false)
-  const isAuditWanted = auditOffer !== null && isTicked
-  // It was ticked for one platform: on another one it starts unticked.
-  useEffect(() => setIsTicked(false), [effectivePlatform])
 
   const nameRef = useRef<HTMLInputElement>(null)
   const platformRef = useRef<HTMLFieldSetElement>(null)
@@ -158,8 +139,7 @@ export default function CreateProjectPage() {
         dueDate: dueDate || undefined,
         notes,
       })
-      const state = isAuditWanted ? await auditNewProject(id) : undefined
-      navigate(`/projects/${id}`, { state })
+      navigate(`/projects/${id}`)
     } catch (err) {
       setCreateError(
         err instanceof Error
@@ -659,15 +639,6 @@ export default function CreateProjectPage() {
                     <Warning size={14} weight="fill" className="shrink-0 mt-0.5" />
                     <span>{createError}</span>
                   </div>
-                )}
-
-                {auditOffer && (
-                  <AutoAuditTick
-                    platform={effectivePlatform}
-                    offer={auditOffer}
-                    checked={isAuditWanted}
-                    onChange={setIsTicked}
-                  />
                 )}
 
                 <motion.button

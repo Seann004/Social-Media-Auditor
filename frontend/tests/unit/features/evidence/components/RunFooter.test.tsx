@@ -38,7 +38,7 @@ const setup = (over: Partial<AppSetupResponse> = {}): AppSetupResponse =>
 
 function Harness({ locked = false }: { locked?: boolean }) {
   const evidence = useEvidence('p1', { enabled: true })
-  return <EvidencePanel projectId="p1" role="auditor" evidence={evidence} locked={locked} checklistItems={items} />
+  return <EvidencePanel hasAuditor projectId="p1" role="auditor" evidence={evidence} locked={locked} checklistItems={items} />
 }
 
 async function renderOpen(ui = <Harness />) {
@@ -95,8 +95,8 @@ describe('the sticky action bar', () => {
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
     const run = within(bar).getByRole('button', { name: 'Run app check' })
     expect(run).toBeDisabled()
-    expect(run).toHaveAccessibleDescription('Save the app address first.')
-    expect(within(bar).getByText('Save the app address first.')).toBeInTheDocument()
+    expect(run).toHaveAccessibleDescription('Ask the head auditor to save the app address.')
+    expect(within(bar).getByText('Ask the head auditor to save the app address.')).toBeInTheDocument()
   })
 
   it('gives the repository reason for "Check the code"', async () => {
@@ -105,7 +105,7 @@ describe('the sticky action bar', () => {
     await user.click(within(dialog).getByRole('radio', { name: 'Code repository' }))
     const bar = await within(dialog).findByRole('group', { name: 'Run' })
     expect(within(bar).getByText('0 items · no repository saved')).toBeInTheDocument()
-    expect(within(bar).getByRole('button', { name: 'Check the code' })).toHaveAccessibleDescription('Save the repository address first.')
+    expect(within(bar).getByRole('button', { name: 'Check the code' })).toHaveAccessibleDescription('Ask the head auditor to save the repository address.')
   })
 
   it('has no button on a locked audit, only the reason', async () => {

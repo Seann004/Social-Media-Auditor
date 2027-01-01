@@ -50,9 +50,9 @@ const item = (n: number, category = 'Privacy'): ChecklistItem => ({
 const items = [...Array.from({ length: 8 }, (_, i) => item(i + 1)), ...Array.from({ length: 4 }, (_, i) => item(i + 9, 'Safety'))]
 const repo = { repoUrl: 'https://github.com/o/n', branch: null, updatedAt: '2026-11-07T09:00:00.000Z' }
 
-function Harness() {
+function Harness({ role = 'auditor' }: { role?: 'auditor' | 'head_auditor' }) {
   const evidence = useEvidence('p1', { enabled: true })
-  return <EvidencePanel projectId="p1" role="auditor" evidence={evidence} locked={false} checklistItems={items} publicPagesEnabled />
+  return <EvidencePanel hasAuditor projectId="p1" role={role} evidence={evidence} locked={false} checklistItems={items} publicPagesEnabled />
 }
 
 beforeEach(() => {
@@ -69,7 +69,7 @@ beforeEach(() => {
 
 /** The panel lives in a drawer: open it from the bar, as a user does. */
 async function openDrawer() {
-  await userEvent.click(await screen.findByRole('button', { name: 'Open AI evidence' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Open AI/ }))
 }
 
 async function renderOpen(ui: React.ReactElement) {
@@ -78,22 +78,22 @@ async function renderOpen(ui: React.ReactElement) {
   return view
 }
 
-/** Opens the drawer on the repository source: the form, or its folded line once one is saved. */
+/** Opens the drawer on the repository source: a head auditor's form, or an auditor's picker. */
 async function openRepo(user: ReturnType<typeof userEvent.setup>) {
   await openDrawer()
   await user.click(await screen.findByRole('radio', { name: 'Code repository' }))
-  await waitFor(() => expect(screen.queryByLabelText('Repository address') ?? screen.queryByRole('button', { name: 'Edit set-up' })).not.toBeNull())
+  await waitFor(() => expect(screen.queryByLabelText('Repository address') ?? screen.queryByRole('button', { name: 'Check the code' })).not.toBeNull())
 }
 
 describe('Code repository source in the evidence panel', () => {
   it('shows the form with its exact texts', async () => {
     const user = userEvent.setup()
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openRepo(user)
     expect(screen.getByLabelText('Repository address')).toHaveAttribute('placeholder', 'https://github.com/owner/name')
     expect(screen.getByLabelText('Branch (optional)')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save repository' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Check the code' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Check the code' })).not.toBeInTheDocument()
     expect(screen.getByText('Only public GitHub repositories. The code is read, never run.')).toBeInTheDocument()
     expect(screen.queryByLabelText(/website links/i)).not.toBeInTheDocument()
   })
@@ -101,7 +101,7 @@ describe('Code repository source in the evidence panel', () => {
   it('saves the repository and shows the saved address', async () => {
     const user = userEvent.setup()
     m.saveRepoSource.mockResolvedValue({ repo: { ...repo, branch: 'dev' } })
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openRepo(user)
     await user.type(screen.getByLabelText('Repository address'), repo.repoUrl)
     await user.type(screen.getByLabelText('Branch (optional)'), 'dev')
@@ -113,7 +113,7 @@ describe('Code repository source in the evidence panel', () => {
   it('sends a blank branch as null and shows a refusal sentence under the field', async () => {
     const user = userEvent.setup()
     m.saveRepoSource.mockRejectedValue(new EvidenceApiError(400, 'Enter a public GitHub repository address, like https://github.com/owner/name.'))
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openRepo(user)
     await user.type(screen.getByLabelText('Repository address'), 'nope')
     await user.click(screen.getByRole('button', { name: 'Save repository' }))
@@ -124,7 +124,7 @@ describe('Code repository source in the evidence panel', () => {
   it('links the error and the hint to the address field', async () => {
     const user = userEvent.setup()
     m.saveRepoSource.mockRejectedValue(new EvidenceApiError(400, 'Nope.'))
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openRepo(user)
     const input = screen.getByLabelText('Repository address')
     expect(input).not.toHaveAttribute('aria-invalid')
@@ -138,7 +138,7 @@ describe('Code repository source in the evidence panel', () => {
   it('says "Something went wrong. Try again." when saving fails without a server reply', async () => {
     const user = userEvent.setup()
     m.saveRepoSource.mockRejectedValue(new Error('boom'))
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openRepo(user)
     await user.type(screen.getByLabelText('Repository address'), 'x')
     await user.click(screen.getByRole('button', { name: 'Save repository' }))
@@ -237,7 +237,7 @@ describe('Code repository source in the evidence panel', () => {
     await user.click(screen.getByRole('radio', { name: /public pages/i }))
     expect(await screen.findByLabelText(/website links/i)).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: /app \(test accounts\)/i }))
-    expect(await screen.findByLabelText(/app address/i)).toBeInTheDocument()
-    expect(screen.queryByLabelText('Repository address')).not.toBeInTheDocument()
+    expect(await screen.findByText('No app address yet.')).toBeInTheDocument()
+    expect(screen.queryByText('No repository saved yet.')).not.toBeInTheDocument()
   })
 })

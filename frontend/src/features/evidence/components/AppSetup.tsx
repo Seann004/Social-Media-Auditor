@@ -5,6 +5,7 @@ import type { AppSetupResponse, SharedFromView, TestAccountInput, TestAccountVie
 import { useConnectionCheck } from '../useConnectionCheck'
 import { useSignInWindow } from '../useSignInWindow'
 import AccountRow from './AccountRow'
+import SetupView from './SetupView'
 import SharedSetupNote from './SharedSetupNote'
 import SignInWindow from './SignInWindow'
 import TestAccountForm from './TestAccountForm'
@@ -56,24 +57,13 @@ interface SharedProps {
 function SharedSetup({ setup, from, onUseOthers, disabled }: SharedProps) {
   return (
     <div className="space-y-4">
-      <SharedSetupNote from={from} />
-      <div>
-        <h4 className="mb-1 text-xs font-medium text-slate-700">App address</h4>
-        <p className="break-all text-sm text-slate-900">{setup.app?.appUrl}</p>
-      </div>
-      <div className="space-y-2">
-        <h4 className="text-xs font-medium text-slate-700">Test accounts</h4>
-        <ul className={LIST}>
-          {setup.accounts.map((a) => (
-            <AccountRow key={a.id} account={a} />
-          ))}
-        </ul>
-        {onUseOthers ? (
-          <button type="button" disabled={disabled} onClick={onUseOthers} className={`${TEXT_BUTTON} disabled:opacity-50`}>
-            Use other accounts for this project
-          </button>
-        ) : null}
-      </div>
+      <SharedSetupNote from={from} canChange />
+      <SetupView setup={setup} />
+      {onUseOthers ? (
+        <button type="button" disabled={disabled} onClick={onUseOthers} className={`${TEXT_BUTTON} disabled:opacity-50`}>
+          Use other accounts for this project
+        </button>
+      ) : null}
     </div>
   )
 }

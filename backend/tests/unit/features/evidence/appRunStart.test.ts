@@ -132,8 +132,8 @@ describe('startAppRun', () => {
   })
 
   it.each([
-    ['no app address', 400, 'Save the app address before starting an app run.', ['i1']],
-    ['no test account', 400, 'Add at least one test account before starting an app run.', ['i1']],
+    ['no app address', 400, 'Ask the head auditor to save the app address.', ['i1']],
+    ['no test account', 400, 'Ask the head auditor to add a test account.', ['i1']],
     ['no item picked', 400, 'Pick at least one checklist item to check in the app.', []],
     ['more than 5 items', 400, 'Pick at most 5 items for one app run.', Array.from({ length: 6 }, (_, i) => `x${i}`)],
     ['an item not on the checklist', 400, 'One of the picked items is not on this checklist.', ['i1', 'nope']],
@@ -205,14 +205,14 @@ describe('startAppRun', () => {
       windows.openOn = PROJECT
       return () => undefined
     }
-    const error = 'A sign-in window is open on this project. Finish or cancel it first.'
+    const error = 'The head auditor is signing in a test account. Try again once they have finished.'
     expect(await startAppRun({ ...deps, acquire }, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
     expect(queued).toEqual([])
   })
 
   it('refuses when every account needs reconnecting, and starts while one of them does not', async () => {
     await appRepo.updateTestAccount('acc-teen', { connection: 'needs_reconnect' })
-    const error = 'Every test account needs reconnecting. Ask the head auditor to reconnect one, then start the check again.'
+    const error = 'Every test account needs reconnecting. The head auditor can reconnect one, and an auditor can then start the check again.'
     expect(await startAppRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
     await appRepo.addTestAccount({ id: 'acc-adult', projectId: PROJECT, label: 'Adult 30', ageGroup: 'adult', age: 30, loginName: 'adult.login@example.test', handles: [], passwordCiphertext: 'cipher', createdBy: null })
     expect((await startAppRun(deps, PROJECT, 'u1', ['i1'])).ok).toBe(true)
@@ -261,7 +261,7 @@ describe("startAppRun with another project's accounts", () => {
     expect(await startAppRun(deps, NEW_PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error: 'Something else is starting on this project. Try again in a moment.' })
     release?.()
     windows.openOn = PROJECT
-    const error = 'A sign-in window is open on the project these test accounts belong to. Finish or cancel it there first.'
+    const error = 'The head auditor is signing in one of these test accounts in another project. Try again once they have finished.'
     expect(await startAppRun(deps, NEW_PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
     expect(queued).toEqual([])
   })
@@ -269,7 +269,7 @@ describe("startAppRun with another project's accounts", () => {
   it('says where to reconnect them when every one needs it', async () => {
     await appRepo.linkAppSource(NEW_PROJECT, (await appRepo.getAppSource(PROJECT))!, 'u1')
     await appRepo.updateTestAccount('acc-teen', { connection: 'needs_reconnect' })
-    const error = 'Every test account needs reconnecting. Ask the head auditor to reconnect one in the project they belong to, then start the check again.'
+    const error = 'Every test account needs reconnecting. The head auditor can reconnect one in the project they belong to, and an auditor can then start the check again.'
     expect(await startAppRun(deps, NEW_PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
   })
 })

@@ -78,6 +78,14 @@ describe('who may watch a run', () => {
     expect((picture.body as Buffer).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]))
   })
 
+  it('only an auditor counts as someone who can clear a bot check', async () => {
+    startWait(RUN_ID, 'The page asks to prove the visitor is human.', 300_000)
+    expect((await get(base, 'head')).status).toBe(200)
+    expect(liveRunOf(RUN_ID)?.wait?.watched).toBe(false)
+    expect((await get(base, 'auditor')).status).toBe(200)
+    expect(liveRunOf(RUN_ID)?.wait?.watched).toBe(true)
+  })
+
   // The project gate every route uses answers 403 to a user without access to the project.
   it('a user of another project is refused', async () => {
     expect((await get(base, 'auditorP2')).status).toBe(403)

@@ -38,7 +38,7 @@ const ready = makeAppSetup()
 
 function Harness({ locked = false }: { locked?: boolean }) {
   const evidence = useEvidence('p1', { enabled: true })
-  return <EvidencePanel projectId="p1" role="auditor" evidence={evidence} locked={locked} checklistItems={items} />
+  return <EvidencePanel hasAuditor projectId="p1" role="auditor" evidence={evidence} locked={locked} checklistItems={items} />
 }
 
 const bar = () => screen.getByRole('region', { name: 'AI evidence assessment' })

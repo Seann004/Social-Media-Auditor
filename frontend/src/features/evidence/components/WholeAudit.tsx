@@ -21,7 +21,7 @@ const LOCKED = 'This audit is locked, so no runs can start.'
 const RUNNING = 'A run is already in progress.'
 
 /** The screens an audit reads: how many are saved, or that they are being saved now. */
-function ScreensLine({ setup }: { setup: AppSetupResponse }) {
+export function ScreensLine({ setup }: { setup: AppSetupResponse }) {
   if (setup.saving) {
     return (
       <p role="status" className="flex items-center gap-1.5 text-xs text-slate-600">

@@ -61,8 +61,8 @@
 **Files:** Modify `appConnection.ts`, `autoAuditStart.ts` (backend evidence folder). Test: `backend/tests/unit/features/evidence/{appSharedSetup,appRunStart,autoAuditStart}.test.ts`, `backend/tests/integration/features/evidence/{autoAuditRoutes,appRoutes.connection,appRoutes.sharedSetup}.test.ts`
 
 **Exact copy:**
-- `ALL_NEED_RECONNECTING` = `'Every test account needs reconnecting. Ask the head auditor to reconnect one, then start the check again.'`
-- `ALL_NEED_RECONNECTING_ELSEWHERE` = `'Every test account needs reconnecting. Ask the head auditor to reconnect one in the project they belong to, then start the check again.'`
+- `ALL_NEED_RECONNECTING` = `'Every test account needs reconnecting. The head auditor can reconnect one, and an auditor can then start the check again.'`
+- `ALL_NEED_RECONNECTING_ELSEWHERE` = `'Every test account needs reconnecting. The head auditor can reconnect one in the project they belong to, and an auditor can then start the check again.'`
 - `CONNECT_FIRST` = `'Ask the head auditor to connect a test account first.'`
 - `NEVER_CONNECTED` in `appConnectRoutes.ts` stays: only head auditors get it.
 

@@ -11,7 +11,6 @@ export const auditOffer = (over: Json = {}): Json => ({
   unfinished: 0,
   estimate: { low: 5, high: 13 },
   limitUsd: 15,
-  from: null,
   ...over,
 })
 

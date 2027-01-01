@@ -1,92 +1,24 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { auditRun } from './auditStub'
 import { APP_URL, CANNOT_TELL, type StubAccount } from './appSetupStub'
-import { AUDITOR, answeredCount, ITEMS, PROJECT_ID, installStub, quote, seedSession, type SortedChecklist, type Stub, type StubOptions } from './stubApi'
+import { PASSWORD, addAccount, barOf, closePanel, connect, expectAllReadable, isUncovered, panelOf } from './evidenceDrawer'
+import { AUDITOR, HEAD, answeredCount, ITEMS, PROJECT_ID, installStub, quote, seedSession, switchSession, type SortedChecklist, type Stub, type StubOptions, type TestUser } from './stubApi'
 
 const SHOTS = process.env.E2E_SHOTS ?? ''
-const PASSWORD = 'Sup3r-secret-pw-9431'
 
-async function openAudit(page: Page, options: Omit<StubOptions, 'withRun'> = {}): Promise<Stub> {
+async function openAudit(page: Page, options: Omit<StubOptions, 'withRun'> = {}, user: TestUser = AUDITOR): Promise<Stub> {
   const stub = await installStub(page, { withRun: false, ...options })
-  await seedSession(page, AUDITOR)
+  await seedSession(page, user)
   await page.goto(`/projects/${PROJECT_ID}`)
   await expect(page.getByText(ITEMS[0].text)).toBeVisible()
   return stub
 }
 
 const row = (page: Page, index: number): Locator => page.locator('div.px-6.py-5').filter({ hasText: ITEMS[index].text })
-const barOf = (page: Page): Locator => page.getByRole('region', { name: 'AI evidence assessment' })
-
-/** The panel lives in a drawer opened from the slim bar at the top of the audit page. */
-async function panelOf(page: Page): Promise<Locator> {
-  await barOf(page).getByRole('button', { name: 'Open AI evidence' }).click()
-  const panel = page.getByRole('dialog', { name: 'AI evidence assessment' })
-  await expect(panel).toBeVisible()
-  return panel
-}
-
-/** Closes the drawer so it no longer covers the checklist rows. */
-async function closePanel(panel: Locator): Promise<void> {
-  await panel.getByRole('button', { name: 'Close AI evidence' }).click()
-  await expect(panel).toBeHidden()
-}
-
 async function snap(target: Page | Locator, name: string): Promise<void> {
   if (!SHOTS) return
   await new Promise((done) => setTimeout(done, 500)) // let the entrance animation finish
   await target.screenshot({ path: `${SHOTS}/${name}.png` })
-}
-
-async function addAccount(panel: Locator, fields: { name: string; group: string; age: string; login: string }): Promise<void> {
-  await panel.getByRole('button', { name: 'Add test account' }).click()
-  await panel.getByLabel('Account name').fill(fields.name)
-  await panel.getByLabel('Age group').selectOption({ label: fields.group })
-  await panel.getByLabel('Age (optional)').fill(fields.age)
-  await panel.getByLabel('Login name').fill(fields.login)
-  await panel.getByLabel('Password', { exact: true }).fill(PASSWORD)
-  await panel.getByRole('button', { name: 'Save account' }).click()
-  await expect(panel.getByText(fields.name, { exact: true })).toBeVisible()
-}
-
-/** Signs one account in through its window: a click in the picture is all the made-up app needs. */
-async function connect(panel: Locator, label: string): Promise<void> {
-  await panel.getByRole('button', { name: `Connect ${label}` }).click()
-  const window = panel.getByRole('region', { name: `Sign in to the app as ${label}` })
-  await window.getByRole('img', { name: 'Live view of the app page' }).click()
-  await expect(window.getByText('Sending…')).toBeHidden()
-  await window.getByRole('button', { name: 'Done' }).click()
-  await expect(window).toBeHidden()
-}
-
-/** The texts that can't be read in full: cut short by their own box, or outside the drawer. */
-const cutOff = (panel: Locator): Promise<string[]> =>
-  panel.evaluate((drawer) => {
-    const frame = drawer.getBoundingClientRect()
-    return [...drawer.querySelectorAll<HTMLElement>('*')]
-      .filter((el) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim()))
-      .filter((el) => !el.closest('.sr-only') && getComputedStyle(el).visibility === 'visible')
-      .filter((el) => {
-        const box = el.getBoundingClientRect()
-        const isClipped = getComputedStyle(el).overflowX !== 'visible' && el.scrollWidth > el.clientWidth
-        return isClipped || box.left < frame.left || box.right > frame.right
-      })
-      .map((el) => el.textContent ?? '')
-  })
-
-/** Whether an element can be seen from top to bottom where the page stands now: not scrolled away, not under the footer. */
-const isUncovered = (target: Locator): Promise<boolean> =>
-  target.evaluate((el) => {
-    const box = el.getBoundingClientRect()
-    return [box.top + 2, box.bottom - 2].every((y) => el.contains(document.elementFromPoint(box.left + box.width / 2, y)))
-  })
-
-/** Nothing of the drawer is cut off, and neither the page nor the drawer scrolls sideways. */
-async function expectAllReadable(page: Page, panel: Locator): Promise<void> {
-  expect(await cutOff(panel)).toEqual([])
-  const sideways = await page.evaluate(() =>
-    [document.documentElement, ...document.querySelectorAll('[role=dialog] .overflow-y-auto')].filter((el) => el.scrollWidth > el.clientWidth).length,
-  )
-  expect(sideways).toBe(0)
 }
 
 async function setUpApp(page: Page): Promise<Locator> {
@@ -101,9 +33,9 @@ async function setUpApp(page: Page): Promise<Locator> {
 }
 
 test.describe('AI evidence from inside the app', () => {
-  test('auditor adds the app, connects two accounts, picks items, runs, replays a step and accepts one suggestion', async ({ page }) => {
-    const stub = await openAudit(page)
-    const panel = await setUpApp(page)
+  test('the head auditor adds the app and connects two accounts; the auditor picks items, runs, replays a step and accepts one suggestion', async ({ page }) => {
+    const stub = await openAudit(page, {}, HEAD)
+    let panel = await setUpApp(page)
     expect(stub.accountBodies.map((a) => a.label)).toEqual(['Teen 15', 'Adult 30'])
     await expect(panel.getByText('Not connected', { exact: true })).toHaveCount(2)
 
@@ -114,6 +46,10 @@ test.describe('AI evidence from inside the app', () => {
     await connect(panel, 'Adult 30')
     await expect(panel.getByText('Connected · checked 26 Dec')).toHaveCount(2)
 
+    await switchSession(page, AUDITOR)
+    await page.goto(`/projects/${PROJECT_ID}`)
+    panel = await panelOf(page)
+    await panel.getByLabel('App (test accounts)').check()
     await panel.getByRole('button', { name: 'Check only some items' }).click()
     await panel.getByLabel(ITEMS[0].text).check()
     await panel.getByLabel(ITEMS[1].text).check()
@@ -165,7 +101,7 @@ test.describe('AI evidence from inside the app', () => {
   })
 
   test('the password never appears on the page after saving an account', async ({ page }) => {
-    const stub = await openAudit(page)
+    const stub = await openAudit(page, {}, HEAD)
     const panel = await setUpApp(page)
 
     expect(stub.accountBodies[0].password).toBe(PASSWORD) // it was sent once, to the server
@@ -221,7 +157,7 @@ test.describe('The sign-in window on a low screen', () => {
   test.use({ viewport: { width: 1280, height: 700 } })
 
   test('comes into view by itself, and a press on a picture that is partly scrolled away arrives where it was made', async ({ page }) => {
-    const stub = await openAudit(page, { appSetup: { accounts: THREE_STATES } })
+    const stub = await openAudit(page, { appSetup: { accounts: THREE_STATES } }, HEAD)
     const panel = await panelOf(page)
     await panel.getByLabel('App (test accounts)').check()
     await panel.getByRole('button', { name: 'Edit set-up' }).click()
@@ -320,12 +256,10 @@ for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
     test.use({ viewport: { width, height: 812 } })
 
     test('nothing is cut off with every state, an open window and the question before keeping a sign-in', async ({ page }) => {
-      const stub = await openAudit(page, { appSetup: { accounts: THREE_STATES } })
+      const stub = await openAudit(page, { appSetup: { accounts: THREE_STATES } }, HEAD)
       const panel = await panelOf(page)
       await panel.getByLabel('App (test accounts)').check()
-      await panel.getByRole('button', { name: 'Check only some items' }).click()
-      const footer = panel.getByRole('group', { name: 'Run' })
-      await expect(footer.getByText('1 account connected · 1 needs reconnecting · 1 not connected')).toBeVisible()
+      await expect(panel.getByText('1 account connected · 1 needs reconnecting · 1 not connected')).toBeVisible()
       await expectAllReadable(page, panel)
 
       await panel.getByRole('button', { name: 'Edit set-up' }).click()
@@ -355,14 +289,15 @@ for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
       await window.getByRole('button', { name: 'Yes, keep it' }).click()
       await expect(window).toBeHidden()
       await expect(panel.getByText("Confirmed by a person. SafetyAudit couldn't check it itself.")).toBeVisible()
-      await expect(footer.getByText('2 accounts connected · 1 not connected')).toBeVisible()
+      await panel.getByRole('button', { name: 'Done editing set-up' }).click()
+      await expect(panel.getByText('2 accounts connected · 1 not connected')).toBeVisible()
       expect(stub.violations).toEqual([])
     })
 
     test("nothing is cut off with another project's accounts", async ({ page }) => {
       const accounts = THREE_STATES.map((a) => ({ ...a, loginName: null }))
       const sharedFrom = { projectId: 'p0', title: 'Instagram audit, second half of the year' }
-      const stub = await openAudit(page, { appSetup: { accounts, sharedFrom } })
+      const stub = await openAudit(page, { appSetup: { accounts, sharedFrom } }, HEAD)
       const panel = await panelOf(page)
       await panel.getByLabel('App (test accounts)').check()
       await expect(panel.getByText('(from "Instagram audit, second half of the year")')).toBeVisible()

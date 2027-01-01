@@ -150,8 +150,8 @@ cd frontend && npm run dev
 | Role | Permissions |
 |---|---|
 | **Admin** | Manage global guidelines, run AI generator. No access to audit projects. |
-| **Head Auditor** | Create and delete audit projects, assign auditors, configure guidelines and scope per project, enable/disable checklist categories, review and approve/reject submissions. |
-| **Auditor** | Answer checklist items, record findings and notes, upload evidence, submit completed audits for review. |
+| **Head Auditor** | Create and delete audit projects, assign auditors, configure guidelines and scope per project, enable/disable checklist categories, review and approve/reject submissions. Set up the AI checks: the app address, test accounts and code repository. |
+| **Auditor** | Answer checklist items, record findings and notes, upload evidence, run the AI checks and decide on their suggestions, submit completed audits for review. |
 
 ---
 
@@ -287,7 +287,7 @@ An auditor gives the project one or more public website links. The server opens 
 
 The screen offers two sources: **App (test accounts)** (the default) and **Code repository**. Reading public pages is built, but it is switched off in the UI by `PUBLIC_PAGES_ENABLED` in `frontend/src/features/evidence/config.ts`. Set it to `true` to bring back the **Public pages** option, its links form and the Head Auditor permission control exactly as before. The backend routes and old pages runs are unaffected: a run made earlier from public pages still shows its summary, cards and Re-assess. The pages-flow end-to-end specs turn it on through `VITE_E2E_PUBLIC_PAGES` in `frontend/playwright.config.ts`.
 
-On the audit page the feature takes one slim bar: the source, a status (*Needs setup*, *Ready*, the last result such as *Last run: 2 suggestions · 1 flagged*, the item being checked while a run is going, or that the audit is locked) and an **Open AI evidence** button. There is no Run button on the bar, because a run costs AI tokens. The button opens a drawer from the right (half the window wide on large screens and most of it on small ones; a grey backdrop dims the page behind). Esc, ✕ or the backdrop close it. The drawer shows the last run and Re-assess at the top, then three steps: ① **Source**, ② **Set up** (it folds into one line such as "App · http://… · 2 test accounts ready" once complete, with **Edit** to open it; login domains sit under **Advanced**), and ③ **Items and run** (item codes and severity, Select all, Clear, the count against the 10-item limit, foldable categories). The Run button stays in a bar at the bottom of the drawer, with the reason beside it whenever it is disabled. The drawer is not opened automatically and its open state is not saved.
+On the audit page the feature takes one slim bar: the source, a status (*Needs setup*, *Ready*, the last result such as *Last run: 2 suggestions · 1 flagged*, the item being checked while a run is going, or that the audit is locked) and an **Open AI evidence** button. For the Head Auditor the bar reads **AI set-up**, its button is **Open AI set-up**, and the drawer holds the set-up and the last result, without the items or a Run button. There is no Run button on the bar, because a run costs AI tokens. The button opens a drawer from the right (half the window wide on large screens and most of it on small ones; a grey backdrop dims the page behind). Esc, ✕ or the backdrop close it. The drawer shows the last run and Re-assess at the top, then three steps: ① **Source**, ② **Set up** (it folds into one line such as "App · http://… · 2 test accounts ready" once complete, with **Edit** to open it; login domains sit under **Advanced**), and ③ **Items and run** (item codes and severity, Select all, Clear, the count against the 10-item limit, foldable categories). The Run button stays in a bar at the bottom of the drawer, with the reason beside it whenever it is disabled. The drawer is not opened automatically and its open state is not saved.
 
 ### What it does and does not do
 
@@ -296,7 +296,7 @@ On the audit page the feature takes one slim bar: the source, a status (*Needs s
 - **If the AI fails, nothing is guessed.** A category the AI could not assess is listed as "not assessed", and **Re-assess unfinished** runs just those again.
 - `robots.txt` is respected. Only a Head Auditor can record that the platform gave permission to skip it (a tick box and a note on the panel).
 - No captcha solving and no getting around blocks. A page that needs a login, or that blocks the server, is reported as one that could not be read.
-- Only the auditor roles see the panel. It is locked, like the answers, once an audit is submitted for review or approved.
+- Only the auditor roles see the panel. The Head Auditor sets the checks up there, and an Auditor runs them. It is locked, like the answers, once an audit is submitted for review or approved.
 
 ### Limits
 
@@ -385,7 +385,7 @@ On the same panel there is a second source, **App (test accounts)**. Here the AI
    ```
 
    All three results must be filled in (not null). That means migration 001 is already applied. Then run `002_app_evidence.sql`. It only adds tables and columns, so running it twice does no harm. The new tables have row level security and no policies, so only the server can use them.
-3. **Use the panel.** Choose **App (test accounts)**, save the app address (and any extra login domains, for example a single sign-on page), add the test accounts, tick the items to check, and press **Run app check**. Auditors and the Head Auditor can set up and start a run. Only an Auditor can accept or override.
+3. **Use the panel.** The Head Auditor opens **AI set-up**, chooses **App (test accounts)**, saves the app address (and any extra login domains, for example a single sign-on page), and adds and connects the test accounts. An Auditor on the project then opens **AI evidence**, ticks the items to check, and presses **Run app check**. The server refuses the other role. Both can watch a check and see its answers and proof. Only an Auditor can clear a bot check, accept or override.
 
 ### Safety rules
 

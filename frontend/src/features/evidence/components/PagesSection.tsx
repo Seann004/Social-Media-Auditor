@@ -1,5 +1,5 @@
 import type { EvidenceApiError } from '../api'
-import type { EvidencePermission } from '../types'
+import type { EvidencePermission, PanelMode } from '../types'
 import DrawerStep from './DrawerStep'
 import PermissionControl from './PermissionControl'
 import RunFooter from './RunFooter'
@@ -7,6 +7,8 @@ import RunFooter from './RunFooter'
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
 interface Props {
+  /** The links are the auditor's; the head auditor only records the permission. */
+  mode: PanelMode
   text: string
   onText(value: string): void
   /** Links in the box now, for the action bar. */
@@ -27,7 +29,7 @@ interface Props {
 
 /** The Public pages branch of the drawer (hidden unless PUBLIC_PAGES_ENABLED): links, permission, and the action bar. */
 export default function PagesSection(props: Props) {
-  const { text, onText, linkCount, locked, state, error, onRetry, hasSavedLinks, canStart, onRun, showPermission, permission, onSavePermission } = props
+  const { mode, text, onText, linkCount, locked, state, error, onRetry, hasSavedLinks, canStart, onRun, showPermission, permission, onSavePermission } = props
   return (
     <>
       <DrawerStep n={2} title="Set up" state={hasSavedLinks ? 'done' : 'current'}>
@@ -54,7 +56,7 @@ export default function PagesSection(props: Props) {
                 id="evidence-links"
                 value={text}
                 onChange={(e) => onText(e.target.value)}
-                disabled={locked}
+                disabled={locked || mode === 'setup'}
                 rows={3}
                 spellCheck={false}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50"
@@ -64,14 +66,16 @@ export default function PagesSection(props: Props) {
           {showPermission ? <PermissionControl permission={permission} onSave={onSavePermission} /> : null}
         </div>
       </DrawerStep>
-      <RunFooter
-        summary={`${plural(linkCount, 'link')} to read`}
-        reason={locked ? 'This audit is locked, so no runs can start.' : null}
-        showButton={!locked}
-        label="Run assessment"
-        onRun={onRun}
-        disabled={!canStart}
-      />
+      {mode === 'run' ? (
+        <RunFooter
+          summary={`${plural(linkCount, 'link')} to read`}
+          reason={locked ? 'This audit is locked, so no runs can start.' : null}
+          showButton={!locked}
+          label="Run assessment"
+          onRun={onRun}
+          disabled={!canStart}
+        />
+      ) : null}
     </>
   )
 }

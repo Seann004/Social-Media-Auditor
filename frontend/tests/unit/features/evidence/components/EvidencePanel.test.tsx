@@ -36,12 +36,12 @@ const m = {
 
 function Harness({ role = 'auditor', locked = false, projectId = 'p1' }: { role?: UserRole; locked?: boolean; projectId?: string }) {
   const evidence = useEvidence(projectId, { enabled: role !== 'admin' })
-  return <EvidencePanel projectId={projectId} role={role} evidence={evidence} locked={locked} publicPagesEnabled />
+  return <EvidencePanel hasAuditor projectId={projectId} role={role} evidence={evidence} locked={locked} publicPagesEnabled />
 }
 
 /** The panel lives in a drawer: open it from the bar, as a user does. */
 async function openDrawer() {
-  await userEvent.click(await screen.findByRole('button', { name: 'Open AI evidence' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Open AI/ }))
 }
 
 async function renderOpen(ui: React.ReactElement) {

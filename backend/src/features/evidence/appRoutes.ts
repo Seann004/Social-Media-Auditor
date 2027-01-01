@@ -454,8 +454,8 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     }),
   )
 
-  // The live view of a running website check: anyone on the project may watch, and clear a bot check while the
-  // run waits at one. Its own limit: the picture is asked for up to twice a second.
+  // The live view of a running website check: anyone on the project may watch, and an auditor may clear a bot
+  // check while the run waits at one. Its own limit: the picture is asked for up to twice a second.
   const live = [requireSession(deps.sessions), userLimiter(LIVE_REQUESTS_PER_MINUTE), validParams]
   /** Inputs of one run reach its page one at a time. */
   const inputQueues = new Map<string, Promise<void>>()
@@ -473,7 +473,8 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     onProject(VIEW),
     route(async (req, res) => {
       if (!liveRunIn(res, req.params.id, req.params.runId)) return
-      noteWatched(req.params.runId)
+      // A head auditor only watches: a check must not wait for them to clear it.
+      if (sessionOf(res).role === 'auditor') noteWatched(req.params.runId)
       res.json(liveState(req.params.runId))
     }),
   )

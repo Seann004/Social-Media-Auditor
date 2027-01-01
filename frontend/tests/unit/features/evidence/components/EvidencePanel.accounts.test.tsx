@@ -33,12 +33,12 @@ const evidenceWith = (run: RunView | null): UseEvidenceResult => ({
   error: null,
   refresh: async () => undefined,
 })
-const panel = (run: RunView | null) => <EvidencePanel projectId="p1" role="auditor" evidence={evidenceWith(run)} locked={false} checklistItems={ITEMS} />
+const panel = (run: RunView | null) => <EvidencePanel hasAuditor projectId="p1" role="head_auditor" evidence={evidenceWith(run)} locked={false} checklistItems={ITEMS} />
 
 /** Renders the panel with its drawer open, once the accounts have loaded. */
 async function openWith(run: RunView | null) {
   const view = render(panel(run))
-  await userEvent.click(await screen.findByRole('button', { name: 'Open AI evidence' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Open AI/ }))
   await waitFor(() => expect(screen.getAllByText(/1 account connected/).length).toBeGreaterThan(0))
   return view
 }

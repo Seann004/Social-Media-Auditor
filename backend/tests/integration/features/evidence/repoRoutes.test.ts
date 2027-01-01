@@ -151,7 +151,7 @@ describe('repo runs', () => {
     const w = setup()
     const res = await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.auditor)).send({ itemIds: ['item-1'] })
     expect(res.status).toBe(400)
-    expect(res.body.error).toBe('Save the repository address before starting a code run.')
+    expect(res.body.error).toBe('Ask the head auditor to save the repository address.')
     expect(w.enqueued).toEqual([])
   })
 

@@ -1,13 +1,15 @@
 /** Starting an app run: the AI checks the picked checklist items inside the platform's web app. */
 import { lockSetup, rememberSharedSetup, whyNobodyCanBeUsed, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
-import { isWindowInUse, WINDOW_OPEN } from './appSignInLive.js'
+import { isWindowInUse } from './appSignInLive.js'
 import type { AssessItem } from './assess.js'
 import { APP_MAX_ITEMS_PER_RUN, APP_PROMPT_VERSION } from './config.js'
 import { lockReason, missingSetup, type SetupAccount } from './itemPlace.js'
 import { notOwnRefusal } from './ownPart.js'
 import { createUnderLock, NEEDS_CLAUDE, PROJECT_BUSY, type Prepared, type RunStartDeps, type StartOutcome } from './runStart.js'
 
-const WINDOW_OPEN_ELSEWHERE = 'A sign-in window is open on the project these test accounts belong to. Finish or cancel it there first.'
+// For the auditor, who starts the check and can't change the set-up.
+const BEING_SIGNED_IN = 'The head auditor is signing in a test account. Try again once they have finished.'
+const BEING_SIGNED_IN_ELSEWHERE = 'The head auditor is signing in one of these test accounts in another project. Try again once they have finished.'
 
 type AppRunDeps = RunStartDeps & SharedSetupDeps
 
@@ -29,10 +31,10 @@ function itemRefusal(items: readonly AssessItem[], accounts: readonly SetupAccou
 
 /** Why the app can't be opened for this project now, or null. Asked under the lock: a sign-in window opens under it too. */
 async function setupRefusal(deps: AppRunDeps, projectId: string, setup: ProjectSetup | null): Promise<Prepared | null> {
-  if (await isWindowInUse(setup?.source.projectId ?? projectId)) return refusal(setup?.shared ? WINDOW_OPEN_ELSEWHERE : WINDOW_OPEN, 409)
+  if (await isWindowInUse(setup?.source.projectId ?? projectId)) return refusal(setup?.shared ? BEING_SIGNED_IN_ELSEWHERE : BEING_SIGNED_IN, 409)
   if (setup === null) {
     const hasAddress = (await deps.appRepo.getAppSource(projectId)) !== null
-    return refusal(hasAddress ? 'Add at least one test account before starting an app run.' : 'Save the app address before starting an app run.')
+    return refusal(hasAddress ? 'Ask the head auditor to add a test account.' : 'Ask the head auditor to save the app address.')
   }
   const why = whyNobodyCanBeUsed(setup)
   return why === null ? null : refusal(why, 409)

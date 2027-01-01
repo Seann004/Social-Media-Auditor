@@ -325,7 +325,7 @@ describe('checking an account again', () => {
     await connected()
     await checkAgain()
     const runs = await savings()
-    expect(runs).toMatchObject([{ kind: 'collect', status: 'queued', startedBy: USERS.auditor.userId }])
+    expect(runs).toMatchObject([{ kind: 'collect', status: 'queued', startedBy: USERS.head.userId }])
     expect(world.enqueued).toEqual([runs[0].id])
   })
 

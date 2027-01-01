@@ -118,7 +118,7 @@ describe('a run on a project that shares the accounts of another', () => {
     for (const id of [world.teen.id, world.adult.id]) await kit.appRepo.updateTestAccount(id, { connection: 'needs_reconnect' })
     expect(await runOnNewProject()).toMatchObject({
       status: 'failed',
-      error: 'Every test account needs reconnecting. Ask the head auditor to reconnect one in the project they belong to, then start the check again.',
+      error: 'Every test account needs reconnecting. The head auditor can reconnect one in the project they belong to, and an auditor can then start the check again.',
     })
   })
 

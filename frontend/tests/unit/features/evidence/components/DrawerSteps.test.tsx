@@ -41,9 +41,10 @@ const setup = (over: Partial<AppSetupResponse> = {}): AppSetupResponse =>
     ...over,
   })
 
-function Harness() {
+type Role = 'auditor' | 'head_auditor'
+function Harness({ role }: { role: Role }) {
   const evidence = useEvidence('p1', { enabled: true })
-  return <EvidencePanel projectId="p1" role="auditor" evidence={evidence} locked={false} checklistItems={items} />
+  return <EvidencePanel hasAuditor projectId="p1" role={role} evidence={evidence} locked={false} checklistItems={items} />
 }
 
 /** The folded one-line summary: the address sits in its own span inside it. */
@@ -51,10 +52,10 @@ async function summaryLine(dialog: HTMLElement, address: string) {
   return (await within(dialog).findByText(address, { selector: 'span' })).closest('p')!
 }
 
-async function renderOpen() {
-  render(<Harness />)
-  await userEvent.click(await screen.findByRole('button', { name: 'Open AI evidence' }))
-  return screen.getByRole('dialog', { name: 'AI evidence assessment' })
+async function renderOpen(role: Role = 'auditor') {
+  render(<Harness role={role} />)
+  await userEvent.click(await screen.findByRole('button', { name: /^Open AI/ }))
+  return screen.getByRole('dialog', { name: role === 'auditor' ? 'AI evidence assessment' : 'AI set-up' })
 }
 
 beforeEach(() => {
@@ -87,7 +88,7 @@ describe('the source step', () => {
 describe('the set-up step', () => {
   it('folds a complete app set-up into one line with an Edit button', async () => {
     const user = userEvent.setup()
-    const dialog = await renderOpen()
+    const dialog = await renderOpen('head_auditor')
     const line = await summaryLine(dialog, 'http://127.0.0.1:53198')
     expect(line).toHaveTextContent('App · http://127.0.0.1:53198 · 2 accounts connected')
     expect(within(dialog).queryByLabelText('App address')).not.toBeInTheDocument()
@@ -109,20 +110,20 @@ describe('the set-up step', () => {
     [{ projectId: null, title: null }, 'App · http://127.0.0.1:53198 · 1 account connected (from another project)'],
   ])('says in the folded line where shared accounts are from (%j)', async (sharedFrom, line) => {
     m.getAppSetup.mockResolvedValue(setup({ accounts: [makeAccount({ loginName: null })], sharedFrom }))
-    const dialog = await renderOpen()
+    const dialog = await renderOpen('head_auditor')
     expect(await summaryLine(dialog, 'http://127.0.0.1:53198')).toHaveTextContent(line)
   })
 
   it('is open while no account is connected, so that Connect is the next thing to see', async () => {
     m.getAppSetup.mockResolvedValue(setup({ accounts: [makeAccount({ connection: 'not_connected' })] }))
-    const dialog = await renderOpen()
+    const dialog = await renderOpen('head_auditor')
     expect(await within(dialog).findByRole('button', { name: 'Connect Teen 15' })).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: 'Edit set-up' })).not.toBeInTheDocument()
   })
 
   it('is open, with no Edit button, while the set-up is incomplete', async () => {
     m.getAppSetup.mockResolvedValue(setup({ accounts: [] }))
-    const dialog = await renderOpen()
+    const dialog = await renderOpen('head_auditor')
     expect(await within(dialog).findByLabelText('App address')).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: 'Edit set-up' })).not.toBeInTheDocument()
   })
@@ -131,7 +132,7 @@ describe('the set-up step', () => {
     const user = userEvent.setup()
     m.getAppSetup.mockResolvedValue(setup({ accounts: [] }))
     m.addTestAccount.mockResolvedValue({ account: makeAccount() })
-    const dialog = await renderOpen()
+    const dialog = await renderOpen('head_auditor')
     await user.click(await within(dialog).findByRole('button', { name: 'Add test account' }))
     await user.type(within(dialog).getByLabelText('Account name'), 'Teen 15')
     await user.type(within(dialog).getByLabelText('Login name'), 'teen15')
@@ -146,7 +147,7 @@ describe('the set-up step', () => {
   it('folds a saved repository the same way', async () => {
     const user = userEvent.setup()
     m.getRepoSource.mockResolvedValue({ repo: { repoUrl: 'https://github.com/o/n', branch: 'dev', updatedAt: '2026-11-07T09:00:00.000Z' } })
-    const dialog = await renderOpen()
+    const dialog = await renderOpen('head_auditor')
     await user.click(within(dialog).getByRole('radio', { name: 'Code repository' }))
     expect(await summaryLine(dialog, 'https://github.com/o/n')).toHaveTextContent('Code repository · https://github.com/o/n · branch dev')
     expect(within(dialog).queryByLabelText('Repository address')).not.toBeInTheDocument()
@@ -156,7 +157,7 @@ describe('the set-up step', () => {
 
   it('keeps the repository form open while nothing is saved', async () => {
     const user = userEvent.setup()
-    const dialog = await renderOpen()
+    const dialog = await renderOpen('head_auditor')
     await user.click(within(dialog).getByRole('radio', { name: 'Code repository' }))
     expect(await within(dialog).findByLabelText('Repository address')).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: 'Edit set-up' })).not.toBeInTheDocument()
