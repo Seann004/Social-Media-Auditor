@@ -84,7 +84,6 @@ import SendBackChoice from '../../assignments/components/SendBackChoice'
 import ResultsTab from '../../auditorResults/components/ResultsTab'
 import { useSendBacks } from '../../sendBack/useSendBacks'
 import { questionText } from '../../sendBack/format'
-import SentBackBanner from '../../sendBack/components/SentBackBanner'
 import SentBackNote from '../../sendBack/components/SentBackNote'
 import SentBackTab from '../../sendBack/components/SentBackTab'
 import { waitingQuestions } from '../../sendBack/grouping'
@@ -145,11 +144,12 @@ function AuditPageContent() {
   const sentBacks = useSendBacks(isAuditor || isHeadAuditor ? id : undefined)
   const hasSentBack = sentBacks.rows.length > 0
   const sentBackWaiting = waitingQuestions(sentBacks.rows)
-  /** An auditor's own current answer to a question, as the checklist names it; null before they answer. */
+  /** An auditor's own current saved answer to a question (its status); null before they answer. */
   const sentBackAnswerOf = (itemId: string, userId: string): string | null => {
     const own = (allResponses[`${id}__${itemId}`] ?? []).find((r) => r.auditorId === userId && !r.filledByAi)
-    return own && own.status !== 'not_started' ? STATUS_LABELS[own.status] : null
+    return own && own.status !== 'not_started' ? own.status : null
   }
+  const answerLabel = (status: string): string => STATUS_LABELS[status as keyof typeof STATUS_LABELS] ?? status
   const { work } = assignments
   const headWork = isHeadAuditor && isHeadWork(work) ? work : null
   const isApproved = project?.submissionStatus === 'approved'
@@ -1373,7 +1373,7 @@ helpText: newItemHelp.trim() || undefined,
           ? `${resolution.lookAgain ? 'Your earlier final answer' : `Resolved by ${users.find((u) => u.id === resolution.resolvedBy)?.name ?? 'Head auditor'}`}: ${STATUS_LABELS[resolution.status]}${resolution.notes ? `: ${resolution.notes}` : ''}`
           : null}
         links={(linkedItems[ci.id] ?? []).filter((l) => checklistItems.some((x) => x.id === l.itemId))}
-        sentBackNote={<SentBackNote rows={sentBacks.byItem.get(ci.id) ?? []} />}
+        sentBackNote={<SentBackNote rows={sentBacks.byItem.get(ci.id) ?? []} labelOf={answerLabel} />}
         aiSuggestion={(
           <ItemSuggestion
             itemId={ci.id}
@@ -1647,9 +1647,6 @@ helpText: newItemHelp.trim() || undefined,
             {project.submissionRemarks && <p className="text-xs text-rose-700 mt-0.5">{project.submissionRemarks}</p>}</div>
         </div>
       )}
-      {project.submissionStatus !== 'approved' && (
-        <SentBackBanner rows={sentBacks.open} forHead={isHeadAuditor} onOpenTab={() => openTab('sentBack')} />
-      )}
 
       <AnimatePresence>
         {isHeadAuditor && showManageAuditors && (
@@ -1780,7 +1777,7 @@ helpText: newItemHelp.trim() || undefined,
             textOf={(itemId) => questionText(checklistItems, itemId)}
             sectionOf={(itemId) => checklistItems.find((i) => i.id === itemId)?.category ?? null}
             nameOf={(userId) => users.find((u) => u.id === userId)?.name ?? 'An auditor'}
-            answerOf={sentBackAnswerOf}
+            answerOf={sentBackAnswerOf} labelOf={answerLabel}
             onGoTo={(itemId) => { const found = checklistItems.find((i) => i.id === itemId); if (found) goToItem(found) }} />
         </div>
       )}

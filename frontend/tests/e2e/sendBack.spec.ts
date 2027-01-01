@@ -65,16 +65,19 @@ for (const width of [390, 768, 1280]) {
     await expectNoSidewaysScroll(page)
     await shot(page, `head-tab-${width}`)
 
-    // 3. The auditor opens the Sent back tab from the banner, reads both notes, goes to the question, changes it and submits.
+    // 3. The auditor has no banner; they open the Sent back tab, read both notes with the answer then, go to the question, change it and submit.
     await openAs(page, AUDITOR)
-    await expect(page.getByText('The head auditor sent back 1 question')).toBeVisible()
+    await expect(page.getByText(/The head auditor sent back/)).toHaveCount(0)
     await expect(page.getByText('Submission Rejected')).toHaveCount(0)
     await expect(page.getByRole('button', { name: CORE_ITEMS[0].text })).toContainText('Sent back')
-    await page.getByRole('button', { name: 'Open the Sent back tab' }).click()
+    await tab(page, 'Sent back (1)').click()
     const sentCard = page.getByRole('article')
     await expect(sentCard).toHaveCount(1)
     await expect(sentCard.getByRole('listitem').first()).toContainText(NOTE2)
     await expect(sentCard.getByRole('listitem').nth(1)).toContainText(NOTE)
+    await expect(sentCard.getByText('Your answer then: Yes')).toHaveCount(2)
+    await expect(sentCard.getByText('Your answer now: Yes')).toBeVisible()
+    await expect(sentCard.getByText(/^Changed/)).toHaveCount(0)
     await expectNoSidewaysScroll(page)
     await shot(page, `auditor-tab-${width}`)
     await sentCard.getByRole('button', { name: 'Go to the question' }).click()
@@ -84,12 +87,17 @@ for (const width of [390, 768, 1280]) {
     await expectNoSidewaysScroll(page)
     await shot(page, `auditor-${width}`)
     await answer(page, 0, 'No')
+    await tab(page, 'Sent back (1)').click()
+    await expect(page.getByRole('article').getByText('Your answer now: No')).toBeVisible()
+    await expect(page.getByRole('article').getByText('Changed since it was sent back. Submit to send it.')).toBeVisible()
+    await shot(page, `changed-${width}`)
+    await tab(page, 'Checklist').click()
     for (const index of [2, 3]) await answer(page, index, 'Yes')
     await page.getByRole('button', { name: /Submit for Review/ }).click()
     const submitted = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/submit'))
     await page.getByRole('dialog').getByRole('button', { name: 'Submit', exact: true }).click()
     await submitted
-    await expect(page.getByText('The head auditor sent back 1 question')).toHaveCount(0)
+    await expect(tab(page, 'Sent back (1)')).toHaveCount(0)
 
     // 4. The head auditor's Sent back tab shows the question answered again, and Results no longer greys it.
     await openAs(page, HEAD)

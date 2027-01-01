@@ -89,7 +89,7 @@ beforeEach(() => {
 
 
 const fetchSendBacks = vi.mocked(sendApi.fetchSendBacks)
-const sent = (itemId: string, note: string, userId = 'ali') => ({ id: `${itemId}-${userId}`, projectId: 'p1', itemId, userId, sentBy: 'h', note, sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null })
+const sent = (itemId: string, note: string, userId = 'ali') => ({ id: `${itemId}-${userId}`, projectId: 'p1', itemId, userId, sentBy: 'h', note, sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null, answerWhenSent: null as string | null })
 
 describe('questions the head auditor sent back', () => {
   beforeEach(() => fetchSendBacks.mockResolvedValue([]))
@@ -97,7 +97,7 @@ describe('questions the head auditor sent back', () => {
   it('tells the auditor and shows the note on the question', async () => {
     fetchSendBacks.mockResolvedValue([sent('i1', 'Check the sign-up page')])
     open({ submissionStatus: 'rejected', rows: [answer('i1', 'ali', 'needs_review')] })
-    expect(await screen.findByText('The head auditor sent back 1 question')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Sent back (1)' })).toBeInTheDocument()
     await openItem('Item one')
     expect(screen.getByText('Head auditor, 2 Jan 2027:')).toBeInTheDocument()
     expect(screen.getAllByText('Check the sign-up page')).toHaveLength(1)
@@ -123,18 +123,30 @@ describe('questions the head auditor sent back', () => {
     await userEvent.click(tab)
     const card = within(screen.getByRole('article'))
     expect(card.getByText('C2 Item two')).toBeInTheDocument()
-    expect(card.getByText('Your answer: Yes')).toBeInTheDocument()
+    expect(card.getByText('Your answer now: Yes')).toBeInTheDocument()
     await userEvent.click(card.getByRole('button', { name: 'Go to the question' }))
     expect(screen.queryByRole('article')).toBeNull()
     expect(await screen.findByText('Item two')).toBeInTheDocument()
   })
 
-  it('opens the Sent back tab from the banner', async () => {
+  it('shows the auditor no sent-back banner, only the tab', async () => {
     fetchSendBacks.mockResolvedValue([sent('i1', 'Check the sign-up page')])
     open({ submissionStatus: 'rejected' })
-    await userEvent.click(await screen.findByRole('button', { name: 'Open the Sent back tab' }))
-    expect(screen.getByRole('heading', { name: 'Sent back' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sent back (1)' })).toHaveAttribute('aria-current', 'true')
+    await screen.findByRole('button', { name: 'Sent back (1)' })
+    expect(screen.queryByText(/The head auditor sent back/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open the Sent back tab' })).toBeNull()
+  })
+
+  it('shows the answer then and now, and that it changed, on the auditor’s tab and note', async () => {
+    fetchSendBacks.mockResolvedValue([{ ...sent('i1', 'Check the sign-up page'), answerWhenSent: 'non_compliant' }])
+    open({ submissionStatus: 'rejected', rows: [answer('i1', 'ali', 'compliant')] })
+    await userEvent.click(await screen.findByRole('button', { name: 'Sent back (1)' }))
+    const card = within(screen.getByRole('article'))
+    expect(card.getByText('Your answer then: No')).toBeInTheDocument()
+    expect(card.getByText('Your answer now: Yes')).toBeInTheDocument()
+    expect(card.getByText('Changed since it was sent back. Submit to send it.')).toBeInTheDocument()
+    await userEvent.click(card.getByRole('button', { name: 'Go to the question' }))
+    expect(await screen.findByText('Your answer then: No')).toBeInTheDocument()
   })
 
   it('gives an auditor no tab bar when nothing was sent back', async () => {
@@ -152,8 +164,8 @@ describe('questions the head auditor sent back', () => {
     expect(screen.getAllByRole('article')).toHaveLength(2)
     expect(screen.getByText(/^To Ali, /)).toBeInTheDocument()
     expect(screen.getByText(/^To Mei, /)).toBeInTheDocument()
-    expect(screen.getByText('Ali’s answer: Yes')).toBeInTheDocument()
-    expect(screen.getByText('Mei’s answer: none yet')).toBeInTheDocument()
+    expect(screen.getByText('Ali’s answer now: Yes')).toBeInTheDocument()
+    expect(screen.getByText('Mei’s answer now: none yet')).toBeInTheDocument()
   })
 
   it('gives the head auditor no Sent back tab when nothing was sent back', async () => {
@@ -191,7 +203,7 @@ describe('questions the head auditor sent back', () => {
   it('leaves out the rejected banner when the audit opened only because questions came back', async () => {
     fetchSendBacks.mockResolvedValue([sent('i1', 'Check the sign-up page')])
     open({ submissionStatus: 'rejected' })
-    await screen.findByText('The head auditor sent back 1 question')
+    await screen.findByRole('button', { name: 'Sent back (1)' })
     expect(screen.queryByText('Submission Rejected')).toBeNull()
   })
 
@@ -221,10 +233,11 @@ describe('questions the head auditor sent back', () => {
     expect(screen.queryByText('Your head auditor can see your answers as you save them.')).toBeNull()
   })
 
-  it('tells the head auditor how many questions wait for the auditors', async () => {
+  it('shows the head auditor no sent-back banner, only the tab with the count', async () => {
     fetchWork.mockResolvedValue(headWork({ submissionStatus: 'rejected' }))
     fetchSendBacks.mockResolvedValue([sent('i1', 'one'), sent('i2', 'two', 'mei')])
     open({ as: 'h', submissionStatus: 'rejected' })
-    expect(await screen.findByText('2 questions sent back, waiting for the auditors')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Sent back (2)' })).toBeInTheDocument()
+    expect(screen.queryByText(/sent back, waiting for the auditors/)).toBeNull()
   })
 })

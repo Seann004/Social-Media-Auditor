@@ -4,11 +4,14 @@ import type { AnswerRef, Assignment } from '../../src/features/assignments/types
 import type { ProjectGate, SendBackRepository } from '../../src/features/sendBack/repository.js'
 import type { SendBackRow } from '../../src/features/sendBack/types.js'
 
-export function memoryRows(): SendBackRepository & { all: SendBackRow[] } {
+export function memoryRows(results: readonly { itemId: string; userId: string; result: string }[] = []): SendBackRepository & { all: SendBackRow[] } {
   const all: SendBackRow[] = []
   let next = 1
   return {
     all,
+    async answersNow(_projectId, itemIds) {
+      return results.filter((r) => itemIds.includes(r.itemId)).map((r) => ({ ...r }))
+    },
     async saveOpen(rows) {
       for (const row of rows) all.push({ ...row, id: `sb${next++}`, answeredAt: null })
     },

@@ -12,8 +12,10 @@ interface Props {
   textOf: (itemId: string) => string
   sectionOf: (itemId: string) => string | null
   nameOf: (userId: string) => string
-  /** The auditor's current answer to the question, as the checklist shows it; null if they have none. */
+  /** The auditor's current saved answer to the question (its status); null if they have none. */
   answerOf: (itemId: string, userId: string) => string | null
+  /** Names a saved answer the way the checklist does. */
+  labelOf: (status: string) => string
   onGoTo: (itemId: string) => void
 }
 
@@ -25,8 +27,15 @@ const chip = (active: boolean): string => [
   active ? 'bg-slate-800 text-white ring-slate-800' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50',
 ].join(' ')
 
+/** The answer the newest waiting note was sent about, if one was kept. */
+function answerWhenLastSent(notes: readonly SendBackRow[], userId: string): string | null {
+  const waiting = notes.filter((n) => n.userId === userId && !n.answeredAt)
+  const newest = [...waiting].sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0]
+  return newest?.answerWhenSent ?? null
+}
+
 /** Every question the head auditor sent back in this audit, in one place, with every note on it. */
-export default function SentBackTab({ rows, forHead, textOf, sectionOf, nameOf, answerOf, onGoTo }: Props) {
+export default function SentBackTab({ rows, forHead, textOf, sectionOf, nameOf, answerOf, labelOf, onGoTo }: Props) {
   const groups = groupSentBack(rows)
   const waiting = groups.filter((g) => g.waiting)
   const [show, setShow] = useState<Show>(waiting.length > 0 ? 'waiting' : 'all')
@@ -77,16 +86,29 @@ export default function SentBackTab({ rows, forHead, textOf, sectionOf, nameOf, 
                           <p className={`mt-0.5 text-xs ${note.answeredAt ? 'text-emerald-700' : 'text-amber-800'}`}>
                             {note.answeredAt ? `Answered again on ${dayOf(note.answeredAt)}` : 'Waiting for a new answer'}
                           </p>
+                          {note.answerWhenSent && (
+                            <p className="mt-0.5 text-xs text-slate-600">
+                              {`${forHead ? `${nameOf(note.userId)}’s` : 'Your'} answer then: ${labelOf(note.answerWhenSent)}`}
+                            </p>
+                          )}
                         </div>
                       </li>
                     ))}
                   </ul>
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
                     {people.map((userId) => {
-                      const answer = answerOf(group.itemId, userId)
+                      const now = answerOf(group.itemId, userId)
+                      const then = answerWhenLastSent(group.notes, userId)
+                      const changed = then !== null && now !== then
+                      const label = now ? labelOf(now) : null
                       return (
                         <p key={userId} className="text-xs text-slate-600">
-                          {forHead ? `${nameOf(userId)}’s answer: ${answer ?? 'none yet'}` : answer ? `Your answer: ${answer}` : 'No answer yet'}
+                          <span>{forHead ? `${nameOf(userId)}’s answer now: ${label ?? 'none yet'}` : label ? `Your answer now: ${label}` : 'No answer yet'}</span>
+                          {changed && (
+                            <span className="ml-2 inline-block rounded-full bg-blue-50 px-2 py-0.5 font-semibold text-blue-700 ring-1 ring-blue-200">
+                              {forHead ? 'Changed, not submitted yet' : 'Changed since it was sent back. Submit to send it.'}
+                            </span>
+                          )}
                         </p>
                       )
                     })}
