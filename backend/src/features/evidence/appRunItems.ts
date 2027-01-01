@@ -7,6 +7,7 @@
 import { answerAfterCheck, betterOf, helpOf, isSettled, rememberVisit, screensFor, type AuditMemory } from './appAuditItem.js'
 import { itemTokenLimit } from './appBudget.js'
 import { nextPosition } from './appCollect.js'
+import { freshHelpKeys } from './appHelpPages.js'
 import { liveHighlighter, type Judgement } from './appJudge.js'
 import { appMapOf } from './appMap.js'
 import { checkInApp, pagesOf, putBack, restApp, seenScreenLines, type CheckSetup, type HelpState } from './appRunSetup.js'
@@ -110,6 +111,17 @@ async function reserveFor(ctx: RunCtx, memory: AuditMemory): Promise<number> {
     await endIfRunGone(ctx)
     logRunProblem(ctx, 'Could not read the saved pages to work out what judging an item costs', err)
     return APP_JUDGE_TOKENS
+  }
+}
+
+/** The help pages that needn't be read again. When that can't be told, they are. */
+async function savedHelp(ctx: RunCtx, { help }: AuditMemory): Promise<ReadonlySet<string>> {
+  try {
+    return await freshHelpKeys(ctx.deps.repo, help, ctx.deps.now())
+  } catch (err) {
+    await endIfRunGone(ctx)
+    logRunProblem(ctx, 'Could not tell which help pages are saved already', err)
+    return new Set()
   }
 }
 
@@ -256,7 +268,7 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
   const { meter } = setup
   const read = await answerFromSaved(ctx, setup, items, memory)
   let { stop } = read
-  let carried: Carried = { memory, help: { read: new Set(), pagesLeft: APP_MAX_HELP_PAGES }, leftChanged: [], isToured: false }
+  let carried: Carried = { memory, help: { read: new Set(), saved: await savedHelp(ctx, memory), pagesLeft: APP_MAX_HELP_PAGES }, leftChanged: [], isToured: false }
   let entries: Entry[] = []
   for (const first of read.entries) {
     const confirmed = await confirmOne(ctx, setup, first, carried.memory)

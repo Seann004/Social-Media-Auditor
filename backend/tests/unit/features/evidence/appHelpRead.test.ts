@@ -1,6 +1,6 @@
 /** Reading the help pages an app links to, with no AI: the fake help site in a real browser, in-memory storage made per test. */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readHelpPages, roundPicks, sameHelpSite } from '../../../../src/features/evidence/appHelpPages.js'
+import { freshHelpKeys, helpPageKey, readHelpPages, roundPicks, sameHelpSite } from '../../../../src/features/evidence/appHelpPages.js'
 import type { HelpLink } from '../../../../src/features/evidence/appHelpLinks.js'
 import type { AssessItem } from '../../../../src/features/evidence/assess.js'
 import { closeBrowser, getBrowser } from '../../../../src/features/evidence/browser.js'
@@ -87,6 +87,30 @@ describe('readHelpPages', () => {
     const result = await readHelpPages(ctx, { links: front(), items: [TEEN_ITEM], alreadyRead: new Set([`${help.url}/`]), pagesLeft: 15 })
     expect(result.started).toEqual([])
     expect(help.requests()).toEqual([])
+  })
+
+  it('does not read a page again that was saved a short while ago', async () => {
+    const ctx = await setUp()
+    const saved = new Set([helpPageKey(`${help.url}/reporting`)])
+    await readHelpPages(ctx, { links: front(), items: [TEEN_ITEM], alreadyRead: new Set(), saved, pagesLeft: 15 })
+    expect((await okPaths(ctx)).sort()).toEqual(['/', '/teen-accounts'])
+  })
+
+  it('reads no other pages in place of the saved ones: only the front page and the one that fits the item best, for new links', async () => {
+    const ctx = await setUp({ topics: 30 })
+    const input = { links: front(), items: [TEEN_ITEM], alreadyRead: new Set<string>(), pagesLeft: 15 }
+    const first = await readHelpPages(ctx, input)
+    expect(first.visited).toBe(15)
+    const again = await readHelpPages(ctx, { ...input, saved: new Set(first.read.map(helpPageKey)) })
+    expect(again.visited).toBe(2)
+  })
+
+  it('still reaches a new page behind a saved one', async () => {
+    const ctx = await setUp({ numeric: true })
+    const item: AssessItem = { ...TEEN_ITEM, text: 'Can a user stay safe by blocking someone, and what happens when they block them?' }
+    const saved = new Set([helpPageKey(`${help.url}/topic/7731`)])
+    await readHelpPages(ctx, { links: front(), items: [item], alreadyRead: new Set(), saved, pagesLeft: 15 })
+    expect(await okPaths(ctx)).toContain('/answer/48213')
   })
 
   it('keeps to the page limit', async () => {
@@ -256,3 +280,18 @@ describe('sameHelpSite', () => {
   })
 })
 
+describe('freshHelpKeys', () => {
+  it('names the saved help pages by the address asked for and the one it led to, and leaves out old ones and those without text', async () => {
+    const store = createMemoryRepository()
+    const run = await store.createRun({ projectId: 'p1', startedBy: null, scope: 'all', source: 'app' })
+    const page = { httpStatus: 200, accessStatus: 'ok' as const, accessDetail: null, title: 'Teens', text: '', accessibilitySnapshot: null, screenshotPath: null, contentHash: null }
+    const { id } = await store.addPage(run.id, { ...page, url: 'https://help.test/old?utm_source=x', finalUrl: 'https://help.test/new' })
+    await store.addPassages(id, [{ position: 0, kind: 'text', text: 'Teen accounts start private.' }])
+    const empty = await store.addPage(run.id, { ...page, url: 'https://help.test/empty', finalUrl: null })
+    const help = { sources: [{ runId: run.id, pageIds: new Set([id, empty.id]) }], urlOf: new Map() }
+    const savedAt = Date.parse((await store.getPageSummaries([id]))[0]!.capturedAt)
+    expect([...(await freshHelpKeys(store, help, savedAt + 1_000))].sort()).toEqual(['https://help.test/new', 'https://help.test/old'])
+    expect((await freshHelpKeys(store, help, savedAt + 8 * 24 * 3_600_000)).size).toBe(0)
+    expect((await freshHelpKeys(store, undefined, savedAt)).size).toBe(0)
+  })
+})

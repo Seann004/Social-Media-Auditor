@@ -5,7 +5,7 @@
  * own help does not depend on one way of building an app. Fake data only.
  */
 
-export type SettingsLayout = 'linked' | 'tabs' | 'collapsible'
+export type SettingsLayout = 'linked' | 'tabs' | 'tabsUnderMenu' | 'collapsible'
 
 /** One settings section: the body of one linked settings page. */
 export interface LayoutSection {
@@ -40,6 +40,17 @@ export function tabsSettingsPage(sections: readonly LayoutSection[]): string {
     document.getElementById(t.dataset.to)?.scrollIntoView()
   }))`
   return wrap('Settings', `<nav role="tablist" aria-label="Settings">${tabs}</nav><main>${body}</main><script>${pick}</script>`)
+}
+
+/** The tabs, below a menu button whose menu covers them while it is open, as an account menu does. */
+export function tabsUnderMenuPage(sections: readonly LayoutSection[]): string {
+  const menu = `<button type="button" id="menu" aria-expanded="false" aria-haspopup="menu">Open settings menu</button>
+    <div id="menu-items" style="position:fixed;top:40px;left:0;right:0;bottom:0;background:#fff;z-index:50" hidden><p>Language</p></div>
+    <script>document.getElementById('menu').addEventListener('click', () => {
+      document.getElementById('menu-items').hidden = false
+      document.getElementById('menu').setAttribute('aria-expanded', 'true')
+    })</script>`
+  return tabsSettingsPage(sections).replace('<body>', `<body style="margin:0"><div style="height:40px">${menu}</div>`)
 }
 
 /** The first section open; every other one behind a button that opens it in place, or in a pop-up for a popup section (covering the page, as modal pop-ups do). */

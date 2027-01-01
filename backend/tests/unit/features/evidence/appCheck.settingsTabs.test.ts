@@ -142,3 +142,15 @@ describe('runCheck: settings sections behind collapsed sections and pop-ups', ()
     expect(afterPopup?.pageId).not.toBeNull()
   })
 })
+
+describe('runCheck: a tab under a menu that the walk opened itself', () => {
+  it('opens the page again and then the tab, so that every section counts as opened', async () => {
+    world.social.setMode({ settingsLayout: 'tabsUnderMenu' })
+    kit = createCheckKit(world, [world.teen, world.adult], { ...world.app, appUrl: `${world.social.url}/settings` })
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), FINISH, FINISH, FINISH], {}, { autoOpenSettings: true })
+    const all = lineText(outcome.steps)
+    expect(all).toMatch(/clicked button "Open settings menu"/)
+    for (const name of ['Post privacy', 'Notifications', 'Sharing']) expect(outcome.steps.some((s) => s.line.includes(`clicked tab "${name}"`) && s.outcome === 'done')).toBe(true)
+    expect(outcome.steps.filter(isFullSweep)).toHaveLength(1)
+  })
+})

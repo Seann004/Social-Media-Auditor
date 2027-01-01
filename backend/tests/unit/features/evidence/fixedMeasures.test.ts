@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clicksTo, readingAge, sizeAndContrast } from '../../../../src/features/evidence/fixedMeasures.js'
+import { readingAge, sizeAndContrast } from '../../../../src/features/evidence/fixedMeasures.js'
 
 /** The measures that replace an opinion. No AI. */
 const SIMPLE = 'You can hide your posts. Go to your page. Tap the lock. Now only your friends can see you. '.repeat(8)
@@ -18,17 +18,6 @@ describe('the reading age of a text', () => {
     ['nothing', ''],
   ])('is not given for %s', (_what, text) => {
     expect(readingAge(text)).toBeNull()
-  })
-})
-
-describe('the clicks to a page', () => {
-  const links = new Map([['/', ['/settings', '/help']], ['/settings', ['/settings/privacy', '/']], ['/help', ['/settings/privacy']]])
-  it('are the fewest from the start', () => {
-    expect(clicksTo(links, '/', '/')).toBe(0)
-    expect(clicksTo(links, '/', '/settings/privacy')).toBe(2)
-  })
-  it('are not given when no way is known', () => {
-    expect(clicksTo(links, '/', '/settings/secret')).toBeNull()
   })
 })
 

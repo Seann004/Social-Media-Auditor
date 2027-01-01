@@ -28,6 +28,27 @@ export async function readServerMemory(read: (path: string) => Promise<string> =
 
 /** One line in the log: where the run is, and how much memory is used. */
 export async function logServerMemory(runId: string, when: string, read?: (path: string) => Promise<string>): Promise<void> {
-  const memory = await readServerMemory(read)
+  write(runId, when, await readServerMemory(read))
+}
+
+function write(runId: string, when: string, memory: ServerMemory | null): void {
   if (memory !== null) console.info(`[evidence] memory ${when}: ${memory.usedMb} of ${memory.limitMb} MB (run ${runId})`)
+}
+
+const LOOK_EVERY_MS = 2_000
+
+/** Looks at the memory all through a run. Gives the function that ends this and writes the highest in the log. */
+export function watchServerMemory(runId: string, read?: (path: string) => Promise<string>, everyMs: number = LOOK_EVERY_MS): () => Promise<void> {
+  let highest: ServerMemory | null = null
+  const look = async (): Promise<void> => {
+    const now = await readServerMemory(read)
+    if (now !== null && now.usedMb > (highest?.usedMb ?? 0)) highest = now
+  }
+  const timer = setInterval(() => void look(), everyMs)
+  timer.unref()
+  return async () => {
+    clearInterval(timer)
+    await look()
+    write(runId, 'at its highest', highest)
+  }
 }

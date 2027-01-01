@@ -17,6 +17,8 @@ export interface SavedPage {
   at: string
   title?: string
   texts?: readonly string[]
+  /** Its controls, one per line, as a read lists them: `e1 link "Privacy Policy"`. */
+  controls?: readonly string[]
   outcome?: AppStepOutcome
   /** What the step did. By default it opened the page. */
   action?: AppAction
@@ -54,7 +56,7 @@ export async function finishedSaving({ repo }: SavedStores, { app, who, project 
 const addressOf = (at: string): string => new URL(at, SAVED_APP).href
 
 /** One page with its text, as a step's page or a help page is stored. `line`: the step's own line, its first passage. */
-async function addPage({ repo }: SavedStores, runId: string, { at, title, texts = [] }: SavedPage, line: string | null): Promise<string> {
+async function addPage({ repo }: SavedStores, runId: string, { at, title, texts = [], controls }: SavedPage, line: string | null): Promise<string> {
   const screenshotPath = `shots/${encodeURIComponent(at)}.jpg`
   await repo.upload(screenshotPath, Buffer.from('a picture'))
   const page = await repo.addPage(runId, {
@@ -65,7 +67,7 @@ async function addPage({ repo }: SavedStores, runId: string, { at, title, texts 
     accessDetail: null,
     title: title ?? at,
     text: texts.join('\n'),
-    accessibilitySnapshot: null,
+    accessibilitySnapshot: controls?.join('\n') ?? null,
     screenshotPath,
     contentHash: null,
   })
