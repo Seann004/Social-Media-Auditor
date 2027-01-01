@@ -167,6 +167,15 @@ describe('linked items', () => {
     expect(tables.Audit_Result).toHaveLength(1)
   })
 
+  it("copies only the auditor's own pictures to a linked item", async () => {
+    divide({ [U.aud]: [PI1, PI4], [U.aud2]: [PI1] })
+    const withPicture = (userId: string, name: string) => ({ ...answer(P, PI1, userId, 'compliant'), evidenceCount: 1, evidenceImages: [{ url: `https://x/${name}`, name }] })
+    tables.Audit_Result = [withPicture(U.aud2, 'bea.png'), withPicture(U.aud, 'ali.png')]
+    await request(app).post(url('suggestions/fill-in')).set('Authorization', as.aud)
+    const copied = tables.Audit_Result.find((r) => r.itemId === PI4 && r.userId === U.aud)
+    expect(copied?.evidenceImages.map((i: { name: string }) => i.name)).toEqual(['ali.png'])
+  })
+
   it('no longer changes one that was taken away', async () => {
     divide({ [U.aud]: [PI1] })
     tables.Audit_Result = [answer(P, PI1, U.aud, 'compliant'), answer(P, PI4, U.aud, 'compliant')]

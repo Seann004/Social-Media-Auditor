@@ -720,7 +720,8 @@ export async function fetchProjectSuggestions(projectId: string, userId: string)
   return suggestions
 }
 
-async function fetchSourceEvidence(suggestions: AnswerSuggestion[]): Promise<Map<string, EvidenceImage[]>> {
+/** The pictures behind the suggested answers. Inside the auditor's own project: only their own. */
+async function fetchSourceEvidence(suggestions: AnswerSuggestion[], projectId: string, userId: string): Promise<Map<string, EvidenceImage[]>> {
   const out = new Map<string, EvidenceImage[]>()
   const withEvidence = suggestions.filter((s) => s.evidenceCount > 0)
   const byProject = new Map<string, AnswerSuggestion[]>()
@@ -731,9 +732,9 @@ async function fetchSourceEvidence(suggestions: AnswerSuggestion[]): Promise<Map
 
   for (const [sourceProjectId, list] of byProject) {
     const statusByItem = new Map(list.map((s) => [s.sourceItemId, s.suggestedStatus]))
-    const rows = await fetchAllIn<{ itemId: string; result: string; evidenceImages: EvidenceImage[] | null }>(Array.from(statusByItem.keys()), (ids, from, to) => supabase
+    const rows = await fetchAllIn<{ itemId: string; userId: string; result: string; evidenceImages: EvidenceImage[] | null }>(Array.from(statusByItem.keys()), (ids, from, to) => supabase
       .from('Audit_Result')
-      .select('itemId, result, evidenceImages')
+      .select('itemId, userId, result, evidenceImages')
       .eq('projectId', sourceProjectId)
       .in('itemId', ids)
       .gt('evidenceCount', 0)
@@ -742,6 +743,7 @@ async function fetchSourceEvidence(suggestions: AnswerSuggestion[]): Promise<Map
 
     for (const r of rows) {
       if (r.result !== statusByItem.get(r.itemId)) continue
+      if (sourceProjectId === projectId && r.userId !== userId) continue
       const key = `${sourceProjectId}|${r.itemId}`
       const images = out.get(key) ?? []
       for (const img of r.evidenceImages ?? []) {
@@ -778,7 +780,7 @@ export async function acceptSuggestions(
     .filter((s) => !from || (s.sourceProjectId === projectId && (!from.sourceItemId || s.sourceItemId === from.sourceItemId)))
   if (picked.length === 0) return []
 
-  const evidence = await fetchSourceEvidence(picked)
+  const evidence = await fetchSourceEvidence(picked, projectId, userId)
   const now = new Date().toISOString()
   const rows = picked.map((s) => ({
     projectId,

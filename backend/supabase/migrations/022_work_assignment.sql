@@ -114,5 +114,6 @@ $$;
 
 -- Only the server calls it.
 revoke all on function save_work(uuid, uuid, integer, jsonb, uuid[], uuid[], uuid[], uuid[]) from public, anon, authenticated;
+grant execute on function save_work(uuid, uuid, integer, jsonb, uuid[], uuid[], uuid[], uuid[]) to service_role;
 
 notify pgrst, 'reload schema';
