@@ -1281,7 +1281,7 @@ helpText: newItemHelp.trim() || undefined,
       size="sm"
       disabled={!canSubmit || submitting}
       onClick={() => setConfirmSubmit(true)}
-      aria-describedby={!canSubmit && incompleteItems.length > 0 ? 'submit-blocked-reason' : undefined}
+      title={!canSubmit && incompleteItems.length > 0 ? `${incompleteItems.length} item${incompleteItems.length !== 1 ? 's' : ''} still to answer` : undefined}
     >
       {submitting ? <Spinner size={13} className="animate-spin" /> : <PaperPlaneTilt size={13} />}
       {ownPart ? 'Submit my part' : project.submissionStatus === 'rejected' ? 'Resubmit for Review' : 'Submit for Review'}
@@ -1402,20 +1402,6 @@ helpText: newItemHelp.trim() || undefined,
                 </div>
               )
             })()}
-            {isAuditor && isOpen && !auditLocked && !canSubmit && incompleteItems.length > 0 && (
-              <div id="submit-blocked-reason" className="col-span-2 sm:col-span-1 sm:max-w-[11rem]">
-                <p className="text-sm font-semibold text-slate-500 tabular-nums leading-none">
-                  {incompleteItems.length} item{incompleteItems.length !== 1 ? 's' : ''} remaining
-                </p>
-                <button
-                  type="button"
-                  onClick={() => goToItem(incompleteItems[0])}
-                  className="text-2xs font-semibold text-blue-600 hover:text-blue-700 transition-colors mt-0.5 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                >
-                  Go to first →
-                </button>
-              </div>
-            )}
           </div>}
 
           {!isItemsOnly && flaggedItems.length > 0 && (
