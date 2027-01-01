@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { rankDocuments, stableAddress, type DocumentLink } from './documentLinks.js'
+import { isNamedAlike, rankDocuments, stableAddress, type DocumentLink } from './documentLinks.js'
 import { WebsiteError } from './download.js'
 import type { FoundPdf, FoundPdfPatch, FoundPdfRepository } from './foundPdfRepository.js'
 import type { GuidelineSource, GuidelineVersion } from './repository.js'
@@ -63,8 +63,8 @@ export interface FoundPdfs {
 
 /** The PDFs that the tracked page itself links to, on the website of the tracked one: other editions are there. */
 const ownOf = (documents: readonly DocumentLink[], documentUrl: string): DocumentLink[] => {
-  const { host } = new URL(documentUrl)
-  return documents.filter((doc) => !doc.foundOn && new URL(doc.url).host === host)
+  const siteOf = (url: string) => new URL(url).host.replace(/^www\./, '')
+  return documents.filter((doc) => !doc.foundOn && siteOf(doc.url) === siteOf(documentUrl))
 }
 
 const FLAG_ORDER: readonly (Likeness | null)[] = ['likely', 'older', 'part', 'unsure', 'different', null]
@@ -164,14 +164,40 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
     return read
   }
 
-  /** Puts the page's own PDFs that were never read in the queue, as far as this check has time for them. */
-  async function queueUnread({ guidelineId, documentUrl }: Followed, documents: readonly DocumentLink[], { most }: Limits): Promise<void> {
-    if (!documentUrl) return
+  /** Reads what waits, and the page's own PDFs that were never read, as far as the limits allow. Returns what an admin should hear of. */
+  async function readAll(source: Followed, documents: readonly DocumentLink[], limits: Limits): Promise<FoundPdf[]> {
+    const queued = await queueUnread(source, documents, limits)
+    const read = await readWaiting(source, documents, limits)
+    const tracked = { url: source.documentUrl ?? '', label: source.documentLabel ?? '' }
+    // One that was on the page before and does not open is no news, unless its name says that it may be another edition.
+    const isForAdmin = (row: FoundPdf) => row.readAt !== null || (row.tries >= MAX_TRIES && isNamedAlike(row, tracked))
+    const rows = await repo.listFound(source.guidelineId)
+    const silent = new Set(rows.filter((row) => queued.has(row.id) && row.status === 'waiting' && !isForAdmin(row)).map((row) => row.id))
+    for (const id of silent) await repo.patchFound(id, { status: 'seen_before' })
+    return read.filter((row) => !silent.has(row.id) && needsAdmin(row))
+  }
+
+  async function queueUnread({ guidelineId, documentUrl }: Followed, documents: readonly DocumentLink[], { most }: Limits): Promise<ReadonlySet<string>> {
+    if (!documentUrl) return new Set()
     const rows = await repo.listFound(guidelineId)
     const isUnread = (row: FoundPdf | undefined, status: FoundPdf['status']) => row !== undefined && row.status === status && row.readAt === null && row.tries < MAX_TRIES
     const room = most - documents.filter(({ url }) => isUnread(rowAt(rows, url), 'waiting')).length
     const unread = ownOf(documents, documentUrl).flatMap(({ url }) => rowAt(rows, url) ?? []).filter((row) => isUnread(row, 'seen_before'))
-    for (const row of unread.slice(0, Math.max(0, room))) await repo.patchFound(row.id, { status: 'waiting' })
+    const queued = unread.slice(0, Math.max(0, room))
+    for (const row of queued) await repo.patchFound(row.id, { status: 'waiting' })
+    return new Set(queued.map((row) => row.id))
+  }
+
+  /** A text that waited at another address, which has something else by now, waits here instead. It was told already. */
+  async function offerTwins(guidelineId: string, documents: readonly DocumentLink[]): Promise<void> {
+    const saved = new Set((await repo.listVersions(guidelineId)).map((v) => v.textHash))
+    const rows = await repo.listFound(guidelineId)
+    const closed = new Set([...saved, ...rows.flatMap((row) => row.turnedDown), ...rows.filter((row) => row.status === 'waiting').map((row) => row.textHash)])
+    for (const row of documents.flatMap(({ url }) => rowAt(rows, url) ?? [])) {
+      if (row.status !== 'seen_before' || row.readAt === null || row.textHash === null || closed.has(row.textHash)) continue
+      closed.add(row.textHash)
+      await repo.patchFound(row.id, { status: 'waiting' })
+    }
   }
 
   async function get(guidelineId: string, id: string): Promise<FoundPdf> {
@@ -188,8 +214,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       const { guidelineId, documentUrl, documentLabel } = source
       const ranked = rankDocuments(documents, { url: documentUrl, label: documentLabel ?? '' }).others
       await repo.addFound(documents.map((doc) => newRow(guidelineId, doc, { status: 'seen_before' })))
-      await queueUnread(source, ranked, AT_THE_START)
-      await readWaiting(source, ranked, AT_THE_START)
+      await readAll(source, ranked, AT_THE_START)
     },
 
     async note({ source, documents, replacement }) {
@@ -200,9 +225,10 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       const fresh = documents.filter(({ url }) => !rowAt(rows, url))
       await repo.addFound(fresh.map((link) => newRow(guidelineId, link, known.has(stableAddress(link.url)) ? { status: 'seen_before' } : {})))
       const again = replacement && rowAt(rows, replacement.url)
-      if (again?.status === 'seen_before') await repo.patchFound(again.id, { status: 'waiting' })
-      await queueUnread(source, documents, AT_A_CHECK)
-      const news = mostAlikeFirst((await readWaiting(source, documents, AT_A_CHECK)).filter((row) => needsAdmin(row)))
+      const isTurnedDown = again?.textHash && rows.some((row) => row.turnedDown.includes(again.textHash!))
+      if (again?.status === 'seen_before' && !isTurnedDown) await repo.patchFound(again.id, { status: 'waiting' })
+      await offerTwins(guidelineId, documents)
+      const news = mostAlikeFirst(await readAll(source, documents, AT_A_CHECK))
       const [best] = news.map(({ label, share, flag }) => ({ label, share, flag }))
       return { count: news.length, best: best ?? null }
     },

@@ -19,7 +19,7 @@ const likely = foundPdf('p1', { label: 'Code, version 3', flag: 'likely', share:
 const older = foundPdf('p2', { label: 'Code, draft', flag: 'older', share: 0.7 })
 
 function open(over: Partial<Parameters<typeof FoundPdfs>[0]> = {}) {
-  const props = { guidelineId: 'G1', isAdmin: true, disabled: false, checkId: 'c1' as string | null, onSaved: vi.fn(), onWorking: vi.fn(), ...over }
+  const props = { guidelineId: 'G1', isAdmin: true, disabled: false, stamp: 'c1', onSaved: vi.fn(), onWorking: vi.fn(), ...over }
   const shown = render(<FoundPdfs {...props} />)
   return { ...props, again: (more: Partial<typeof props>) => shown.rerender(<FoundPdfs {...props} {...more} />), user: userEvent.setup() }
 }
@@ -42,13 +42,13 @@ describe('FoundPdfs', () => {
     ] })
     open()
     await row('Code, version 3')
-    expect(screen.getByRole('heading', { name: 'New PDFs found (6)' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'New PDFs found (5)' })).toBeInTheDocument()
     const rows = screen.getAllByRole('listitem')
-    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Code, version 3', 'Code, draft', 'Big', 'Half', 'Later', 'Broken'])
-    const flags = ['Likely a new version', 'Maybe an older edition', 'Part of a bigger file', 'Not sure', 'Not read yet', 'Could not be read']
+    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Code, version 3', 'Code, draft', 'Big', 'Half', 'Broken'])
+    const flags = ['Likely a new version', 'Maybe an older edition', 'Part of a bigger file', 'Not sure', 'Could not be read']
     rows.forEach((r, i) => expect(r).toHaveTextContent(flags[i]))
     expect(rows[0]).toHaveTextContent('94% shared')
-    expect(rows[5]).toHaveTextContent('The website did not answer.')
+    expect(rows[4]).toHaveTextContent('The website did not answer.')
     expect(within(rows[0]).getByRole('link', { name: /Code, version 3/ })).toHaveAttribute('href', likely.url)
   })
 
@@ -84,6 +84,17 @@ describe('FoundPdfs', () => {
     open()
     await waitFor(() => expect(api.fetchFoundPdfs).toHaveBeenCalled())
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+  })
+
+  it('lets the PDF of a version be brought back that is deleted while the page is open', async () => {
+    const saved = foundPdf('u', { label: 'Code, draft', status: 'used' })
+    api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [likely, saved] })
+    const { user, again } = open()
+    await row('Code, version 3')
+    api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [likely, { ...saved, status: 'dismissed' }] })
+    again({ stamp: 'c1, one version less' })
+    await user.click(await screen.findByRole('button', { name: '1 not this document' }))
+    expect(within(await row('Code, draft')).getByRole('button', { name: 'Bring back' })).toBeInTheDocument()
   })
 
   it('lets the tracked file itself be brought back after it was turned down', async () => {
@@ -147,7 +158,7 @@ describe('FoundPdfs', () => {
     const { again } = open()
     await row('Code, version 3')
     api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [older] })
-    again({ checkId: 'c2' })
+    again({ stamp: 'c2' })
     await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Code, version 3' })).not.toBeInTheDocument())
   })
 

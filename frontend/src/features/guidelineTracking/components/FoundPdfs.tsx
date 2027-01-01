@@ -12,23 +12,26 @@ interface FoundPdfsProps {
   isAdmin: boolean
   /** While something else on the page is at work. */
   disabled: boolean
-  /** The newest check: another one may have found more. */
-  checkId: string | null
+  /** Changes with each check and each saved or deleted version: the list may be another one then. */
+  stamp: string
   /** A PDF became a version. */
   onSaved: (state: TrackingState, text: string) => void
   onWorking: (isWorking: boolean) => void
 }
+
+/** As on the server: a PDF that did not open in this many checks is left to an admin. */
+const MAX_TRIES = 3
 
 const FLAG_ORDER: readonly FoundPdf['flag'][] = ['likely', 'older', 'part', 'unsure', 'different', null]
 const mostLikelyFirst = (a: FoundPdf, b: FoundPdf): number =>
   FLAG_ORDER.indexOf(a.flag) - FLAG_ORDER.indexOf(b.flag) || Number(a.problem !== null) - Number(b.problem !== null) || (b.share ?? 0) - (a.share ?? 0)
 
 /** The PDFs on the website that may be this guideline, until an admin has decided on each. */
-export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onSaved, onWorking }: FoundPdfsProps) {
+export default function FoundPdfs({ guidelineId, isAdmin, disabled, stamp, onSaved, onWorking }: FoundPdfsProps) {
   const [pdfs, setPdfs] = useState<readonly FoundPdf[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
-  /** Turned down since the page was opened: these can still be brought back. */
-  const [justDismissed, setJustDismissed] = useState<readonly string[]>([])
+  /** Turned down before the page was opened. The others can still be brought back. */
+  const [dismissedBefore, setDismissedBefore] = useState<readonly string[] | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'save' | 'move' | null>(null)
@@ -39,11 +42,12 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
       .then(({ foundPdfs }) => {
         if (controller.signal.aborted) return
         setPdfs(foundPdfs)
+        setDismissedBefore((ids) => ids ?? foundPdfs.filter((p) => p.status === 'dismissed').map((p) => p.id))
         setLoadError(null)
       })
       .catch((err: unknown) => !controller.signal.aborted && !isNotThere(err) && setLoadError(messageOf(err)))
     return () => controller.abort()
-  }, [guidelineId, checkId, attempt])
+  }, [guidelineId, stamp, attempt])
 
   const decide = useCallback(async (what: 'save' | 'move', work: () => Promise<{ foundPdfs: FoundPdf[] }>) => {
     setBusy(what)
@@ -66,16 +70,13 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
       onSaved(done.state, `${pdf.label} is saved as ${as === 'newest' ? 'the newest version' : 'version 1'}.`)
       return done
     }),
-    onDismiss: (pdf) => void decide('move', () => {
-      setJustDismissed((ids) => [...ids, pdf.id])
-      return dismissFoundPdf(guidelineId, pdf.id)
-    }),
+    onDismiss: (pdf) => void decide('move', () => dismissFoundPdf(guidelineId, pdf.id)),
     onBringBack: (pdf) => void decide('move', () => bringBackFoundPdf(guidelineId, pdf.id)),
   } : null
 
   const sorted = [...pdfs].sort(mostLikelyFirst)
-  const waiting = sorted.filter((p) => p.status === 'waiting' && (p.flag !== 'different' || p.isFollowed))
-  const dismissed = sorted.filter((p) => p.status === 'dismissed' && (p.isFollowed || justDismissed.includes(p.id)))
+  const waiting = sorted.filter((p) => p.status === 'waiting' && (p.readAt !== null || p.tries >= MAX_TRIES) && (p.flag !== 'different' || p.isFollowed))
+  const dismissed = sorted.filter((p) => p.status === 'dismissed' && (p.isFollowed || !dismissedBefore?.includes(p.id)))
 
   if (loadError && pdfs.length === 0) {
     return (

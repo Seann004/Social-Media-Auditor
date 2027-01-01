@@ -102,6 +102,9 @@ function nameLikeness(a: DocumentLink, b: DocumentLink): number {
 
 const SAME_DOCUMENT = 0.5
 
+/** Whether a link's name is like the tracked document's, so that it may be another edition of it. */
+export const isNamedAlike = (link: DocumentLink, tracked: DocumentLink): boolean => !areNumberedApart(link, tracked) && nameLikeness(link, tracked) >= SAME_DOCUMENT
+
 /** What a link says about its edition: the version, the latest year, and the month of the folder it was put in. Null for what it does not say. */
 export function editionParts({ url, label }: DocumentLink): { isDraft: boolean; version: readonly [number, number] | null; year: number | null; folder: number | null } {
   const name = `${label} ${fileNameOf(url)}`.toLowerCase()

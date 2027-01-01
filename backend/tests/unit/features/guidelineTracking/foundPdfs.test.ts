@@ -197,7 +197,7 @@ describe('what was on the page before', () => {
     memory.found.clear()
     opened = []
     await check()
-    expect(await rowOf(LETTER)).toMatchObject({ status: 'waiting', readAt: null, tries: 1 })
+    expect(await rowOf(LETTER)).toMatchObject({ status: 'seen_before', readAt: null, tries: 1 })
     expect(opened).toEqual([PAGE, TRACKED.url, LETTER.url])
     expect(news).toEqual([])
   })

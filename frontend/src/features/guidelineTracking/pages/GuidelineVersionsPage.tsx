@@ -151,7 +151,7 @@ function VersionsOf({ id }: { id: string }) {
             onFrequency={async (frequency) => setState((await setFrequency(id, frequency)).state)}
             onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })}
             onLink={isAdmin && guideline?.itemCount === 0 ? () => setLinking(true) : undefined}>
-            <FoundPdfs guidelineId={id} isAdmin={isAdmin} disabled={busy !== null} checkId={state.checks[0]?.id ?? null} onWorking={setIsFoundBusy}
+            <FoundPdfs guidelineId={id} isAdmin={isAdmin} disabled={busy !== null} stamp={[state.checks[0]?.id, ...state.versions.map((v) => v.id)].join()} onWorking={setIsFoundBusy}
               onSaved={(after, text) => { setState(after); setOutcome({ failed: false, text }) }} />
           </SourceCard>
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_24rem] gap-5 items-start">

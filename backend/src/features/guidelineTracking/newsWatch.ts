@@ -91,7 +91,7 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
 
   async function tell({ guideline: { guidelineId, guidelineName }, question, isReadable: wasMissed }: Watched, find: NewsFind): Promise<void> {
     const source = await repo.getSource(guidelineId)
-    const isWaiting = source !== null && (await repo.listFound(guidelineId)).some((row) => row.flag !== 'older' && needsAdmin(row, source))
+    const isWaiting = source !== null && (await repo.listFound(guidelineId)).some((row) => row.readAt !== null && row.flag !== 'older' && needsAdmin(row, source))
     const howToUpload = question.webPages
       ? 'If it is right, open the pages in your browser, save them as a PDF (Print, then Save as PDF) and upload it here.'
       : 'If it is right, download the PDF in your browser and upload it here.'
