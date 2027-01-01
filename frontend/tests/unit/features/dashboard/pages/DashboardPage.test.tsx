@@ -108,7 +108,10 @@ describe('DashboardPage', () => {
     expect(names).toEqual(['/projects', '/projects/p2', '/projects/p1', '/projects/p7', '/projects/p6', '/projects/p5', '/projects/p4', '/projects/p3'])
     const tiktok = recent.getByText('TikTok audit').closest('a') as HTMLElement
     expect(within(tiktok).getByText('92%')).toBeInTheDocument()
-    expect(within(tiktok).getByText('EDPB')).toBeInTheDocument()
+    // No tags under the name, as in the Audits list: the platform is on its icon.
+    expect(within(tiktok).queryByText('EDPB')).toBeNull()
+    expect(within(tiktok).queryByText('TikTok')).toBeNull()
+    expect(within(tiktok).getByTitle('TikTok')).toBeInTheDocument()
     expect(within(tiktok).getByText('TK')).toBeInTheDocument()
     expect(within(tiktok).getByTitle('Andy Auditor')).toBeInTheDocument()
     const other = recent.getByText('Late audit').closest('a') as HTMLElement
