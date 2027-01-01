@@ -169,8 +169,8 @@ export default function SuggestionCard({
           onClick={() => setIsOpen((open) => !open)}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
-          {isOpen ? 'Hide' : 'Show'}
-          <CaretDown size={12} weight="bold" aria-hidden="true" className={`transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+          <span className="hidden sm:inline">{isOpen ? 'Hide' : 'Show'}</span>
+          <CaretDown size={14} weight="bold" aria-hidden="true" className={`transition-transform ${isOpen ? 'rotate-180' : ''}`} />
         </button>
       </div>
 
