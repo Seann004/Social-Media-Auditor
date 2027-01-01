@@ -169,89 +169,11 @@ describe('activateProject', () => {
   })
 })
 
-describe('answers the AI fills in', () => {
-  const audit = createAuditData({ db: async () => db, client: () => supabase as never })
-  const NEW = { url: 'https://store.test/b.png', name: 'AI evidence b.png' }
-  const input = { projectId: P, itemId: PI1, guidelineId: PG, holderId: U.head, result: 'non_compliant' as const, findings: 'It is off.', images: [NEW], replacing: null }
-  const rows = () => tables.Audit_Result
-
-  beforeEach(() => resetTables(coreWorld()))
-
+describe('answers the AI filled in earlier', () => {
   it('listAnswers says which answers are the AI’s', async () => {
     const [mine] = await db.fetchAuditResults('p1')
     const marked = createAuditData({ db: async () => ({ ...db, fetchAuditResults: async () => [{ ...mine, filledByAi: true }] }) })
     expect((await marked.listAnswers('p1'))[0].filledByAi).toBe(true)
-  })
-
-  it('writes a new answer under the holder, with its reason and pictures', async () => {
-    expect(await audit.fillAnswer(input)).toBe(true)
-    expect(rows()).toEqual([expect.objectContaining({ projectId: P, itemId: PI1, userId: U.head, guidelineId: PG, result: 'non_compliant', notes: null, findings: 'It is off.', evidenceImages: [NEW], timeSubmitted: expect.any(String) })])
-  })
-
-  it.each([
-    ['is there already', () => { tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant')) }],
-    ['arrives at that very moment', () => afterNext('Audit_Result', 'insert', () => tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant')))],
-  ])('a person’s answer that %s stays, alone', async (_name, happen) => {
-    happen()
-    expect(await audit.fillAnswer(input)).toBe(false)
-    expect(rows()).toEqual([answer(P, PI1, U.aud, 'compliant')])
-  })
-
-  it('an answer that an auditor took over at that very moment is theirs', async () => {
-    afterNext('Audit_Result', 'insert', () => { tables.Audit_Result[0].userId = U.aud })
-    expect(await audit.fillAnswer(input)).toBe(false)
-    expect(rows()).toEqual([expect.objectContaining({ userId: U.aud, findings: 'It is off.' })])
-  })
-
-  it('removes nothing that an auditor took over while another one answered', async () => {
-    afterNext('Audit_Result', 'insert', () => {
-      tables.Audit_Result.push(answer(P, PI1, U.aud, 'compliant'))
-      afterNext('Audit_Result', 'select', () => { tables.Audit_Result[0].userId = U.aud2 })
-    })
-    expect(await audit.fillAnswer(input)).toBe(false)
-    expect(rows().map((r) => r.userId)).toEqual([U.aud2, U.aud])
-  })
-
-  it('a head auditor’s own answer stays', async () => {
-    failNext('Audit_Result', 'insert', { code: '23505', message: 'duplicate key value violates unique constraint' })
-    expect(await audit.fillAnswer(input)).toBe(false)
-  })
-
-  it('replaces the AI’s own earlier answer', async () => {
-    rows().push(heldAnswer())
-    expect(await audit.fillAnswer({ ...input, replacing: { findings: AI_REASON } })).toBe(true)
-    expect(rows()).toEqual([expect.objectContaining({ resultId: `ai-${PI1}`, userId: U.head, result: 'non_compliant', findings: 'It is off.', evidenceImages: [NEW] })])
-  })
-
-  it.each([
-    ['somebody edited the text', { findings: 'Edited' }],
-    ['somebody wrote a note', { notes: 'A note' }],
-    ['an auditor took it over', { userId: U.aud }],
-  ])('neither replaces nor takes back an answer when %s meanwhile', async (_name, over) => {
-    rows().push(heldAnswer(PI1, over))
-    const before = structuredClone(rows())
-    expect(await audit.fillAnswer({ ...input, replacing: { findings: AI_REASON } })).toBe(false)
-    expect(await audit.withdrawFill({ projectId: P, itemId: PI1, holderId: U.head, findings: AI_REASON })).toBe(false)
-    expect(rows()).toEqual(before)
-  })
-
-  it('takes back its own answer, also one without a reason, and nobody else’s', async () => {
-    rows().push(heldAnswer(PI1, { findings: null }), heldAnswer('other-item', { findings: null }), answer(P, PI1, U.aud, 'compliant'))
-    expect(await audit.withdrawFill({ projectId: P, itemId: PI1, holderId: U.head, findings: null })).toBe(true)
-    expect(rows().map((r) => [r.itemId, r.userId])).toEqual([['other-item', U.head], [PI1, U.aud]])
-  })
-
-  it.each(['insert', 'select', 'delete'] as const)('says so when the %s fails', async (op) => {
-    if (op === 'delete') rows().push(answer(P, PI1, U.aud, 'compliant'))
-    failNext('Audit_Result', op)
-    await expect(audit.fillAnswer(input)).rejects.toThrow('Could not fill in the answer for the item: database unavailable')
-  })
-
-  it('says so when replacing or taking back fails', async () => {
-    failNext('Audit_Result', 'update')
-    await expect(audit.fillAnswer({ ...input, replacing: { findings: null } })).rejects.toThrow('database unavailable')
-    failNext('Audit_Result', 'delete')
-    await expect(audit.withdrawFill({ projectId: P, itemId: PI1, holderId: U.head, findings: null })).rejects.toThrow('database unavailable')
   })
 })
 

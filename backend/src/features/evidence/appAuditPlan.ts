@@ -38,7 +38,7 @@ const auditStateSchema = z.object({
   nextDays: z.number().default(0),
   /** Turns begun. */
   sittings: z.number().default(0),
-  /** For the page: items with an answer, and those filled in. */
+  /** For the page: items with an answer, and those that an audit from before January 2027 filled in. */
   answered: z.number().default(0),
   filled: z.number().default(0),
   /** Why the audit is ending, from the moment its end is being written. */

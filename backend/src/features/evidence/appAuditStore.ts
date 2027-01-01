@@ -3,7 +3,6 @@
  * the server may stop at any moment: nothing is given up for that, and nothing is stored twice or by half.
  */
 import { wasFound } from './appAuditItem.js'
-import { fillProvenAnswers } from './autoAnswers.js'
 import type { AuditState } from './appAuditPlan.js'
 import type { AssessItem } from './assess.js'
 import { copyToTwins, type DuplicatePlan } from './duplicateItems.js'
@@ -87,16 +86,6 @@ export async function answerTwins(ctx: RunCtx, plan: DuplicatePlan, answer: Sugg
     }
   }
   return [...copied.created, ...kept]
-}
-
-/** Fills in those of these answers that are proven. Gives how many of them stand as the AI's own. */
-export async function fillIn({ deps, run }: RunCtx, proven: readonly string[], answers: readonly Suggestion[]): Promise<number> {
-  return (await fillProvenAnswers(deps, { projectId: run.projectId, suggestions: answers, proven: new Set(proven) })).length
-}
-
-/** The same for all the audit's answers. An auditor may have kept some by now, or submitted them all: these were filled in too. */
-export async function fillInAll(ctx: RunCtx, state: AuditState, answers: readonly Suggestion[]): Promise<AuditState> {
-  return { ...state, filled: Math.max(state.filled, await fillIn(ctx, state.proven, answers)) }
 }
 
 /** Stores the item's answer. A try whose reply got lost on the way may have stored it already, or half of it: it is looked for before the next one. */

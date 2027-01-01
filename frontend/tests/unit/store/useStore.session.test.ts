@@ -105,7 +105,7 @@ describe('applyServerAnswer', () => {
     expect(after['p1__i2']).toBe(other)
   })
 
-  it('puts the result on every row of the item, the findings on mine, and shows my row', () => {
+  it('changes only my answer and leaves the one of another auditor alone', () => {
     const mine = entry({ status: 'compliant', findings: 'mine' })
     const theirs = entry({ id: 'r9', auditorId: 'u2', status: 'non_compliant', findings: 'theirs' })
     useStore.setState({
@@ -116,10 +116,10 @@ describe('applyServerAnswer', () => {
     useStore.getState().applyServerAnswer('p1', 'i1', { status: 'partially', findings: 'decided' })
     const rows = useStore.getState().allResponses['p1__i1']
     expect(rows).toHaveLength(2)
-    expect(rows.every((r) => r.status === 'partially')).toBe(true)
-    expect(rows.find((r) => r.auditorId === 'u1')?.findings).toBe('decided')
-    expect(rows.find((r) => r.auditorId === 'u2')?.findings).toBe('theirs')
-    expect(useStore.getState().responses['p1__i1']).toMatchObject({ id: 'r1', status: 'partially', findings: 'decided' })
+    expect(rows.find((r) => r.auditorId === 'u1')).toMatchObject({ status: 'partially', findings: 'decided' })
+    expect(rows.find((r) => r.auditorId === 'u2')).toEqual(theirs)
+    // The two differ, so the item shows as one to settle.
+    expect(useStore.getState().responses['p1__i1'].status).toBe('needs_review')
   })
 
   it('adds my row when only other auditors had answered', () => {
@@ -127,7 +127,7 @@ describe('applyServerAnswer', () => {
     useStore.setState({ currentUserId: 'u1', allResponses: { p1__i1: [theirs] }, responses: { p1__i1: theirs } })
     useStore.getState().applyServerAnswer('p1', 'i1', { status: 'non_compliant', findings: null })
     const rows = useStore.getState().allResponses['p1__i1']
-    expect(rows.map((r) => [r.auditorId, r.status])).toEqual([['u1', 'non_compliant'], ['u2', 'non_compliant']])
-    expect(useStore.getState().responses['p1__i1'].status).toBe('non_compliant')
+    expect(rows.map((r) => [r.auditorId, r.status])).toEqual([['u1', 'non_compliant'], ['u2', 'compliant']])
+    expect(useStore.getState().responses['p1__i1'].status).toBe('needs_review')
   })
 })

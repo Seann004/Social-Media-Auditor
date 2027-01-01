@@ -325,7 +325,7 @@ export interface Judgement {
   verifiedAnswer: boolean
   /** Any answer, a "partially" too, with at least one quote found in a passage sent, and not doubted by the second check. */
   backed: boolean
-  /** Whether the answer may be filled in without a person (see isProvenAnswer). */
+  /** Whether a second check agreed and nothing about the answer is marked (see isProvenAnswer). */
   proven: boolean
   /** From the saved pages only: the quotes that were found, with their page. */
   proof?: readonly { pageId: string; text: string }[]

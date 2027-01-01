@@ -430,7 +430,7 @@ describe('the end of an audit', () => {
     expect(w.judgedItems()).toEqual(['activity'])
     expect(await w.answers(run)).toEqual({ activity: 'yes', posts: 'no', family: 'yes' })
     expect((await w.suggestionOf(run, 'posts'))?.originSuggestionId).toBe((await w.suggestionOf(earlier, 'posts'))?.id)
-    expect(w.notices()[0].body).toBe('The AI answered 1 of 1 item. 1 answer is filled in, for an auditor to keep or change.')
+    expect(w.notices()[0].body).toBe('The AI suggested an answer for 1 of 1 item. An auditor accepts or changes each one.')
   })
 
   it('marks an answer as accepted that an auditor had given already, but never one of its copies', async () => {
@@ -453,8 +453,8 @@ describe('the end of an audit', () => {
     expect(w.notices()).toEqual(
       told.map((to) =>
         stoppedBy === null
-          ? { to, title: 'The AI audit of An audit is finished', body: 'The AI answered 2 of 2 items. 2 answers are filled in, for an auditor to keep or change.' }
-          : { to, title: 'The AI audit of An audit has ended', body: 'The AI answered 0 of 2 items. Stopped; 2 items not checked.' },
+          ? { to, title: 'The AI audit of An audit is finished', body: 'The AI suggested an answer for 2 of 2 items. An auditor accepts or changes each one.' }
+          : { to, title: 'The AI audit of An audit has ended', body: 'The AI suggested an answer for 0 of 2 items. Stopped; 2 items not checked.' },
       ),
     )
   })

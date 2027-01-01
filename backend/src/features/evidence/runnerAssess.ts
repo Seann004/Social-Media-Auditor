@@ -183,7 +183,7 @@ export function hasVerifiedAnswer(round: Round, itemId: string): boolean {
 
 /**
  * Whether the round's answer to the item is proven: a "yes" or "no" that a second check agreed with, and that would be stored without
- * a single mark (one without a quote, or with a quote that wasn't found, is marked). Only such an answer may be filled in without a person.
+ * a single mark (one without a quote, or with a quote that wasn't found, is marked).
  */
 export function isProvenAnswer(round: Round, batch: BatchContext, itemId: string): boolean {
   const answer = yesOrNoOf(round, itemId)

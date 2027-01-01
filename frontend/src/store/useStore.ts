@@ -357,7 +357,6 @@ export const useStore = create<StoreState>()(
       const kept = standing?.filledByAi && standing.status === answer.status ? takenOver(standing, currentUserId) : undefined
       const mine = standing?.filledByAi ? kept : standing
       const shown = state.responses[key]
-      // The server puts the result on every auditor's row of the item; the findings it returns are the deciding auditor's.
       const base: AuditResponse | undefined = mine ?? (existingRows.length === 0 ? shown : undefined)
       const myRow: AuditResponse = base
         ? { ...base, status: answer.status, findings: answer.findings ?? base.findings }
@@ -370,10 +369,8 @@ export const useStore = create<StoreState>()(
             auditorId: currentUserId,
             updatedAt: new Date().toISOString().split('T')[0],
           }
-      const others = othersThan(existingRows, currentUserId)
-        .map((r) => ({ ...r, status: answer.status }))
       // Mine first, so that it is the row shown when the dates tie.
-      const rows = [myRow, ...others]
+      const rows = [myRow, ...othersThan(existingRows, currentUserId)]
       const reconciled = reconcileResponse(rows, state.resolutions[key]?.status) ?? myRow
       return {
         allResponses: { ...state.allResponses, [key]: rows },

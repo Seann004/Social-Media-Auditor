@@ -14,7 +14,6 @@ import type { RunnerDeps } from '../../src/features/evidence/runnerShared.js'
 import { createRunKeeper } from '../../src/features/evidence/runResume.js'
 import type { EvidenceRun, SuggestedResult, Suggestion } from '../../src/features/evidence/types.js'
 import { createNotifier } from '../../src/features/notifications/notifier.js'
-import { createAnswerBook, type AnswerBook } from './answerBook.js'
 import { createMemoryNotifications } from '../helpers/memoryNotifications.js'
 import { createAppRunKit, type AppRunKit } from './appRunWorld.js'
 import { PROJECT_ID, startAppWorld, type AppWorld, type AppWorldOptions } from './appWorld.js'
@@ -135,8 +134,6 @@ export interface AuditWorld {
   world: AppWorld
   kit: AppRunKit
   submission: { current: string | null }
-  /** The project's answers, held as the audit tables hold them. */
-  book: AnswerBook
   /** Where the AI is sure that an item shows, by item id. An item without an entry gets no answer. */
   kinds: { current: Record<string, Pick<ItemKindAnswer, 'kind'> & Partial<ItemKindAnswer>> }
   sortItems: Mock<typeof classifyItemKinds>
@@ -190,10 +187,6 @@ export async function createAuditWorld({ items = SIX_ITEMS, connected = ['teen']
 
   const submission: AuditWorld['submission'] = { current: 'not_submitted' }
   audit.getSubmissionStatus = (async () => submission.current) as typeof audit.getSubmissionStatus
-  const book = createAnswerBook(repo, HEAD)
-  audit.listAnswers = async (id) => [...audit.answers, ...(await book.listAnswers(id))]
-  audit.fillAnswer = async (input) => !audit.answers.some((a) => a.itemId === input.itemId) && book.fillAnswer(input)
-  audit.withdrawFill = (input) => book.withdrawFill(input)
   kit.judge.current = judgedByProof
   kit.scripts.family = lookAt(PROOF.family.at)
   kit.scripts.limit = lookAt(PROOF.limit.at)
@@ -279,7 +272,6 @@ export async function createAuditWorld({ items = SIX_ITEMS, connected = ['teen']
     world,
     kit,
     submission,
-    book,
     kinds,
     sortItems,
     verifyClaim,

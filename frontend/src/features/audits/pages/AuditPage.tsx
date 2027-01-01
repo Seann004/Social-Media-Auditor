@@ -506,7 +506,7 @@ function AuditPageContent() {
     return () => { cancelled = true }
   }, [id, selectedCategory, checklistItems])
 
-  // A whole-checklist audit fills answers in while it runs. Each time its results are read, the answers are too.
+  // An older server still fills answers in while an audit runs: each time its results are read, the answers are too.
   const reloadAnswers = useStore((s) => s.reloadAnswers)
   const isWholeAudit = aiEvidence.run?.kind === 'audit'
   useEffect(() => {
