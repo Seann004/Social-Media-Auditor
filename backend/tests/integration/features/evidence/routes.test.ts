@@ -25,9 +25,9 @@ interface Endpoint {
 const BOTH: Who[] = ['head', 'auditor']
 const ENDPOINTS: Endpoint[] = [
   { name: 'list sources', method: 'get', path: () => `/api/projects/${P1}/evidence-sources`, ok: 200, allowed: BOTH },
-  { name: 'save sources', method: 'post', path: () => `/api/projects/${P1}/evidence-sources`, body: { startUrls: ['https://example.com/'] }, ok: 200, allowed: BOTH },
-  { name: 'start a run', method: 'post', path: () => `/api/projects/${P1}/evidence-runs`, ok: 202, allowed: BOTH },
-  { name: 're-assess', method: 'post', path: (s) => `/api/projects/${P1}/evidence-runs/${s.runId}/reassess`, body: {}, ok: 202, allowed: BOTH },
+  { name: 'save sources', method: 'post', path: () => `/api/projects/${P1}/evidence-sources`, body: { startUrls: ['https://example.com/'] }, ok: 200, allowed: ['auditor'] },
+  { name: 'start a run', method: 'post', path: () => `/api/projects/${P1}/evidence-runs`, ok: 202, allowed: ['auditor'] },
+  { name: 're-assess', method: 'post', path: (s) => `/api/projects/${P1}/evidence-runs/${s.runId}/reassess`, body: {}, ok: 202, allowed: ['auditor'] },
   { name: 'latest run', method: 'get', path: () => `/api/projects/${P1}/evidence-runs/latest`, ok: 200, allowed: BOTH },
   { name: 'suggestions', method: 'get', path: () => `/api/projects/${P1}/ai-suggestions`, ok: 200, allowed: BOTH },
   { name: 'permission', method: 'put', path: () => `/api/projects/${P1}/evidence-permission`, body: { granted: true, note: 'Email from the platform' }, ok: 200, allowed: ['head'] },
@@ -184,7 +184,7 @@ describe('validation', () => {
     const { world } = await setup()
     const res = await request(world.app)
       .post(`/api/projects/${P1}/evidence-sources`)
-      .set(world.auth(USERS.head))
+      .set(world.auth(USERS.auditor))
       .send({ startUrls: [' https://example.com/a ', 'https://www.example.com/b'] })
     expect(res.status).toBe(200)
     expect(res.body.source.startUrls).toEqual(['https://example.com/a', 'https://www.example.com/b'])

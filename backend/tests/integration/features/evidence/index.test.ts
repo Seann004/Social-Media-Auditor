@@ -107,13 +107,6 @@ describe('createEvidenceModule', () => {
     expect(res.body.error).toBe(NOT_CONFIGURED_MESSAGE)
   })
 
-  it('answers 503 on the price of an audit for a new project too', async () => {
-    const app = express()
-    app.use('/api', ...createEvidenceModule({ ...CONFIGURED, JWT_SECRET: 'short' }, { admin }).routers)
-    const res = await request(app).get('/api/evidence/audit-offer?platform=Example&items=3')
-    expect([res.status, res.body.error]).toEqual([503, NOT_CONFIGURED_MESSAGE])
-  })
-
   it('is off when the service client cannot be built', () => {
     const m = createEvidenceModule(CONFIGURED, { admin: () => null })
     expect(m.routers).toHaveLength(1)

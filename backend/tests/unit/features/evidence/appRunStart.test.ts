@@ -212,7 +212,7 @@ describe('startAppRun', () => {
 
   it('refuses when every account needs reconnecting, and starts while one of them does not', async () => {
     await appRepo.updateTestAccount('acc-teen', { connection: 'needs_reconnect' })
-    const error = 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.'
+    const error = 'Every test account needs reconnecting. Ask the head auditor to reconnect one, then start the check again.'
     expect(await startAppRun(deps, PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
     await appRepo.addTestAccount({ id: 'acc-adult', projectId: PROJECT, label: 'Adult 30', ageGroup: 'adult', age: 30, loginName: 'adult.login@example.test', handles: [], passwordCiphertext: 'cipher', createdBy: null })
     expect((await startAppRun(deps, PROJECT, 'u1', ['i1'])).ok).toBe(true)
@@ -269,7 +269,7 @@ describe("startAppRun with another project's accounts", () => {
   it('says where to reconnect them when every one needs it', async () => {
     await appRepo.linkAppSource(NEW_PROJECT, (await appRepo.getAppSource(PROJECT))!, 'u1')
     await appRepo.updateTestAccount('acc-teen', { connection: 'needs_reconnect' })
-    const error = 'Every test account needs reconnecting. Press Reconnect in the project they belong to, then start the check again.'
+    const error = 'Every test account needs reconnecting. Ask the head auditor to reconnect one in the project they belong to, then start the check again.'
     expect(await startAppRun(deps, NEW_PROJECT, 'u1', ['i1'])).toEqual({ ok: false, status: 409, error })
   })
 })

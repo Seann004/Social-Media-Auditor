@@ -79,25 +79,39 @@ export function createProjectLock(): (projectId: string) => (() => void) | null 
 /** The signed-in user, as requireSession left it. */
 export const sessionOf = (res: Response): { userId: string; role: string } => res.locals.session
 
+/** Who sets the AI up: the address, the repository and the test accounts. They review the audit, so they don't run it. */
+export const SET_UP: readonly ProjectAccess[] = ['head_auditor']
+/** Who runs the AI and decides on its answers. */
+export const RUN: readonly ProjectAccess[] = ['auditor']
+/** Who sees the set-up, the runs and their answers. */
+export const VIEW: readonly ProjectAccess[] = ['head_auditor', 'auditor']
+
+const NO_ACCESS = 'You do not have access to this project.'
+export const ONLY_HEAD_SETS_UP = 'Only the head auditor of this project can change the AI set-up.'
+export const ONLY_AUDITOR_RUNS = 'Only an auditor on this project can run AI checks.'
+
 export interface ProjectGate {
-  /** The caller's access to a project, checked against the allowed values. Answers 403 itself when it fails. */
-  authorise(res: Response, projectId: string, allowed: readonly ProjectAccess[]): Promise<boolean>
+  /**
+   * The caller's access to a project, checked against the allowed values. Answers 403 itself when it fails: with `refusal`
+   * for someone who is on the project in another role. Anyone else isn't told more than that they have no access.
+   */
+  authorise(res: Response, projectId: string, allowed: readonly ProjectAccess[], refusal?: string): Promise<boolean>
   /** Middleware for routes with the project in `:id`. */
-  onProject(allowed: readonly ProjectAccess[]): RequestHandler
+  onProject(allowed: readonly ProjectAccess[], refusal?: string): RequestHandler
 }
 
 export function projectGate(audit: Pick<AuditData, 'getProjectAccess'>): ProjectGate {
-  async function authorise(res: Response, projectId: string, allowed: readonly ProjectAccess[]): Promise<boolean> {
+  async function authorise(res: Response, projectId: string, allowed: readonly ProjectAccess[], refusal = NO_ACCESS): Promise<boolean> {
     const { userId, role } = sessionOf(res)
     const access = await audit.getProjectAccess(projectId, userId, role)
     if (isAllowed(access, allowed)) return true
-    res.status(403).json({ error: 'You do not have access to this project.' })
+    fail(res, 403, access === null ? NO_ACCESS : refusal)
     return false
   }
 
-  const onProject = (allowed: readonly ProjectAccess[]): RequestHandler =>
+  const onProject = (allowed: readonly ProjectAccess[], refusal?: string): RequestHandler =>
     route(async (req, res, next) => {
-      if (await authorise(res, req.params.id, allowed)) next()
+      if (await authorise(res, req.params.id, allowed, refusal)) next()
     })
 
   return { authorise, onProject }

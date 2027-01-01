@@ -5,7 +5,7 @@
 import express, { Router, type Response } from 'express'
 import { z } from 'zod'
 import { requireSession, type Sessions } from '../auth/session.js'
-import type { AuditData, ProjectAccess } from './auditData.js'
+import type { AuditData } from './auditData.js'
 import { API_REQUESTS_PER_MINUTE, MAX_BODY_SIZE, MAX_ROUTE_PARAM_LENGTH, MAX_URL_LENGTH, ROUTE_ID_PATTERN } from './config.js'
 import type { RunQueue } from './queue.js'
 import { isValidBranch, parseRepoUrl } from './repoAddress.js'
@@ -13,7 +13,7 @@ import type { RepoRepository } from './repoRepository.js'
 import { startRepoRun } from './repoRunStart.js'
 import { toCodePieceView, toRepoSourceView, type CodePieceView } from './repoViews.js'
 import type { EvidenceRepository } from './repository.js'
-import { jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
+import { ONLY_AUDITOR_RUNS, ONLY_HEAD_SETS_UP, RUN, SET_UP, VIEW, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
 import type { RunStartDeps, StartOutcome } from './runStart.js'
 import { toRunView } from './views.js'
 
@@ -41,7 +41,6 @@ const NO_CODE = 'This suggestion has no code from a repository.'
 /** Far above the per-run item limit, which startRepoRun answers with its own sentence. */
 const MAX_ITEM_IDS_IN_BODY = 100
 
-const BOTH: readonly ProjectAccess[] = ['head_auditor', 'auditor']
 
 const repoSourceBody = z.object({
   repoUrl: z.string().trim().min(1).max(MAX_URL_LENGTH),
@@ -71,7 +70,7 @@ export function createRepoRouter(deps: RepoRouterDeps): Router {
   router.get(
     '/projects/:id/repo-source',
     ...common,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       const source = await repoRepo.getRepoSource(req.params.id)
       res.json({ repo: source ? toRepoSourceView(source) : null })
@@ -82,7 +81,7 @@ export function createRepoRouter(deps: RepoRouterDeps): Router {
     '/projects/:id/repo-source',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const body = repoSourceBody.safeParse(req.body)
       if (!body.success) return fail(res, 400, BAD_ADDRESS)
@@ -103,7 +102,7 @@ export function createRepoRouter(deps: RepoRouterDeps): Router {
     '/projects/:id/repo-runs',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       if (!deps.aiConfigured) return fail(res, 503, AI_NOT_CONFIGURED)
       const body = repoRunBody.safeParse(req.body)
@@ -118,7 +117,7 @@ export function createRepoRouter(deps: RepoRouterDeps): Router {
     route(async (req, res) => {
       const suggestion = await repo.getSuggestion(req.params.id)
       if (!suggestion) return fail(res, 404, 'Not found')
-      if (!(await authorise(res, suggestion.projectId, BOTH))) return
+      if (!(await authorise(res, suggestion.projectId, VIEW))) return
       // A copy carried forward shows the code of the run that first assessed it.
       const origin = suggestion.originSuggestionId ? await repo.getSuggestion(suggestion.originSuggestionId) : suggestion
       if (!origin || origin.source !== 'repo') return fail(res, 404, NO_CODE)

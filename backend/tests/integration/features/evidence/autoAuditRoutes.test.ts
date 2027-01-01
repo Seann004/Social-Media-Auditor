@@ -10,7 +10,7 @@ import { finishedSaving, savePages, saveSweep } from '../../../fixtures/savedScr
 /** Starting, stopping and pricing an audit of the whole checklist, over the server's real addresses. Nothing here opens a browser. */
 const LOGIN = 'teen.login@example.test'
 const APP_URL = 'https://example.com/start'
-const CONNECT_FIRST = 'Connect a test account first.'
+const CONNECT_FIRST = 'Ask the head auditor to connect a test account first.'
 const DAY_MS = 86_400_000
 
 let world: World
@@ -18,8 +18,7 @@ const as = (user: keyof typeof USERS) => world.auth(USERS[user])
 const at = (path: string, project = P1): string => `/api/projects/${project}/${path}`
 const start = (body: object = {}, project = P1) => request(world.app).post(at('audits', project)).set(as('auditor')).send(body)
 const stop = (runId: string, project = P1) => request(world.app).post(at(`audits/${runId}/stop`, project)).set(as('auditor')).send({})
-const offer = async (project = P1) => (await request(world.app).get(at('audit-offer', project)).set(as('head'))).body
-const offerForNew = (query: string, user: keyof typeof USERS = 'head') => request(world.app).get(`/api/evidence/audit-offer?${query}`).set(as(user))
+const offer = async (project = P1) => (await request(world.app).get(at('audit-offer', project)).set(as('auditor'))).body
 const queuedKinds = (): Promise<string[]> => Promise.all(world.enqueued.map(async (id) => (await world.repo.getRun(id))?.kind ?? 'gone'))
 
 async function open(options: WorldOptions = {}): Promise<void> {
@@ -92,7 +91,7 @@ describe('starting an audit', () => {
 
   it("uses the accounts of the head auditor's other project, and keeps using them", async () => {
     await account()
-    const res = await request(world.app).post(at('audits', P3)).set(as('head')).send({})
+    const res = await request(world.app).post(at('audits', P3)).set(as('auditorP3')).send({})
     expect(res.status).toBe(202)
     expect((await world.appRepo.getAppSource(P3))?.sharedFromProjectId).toBe(P1)
     expect(JSON.stringify(res.body)).not.toContain(LOGIN)
@@ -142,7 +141,7 @@ describe('starting an audit', () => {
     const real = world.audit.listChecklistItems.bind(world.audit)
     let borrower: request.Response | null = null
     world.audit.listChecklistItems = async (id) => {
-      if (id === P1) borrower ??= await request(world.app).post(at('audits', P3)).set(as('head')).send({})
+      if (id === P1) borrower ??= await request(world.app).post(at('audits', P3)).set(as('auditorP3')).send({})
       return real(id)
     }
     expect((await start()).status).toBe(202)
@@ -236,7 +235,7 @@ describe('stopping an audit', () => {
 describe('what an audit would cost', () => {
   it('is offered with its price and limit', async () => {
     await screens(await account())
-    expect(await offer()).toEqual({ ready: true, reason: null, items: 2, unfinished: 0, estimate: { low: 0, high: 1 }, limitUsd: 15, from: null })
+    expect(await offer()).toEqual({ ready: true, reason: null, items: 2, unfinished: 0, estimate: { low: 0, high: 1 }, limitUsd: 15 })
   })
 
   it.each([
@@ -255,36 +254,11 @@ describe('what an audit would cost', () => {
   })
 })
 
-describe('the offer for a project that does not exist yet', () => {
-  it('names the project the app is connected from, and the price', async () => {
-    await account()
-    const res = await offerForNew('platform=example&items=122')
-    expect(res.status).toBe(200)
-    expect(res.body).toEqual({ ready: true, reason: null, items: 122, unfinished: 0, estimate: { low: 5, high: 13 }, limitUsd: 15, from: 'Audit one' })
-    expect(JSON.stringify(res.body)).not.toContain(LOGIN)
-  })
-
-  it('is none for another app, for an account that was never connected, and without items', async () => {
-    await account({ connection: 'not_connected' })
-    expect((await offerForNew('platform=Example&items=10')).body).toMatchObject({ ready: false, reason: CONNECT_FIRST, from: null })
-    await world.appRepo.updateTestAccount(`acc-${P1}`, { connection: 'connected' })
-    expect((await offerForNew('platform=Elsewhere&items=10')).body).toMatchObject({ ready: false, from: null })
-    expect((await offerForNew('platform=Example&items=0')).body).toMatchObject({ ready: false, from: 'Audit one' })
-  })
-
-  it("never shows another head auditor's app", async () => {
-    await account({}, P2)
-    expect((await offerForNew('platform=Example&items=10')).body).toMatchObject({ ready: false, from: null })
-    expect((await offerForNew('platform=Example&items=10', 'headP2')).body).toMatchObject({ ready: true, from: 'Audit two' })
-  })
-
-  it('is for head auditors only, and needs a platform and a number of items', async () => {
-    await account()
-    expect((await offerForNew('platform=Example&items=10', 'auditor')).status).toBe(403)
-    for (const query of ['items=10', 'platform=Example', 'platform=Example&items=-1', 'platform=Example&items=ten', `platform=${'x'.repeat(300)}&items=1`]) {
-      expect((await offerForNew(query)).status).toBe(400)
-    }
-  })
+it('has no offer for a project that does not exist yet: a head auditor starts no audit by creating one', async () => {
+  await account()
+  for (const user of ['head', 'auditor'] as const) {
+    expect((await request(world.app).get('/api/evidence/audit-offer?platform=Example&items=2').set(as(user))).status).toBe(404)
+  }
 })
 
 describe('an audit on the page', () => {
@@ -369,10 +343,9 @@ describe('while audits of the whole checklist are off', () => {
   const OFF = 'Checking the whole checklist at once is switched off for now. Pick up to 5 items instead.'
   beforeEach(() => open({ autoDeps: { wholeAudit: false } }))
 
-  it('offers none, for a project and for a new one', async () => {
-    const mine = await request(world.app).get(at('audit-offer')).set(as('head'))
+  it('offers none', async () => {
+    const mine = await request(world.app).get(at('audit-offer')).set(as('auditor'))
     expect([mine.status, mine.body.error]).toEqual([404, OFF])
-    expect((await offerForNew('platform=Example&items=2')).status).toBe(404)
   })
 
   it('refuses to start one, even when everything is ready', async () => {

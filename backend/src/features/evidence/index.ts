@@ -117,7 +117,6 @@ const EVIDENCE_PATHS = [
   '/projects/:id/audits',
   '/projects/:id/audits/:runId/stop',
   '/projects/:id/audit-offer',
-  '/evidence/audit-offer',
   '/projects/:id/repo-source',
   '/projects/:id/repo-runs',
   '/suggestions/:id/code',

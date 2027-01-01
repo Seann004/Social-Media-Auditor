@@ -2,7 +2,7 @@ import express, { Router, type Response } from 'express'
 import { z } from 'zod'
 import { requireSession, type Sessions } from '../auth/session.js'
 import type { AppRepository } from './appRepository.js'
-import type { AuditData, ProjectAccess } from './auditData.js'
+import type { AuditData } from './auditData.js'
 import {
   API_REQUESTS_PER_MINUTE,
   MAX_BODY_SIZE,
@@ -19,7 +19,7 @@ import type { RunQueue } from './queue.js'
 import type { RepoRepository } from './repoRepository.js'
 import { repoSuggestionInfo, type RepoSuggestionInfo } from './repoSuggestionInfo.js'
 import type { EvidenceRepository, ScreenshotStore } from './repository.js'
-import { createProjectLock, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
+import { ONLY_AUDITOR_RUNS, RUN, SET_UP, VIEW, createProjectLock, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
 import { startReassess, startRun, sweepStaleRuns, type RunStartDeps, type StartOutcome } from './runStart.js'
 import type { CapturedPage, EvidenceRun, PageSummary, Suggestion } from './types.js'
 import type { UrlGuard } from './urlGuard.js'
@@ -50,9 +50,6 @@ export interface EvidenceRouterDeps {
   requestsPerMinute?: number
 }
 
-const BOTH: readonly ProjectAccess[] = ['head_auditor', 'auditor']
-const HEAD_ONLY: readonly ProjectAccess[] = ['head_auditor']
-const AUDITOR_ONLY: readonly ProjectAccess[] = ['auditor']
 
 const NOT_CONFIGURED = 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'
 
@@ -138,7 +135,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
   router.get(
     '/projects/:id/evidence-sources',
     ...common,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       const [source, permission] = await Promise.all([repo.getSource(req.params.id), repo.getPermission(req.params.id)])
       res.json({ source, permission })
@@ -149,7 +146,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     '/projects/:id/evidence-sources',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       const body = sourcesBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -174,7 +171,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     '/projects/:id/evidence-permission',
     ...common,
     json,
-    onProject(HEAD_ONLY),
+    onProject(SET_UP),
     route(async (req, res) => {
       const body = permissionBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -187,7 +184,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
   router.post(
     '/projects/:id/evidence-runs',
     ...common,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       if (!deps.aiConfigured) {
         res.status(503).json({ error: NOT_CONFIGURED })
@@ -201,7 +198,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     '/projects/:id/evidence-runs/:runId/reassess',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       if (!deps.aiConfigured) {
         res.status(503).json({ error: NOT_CONFIGURED })
@@ -216,7 +213,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
   router.get(
     '/projects/:id/evidence-runs/latest',
     ...common,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       // A lost run is failed here too, so the page that polls can offer a new run.
       await sweepStaleRuns(runDeps, req.params.id)
@@ -230,7 +227,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
   router.get(
     '/projects/:id/ai-suggestions',
     ...common,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       const { run, found } = await currentSuggestions(req.params.id)
       if (!run) {
@@ -258,7 +255,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
     route(async (req, res) => {
       const suggestion = await repo.getSuggestion(req.params.id)
       if (!suggestion) return notFound(res)
-      if (!(await authorise(res, suggestion.projectId, AUDITOR_ONLY))) return
+      if (!(await authorise(res, suggestion.projectId, RUN))) return
       const body = decisionBody.safeParse(req.body)
       if (!body.success) return invalid(res)
       await decide(res, suggestion, body.data)
@@ -286,7 +283,7 @@ export function createEvidenceRouter(deps: EvidenceRouterDeps): Router {
 
   async function signFor(res: Response, projectId: string | null, path: string | null): Promise<void> {
     if (projectId === null) return notFound(res)
-    if (!(await authorise(res, projectId, BOTH))) return
+    if (!(await authorise(res, projectId, VIEW))) return
     if (path === null) return notFound(res)
     res.json({ url: await deps.screenshots.signedUrl(path, VIEWING_LINK_SECONDS) })
   }

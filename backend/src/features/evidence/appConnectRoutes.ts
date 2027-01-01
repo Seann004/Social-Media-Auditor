@@ -15,11 +15,10 @@ import { createSignInStore, type SavedSignIn, type SavedSignInStore } from './ap
 import { INPUT_FAILED, isWindowInUse, openSignInWindow, signInWindowOf, WINDOW_GONE, WINDOW_OPEN, type SignInWindow } from './appSignInLive.js'
 import type { AppSource, TestAccount } from './appTypes.js'
 import { toTestAccountView } from './appViews.js'
-import type { ProjectAccess } from './auditData.js'
 import { activeRunsOf, collectAfterConnect } from './autoAuditStart.js'
 import { getBrowser } from './browser.js'
 import { logCaptureFailure } from './captureLog.js'
-import { fail, invalid, notFound, route, sessionOf, type ProjectGate } from './routeSupport.js'
+import { ONLY_HEAD_SETS_UP, SET_UP, fail, invalid, notFound, route, sessionOf, type ProjectGate } from './routeSupport.js'
 import { PROJECT_BUSY, type SweepDeps } from './runStart.js'
 import { redactUrl } from './secrets.js'
 import type { EvidenceRun } from './types.js'
@@ -32,7 +31,6 @@ const NEVER_CONNECTED = 'Connect this account first.'
 const NOT_OPENED = "The app's page couldn't be opened on this server. Try again in a few minutes."
 const NOT_SAVED = "The sign-in couldn't be saved. Press Check again."
 
-const BOTH: readonly ProjectAccess[] = ['head_auditor', 'auditor']
 const doneBody = z.object({ keep: z.literal(true).optional() }).strict()
 
 export interface ConnectRouteCtx {
@@ -138,7 +136,7 @@ export function addConnectRoutes(router: Router, ctx: ConnectRouteCtx): void {
   router.post(
     '/projects/:id/test-accounts/:accountId/check',
     ...common,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     needsKey,
     route(async (req, res) => {
       await withFreeAccount(res, req.params.id, req.params.accountId, async (free) => {
@@ -195,7 +193,7 @@ function addSignInWindowRoutes(
     '/projects/:id/test-accounts/:accountId/sign-in',
     ...live,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     needsKey,
     route(async (req, res) => openWindow(res, req.params.id, req.params.accountId)),
   )
@@ -203,7 +201,7 @@ function addSignInWindowRoutes(
   router.get(
     '/projects/:id/sign-in-windows/:windowId/picture',
     ...live,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const window = windowIn(res, req.params.id, req.params.windowId)
       if (!window) return
@@ -242,7 +240,7 @@ function addSignInWindowRoutes(
     '/projects/:id/sign-in-windows/:windowId/click',
     ...live,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const body = liveClickBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -254,7 +252,7 @@ function addSignInWindowRoutes(
     '/projects/:id/sign-in-windows/:windowId/keys',
     ...live,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const body = liveKeysBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -266,7 +264,7 @@ function addSignInWindowRoutes(
     '/projects/:id/sign-in-windows/:windowId/drag',
     ...live,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const body = liveDragBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -278,7 +276,7 @@ function addSignInWindowRoutes(
     '/projects/:id/sign-in-windows/:windowId/done',
     ...live,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const body = doneBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -291,7 +289,7 @@ function addSignInWindowRoutes(
   router.delete(
     '/projects/:id/sign-in-windows/:windowId',
     ...live,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const window = windowIn(res, req.params.id, req.params.windowId)
       if (!window) return

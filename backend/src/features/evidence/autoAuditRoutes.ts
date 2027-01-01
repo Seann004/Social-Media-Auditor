@@ -3,10 +3,10 @@ import express, { Router, type RequestHandler } from 'express'
 import { z } from 'zod'
 import { requireSession, type Sessions } from '../auth/session.js'
 import { APP_NOT_CONFIGURED } from './appRoutes.js'
-import type { AuditData, ProjectAccess } from './auditData.js'
-import { offerAudit, offerForNewProject, startAudit, stopAudit, type AutoAuditDeps } from './autoAuditStart.js'
+import type { AuditData } from './auditData.js'
+import { offerAudit, startAudit, stopAudit, type AutoAuditDeps } from './autoAuditStart.js'
 import { API_REQUESTS_PER_MINUTE, APP_MAX_ITEMS_PER_RUN, MAX_BODY_SIZE } from './config.js'
-import { fail, invalid, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
+import { ONLY_AUDITOR_RUNS, RUN, VIEW, fail, invalid, jsonErrorHandler, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
 import { NEEDS_CLAUDE } from './runStart.js'
 import { toRunView } from './views.js'
 
@@ -22,17 +22,8 @@ export interface AutoAuditRouterDeps extends Omit<AutoAuditDeps, 'audit'> {
 
 const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'
 const WHOLE_AUDIT_OFF = `Checking the whole checklist at once is switched off for now. Pick up to ${APP_MAX_ITEMS_PER_RUN} items instead.`
-const HEAD_AUDITORS_ONLY = 'Only a head auditor can create a project.'
-const BOTH: readonly ProjectAccess[] = ['head_auditor', 'auditor']
-/** More than any checklist has. */
-const MAX_ITEMS_ASKED = 10_000
-const MAX_PLATFORM_CHARS = 200
 
 const startBody = z.object({ scope: z.enum(['all', 'unfinished']).default('all') })
-const newProjectQuery = z.object({
-  platform: z.string().trim().min(1).max(MAX_PLATFORM_CHARS),
-  items: z.string().regex(/^\d{1,5}$/).transform(Number).pipe(z.number().max(MAX_ITEMS_ASKED)),
-})
 
 export function createAutoAuditRouter(deps: AutoAuditRouterDeps): Router {
   const router = Router()
@@ -53,24 +44,10 @@ export function createAutoAuditRouter(deps: AutoAuditRouterDeps): Router {
   router.get(
     '/projects/:id/audit-offer',
     ...common,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     isOffered(404),
     route(async (req, res) => {
       res.json(await offerAudit(deps, req.params.id, notSetUp))
-    }),
-  )
-
-  // For the page that creates a project: there is no project to be on yet, so only the asker's own ones are looked at.
-  router.get(
-    '/evidence/audit-offer',
-    ...common,
-    isOffered(404),
-    route(async (req, res) => {
-      const { userId, role } = sessionOf(res)
-      if (role !== 'head_auditor') return fail(res, 403, HEAD_AUDITORS_ONLY)
-      const query = newProjectQuery.safeParse(req.query)
-      if (!query.success) return invalid(res)
-      res.json(await offerForNewProject(deps, userId, query.data, notSetUp))
     }),
   )
 
@@ -78,7 +55,7 @@ export function createAutoAuditRouter(deps: AutoAuditRouterDeps): Router {
     '/projects/:id/audits',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     isOffered(409),
     needsSetUp,
     route(async (req, res) => {
@@ -93,7 +70,7 @@ export function createAutoAuditRouter(deps: AutoAuditRouterDeps): Router {
   router.post(
     '/projects/:id/audits/:runId/stop',
     ...common,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       const outcome = await stopAudit(deps, req.params.id, req.params.runId, sessionOf(res).userId)
       if (outcome.ok) res.status(202).json({})
