@@ -42,6 +42,8 @@ interface SetupProps {
   complete: boolean
   /** The one line shown while folded. */
   summary: ReactNode
+  /** False for an auditor, who sees the set-up and can't change it: nothing folds. */
+  canEdit?: boolean
   children: ReactNode
 }
 
@@ -49,11 +51,11 @@ interface SetupProps {
  * Step ② with a fold. It starts folded only when the set-up was already complete; finishing the
  * set-up while editing leaves it open, so a second account can still be added.
  */
-export function SetupStep({ complete, summary, children }: SetupProps) {
+export function SetupStep({ complete, summary, canEdit = true, children }: SetupProps) {
   const [editing, setEditing] = useState(() => !complete)
-  const open = editing || !complete
+  const open = !canEdit || editing || !complete
   const contentId = useId()
-  const toggle = complete ? (
+  const toggle = complete && canEdit ? (
     <button
       type="button"
       onClick={() => setEditing(!open)}

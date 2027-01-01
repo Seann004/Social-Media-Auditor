@@ -50,7 +50,7 @@ export function makeAudit(overrides: Partial<RunView> = {}, audit: Partial<Audit
 }
 
 export function makeAuditOffer(overrides: Partial<AuditOffer> = {}): AuditOffer {
-  return { ready: true, reason: null, items: 122, unfinished: 0, estimate: { low: 5, high: 13 }, limitUsd: 15, from: null, ...overrides }
+  return { ready: true, reason: null, items: 122, unfinished: 0, estimate: { low: 5, high: 13 }, limitUsd: 15, ...overrides }
 }
 
 export function makePage(overrides: Partial<PageView> = {}): PageView {

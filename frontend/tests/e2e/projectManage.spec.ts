@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
 import { AUDITOR, HEAD, type TestUser } from './stubApi'
-import { auditOffer, auditRun } from './auditStub'
 import {
   ADMIN,
   CORE_ITEMS,
@@ -188,38 +187,23 @@ async function addAuditorBySearch(page: Page, user: TestUser): Promise<void> {
 }
 
 for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
-  test(`a new project is audited automatically once the box is ticked, at ${device} width`, async ({ page }) => {
+  test(`a project can be created at ${device} width, with no automatic AI audit`, async ({ page }) => {
     await page.setViewportSize({ width, height: 812 })
     const stub = await installCoreStub(page, { project: 'none' })
-    const started: unknown[] = []
-    await page.route('**/api/evidence/audit-offer**', (route) => {
-      const platform = new URL(route.request().url()).searchParams.get('platform')
-      return json(route, platform === 'TikTok' ? auditOffer({ from: 'TikTok audit, first half of the year' }) : auditOffer({ ready: false, reason: 'Connect a test account first.' }))
-    })
-    await page.route(`**/api/projects/${NEW_PROJECT_ID}/audits`, (route) => {
-      started.push(route.request().postDataJSON())
-      return json(route, { run: auditRun() }, 202)
+    const auditCalls: string[] = []
+    page.on('request', (request) => {
+      if (/\/(audit-offer|audits)$/.test(new URL(request.url()).pathname)) auditCalls.push(request.url())
     })
     await seedCoreSession(page, HEAD)
     await page.goto('/projects/new')
     await page.getByLabel('Project Name').fill('Spring Teen Audit')
     await page.getByRole('button', { name: new RegExp(GUIDELINE.guidelineName) }).click()
     await page.getByRole('button', { name: /TikTok/ }).click()
-    const box = page.getByRole('checkbox', { name: 'Audit it automatically' })
-    await expect(box).not.toBeChecked()
-    const note = page.getByText('TikTok is connected (from "TikTok audit, first half of the year"). About $5–13, stops at $15.')
-    await expect(note).toBeVisible()
-    await box.check()
-    await note.scrollIntoViewIfNeeded()
+    await expect(page.getByRole('checkbox', { name: 'Audit it automatically' })).toHaveCount(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
-    if (process.env.E2E_SHOTS) {
-      await new Promise((done) => setTimeout(done, 500)) // let the entrance animation finish
-      await page.screenshot({ path: `${process.env.E2E_SHOTS}/create-ticked-${width}.png` })
-    }
     await page.getByRole('button', { name: 'Create Audit Project' }).click()
     await expect(page).toHaveURL(new RegExp(`/projects/${NEW_PROJECT_ID}$`))
-    expect(started).toEqual([{ scope: 'all' }])
-    await expect(page.getByText("its audit didn't start")).toHaveCount(0)
+    expect(auditCalls).toEqual([])
     expect(stub.violations).toEqual([])
   })
 }

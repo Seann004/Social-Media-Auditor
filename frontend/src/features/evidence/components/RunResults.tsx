@@ -1,7 +1,7 @@
 import { ArrowsClockwiseIcon as ArrowsClockwise } from '@phosphor-icons/react'
 import type { PickItem } from '../appState'
 import { isAudit } from '../auditState'
-import type { PageView, RunScope, RunSource, RunView } from '../types'
+import type { PageView, PanelMode, RunScope, RunSource, RunView } from '../types'
 import { isRunActive } from '../useItemRun'
 import AuditProgress from './AuditProgress'
 import { RunProgress, RunSummary } from './RunSummary'
@@ -14,6 +14,7 @@ const REASSESS_LABELS: Record<RunSource, { unfinished: string; all: string }> = 
 }
 
 interface Props {
+  mode: PanelMode
   /** The latest run of any status. */
   run: RunView | null
   pages: PageView[]
@@ -29,8 +30,8 @@ interface Props {
   onStopped(): void | Promise<void>
 }
 
-/** The top of the drawer: the run in progress, a failure, and the last result with Re-assess. */
-export default function RunResults({ run, pages, resultRun, suggestionCount, flaggedCount, items, locked, canReassess, onReassess, onStopped }: Props) {
+/** The top of the drawer: the run in progress, a failure, and the last result, which an auditor can re-assess. */
+export default function RunResults({ mode, run, pages, resultRun, suggestionCount, flaggedCount, items, locked, canReassess, onReassess, onStopped }: Props) {
   const running = run !== null && isRunActive(run)
   const failure = run && run.status === 'failed' && run.error ? run.error : null
   if (!running && !failure && !resultRun) return null
@@ -56,7 +57,7 @@ export default function RunResults({ run, pages, resultRun, suggestionCount, fla
             items={items}
           />
           {/* What an audit left is audited from the App section. */}
-          {!locked && !isAudit(resultRun) ? (
+          {mode === 'run' && !locked && !isAudit(resultRun) ? (
             // The pair wraps at drawer width: the plain button has no side padding so both start on one edge.
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <button

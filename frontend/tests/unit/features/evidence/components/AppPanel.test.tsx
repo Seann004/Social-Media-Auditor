@@ -65,7 +65,7 @@ const manyItems = [...Array.from({ length: 8 }, (_, i) => item(i + 1)), ...Array
 
 function Harness({ role = 'auditor', locked = false, items = manyItems }: { role?: UserRole; locked?: boolean; items?: ChecklistItem[] }) {
   const evidence = useEvidence('p1', { enabled: role !== 'admin' })
-  return <EvidencePanel projectId="p1" role={role} evidence={evidence} locked={locked} checklistItems={items} publicPagesEnabled />
+  return <EvidencePanel hasAuditor projectId="p1" role={role} evidence={evidence} locked={locked} checklistItems={items} publicPagesEnabled />
 }
 
 const account = (over: Partial<TestAccountView> = {}): TestAccountView => makeAccount({ handles: ['teen15'], ...over })
@@ -102,7 +102,7 @@ beforeEach(() => {
 
 /** The panel lives in a drawer: open it from the bar, as a user does. */
 async function openDrawer() {
-  await userEvent.click(await screen.findByRole('button', { name: 'Open AI evidence' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Open AI/ }))
 }
 
 async function renderOpen(ui: React.ReactElement) {
@@ -111,15 +111,15 @@ async function renderOpen(ui: React.ReactElement) {
   return view
 }
 
-/** Opens the drawer on the App source with its set-up unfolded (a complete set-up starts folded). */
+/** Opens the drawer on the App source: for a head auditor with the set-up unfolded (a complete one starts folded), for an auditor with the picker open. */
 async function openApp(user: ReturnType<typeof userEvent.setup>) {
   await openDrawer()
   await user.click(await screen.findByRole('radio', { name: /app \(test accounts\)/i }))
-  await waitFor(() => expect(screen.queryByLabelText(/app address/i) ?? screen.queryByRole('button', { name: 'Edit set-up' })).not.toBeNull())
-  const edit = screen.queryByRole('button', { name: 'Edit set-up' })
-  if (edit) await user.click(edit)
-  await screen.findByLabelText(/app address/i)
-  await user.click(screen.getByRole('button', { name: 'Check only some items' }))
+  const pick = () => screen.queryByRole('button', { name: 'Check only some items' })
+  const edit = () => screen.queryByRole('button', { name: 'Edit set-up' })
+  await waitFor(() => expect(screen.queryByLabelText(/app address/i) ?? edit() ?? pick()).not.toBeNull())
+  const next = edit() ?? pick()
+  if (next) await user.click(next)
 }
 
 describe('App source in the evidence panel', () => {
@@ -144,7 +144,7 @@ describe('App source in the evidence panel', () => {
   it('saves the app address and login domains and shows a server sentence on 400', async () => {
     const user = userEvent.setup()
     m.saveAppSource.mockResolvedValueOnce({ app: setup().app! })
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openApp(user)
     const address = screen.getByLabelText(/app address/i)
     const domains = screen.getByLabelText(/login domains/i)
@@ -165,7 +165,7 @@ describe('App source in the evidence panel', () => {
   it('confirms a saved app address near the button, and clears it when either field is edited', async () => {
     const user = userEvent.setup()
     m.saveAppSource.mockResolvedValue({ app: { appUrl: 'https://new.example', loginDomains: [], updatedAt: '2026-11-11T09:00:00.000Z' } })
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openApp(user)
     const address = screen.getByLabelText(/app address/i)
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
@@ -186,7 +186,7 @@ describe('App source in the evidence panel', () => {
   it('shows no confirmation when the save fails', async () => {
     const user = userEvent.setup()
     m.saveAppSource.mockRejectedValueOnce(new EvidenceApiError(400, 'That address points at a private network.'))
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openApp(user)
     await user.click(screen.getByRole('button', { name: /save app address/i }))
     expect(await screen.findByRole('alert')).toBeInTheDocument()
@@ -196,7 +196,7 @@ describe('App source in the evidence panel', () => {
   it('adds a test account; the password field is type password and is cleared after saving', async () => {
     const user = userEvent.setup()
     m.addTestAccount.mockResolvedValue({ account: account({ id: 'a2', label: 'Adult' }) })
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openApp(user)
     await user.click(screen.getByRole('button', { name: /add test account/i }))
     const password = screen.getByLabelText(/^password/i)
@@ -224,7 +224,7 @@ describe('App source in the evidence panel', () => {
     useStore.setState({ authToken: 'tok' })
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ account: account() }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
-    await renderOpen(<Harness />)
+    await renderOpen(<Harness role="head_auditor" />)
     await openApp(user)
     await user.click(await screen.findByRole('button', { name: /edit teen 15/i }))
     const password = screen.getByLabelText(/^password/i)
@@ -256,7 +256,7 @@ describe('App source in the evidence panel', () => {
   ])('can check a connection while %s: %j -> %s', async (_what, over, isAllowed) => {
     const user = userEvent.setup()
     m.getLatestRun.mockResolvedValue({ run: makeRun({ status: 'assessing', finishedAt: null, ...over }), pages: [] })
-    render(<Harness />)
+    render(<Harness role="head_auditor" />)
     await openApp(user)
     const check = screen.getByRole<HTMLButtonElement>('button', { name: 'Check again Teen 15' })
     await waitFor(() => expect(!check.disabled).toBe(isAllowed))
@@ -286,11 +286,11 @@ describe('App source in the evidence panel', () => {
     await user.click(await screen.findByRole('button', { name: 'Check only some items' }))
     const run = await screen.findByRole('button', { name: /run app check/i })
     expect(run).toBeDisabled()
-    expect(screen.getByText('Save the app address first.')).toBeInTheDocument()
+    expect(screen.getByText('Ask the head auditor to save the app address.')).toBeInTheDocument()
+    // The head auditor sets it up meanwhile: opening the drawer again shows it.
     m.getAppSetup.mockResolvedValue(setup())
-    m.saveAppSource.mockResolvedValue({ app: setup().app! })
-    await user.type(screen.getByLabelText(/app address/i), 'https://app.example')
-    await user.click(screen.getByRole('button', { name: /save app address/i }))
+    await user.click(screen.getByRole('button', { name: 'Close AI evidence' }))
+    await openDrawer()
     expect(await screen.findByText('Pick at least one item.')).toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: 'Item 2' }))
     await user.click(screen.getByRole('checkbox', { name: 'Item 9' }))
@@ -436,21 +436,29 @@ describe('App source in the evidence panel', () => {
     await user.click(await screen.findByRole('button', { name: 'Check only some items' }))
     expect(await screen.findByText("Checking inside the app isn't set up on the server yet.")).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /run app check/i })).toBeDisabled()
-    expect(screen.getByLabelText(/app address/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /remove teen 15/i })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /add test account/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /edit teen 15/i })).not.toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: /public pages/i }))
     await waitFor(() => expect(screen.getByLabelText(/website links/i)).toHaveValue('https://a.example/'))
     await user.click(screen.getByRole('button', { name: /^run assessment/i }))
     expect(m.startRun).toHaveBeenCalledWith('p1')
   })
 
-  it('Head Auditor can set up and run; the panel stays hidden for Admin', async () => {
+  it('without the server key a head auditor can save the address and remove accounts only', async () => {
+    const user = userEvent.setup()
+    m.getAppSetup.mockResolvedValue(setup({ secretKeyConfigured: false }))
+    render(<Harness role="head_auditor" />)
+    await openApp(user)
+    expect(await screen.findByLabelText(/app address/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /remove teen 15/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add test account/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /edit teen 15/i })).not.toBeInTheDocument()
+  })
+
+  it('a head auditor can set up, not run; the panel stays hidden for Admin', async () => {
     const user = userEvent.setup()
     const { unmount } = render(<Harness role="head_auditor" />)
     await openApp(user)
-    expect(screen.getByRole('button', { name: /run app check/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /save app address/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /run app check/i })).not.toBeInTheDocument()
     unmount()
     const admin = render(<Harness role="admin" />)
     expect(admin.container).toBeEmptyDOMElement()

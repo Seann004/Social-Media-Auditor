@@ -83,6 +83,28 @@ describe('CreateProjectPage access', () => {
 })
 
 describe('CreateProjectPage form', () => {
+  it('offers no automatic AI audit and starts none', async () => {
+    const offer = { ready: true, reason: null, items: 10, unfinished: 0, estimate: null, limitUsd: null, from: 'Other project' }
+    const fetchMock = vi.fn(async (_url: unknown, _init?: unknown) => new Response(JSON.stringify(offer), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      setup('head_auditor', { authToken: 'test-token' })
+      mount()
+      await user.type(screen.getByLabelText(/project name/i), 'Audit')
+      await user.click(screen.getByRole('button', { name: 'TikTok' }))
+      await user.click(screen.getByRole('button', { name: /EDPB Guidelines/ }))
+      // The price used to be asked for 300 ms after the last change.
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(screen.queryByRole('checkbox', { name: 'Audit it automatically' })).toBeNull()
+      await submit()
+      expect(await screen.findByText('Audit page')).toBeInTheDocument()
+      expect(fetchMock.mock.calls.filter(([url]) => /audit/.test(String(url)))).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+      useStore.setState({ authToken: null })
+    }
+  })
+
   it('lists only live, global guidelines with their sections and item counts', () => {
     setup()
     mount()

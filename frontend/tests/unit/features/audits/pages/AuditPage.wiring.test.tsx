@@ -95,11 +95,12 @@ describe('page wiring (should hold)', () => {
     await waitFor(() => expect(upsert).toHaveBeenCalledWith('p1', 'i2', 'u1', 'g1', 'compliant', ''))
     expect(post).not.toHaveBeenCalled()
   })
-  it('W1b says why the audit that was asked for with the project did not start, until there is a run', async () => {
+  it('W1b opens normally, without the old message about an audit that did not start', async () => {
     setup()
     vi.mocked(api.getLatestRun).mockResolvedValue({ run: null, pages: [] } as never)
     render(<MemoryRouter initialEntries={[{ pathname: '/audits/p1', state: { auditNotStarted: 'Busy.' } }]}><Routes><Route path="/audits/:id" element={<AuditPage />} /></Routes></MemoryRouter>)
-    expect(await screen.findByText("The project was created, but its audit didn't start. Busy.")).toBeInTheDocument()
+    expect(await screen.findByText('Item one')).toBeInTheDocument()
+    expect(screen.queryByText(/its audit didn't start/)).toBeNull()
   })
   it('W2 AI result click: accepted, findings box + photo count update, refresh once more', async () => {
     setup({ responses: { p1__i1: resp('non_compliant') } }); mount()
