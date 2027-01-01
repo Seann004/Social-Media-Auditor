@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findDocuments, rankDocuments, suggestDocument, type PageLink } from '../../../../src/features/guidelineTracking/documentLinks.js'
+import { findDocuments, isNewerByName, rankDocuments, suggestDocument, type PageLink } from '../../../../src/features/guidelineTracking/documentLinks.js'
 
 const PAGE = 'https://regulator.test/codes/child-safety'
 const V1 = 'https://regulator.test/files/2022-03/guidelines_on_dark_patterns_in_social_media_en.pdf'
@@ -105,5 +105,32 @@ describe('suggestDocument, between editions of one document', () => {
 
   it('suggests nothing when no name is alike', () => {
     expect(suggested([link('https://r.test/annual-report-v2.pdf')], 'Kids Code')).toBeUndefined()
+  })
+})
+
+describe('isNewerByName: a name that says it is a later edition', () => {
+  const at = (file: string, label: string, folder = '2024-01') => ({ url: `https://regulator.test/files/${folder}/${file}.pdf`, label })
+  const CODE_1 = at('child_safety_code', 'Child safety code, version 1.0')
+  const PLAIN = at('child_safety_code', 'Child safety code')
+  const EDPB_V1 = { url: 'https://www.edpb.europa.eu/system/files/2022-03/edpb_03-2022_guidelines_on_dark_patterns_in_social_media_platform_interfaces_en.pdf', label: 'Guidelines 3/2022 v1' }
+  const EDPB_V2 = { url: 'https://www.edpb.europa.eu/system/files/documents/2023-02/edpb_03-2022_guidelines_on_deceptive_design_patterns_in_social_media_platform_interfaces_v2_en_0.pdf', label: 'Guidelines 03/2022 - Version 2.0' }
+  const LETTER = { url: 'https://www.edpb.europa.eu/sites/default/files/webform/public_consultation_reply/Comments_on_03-2022_Guidelines_final.pdf', label: 'View feedback' }
+
+  it.each([
+    [true, 'a later version', at('code', 'Child safety code, version 2.0'), CODE_1],
+    [true, 'a later part of the version', at('code', 'Child safety code, version 1.1'), CODE_1],
+    [true, 'a second version when the tracked one names none', at('child_safety_code_v2', 'Child safety code'), PLAIN],
+    [false, 'a first version when the tracked one names none', at('child_safety_code_v1', 'Child safety code'), PLAIN],
+    [true, 'a later year', at('code', 'Child safety code 2026'), at('code', 'Child safety code 2023')],
+    [false, 'the same version', at('code_b', 'Child safety code, version 1.0'), CODE_1],
+    [false, 'an earlier version, also with a later year', at('code', 'Child safety code, version 1.0, 2026'), at('code', 'Child safety code, version 2.0, 2023')],
+    [false, 'only a later month in the address', at('child_safety_code_b', 'Child safety code', '2026-05'), PLAIN],
+    [false, 'a draft', at('code', 'Child safety code, version 2.0 draft'), CODE_1],
+    [false, 'another number', at('code', 'Guidelines 04/2024 on child safety, version 2.0'), at('code', 'Guidelines 03/2022 on child safety, version 1.0')],
+    [false, 'another topic', at('reporting', 'Annual transparency report, version 2.0'), CODE_1],
+    [true, 'the real second edition', EDPB_V2, EDPB_V1],
+    [false, 'a real letter about it', LETTER, EDPB_V1],
+  ])('is %s for %s', (expected, _, link, tracked) => {
+    expect(isNewerByName(link, tracked)).toBe(expected)
   })
 })

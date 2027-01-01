@@ -1,7 +1,7 @@
 import type { Notifier } from '../notifications/notifier.js'
 import type { NotificationRepository } from '../notifications/repository.js'
 import type { ChangeCounts, GuidelineVersion, TrackingRepository } from './repository.js'
-import type { Likeness } from './sameDocument.js'
+import { isRewritten, type Likeness } from './sameDocument.js'
 import type { FoundNews, Trouble } from './tracker.js'
 
 export interface FollowUp {
@@ -41,9 +41,10 @@ const SEEMS: Record<Likeness, string> = {
   unsure: 'it may be a new version or another document', different: 'it seems to be another document',
 }
 
-function bestText({ label, share, flag }: FoundNews['best'], isOnly: boolean): string {
+function bestText(best: FoundNews['best'], isOnly: boolean): string {
+  const { label, share, flag } = best
   if (flag === null) return `${isOnly ? '' : 'One of them, '}"${label}"${isOnly ? '' : ','} could not be read. Please look at it yourself.`
-  return `${isOnly ? 'It' : 'The most alike'} is "${label}": it has ${Math.round((share ?? 0) * 100)}% of the text of a saved version, so ${SEEMS[flag]}.`
+  return `${isOnly ? 'It' : 'The most alike'} is "${label}": it has ${Math.round((share ?? 0) * 100)}% of the text of a saved version, ${isRewritten(best) ? 'but its name fits a newer edition, so it may be a rewritten version' : `so ${SEEMS[flag]}`}.`
 }
 
 const lines = (...parts: string[]): string => parts.filter(Boolean).join('\n')

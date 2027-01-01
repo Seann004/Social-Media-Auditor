@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { compareDocuments } from './compare.js'
 import { plainText, readPdf, UnreadablePdfError } from './pdfText.js'
-import { moreAlike, sharesOf, wordsOf, type Shares } from './sameDocument.js'
+import { isSameLanguage, moreAlike, type Shares, sharesOf, wordsOf } from './sameDocument.js'
 import type { ChangeCounts, DocumentStore, GuidelineVersion, TrackingRepository } from './repository.js'
 import { TrackingError } from './trackingError.js'
 import type { Comparison, PdfText } from './types.js'
@@ -26,8 +26,8 @@ export interface NewDocument extends ReadDocument {
   placement: 'newest' | 'oldest'
 }
 
-/** How alike a document is to the most alike of some versions. */
-export type Measure = (document: ReadDocument) => Shares
+/** How alike a document is to the most alike of some versions, and whether it is in the language of any of them. */
+export type Measure = (document: ReadDocument) => Shares & { isSameLanguage: boolean }
 
 export interface VersionShelf {
   read(bytes: Buffer): Promise<ReadDocument>
@@ -133,7 +133,10 @@ export function createVersionShelf(deps: { repo: TrackingRepository; files: Docu
       for (const version of versions) saved.push(wordsOf(await textOf(version)))
       return (document) => {
         const own = wordsOf(document.text)
-        return saved.map((words) => sharesOf(words, own)).reduce(moreAlike, { share: 0, backShare: 0 })
+        return {
+          ...saved.map((words) => sharesOf(words, own)).reduce(moreAlike, { share: 0, backShare: 0 }),
+          isSameLanguage: saved.some((words) => isSameLanguage(words, own)),
+        }
       }
     },
 

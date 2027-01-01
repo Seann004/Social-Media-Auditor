@@ -34,8 +34,12 @@ const FOUND_FLAG: Readonly<Record<NonNullable<FoundPdf['flag']>, { label: string
   different: { label: 'Different document', badge: 'bg-slate-50 text-slate-600 ring-slate-200' },
 }
 
+/** As on the server: an unsure PDF with less of the text than this is only listed because its name fits a newer edition. */
+const REWRITTEN_BELOW = 0.15
+
 /** What a found PDF seems to be. */
-export function foundTone({ flag, problem }: Pick<FoundPdf, 'flag' | 'problem'>): { label: string; badge: string } {
+export function foundTone({ flag, problem, share, backShare }: Pick<FoundPdf, 'flag' | 'problem' | 'share' | 'backShare'>): { label: string; badge: string } {
+  if (flag === 'unsure' && Math.max(share ?? 0, backShare ?? 0) < REWRITTEN_BELOW) return { ...FOUND_FLAG.unsure, label: 'Maybe a rewritten version' }
   if (flag) return FOUND_FLAG[flag]
   return problem ? { label: 'Could not be read', badge: 'bg-rose-50 text-rose-700 ring-rose-200' } : { label: 'Not read yet', badge: 'bg-slate-50 text-slate-600 ring-slate-200' }
 }

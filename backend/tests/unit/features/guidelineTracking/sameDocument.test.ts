@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { readPdf } from '../../../../src/features/guidelineTracking/pdfText.js'
-import { isOlderEdition, judgeDocument, sharedShare } from '../../../../src/features/guidelineTracking/sameDocument.js'
+import { isOlderEdition, isRewritten, isSameLanguage, judgeDocument, sharedShare, sharesOf, wordsOf } from '../../../../src/features/guidelineTracking/sameDocument.js'
 import { buildPdf, textPage } from '../../../fixtures/simplePdf.js'
+import { REWRITTEN_RULES, RULES_IN_ROMANIAN } from '../../../fixtures/rewrittenRules.js'
 
 const read = (pages: string[][]) => readPdf(buildPdf(pages.map((lines) => textPage(lines))))
 
@@ -89,5 +90,41 @@ describe('isOlderEdition', () => {
     [false, 'nothing about its edition', link('code', 'Code')],
   ])('is %s for %s', (expected, _, other) => {
     expect(isOlderEdition(other, V2)).toBe(expected)
+  })
+})
+
+describe('isSameLanguage', () => {
+  const words = async (...lines: string[]) => wordsOf(await read([lines]))
+
+  it('knows the same language in other sentences', async () => {
+    const [saved, rewritten] = [await words(...GUIDELINE), await words(...REWRITTEN_RULES)]
+    expect(sharesOf(saved, rewritten).share).toBeLessThan(0.15)
+    expect(isSameLanguage(saved, rewritten)).toBe(true)
+  })
+  it('knows a translation', async () => {
+    expect(isSameLanguage(await words(...GUIDELINE), await words(...RULES_IN_ROMANIAN))).toBe(false)
+  })
+  it('says no when there is no text', () => {
+    expect(isSameLanguage([], ['the'])).toBe(false)
+    expect(isSameLanguage(['the'], [])).toBe(false)
+  })
+})
+
+describe('a PDF that may be a rewritten edition', () => {
+  const judge = (share: number, backShare: number, mayBeRewritten: boolean) => judgeDocument({ share, backShare, isOlder: false, mayBeRewritten })
+
+  it('is not called another document when its name fits', () => {
+    expect(judge(0.05, 0.05, true)).toBe('unsure')
+    expect(judge(0.05, 0.05, false)).toBe('different')
+  })
+  it('changes nothing from 15% on', () => {
+    expect([judge(0.15, 0, true), judge(0.3, 0.3, true), judge(0.9, 0.9, true), judge(0.9, 0.1, true)]).toEqual(['unsure', 'unsure', 'likely', 'part'])
+  })
+  it('is told apart from a PDF that is only unsure', () => {
+    expect(isRewritten({ flag: 'unsure', share: 0.14, backShare: 0.14 })).toBe(true)
+    expect(isRewritten({ flag: 'unsure', share: 0.15, backShare: 0 })).toBe(false)
+    expect(isRewritten({ flag: 'unsure', share: 0, backShare: 0.15 })).toBe(false)
+    expect(isRewritten({ flag: 'different', share: 0.05, backShare: 0.05 })).toBe(false)
+    expect(isRewritten({ flag: null, share: null, backShare: null })).toBe(false)
   })
 })

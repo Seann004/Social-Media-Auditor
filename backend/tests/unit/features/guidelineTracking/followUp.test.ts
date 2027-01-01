@@ -95,6 +95,14 @@ describe('new PDFs on a website', () => {
     await followUp.foundPdfs({ ...news, foundAt: '2026-12-21T08:00:00.000Z' })
     expect(told()).toHaveLength(4)
   })
+  it('says of a very different PDF with a fitting name that it may be a rewritten version', async () => {
+    await followUp.foundPdfs({ ...news, count: 1, best: { label: 'Code, version 3', share: 0.06, backShare: 0.05, flag: 'unsure' } })
+    expect(told()[0].body).toBe('It is "Code, version 3": it has 6% of the text of a saved version, but its name fits a newer edition, so it may be a rewritten version.\nOpen its Versions page and choose what to do with it.')
+  })
+  it('keeps its sentence for a PDF that is only unsure', async () => {
+    await followUp.foundPdfs({ ...news, count: 1, best: { label: 'Code, version 3', share: 0.3, backShare: 0.3, flag: 'unsure' } })
+    expect(told()[0].body).toContain('it has 30% of the text of a saved version, so it may be a new version or another document.')
+  })
   it('names a single PDF, also one that could not be read', async () => {
     await followUp.foundPdfs({ ...news, count: 1, best: { label: 'Scanned code', share: null, flag: null } })
     expect(told()[0]).toMatchObject({ title: 'New PDF found for Child Code', body: '"Scanned code" could not be read. Please look at it yourself.\nOpen its Versions page and choose what to do with it.' })
