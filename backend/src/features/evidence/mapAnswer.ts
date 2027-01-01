@@ -19,7 +19,7 @@ import { showsInApp, type ItemPlace } from './itemPlaceTypes.js'
 import { noteSent, OverBudgetError, questionCost } from './mapCost.js'
 import { LIMITS } from './fixedMeasures.js'
 import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture, withTitles } from './mapPrompt.js'
-import { decideResult, placeIsComplete, type Decision } from './resultRule.js'
+import { decideResult, findingOfParts, missingParts, placeIsComplete, type Decision } from './resultRule.js'
 import { draftQuotes, hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, storeRound, storeSuggestion, takeCloseUps, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { abortable, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { Passage } from './types.js'
@@ -304,7 +304,9 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     return unanswered(ctx, item, batch, UNREADABLE)
   }
 
-  const answer: Reply = { ...given, reply: { ...given.reply, reason: withTitles(given.reply.reason, book, memory.names) } }
+  const finding = findingOfParts(given.reply.finding, given.reply.parts)
+  const reason = withAddition(given.reply.reason, finding === 'partly_shown' ? missingParts(given.reply.parts) : undefined)
+  const answer: Reply = { ...given, reply: { ...given.reply, finding, reason: withTitles(reason, book, memory.names) } }
 
   const selected: Passage[] = [...book.passageOf.values()]
   const walked = stepsOfWalks(memory.screens.walks)

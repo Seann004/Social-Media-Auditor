@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AppMap, MapPage } from '../../../../src/features/evidence/appMap.js'
 import type { ItemPlace } from '../../../../src/features/evidence/itemPlaceTypes.js'
-import { decideResult, placeIsComplete, type DecisionInput, type PlaceState } from '../../../../src/features/evidence/resultRule.js'
+import { decideResult, findingOfParts, placeIsComplete, type DecisionInput, type PlaceState } from '../../../../src/features/evidence/resultRule.js'
 
 /** The fixed rule that turns what the AI found into one of the four results. No AI. */
 const WHOLE: PlaceState = { isComplete: true, missing: [] }
@@ -48,6 +48,24 @@ describe('the result', () => {
 
   it("is never made from silence when only the platform's word can answer the item", () => {
     expect(decideResult(input({ finding: 'not_found', hasProof: false, isPlatformWord: true })).result).toBeNull()
+  })
+})
+
+describe('what the parts of an item come to', () => {
+  const parts = (...shown: ('yes' | 'in_part' | 'no')[]) => shown.map((s, i) => ({ part: `part ${i + 1}`, shown: s }))
+
+  it.each([
+    ['every part is shown', parts('yes', 'yes'), 'shown'],
+    ['one of two parts is not shown', parts('yes', 'no'), 'partly_shown'],
+    ['its only part is shown for a narrower case', parts('in_part'), 'partly_shown'],
+    ['no part is shown', parts('no', 'no'), 'unclear'],
+    ['the AI named no parts', [], 'shown'],
+  ] as const)('is, of something called shown, when %s: %s', (_what, given, finding) => {
+    expect(findingOfParts('shown', given)).toBe(finding)
+  })
+
+  it.each(['partly_shown', 'opposite_shown', 'feature_absent', 'not_found', 'unclear'] as const)('leaves "%s" as it is', (finding) => {
+    expect(findingOfParts(finding, parts('yes', 'no'))).toBe(finding)
   })
 })
 

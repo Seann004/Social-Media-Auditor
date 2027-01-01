@@ -11,6 +11,29 @@ import type { SuggestedResult } from './types.js'
 export const FINDINGS = ['shown', 'partly_shown', 'opposite_shown', 'feature_absent', 'not_found', 'unclear'] as const
 export type Finding = (typeof FINDINGS)[number]
 
+/** How far the pages show one part of what an item asks: in part when only for a narrower case, or only something near it. */
+export const PART_SHOWN = ['yes', 'in_part', 'no'] as const
+
+export interface ItemPart {
+  /** The part, in a few words. */
+  part: string
+  shown: (typeof PART_SHOWN)[number]
+}
+
+/** What the parts of an item come to: something is only shown when every part of it is. Without parts the finding stands. */
+export function findingOfParts(finding: Finding, parts: readonly ItemPart[]): Finding {
+  if (finding !== 'shown' || parts.every((p) => p.shown === 'yes')) return finding
+  return parts.every((p) => p.shown === 'no') ? 'unclear' : 'partly_shown'
+}
+
+/** What is missing from an answer that is only partly a yes, or undefined when nothing is named. */
+export function missingParts(parts: readonly ItemPart[]): string | undefined {
+  const named = (shown: ItemPart['shown']): string => parts.flatMap((p) => (p.shown === shown && p.part.trim() !== '' ? [p.part.trim().replace(/[.?]+$/, '')] : [])).join('; ')
+  const [none, some] = [named('no'), named('in_part')]
+  const told = [...(none === '' ? [] : [`Not shown: ${none}.`]), ...(some === '' ? [] : [`Shown only in part: ${some}.`])]
+  return told.length === 0 ? undefined : told.join(' ')
+}
+
 /** What it means for the item when the app doesn't have what it is about: "Is live streaming off for teenagers?" is then a yes. */
 export const ABSENCE_MEANS = ['yes', 'no', 'not_applicable'] as const
 export type AbsenceMeans = (typeof ABSENCE_MEANS)[number]
