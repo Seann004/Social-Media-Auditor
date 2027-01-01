@@ -3,11 +3,11 @@ import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import type { AssessedItem, AssessInput } from '../../../../src/features/evidence/assess.js'
 import type { AppAction } from '../../../../src/features/evidence/appTypes.js'
 import type { EvidenceRun, Suggestion } from '../../../../src/features/evidence/types.js'
-import { createAppRunKit, judged, type AppRunKit } from '../../../fixtures/appRunWorld.js'
+import { APP_ITEMS, createAppRunKit, judged, type AppRunKit } from '../../../fixtures/appRunWorld.js'
 import { PROJECT_ID, startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { connectAccount } from '../../../fixtures/connectedAccounts.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
-import { finishedSaving, savePages } from '../../../fixtures/savedScreens.js'
+import { finishedSaving, saveHelpPage, savePages } from '../../../fixtures/savedScreens.js'
 
 /** A run answers every item from the saved pages and stores what it finds before it opens anything, so a server that stops loses little. */
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS * 3 })
@@ -143,6 +143,42 @@ describe('the order of a run', () => {
     const [stored] = await kit.suggestions(run.id)
     expect(stored?.suggestedResult).toBe('yes')
     expect(stored?.reason).toContain('Check this answer yourself.')
+  })
+
+  describe('an answer that only the platform states', () => {
+    const CLAIM = 'Teen accounts are always private here.'
+    const isClaim = (text: string): boolean => text === CLAIM
+    const inApp = { group: 'look', part: 'privacy', needs: [], measure: 'none', why: '', textHash: '' } as const
+    beforeEach(async () => {
+      kit = await createAppRunKit(world, APP_ITEMS.map((i) => ({ ...i, place: inApp })))
+      await connectAccount(world, kit.appRepo, world.teen)
+      saving = await finishedSaving(kit, { app: world.app, who: [world.teen] })
+      await savePages(kit, saving.id, world.teen, [{ at: `${world.social.url}/filters`, title: 'Filters', texts: [FILTERS] }])
+      await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/claim', title: 'Claim', texts: [CLAIM] })
+    })
+
+    it('is looked for in the app, after the items without any answer', async () => {
+      kit.judge.current = replying((input, id) => (id === 'i1' ? quoting(input, isClaim) : nothing(id)))
+      kit.scripts.i1 = [OPEN_APP]
+      kit.scripts.i2 = [OPEN_APP]
+      const run = await kit.run({ checkedItemIds: ['i1', 'i2'] })
+      expect([...new Set(kit.prompts.map((p) => p.item.id))]).toEqual(['i2', 'i1'])
+      expect(kit.prompts.find((p) => p.item.id === 'i1')?.isClaimed).toBe(true)
+      expect(kit.prompts.find((p) => p.item.id === 'i2')?.isClaimed).not.toBe(true)
+      const stored = (await kit.suggestions(run.id)).filter((s) => s.itemId === 'i1')
+      expect(stored).toHaveLength(1)
+      expect(stored[0]?.suggestedResult).toBe('yes')
+      expect(stored[0]?.flags.map((f) => f.type)).toContain('not_seen_in_app')
+    })
+
+    it('loses the mark once the app shows it', async () => {
+      kit.judge.current = replying((input) => (input.passages.some((p) => isAppText(p.text) && !isClaim(p.text)) ? quoting(input, (text) => isAppText(text) && !isClaim(text)) : quoting(input, isClaim)))
+      kit.scripts.i1 = [OPEN_APP]
+      const run = await kit.run({ checkedItemIds: ['i1'] })
+      const stored = await kit.suggestions(run.id)
+      expect(answersOf(stored)).toEqual([['i1', 'yes']])
+      expect(stored[0]?.flags.map((f) => f.type)).not.toContain('not_seen_in_app')
+    })
   })
 
   it('judges every answer again whose page turns out to have changed, not only the first', async () => {
