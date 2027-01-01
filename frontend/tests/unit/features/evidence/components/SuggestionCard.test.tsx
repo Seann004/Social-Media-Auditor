@@ -64,6 +64,22 @@ describe('SuggestionCard', () => {
     expect(getScreenshotUrl).toHaveBeenCalledWith('quote', 'q1')
   })
 
+  it('folds away to its heading, and opens again', async () => {
+    renderCard({ decision: makeDecision({ decision: 'overridden', finalResult: 'non_compliant', overrideReason: 'It is wrong' }), currentStatus: 'non_compliant' })
+    await userEvent.click(screen.getByRole('button', { name: 'Hide the AI suggestion', expanded: true }))
+    expect(screen.getByRole('region', { name: 'AI suggestion' })).toHaveTextContent(/AI suggestion Yes/)
+    expect(screen.queryByText(/We verify age at sign-up\./)).toBeNull()
+    expect(screen.queryByText('Reason: It is wrong')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Show the AI suggestion', expanded: false }))
+    expect(screen.getByText(/We verify age at sign-up\./)).toBeInTheDocument()
+  })
+
+  it('still tells a failed decision while it is folded', async () => {
+    renderCard({ error: 'Could not save.' })
+    await userEvent.click(screen.getByRole('button', { name: 'Hide the AI suggestion' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save.')
+  })
+
   it('shows "Needs human review" on a flagged suggestion', () => {
     renderCard({ suggestion: makeSuggestion({ flags: [{ type: 'low_confidence', reason: 'Low.' }] }) })
     expect(screen.getByText('Needs human review')).toBeInTheDocument()

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { InfoIcon as Info, RobotIcon as Robot } from '@phosphor-icons/react'
+import { useId, useState } from 'react'
+import { CaretDownIcon as CaretDown, InfoIcon as Info, RobotIcon as Robot } from '@phosphor-icons/react'
 import type { ChecklistItemStatus } from '../../../types'
 import { CANNOT_SHOW_NOTE, cannotShowReason } from '../cannotShow'
 import { isHttpUrl } from '../safeUrl'
@@ -125,6 +125,8 @@ export default function SuggestionCard({
   filledOn = null,
   onlyWord = false,
 }: SuggestionCardProps) {
+  const [isOpen, setIsOpen] = useState(true)
+  const bodyId = useId()
   const [replaying, setReplaying] = useState(false)
   const [showCode, setShowCode] = useState(false)
   const isRepo = suggestion.source === 'repo'
@@ -139,80 +141,97 @@ export default function SuggestionCard({
 
   return (
     <section aria-label="AI suggestion" className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Robot size={16} weight="fill" className="text-blue-600" aria-hidden="true" />
-        {suggested !== null ? (
-          <p className="text-sm text-slate-700">
-            <span className="text-xs font-semibold uppercase tracking-widest text-slate-400">AI suggestion</span>{' '}
-            <span className="font-semibold text-slate-900">{RESULT_LABEL[toAnswerStatus(suggested)]}</span>
-          </p>
-        ) : (
-          <p className="text-sm font-medium text-slate-700">{suggestion.source === 'app' ? "Couldn't check" : 'The AI could not suggest an answer'}</p>
-        )}
-        {suggestion.flags.length > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
-            <Robot size={12} weight="fill" aria-hidden="true" /> Needs human review
-          </span>
-        )}
-        {isPlatformsWord && <span className={SOURCE_CHIP}>Stated by the platform</span>}
-        {isFilled && <ProvenanceBadge decision={decision} currentStatus={currentStatus} filledOn={filledOn} />}
-        {note && <span className="text-xs text-slate-500">{note}</span>}
+      <div className="flex items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 py-0.5">
+          <Robot size={16} weight="fill" className="text-blue-600" aria-hidden="true" />
+          {suggested !== null ? (
+            <p className="text-sm text-slate-700">
+              <span className="text-xs font-semibold uppercase tracking-widest text-slate-400">AI suggestion</span>{' '}
+              <span className="font-semibold text-slate-900">{RESULT_LABEL[toAnswerStatus(suggested)]}</span>
+            </p>
+          ) : (
+            <p className="text-sm font-medium text-slate-700">{suggestion.source === 'app' ? "Couldn't check" : 'The AI could not suggest an answer'}</p>
+          )}
+          {suggestion.flags.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+              <Robot size={12} weight="fill" aria-hidden="true" /> Needs human review
+            </span>
+          )}
+          {isPlatformsWord && <span className={SOURCE_CHIP}>Stated by the platform</span>}
+          {isFilled && <ProvenanceBadge decision={decision} currentStatus={currentStatus} filledOn={filledOn} />}
+          {note && <span className="text-xs text-slate-500">{note}</span>}
+        </div>
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? bodyId : undefined}
+          aria-label={`${isOpen ? 'Hide' : 'Show'} the AI suggestion`}
+          onClick={() => setIsOpen((open) => !open)}
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          {isOpen ? 'Hide' : 'Show'}
+          <CaretDown size={12} weight="bold" aria-hidden="true" className={`transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        </button>
       </div>
 
-      {cannotShow && <CannotShowNote reason={cannotShow} />}
+      {isOpen && (
+        <div id={bodyId} className="space-y-2">
+          {cannotShow && <CannotShowNote reason={cannotShow} />}
 
-      <p className="text-sm text-slate-600">{suggestion.reason}</p>
+          <p className="text-sm text-slate-600">{suggestion.reason}</p>
 
-      {flags.length > 0 && (
-        <ul className="list-disc space-y-0.5 pl-5 text-xs text-blue-700">
-          {flags.map((flag, i) => (
-            <li key={`${flag.type}-${i}`}>
-              {FLAG_LABEL[flag.type] ? <span className="mr-1.5 rounded bg-blue-100 px-1.5 py-0.5 font-medium">{FLAG_LABEL[flag.type]}</span> : null}
-              {flag.reason}
-            </li>
-          ))}
-        </ul>
+          {flags.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-5 text-xs text-blue-700">
+              {flags.map((flag, i) => (
+                <li key={`${flag.type}-${i}`}>
+                  {FLAG_LABEL[flag.type] ? <span className="mr-1.5 rounded bg-blue-100 px-1.5 py-0.5 font-medium">{FLAG_LABEL[flag.type]}</span> : null}
+                  {flag.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {suggestion.quotes.length > 0 && (
+            <ul className="divide-y divide-slate-100">
+              {suggestion.quotes.map((quote) => (
+                <QuoteItem key={quote.id} quote={quote} isRepo={isRepo} />
+              ))}
+            </ul>
+          )}
+
+          {decided && decision && <DecisionNote decision={decision} />}
+
+          {isRepo && <p className="text-xs text-slate-500">{commitNote(suggestion.commitSha)}</p>}
+
+          {suggestion.source === 'app' && (
+            <div>
+              <button type="button" onClick={() => setReplaying(true)} className="rounded text-xs font-medium text-blue-600 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                Replay steps
+              </button>
+            </div>
+          )}
+          {isRepo && suggestion.hasCode && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={showCode}
+                onClick={() => setShowCode((open) => !open)}
+                className="rounded text-xs font-medium text-blue-600 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                Code found
+              </button>
+            </div>
+          )}
+          {isRepo && suggestion.hasCode && showCode && <CodeFound suggestionId={suggestion.id} />}
+          {replaying && <ReplaySteps suggestionId={suggestion.id} onClose={() => setReplaying(false)} />}
+        </div>
       )}
-
-      {suggestion.quotes.length > 0 && (
-        <ul className="divide-y divide-slate-100">
-          {suggestion.quotes.map((quote) => (
-            <QuoteItem key={quote.id} quote={quote} isRepo={isRepo} />
-          ))}
-        </ul>
-      )}
-
-      {decided && decision && <DecisionNote decision={decision} />}
 
       {error && (
         <p role="alert" className="text-sm text-rose-600">
           {error}
         </p>
       )}
-
-      {isRepo && <p className="text-xs text-slate-500">{commitNote(suggestion.commitSha)}</p>}
-
-      {suggestion.source === 'app' && (
-        <div>
-          <button type="button" onClick={() => setReplaying(true)} className="rounded text-xs font-medium text-blue-600 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
-            Replay steps
-          </button>
-        </div>
-      )}
-      {isRepo && suggestion.hasCode && (
-        <div>
-          <button
-            type="button"
-            aria-expanded={showCode}
-            onClick={() => setShowCode((open) => !open)}
-            className="rounded text-xs font-medium text-blue-600 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            Code found
-          </button>
-        </div>
-      )}
-      {isRepo && suggestion.hasCode && showCode && <CodeFound suggestionId={suggestion.id} />}
-      {replaying && <ReplaySteps suggestionId={suggestion.id} onClose={() => setReplaying(false)} />}
     </section>
   )
 }
