@@ -17,9 +17,11 @@ interface WebsiteRowProps {
 
 const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).host : url)
 
-function stateOf(overview: GuidelineOverview | undefined): { label: string; badge: string } {
+/** Null while the only news is a PDF that waits: that has its own label. */
+function stateOf(overview: GuidelineOverview | undefined): { label: string; badge: string } | null {
   if (overview?.unreviewed) return checkTone('new_version')
   if (overview?.lastStatus === 'failed') return checkTone('failed')
+  if (overview !== undefined && overview.waitingPdfs > 0) return null
   return { label: overview?.lastStatus ? 'Up to date' : 'Not checked yet', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
 }
 
@@ -34,14 +36,14 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 
 /** One tracked website: the guideline it is for, what is saved, and how the last check went. */
 export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowProps) {
-  const { label, badge } = stateOf(overview)
+  const state = stateOf(overview)
   const latest = overview?.latestVersionNo ? versionTitle({ versionNo: overview.latestVersionNo, label: overview.latestLabel }) : null
   return (
     <li aria-label={guideline.name} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.25fr)_9.5rem] gap-x-6 gap-y-3 px-5 md:px-6 py-4">
       <div className="min-w-0 sm:col-span-2 lg:col-span-1">
         <p className="flex flex-wrap items-center gap-2">
           <Link to={versionsPath(guideline.id)} className={`text-sm font-semibold text-slate-900 hover:text-blue-700 break-words min-w-0 rounded-sm ${FOCUS}`}>{guideline.name}</Link>
-          <span className={`${BADGE} ${badge}`}>{label}</span>
+          {state && <span className={`${BADGE} ${state.badge}`}>{state.label}</span>}
           {overview !== undefined && overview.waitingPdfs > 0 && (
             <Link to={versionsPath(guideline.id)} className={`${BADGE} bg-amber-50 text-amber-700 ring-amber-200 hover:bg-amber-100 ${FOCUS}`}>
               {overview.waitingPdfs} {overview.waitingPdfs === 1 ? 'PDF' : 'PDFs'} to look at

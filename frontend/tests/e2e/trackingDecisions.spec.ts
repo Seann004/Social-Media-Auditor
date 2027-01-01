@@ -68,6 +68,19 @@ for (const width of [390, 820, 1440]) {
       expect(stub.sent.at(-1)).toEqual({ at: `POST /guidelines/${ID}/found-pdfs/f1/use`, body: { as: 'newest' } })
     })
 
+    test('a changed file at the tracked link waits, and becomes version 3 once it is used', async ({ page }) => {
+      await open(page, width, versionsPath, { changedFile: true })
+      const versions = page.getByRole('list', { name: 'Versions', exact: true }).locator(':scope > li')
+      await page.getByRole('button', { name: 'Check now' }).click()
+      await expect(page.getByRole('heading', { name: 'New PDFs found (1)' })).toBeVisible()
+      await expect(page.getByText('A changed file waits for your decision.').first()).toBeVisible()
+      await expect(page.getByText('No new version').first()).toBeVisible()
+      await expect(versions).toHaveCount(2)
+      await page.getByRole('listitem', { name: 'code.pdf' }).getByRole('button', { name: 'Use as new version' }).click()
+      await expect(versions).toHaveCount(3)
+      await expect(page.getByRole('heading', { name: /New PDFs found/ })).toHaveCount(0)
+    })
+
     test('asks first when an uploaded PDF looks like another document', async ({ page }) => {
       expected = /fonts\.g|ERR_NAME_NOT_RESOLVED|WebSocket|409/
       await open(page, width, versionsPath)

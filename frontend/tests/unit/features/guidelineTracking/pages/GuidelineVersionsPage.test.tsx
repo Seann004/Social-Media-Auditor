@@ -382,6 +382,7 @@ describe('GuidelineVersionsPage', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(/versions.*stay/i)
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop tracking' }))
     expect(await screen.findByRole('button', { name: 'Track a web address' })).toBeInTheDocument()
+    expect(screen.getByText(/Every new PDF is listed here, and an admin chooses which one is the new version\./)).toBeInTheDocument()
     expect(await row(/Version 2/)).toBeInTheDocument()
   })
 

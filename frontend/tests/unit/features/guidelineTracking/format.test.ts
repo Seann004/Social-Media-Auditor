@@ -31,7 +31,7 @@ describe('checkTone', () => {
   it('names each result', () => {
     expect(checkTone('new_version').label).toBe('New version')
     expect(checkTone('failed').label).toBe('Could not check')
-    expect(checkTone('unchanged').label).toBe('No change')
+    expect(checkTone('unchanged').label).toBe('No new version')
     expect(checkTone('first_version').label).toBe('First version')
   })
 })
