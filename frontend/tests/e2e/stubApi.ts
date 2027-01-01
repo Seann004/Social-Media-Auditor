@@ -365,11 +365,11 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     const before = answers.get(suggestion.itemId)
     const answer: StoredAnswer = {
       result: finalResult,
-      findings: before?.findings ?? (accepted ? `AI evidence: ${suggestion.reason}` : null),
-      // Only an accept brings the captured picture along.
+      // Only an accept brings the AI's reason and captured picture along; another answer takes them out again.
+      findings: accepted ? (before?.findings || `AI evidence: ${suggestion.reason}`) : before?.findings === `AI evidence: ${suggestion.reason}` ? '' : (before?.findings ?? null),
       evidenceImages: accepted
         ? [...(before?.evidenceImages ?? []), { url: `${API_ORIGIN}/files/q.svg`, name: 'AI evidence.jpg' }]
-        : (before?.evidenceImages ?? []),
+        : (before?.evidenceImages ?? []).filter((image) => image.name !== 'AI evidence.jpg'),
     }
     answers.set(suggestion.itemId, answer)
     const decision = {
@@ -379,7 +379,7 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
       userId: AUDITOR.userId,
       decision: accepted ? 'accepted' : 'overridden',
       finalResult,
-      overrideReason: accepted ? null : (body.overrideReason ?? null),
+      overrideReason: null,
       origin: body.origin,
       decidedAt: '2026-11-04T10:00:00.000Z',
       suggestedResult: suggestion.suggestedResult,
@@ -525,6 +525,8 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
       })
     }
     if (method === 'GET' && path === `/projects/${PROJECT_ID}/checklist`) return json(route, items)
+    // Dividing the work is off here; workStub.ts has it.
+    if (method === 'GET' && path === `/projects/${PROJECT_ID}/work`) return json(route, { available: false })
     if (method === 'GET' && path === `/projects/${PROJECT_ID}/results`) return json(route, resultRows())
     // The rest of the audit page: Head Auditor resolutions, answers from earlier audits, photos per auditor, agreement.
     if (method === 'GET' && path === `/projects/${PROJECT_ID}/resolutions`) return json(route, [])
@@ -628,7 +630,8 @@ export async function seedSession(page: Page, user: TestUser): Promise<void> {
 
 /** Switches the stored session to another user, as a second person opening the app would. */
 export async function switchSession(page: Page, user: TestUser): Promise<void> {
-  await page.evaluate((session) => {
+  // Set as the next page loads: set now, the open page could still save its own session over it.
+  await page.addInitScript((session) => {
     window.localStorage.setItem('safetyaudit-session', JSON.stringify(session))
   }, sessionOf(user))
 }

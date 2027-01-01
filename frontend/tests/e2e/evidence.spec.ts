@@ -81,33 +81,39 @@ test.describe('AI evidence assessment', () => {
     await page.keyboard.press('Escape')
     await expect(viewer).toBeHidden()
 
-    // Accept: the answer, the findings, the photo count and the score all move.
-    await row(page, 0).getByRole('button', { name: 'Accept', exact: true }).click()
+    // The AI's answer: the answer, the findings, the photo count and the score all move.
+    await row(page, 0).getByRole('button', { name: 'No', exact: true }).click()
     await expect(row(page, 0).getByText('Accepted', { exact: true })).toBeVisible()
     await expect(row(page, 0).getByText('1 photo', { exact: true })).toBeVisible()
     await expect(row(page, 0).getByRole('textbox').first()).toHaveValue(/AI evidence: The sign-up page has no link/)
     await expect(answeredCount(page)).toHaveText('1/3')
-    expect(stub.decisions[0]).toMatchObject({ decision: 'accepted', origin: 'card' })
+    expect(stub.decisions[0]).toMatchObject({ decision: 'accepted', origin: 'answer_button' })
 
-    // Override: the dialog will not confirm without a reason.
-    await row(page, 1).getByRole('button', { name: 'Override' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Override AI suggestion' })
-    const confirm = dialog.getByRole('button', { name: 'Confirm override' })
-    await dialog.getByText('No', { exact: true }).click()
-    await expect(confirm).toBeDisabled()
-    await dialog.getByLabel('Reason').fill('The control is hidden behind a paywall.')
-    await expect(confirm).toBeEnabled()
-    await snap(dialog, 'override')
-    await confirm.click()
-    await expect(dialog).toBeHidden()
+    // Another answer takes the AI's reason and picture out again; the AI's answer brings them back.
+    await row(page, 0).getByRole('button', { name: 'Partially', exact: true }).click()
+    await expect(row(page, 0).getByText('Overridden to Partially')).toBeVisible()
+    await expect(row(page, 0).getByRole('textbox').first()).toHaveValue('')
+    await expect(row(page, 0).getByRole('button', { name: 'Add photo' })).toBeVisible()
+    await row(page, 0).getByRole('button', { name: 'No', exact: true }).click()
+    await expect(row(page, 0).getByText('1 photo', { exact: true })).toBeVisible()
+
+    // A different answer from the start: saved at once, with no reason asked and nothing filled in.
+    await row(page, 1).getByRole('button', { name: 'No', exact: true }).click()
     await expect(row(page, 1).getByText('Overridden to No')).toBeVisible()
-    await expect(row(page, 1).getByText('Reason: The control is hidden behind a paywall.')).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(row(page, 1).getByRole('textbox').first()).toHaveValue('')
+    await expect(row(page, 1).getByRole('button', { name: 'Add photo' })).toBeVisible()
     await expect(answeredCount(page)).toHaveText('2/3')
-    expect(stub.decisions[1]).toMatchObject({ decision: 'overridden', origin: 'card', finalResult: 'non_compliant', overrideReason: 'The control is hidden behind a paywall.' })
+    expect(stub.decisions.at(-1)).toMatchObject({ decision: 'overridden', origin: 'answer_button', finalResult: 'non_compliant' })
+    for (const width of [375, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await snap(row(page, 1), `different-answer-${width}`)
+    }
 
     // The Head Auditor sees where each answer came from, on the audit and in the report.
     const accepted = 'AI suggested No · accepted'
-    const overridden = 'AI suggested Yes · overridden to No: The control is hidden behind a paywall.'
+    const overridden = 'AI suggested Yes · overridden to No'
     await switchSession(page, HEAD)
     await page.goto(`/projects/${PROJECT_ID}`)
     await expect(row(page, 0).getByText(accepted)).toBeVisible()

@@ -49,7 +49,6 @@ import ItemSuggestion from '../../evidence/components/ItemSuggestion'
 import { useItemKinds } from '../../evidence/useItemKinds'
 import { useItemPlaces } from '../../evidence/useItemPlaces'
 import SimilarItemsNotice from '../components/SimilarItemsNotice'
-import OverrideDialog from '../../evidence/components/OverrideDialog'
 import FlaggedFilterToggle from '../../evidence/components/FlaggedFilterToggle'
 import AiFilledToggle from '../../evidence/components/AiFilledToggle'
 import ProvenanceBadge from '../../evidence/components/ProvenanceBadge'
@@ -685,7 +684,7 @@ function AuditPageContent() {
     }
   }
 
-  // Accept / override of AI suggestions (card and answer buttons). Only an auditor decides, and not on a locked audit.
+  // The answer buttons decide on an AI suggestion: its own answer brings its reason and pictures, any other takes them out. Only an auditor decides, and not on a locked audit.
   const auditLocked = project?.submissionStatus === 'pending_review' || project?.submissionStatus === 'approved' || (ownPart !== null && ownPart.mySubmittedAt !== null)
   // Blur saves still running: a decision waits for them, so none lands after it and brings the old answer back.
   const pendingSaves = useRef(new Set<Promise<unknown>>())
@@ -720,14 +719,11 @@ function AuditPageContent() {
     return auditLocked || responseFlow.isBusy(itemId)
   }
 
-  function handleDecided(itemId: string, answer: AppliedAnswer, decision: 'accepted' | 'overridden') {
-    const update = pageUpdateAfterDecision(answer, decision)
-    const { findings, images } = update
+  function handleDecided(itemId: string, answer: AppliedAnswer) {
+    const { findings } = pageUpdateAfterDecision(answer)
     if (findings !== undefined) setFindingsValues((prev) => ({ ...prev, [itemId]: findings }))
     // Photos are shown per auditor, so read the item's rows back instead of using the merged list the server returned.
-    // The AI's own pictures leave with its answer.
-    const hadTheAis = (evidence[itemId] ?? []).some((img) => img.auditorId === project?.headAuditorId)
-    if (images !== undefined || hadTheAis) reloadEvidence([itemId])
+    reloadEvidence([itemId])
   }
 
   function reloadEvidence(itemIds: string[]) {
@@ -1639,7 +1635,6 @@ helpText: newItemHelp.trim() || undefined,
         )}
       </AnimatePresence>
 
-      {responseFlow.dialogProps && <OverrideDialog {...responseFlow.dialogProps} />}
 
       <EvidencePanel
         hasAuditor={project.auditorIds.some((uid) => users.find((u) => u.id === uid)?.role === 'auditor')}

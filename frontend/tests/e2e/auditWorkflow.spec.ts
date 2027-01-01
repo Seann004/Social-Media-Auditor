@@ -60,10 +60,10 @@ test.describe('Answers the AI filled in', () => {
     for (const width of [375, 768]) {
       await page.setViewportSize({ width, height: 900 })
       const card = row(page, 0)
-      await expect(card.getByRole('button', { name: 'Keep' })).toBeVisible()
+      await expect(card.getByText(MARK)).toBeVisible()
       // Nothing is wider than the screen: neither the row, its buttons nor the two filters.
       const flagged = page.getByRole('button', { name: 'Flagged by AI only' })
-      for (const part of [card, card.getByRole('button', { name: 'Change' }), card.getByText(MARK), filter, flagged]) {
+      for (const part of [card, card.getByText(MARK), filter, flagged]) {
         const box = (await part.boundingBox())!
         expect(box.x).toBeGreaterThanOrEqual(0)
         expect(box.x + box.width).toBeLessThanOrEqual(width)
@@ -88,8 +88,8 @@ test.describe('Answers the AI filled in', () => {
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/filled-1280.png` })
     await filter.click()
 
-    // Keep: the answer and its reason stay, and are the auditor's now.
-    await row(page, 0).getByRole('button', { name: 'Keep' }).click()
+    // The same answer again: the answer and its reason stay, and are the auditor's now.
+    await answer(page, 0, 'Yes').click()
     await expect(row(page, 0).getByText('Accepted', { exact: true })).toBeVisible()
     await expect(row(page, 0).getByText(MARK)).toHaveCount(0)
     expect(stub.answers(SEEDED_PROJECT.id).filter((a) => a.itemId.endsWith('a1'))).toMatchObject([{ userId: AUDITOR.userId, result: 'compliant' }])
@@ -104,11 +104,8 @@ test.describe('Answers the AI filled in', () => {
     if (process.env.E2E_SHOTS) await box.screenshot({ path: `${process.env.E2E_SHOTS}/filled-submit.png` })
     await box.getByRole('button', { name: 'Cancel' }).click()
 
-    // Change: another answer asks for the reason, and the AI's own reason goes.
+    // Another answer: saved at once, and the AI's own reason goes.
     await answer(page, 1, 'Yes').click()
-    const dialog = page.getByRole('dialog', { name: 'Override AI suggestion' })
-    await dialog.getByLabel('Reason').fill('Off for everyone under 16 since December.')
-    await dialog.getByRole('button', { name: 'Confirm override' }).click()
     await expect(row(page, 1).getByText('Overridden to Yes')).toBeVisible()
     await expect(row(page, 1).getByRole('textbox')).toHaveValue('')
     await expect(filter).toHaveCount(0)

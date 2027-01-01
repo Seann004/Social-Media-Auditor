@@ -33,7 +33,7 @@ Social-Media-Auditor/
 │       │   ├── audits/         ← AuditPage (checklist interface)
 │       │   ├── auth/           ← Login, Register
 │       │   ├── dashboard/      ← Dashboard overview
-│       │   ├── evidence/       ← AI evidence panel, suggestion cards, accept/override
+│       │   ├── evidence/       ← AI evidence panel, suggestion cards, deciding on them
 │       │   ├── generator/      ← AI guideline generator (Admin)
 │       │   ├── guidelines/     ← Browse compliance frameworks
 │       │   ├── guidelineTracking/ ← Versions of a guideline's document, website checks, found PDFs, comparison, checklist versions and their review
@@ -291,7 +291,7 @@ On the audit page the feature takes one slim bar: the source, a status (*Needs s
 
 ### What it does and does not do
 
-- **A suggestion never changes an answer or the compliance score.** Only an auditor pressing **Accept** or **Override** does. The one exception is a whole-checklist audit in the app: it fills in the answers it can prove (see [Checking inside the app](#checking-inside-the-app-test-accounts)). Accepting writes the AI's answer, uses its reason as the findings when the auditor has written none, and adds the captured screenshot to the photos. Nothing the auditor already wrote or attached is replaced. Overriding asks for a reason and takes the auditor's own answer. The Head Auditor sees on each item, and in Reports, whether an answer was accepted from the AI, overridden, or entered by hand.
+- **A suggestion never changes an answer or the compliance score.** Only an auditor choosing **Yes**, **No**, **Partially** or **N/A** does; the card itself has nothing to press. The one exception is a whole-checklist audit in the app: it fills in the answers it can prove (see [Checking inside the app](#checking-inside-the-app-test-accounts)). Choosing the answer the AI suggested accepts it: that uses its reason as the findings when the auditor has written none, and adds the captured screenshot to the photos. Nothing the auditor already wrote or attached is replaced. Choosing any other answer saves it as the auditor's own, at once and without asking for a reason. The AI's reason and screenshot are not filled in, and are taken out again if an earlier accept had put them there; text the auditor wrote or changed, and their own photos, stay. The Head Auditor sees on each item, and in Reports, whether an answer was accepted from the AI, overridden, or entered by hand.
 - Suggestions the AI is unsure about carry a blue **Needs human review** chip with its reason. This is separate from the auditor's own amber **Flag**. **Flagged by AI only** narrows the list to those items.
 - **If the AI fails, nothing is guessed.** A category the AI could not assess is listed as "not assessed", and **Re-assess unfinished** runs just those again.
 - `robots.txt` is respected. Only a Head Auditor can record that the platform gave permission to skip it (a tick box and a note on the panel).
@@ -385,7 +385,7 @@ On the same panel there is a second source, **App (test accounts)**. Here the AI
    ```
 
    All three results must be filled in (not null). That means migration 001 is already applied. Then run `002_app_evidence.sql`. It only adds tables and columns, so running it twice does no harm. The new tables have row level security and no policies, so only the server can use them.
-3. **Use the panel.** The Head Auditor opens **AI set-up**, chooses **App (test accounts)**, saves the app address, and adds and connects the test accounts. An Auditor on the project then opens **AI evidence**, ticks the items to check, and presses **Run app check**. The server refuses the other role. Both can watch a check and see its answers and proof. Only an Auditor can clear a bot check, accept or override.
+3. **Use the panel.** The Head Auditor opens **AI set-up**, chooses **App (test accounts)**, saves the app address, and adds and connects the test accounts. An Auditor on the project then opens **AI evidence**, ticks the items to check, and presses **Run app check**. The server refuses the other role. Both can watch a check and see its answers and proof. Only an Auditor can clear a bot check or answer an item.
 
 ### Safety rules
 
@@ -457,7 +457,7 @@ The panel has a third source, **Code repository**. Here the AI reads the source 
 
 **Nothing from the repository is run.** The code is only read as text. It is never installed, started or saved to disk. The AI is told that the text in the code is data and not instructions, so a comment in the code cannot tell it what to answer.
 
-**The auditor still decides.** A code run only gives suggestions, the same as the other sources. No answer or score changes until an auditor presses Accept or Override. Each code suggestion has a **Code found** button that shows the exact lines the AI looked at, with a link to open them on GitHub. The card also says which commit was read, for example "Based on the code at commit abc1234, not on the live app." So the suggestion reflects the code, not the running app. They can differ.
+**The auditor still decides.** A code run only gives suggestions, the same as the other sources. No answer or score changes until an auditor chooses an answer. Each code suggestion has a **Code found** button that shows the exact lines the AI looked at, with a link to open them on GitHub. The card also says which commit was read, for example "Based on the code at commit abc1234, not on the live app." So the suggestion reflects the code, not the running app. They can differ.
 
 **Comments-only answers are flagged.** If a Yes, No or Partially answer rests only on comments, documentation or test files, the card shows a **Comments only** flag, because that is weak proof of what the app really does.
 

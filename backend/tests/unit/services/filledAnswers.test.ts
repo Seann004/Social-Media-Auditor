@@ -206,6 +206,7 @@ describe('an auditor decides on an answer the AI filled in', () => {
   const suggestion = { id: 's1', runId: 'run1', projectId: P, itemId: PI1, suggestedResult: 'yes' as const, reason: AI_REASON, confidence: 'high' as const, flags: [], passageIdsSent: [], originSuggestionId: null, source: 'app' as const, quotes: [{ id: 'q1', passageId: 'x', pageId: null, quoteText: 'Private account: on', verified: true, highlightScreenshotPath: 'p/run1/a.png' }] }
   const repo = {
     getSuggestion: async () => suggestion,
+    listDecisions: async () => tables.AI_Suggestion_Decision,
     addDecision: async (input: object) => {
       const row = { ...input, id: 'theirs', decidedAt: '2026-12-27T10:00:00.000Z' }
       tables.AI_Suggestion_Decision.push(row)
@@ -229,13 +230,12 @@ describe('an auditor decides on an answer the AI filled in', () => {
     expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.aud, notes: 'Checked', findings: 'On my phone too' })])
   })
 
-  it('changes it with a reason: their answer, without the AI’s reason and picture', async () => {
-    await decide({ decision: 'overridden', finalResult: 'non_compliant', overrideReason: 'It was off for me' })
+  it('changes it: their answer, without the AI’s reason and picture', async () => {
+    await decide({ decision: 'overridden', finalResult: 'non_compliant' })
     expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.aud, result: 'non_compliant', findings: null, evidenceImages: [] })])
   })
 
-  it('changes nothing without a reason, or when a request calls itself the AI’s', async () => {
-    await expect(decide({ decision: 'overridden', finalResult: 'non_compliant' })).rejects.toMatchObject({ status: 422 })
+  it('changes nothing when a request calls itself the AI’s', async () => {
     await expect(decide({ origin: 'auto_fill' as never })).rejects.toMatchObject({ status: 422 })
     expect(rowsOf()).toEqual([expect.objectContaining({ userId: U.head })])
   })

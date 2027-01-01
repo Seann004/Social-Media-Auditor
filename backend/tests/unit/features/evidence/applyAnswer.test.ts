@@ -181,6 +181,30 @@ describe('applyAnswer', () => {
   })
 
   describe('overriding', () => {
+    const withoutAi = { findings: ['AI reason'], imageNamePrefix: 'AI evidence ' }
+    const mine: Img = { url: 'data:x', name: 'mine.png' }
+
+    it('takes out the AI\'s reason and pictures that an earlier accept put there, and keeps the auditor\'s photo', async () => {
+      Object.assign(w.rows[0], { findings: 'AI reason', evidenceImages: [mine, ai(1)] })
+      const out = await w.audit.applyAnswer({ ...base, result: 'non_compliant', withoutAi })
+      expect(of(w, 'u1')).toMatchObject({ result: 'non_compliant', findings: null, evidenceImages: [mine] })
+      // An empty text, not null: the page then empties its box.
+      expect(out).toMatchObject({ findings: '', evidenceImages: [mine] })
+    })
+
+    it('keeps findings the auditor wrote or changed', async () => {
+      Object.assign(w.rows[0], { findings: 'AI reason, but not on my phone', evidenceImages: [ai(1)] })
+      const out = await w.audit.applyAnswer({ ...base, result: 'non_compliant', withoutAi })
+      expect(out).toMatchObject({ findings: 'AI reason, but not on my phone', evidenceImages: [] })
+    })
+
+    it('puts typed findings in place of the AI\'s reason', async () => {
+      Object.assign(w.rows[0], { findings: 'AI reason' })
+      const out = await w.audit.applyAnswer({ ...base, result: 'non_compliant', typedFindings: 'typed', withoutAi })
+      expect(out.findings).toBe('typed')
+      expect(of(w, 'u1').findings).toBe('typed')
+    })
+
     it('keeps the auditor\'s own findings and photos', async () => {
       const mine: Img = { url: 'data:x', name: 'mine.png' }
       Object.assign(w.rows[0], { findings: 'F1', evidenceImages: [mine] })

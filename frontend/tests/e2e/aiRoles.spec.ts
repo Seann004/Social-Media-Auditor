@@ -53,13 +53,13 @@ for (const [device, width] of [['phone', 375], ['tablet', 768], ['computer', 128
     expect(stub.appRunItems).toEqual([['i1']])
     await expect(panel.getByRole('heading', { name: 'Last run' })).toBeVisible({ timeout: 15_000 })
     await closePanel(panel)
-    await page.getByRole('button', { name: 'Accept', exact: true }).first().click()
+    await page.getByRole('button', { name: 'No', exact: true }).first().click()
     await expect(answeredCount(page)).toHaveText('1/3')
 
     // 3. The head auditor sees the answer and where it came from, and can't decide on it or run again.
     await openAs(page, HEAD)
     await expect(page.getByText('AI suggested No · accepted')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'No', exact: true })).toHaveCount(0)
     panel = await panelOf(page)
     await expect(panel.getByRole('heading', { name: 'Last run' })).toBeVisible()
     await expect(panel.getByRole('button', { name: /re-assess/i })).toHaveCount(0)

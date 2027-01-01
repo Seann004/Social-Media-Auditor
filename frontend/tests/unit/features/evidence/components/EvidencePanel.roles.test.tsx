@@ -100,7 +100,7 @@ describe('the head auditor: sets up', () => {
     expect(screen.getByRole('region', { name: 'AI set-up' })).toBeInTheDocument()
     expect(screen.getByRole('dialog', { name: 'AI set-up' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Close AI set-up' })).toBeInTheDocument()
-    expect(screen.queryByText(/you accept or override/)).toBeNull()
+    expect(screen.queryByText(/you choose an answer/)).toBeNull()
   })
 
   it('shows the form, and no "Ready", while nothing is set up', async () => {

@@ -45,12 +45,7 @@ export default function ItemSuggestion({ itemId, flow, suggestion, decision, cur
       suggestion={suggestion}
       decision={decision}
       currentStatus={currentStatus}
-      canDecide={flow.canDecide}
-      busy={flow.isBusy(itemId)}
       error={flow.errorFor(itemId)}
-      onAccept={() => void flow.accept(itemId)}
-      onOverride={() => flow.openOverride(itemId, 'override')}
-      onKeepMine={() => flow.openOverride(itemId, 'keep')}
       kind={kind}
       filledOn={filledOn}
       onlyWord={onlyWord}

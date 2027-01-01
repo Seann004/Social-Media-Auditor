@@ -2,9 +2,8 @@ import { useCallback, useRef, useState } from 'react'
 import { useStore } from '../../store/useStore'
 import type { ChecklistItemStatus } from '../../types'
 import { EvidenceApiError, postDecision } from './api'
-import { RESULT_LABEL, type OverrideDialogProps } from './components/OverrideDialog'
-import { decisionTarget, responseAction, toAnswerStatus } from './state'
-import type { AnswerStatus, AppliedAnswer, DecisionRequest, DecisionView, SuggestedResult, SuggestionView } from './types'
+import { responseAction } from './state'
+import type { AnswerStatus, AppliedAnswer, DecisionRequest, DecisionView, SuggestionView } from './types'
 import type { UseEvidenceResult } from './useEvidence'
 
 const GENERIC_MESSAGE = 'The decision could not be saved. Check your connection and try again.'
@@ -23,29 +22,16 @@ export interface ResponseFlowOptions {
   /** Resolves when saves started by the page (blur saves) have finished, so none lands after the decision. */
   settleSaves?: () => Promise<void>
   /** Page-local follow-up once the decision is saved (findings box, photos). */
-  onDecided: (itemId: string, answer: AppliedAnswer, decision: 'accepted' | 'overridden') => void
+  onDecided: (itemId: string, answer: AppliedAnswer) => void
 }
 
 export interface ResponseFlow {
   canDecide: boolean
   /** Handles an answer-button click. False means the flow did not take it: save it the usual way. */
   handleClick: (itemId: string, clicked: ChecklistItemStatus) => Promise<boolean>
-  /** The card's Accept. */
-  accept: (itemId: string) => Promise<void>
-  /** The card's Override, or Keep my answer. */
-  openOverride: (itemId: string, mode?: 'override' | 'keep') => void
   isBusy: (itemId: string) => boolean
-  /** A failed decision for the card; null while the dialog is open (it shows the error itself). */
+  /** A failed decision, for the card. */
   errorFor: (itemId: string) => string | null
-  dialogProps: OverrideDialogProps | null
-}
-
-interface DialogState {
-  itemId: string
-  suggestionId: string
-  origin: DecisionRequest['origin']
-  suggestedResult: SuggestedResult | null
-  presetResult?: AnswerStatus
 }
 
 function messageOf(err: unknown): string {
@@ -57,16 +43,12 @@ export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
   const responses = useStore((s) => s.responses)
   const [busyItems, setBusyItems] = useState<ReadonlySet<string>>(new Set())
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({})
-  const [dialog, setDialog] = useState<DialogState | null>(null)
   // A ref as well as state: a second click in the same tick must see the first one.
   const inFlight = useRef(new Set<string>())
 
   const statusOf = (itemId: string): ChecklistItemStatus | undefined => responses[`${projectId}__${itemId}`]?.status
   const suggestionOf = (itemId: string): SuggestionView | null => evidence.suggestionsByItem.get(itemId) ?? null
   const decisionOf = (itemId: string): DecisionView | null => evidence.decisionsByItem.get(itemId) ?? null
-
-  /** What the card's buttons decide on: an answer the AI filled in can stand on an older suggestion than the card's. */
-  const cardTarget = (itemId: string) => decisionTarget(suggestionOf(itemId), decisionOf(itemId))
 
   const setError = (itemId: string, message: string | null): void =>
     setErrors((prev) => {
@@ -86,7 +68,7 @@ export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
         // Typed text travels with the decision: the server writes it for this auditor, who may have no row yet.
         const findings = getUnsavedFindings(itemId)
         const notes = getUnsavedNotes(itemId)
-        const { decision, answer } = await postDecision(suggestionId, {
+        const { answer } = await postDecision(suggestionId, {
           ...body,
           ...(findings !== undefined ? { findings } : {}),
           ...(notes !== undefined ? { notes } : {}),
@@ -99,9 +81,8 @@ export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
           // The decision is saved; only the score and project status are stale until the next load.
           console.error('[useResponseFlow] Could not refresh compliance after the decision:', err)
         }
-        onDecided(itemId, answer, decision.decision)
+        onDecided(itemId, answer)
         void evidence.refresh()
-        setDialog((current) => (current?.itemId === itemId ? null : current))
         return true
       } catch (err) {
         setError(itemId, messageOf(err))
@@ -129,67 +110,15 @@ export function useResponseFlow(options: ResponseFlowOptions): ResponseFlow {
       await submit(itemId, next.suggestionId, { decision: 'accepted', origin: 'answer_button' })
       return true
     }
-    setError(itemId, null)
-    setDialog({
-      itemId,
-      suggestionId: next.suggestionId,
-      origin: 'answer_button',
-      suggestedResult: decisionTarget(suggestion, decision)?.suggestedResult ?? null,
-      presetResult: clicked as AnswerStatus,
-    })
+    await submit(itemId, next.suggestionId, { decision: 'overridden', origin: 'answer_button', finalResult: clicked as AnswerStatus })
     return true
   }
-
-  const accept = async (itemId: string): Promise<void> => {
-    const target = cardTarget(itemId)
-    if (!canDecide || !target) return
-    await submit(itemId, target.id, { decision: 'accepted', origin: 'card' })
-  }
-
-  const openOverride = (itemId: string, mode: 'override' | 'keep' = 'override'): void => {
-    const target = cardTarget(itemId)
-    if (!canDecide || inFlight.current.has(itemId) || !target) return
-    const current = statusOf(itemId)
-    const keep = mode === 'keep' && current !== undefined && current !== 'needs_review' && current !== 'not_started'
-    setError(itemId, null)
-    setDialog({
-      itemId,
-      suggestionId: target.id,
-      origin: 'card',
-      suggestedResult: target.suggestedResult,
-      presetResult: keep ? (current as AnswerStatus) : undefined,
-    })
-  }
-
-  const dialogProps: OverrideDialogProps | null = dialog
-    ? {
-        suggestedLabel: dialog.suggestedResult ? RESULT_LABEL[toAnswerStatus(dialog.suggestedResult)] : 'no answer',
-        presetResult: dialog.presetResult,
-        excludeResult: dialog.suggestedResult ? toAnswerStatus(dialog.suggestedResult) : undefined,
-        busy: busyItems.has(dialog.itemId),
-        error: errors[dialog.itemId] ?? null,
-        onCancel: () => {
-          setError(dialog.itemId, null)
-          setDialog(null)
-        },
-        onConfirm: (finalResult, reason) =>
-          void submit(dialog.itemId, dialog.suggestionId, {
-            decision: 'overridden',
-            origin: dialog.origin,
-            finalResult,
-            overrideReason: reason,
-          }),
-      }
-    : null
 
   return {
     canDecide,
     handleClick,
-    accept,
-    openOverride,
     isBusy: (itemId) => busyItems.has(itemId),
-    errorFor: (itemId) => (dialog?.itemId === itemId ? null : (errors[itemId] ?? null)),
-    dialogProps,
+    errorFor: (itemId) => errors[itemId] ?? null,
   }
 }
 

@@ -183,14 +183,14 @@ describe('recordDecision', () => {
     expect(await w.repo.listDecisions('p1')).toHaveLength(0)
   })
 
-  it('override requires a final result and a reason of at least 3 characters', async () => {
+  it('override requires a final result, and needs no reason', async () => {
     const s = await seed(w)
     await failsWith(override(w, s.id, { finalResult: undefined }), 422)
     await failsWith(override(w, s.id, { finalResult: 'bogus' as never }), 422)
-    await failsWith(override(w, s.id, { overrideReason: undefined }), 422)
-    await failsWith(override(w, s.id, { overrideReason: ' a ' }), 422)
     expect(w.applied).toHaveLength(0)
     expect(await w.repo.listDecisions('p1')).toHaveLength(0)
+    expect((await override(w, s.id, { overrideReason: undefined })).decision).toMatchObject({ decision: 'overridden', overrideReason: null })
+    expect((await override(w, s.id, { overrideReason: '  ' })).decision.overrideReason).toBeNull()
   })
 
   it('override to the suggested result is 422', async () => {
@@ -198,12 +198,31 @@ describe('recordDecision', () => {
     await failsWith(override(w, s.id, { finalResult: 'compliant' }), 422)
   })
 
-  it('override leaves findings and photos untouched', async () => {
+  it('override adds nothing of the AI, and has its reason and pictures taken out', async () => {
     const s = await seed(w)
     const { decision } = await override(w, s.id, { overrideReason: '  Checked by hand  ' })
-    expect(w.applied[0]).toEqual({ projectId: 'p1', itemId: 'i1', guidelineId: 'g1', userId: 'u1', result: 'non_compliant' })
+    expect(w.applied[0]).toEqual({
+      projectId: 'p1', itemId: 'i1', guidelineId: 'g1', userId: 'u1', result: 'non_compliant',
+      withoutAi: { findings: ['The page says so.'], imageNamePrefix: 'AI evidence ' },
+    })
     expect(decision).toMatchObject({ decision: 'overridden', finalResult: 'non_compliant', overrideReason: 'Checked by hand' })
     expect(w.screenshots.signedUrl).not.toHaveBeenCalled()
+  })
+
+  it('override also takes out the reason of an older suggestion that was accepted on the item', async () => {
+    const older = await seed(w, { runId: 'run0', reason: 'An older reason.' })
+    await accept(w, older.id)
+    const other = await seed(w, { itemId: 'i2', reason: 'Of another item.' })
+    await w.repo.addDecision({ suggestionId: other.id, projectId: 'p1', itemId: 'i2', userId: 'u1', decision: 'accepted', finalResult: 'compliant', overrideReason: null, origin: 'card' })
+    const s = await seed(w)
+    await override(w, s.id)
+    expect(w.applied.at(-1)!.withoutAi!.findings).toEqual(['The page says so.', 'An older reason.'])
+  })
+
+  it('accept takes nothing out', async () => {
+    const s = await seed(w)
+    await accept(w, s.id)
+    expect(w.applied[0]).not.toHaveProperty('withoutAi')
   })
 
   it('override of a null suggestion is allowed', async () => {

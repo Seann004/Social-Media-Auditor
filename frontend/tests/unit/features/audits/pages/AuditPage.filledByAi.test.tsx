@@ -107,19 +107,18 @@ beforeEach(() => {
 })
 
 describe('an answer the AI filled in', () => {
-  it('shows as chosen to an auditor without an answer of their own, with its reason, its picture, Keep and Change', async () => {
+  it('shows as chosen to an auditor without an answer of their own, with its reason and its picture', async () => {
     photos = { i1: { userId: 'head', images: [AI_PHOTO] } }
     mount([filled('i1')])
-    expect(await row().findByRole('button', { name: 'Keep' })).toBeInTheDocument()
+    expect(await row().findByRole('region', { name: 'AI suggestion' })).toBeInTheDocument()
     expect(row().getByText(MARK)).toBeInTheDocument()
     expect(row().getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-pressed', 'true')
     expect(findingsBox()).toHaveValue('AI reason')
     expect(await row().findByRole('img', { name: 'AI evidence' })).toBeInTheDocument()
-    expect(row().getByRole('button', { name: 'Change' })).toBeInTheDocument()
     expect(row('Item two').getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('Keep leaves one answer and one set of pictures', async () => {
+  it('choosing the same answer keeps it: one answer and one set of pictures', async () => {
     photos = { i1: { userId: 'head', images: [AI_PHOTO] } }
     mount([filled('i1')])
     await row().findByRole('img', { name: 'AI evidence' })
@@ -127,7 +126,7 @@ describe('an answer the AI filled in', () => {
     const kept = makeDecision({ suggestionId: 's-i1', itemId: 'i1' })
     post.mockResolvedValue({ decision: kept, answer: { itemId: 'i1', status: 'compliant', findings: 'AI reason', evidenceImages: [AI_PHOTO] } } as never)
     suggestions.mockResolvedValue({ run: ended, suggestions: [suggestionFor('i1')], decisions: [kept], filledItemIds: ['i1'] } as never)
-    await userEvent.click(row().getByRole('button', { name: 'Keep' }))
+    await userEvent.click(row().getByRole('button', { name: 'Yes' }))
     expect(await row().findByText('Accepted')).toBeInTheDocument()
     expect(row().queryByText(MARK)).toBeNull()
     expect(rowsOf('i1')).toHaveLength(1)
@@ -135,17 +134,13 @@ describe('an answer the AI filled in', () => {
     expect(row().getAllByRole('img', { name: 'AI evidence' })).toHaveLength(1)
   })
 
-  it('Change takes the AI\'s reason and pictures away', async () => {
+  it('choosing another answer takes the AI\'s reason and pictures away', async () => {
     photos = { i1: { userId: 'head', images: [AI_PHOTO] } }
     mount([filled('i1')])
     await row().findByRole('img', { name: 'AI evidence' })
-    await userEvent.click(row().getByRole('button', { name: 'No' }))
-    const dialog = within(await screen.findByRole('dialog'))
-    expect(post).not.toHaveBeenCalled()
     photos = {}
     post.mockResolvedValue({ decision: makeDecision({ suggestionId: 's-i1', itemId: 'i1', decision: 'overridden', finalResult: 'non_compliant' }), answer: { itemId: 'i1', status: 'non_compliant', findings: null, evidenceImages: [] } } as never)
-    await userEvent.type(dialog.getByLabelText('Reason'), 'Not for guests')
-    await userEvent.click(dialog.getByRole('button', { name: 'Confirm override' }))
+    await userEvent.click(row().getByRole('button', { name: 'No' }))
     await waitFor(() => expect(row().getByRole('button', { name: 'No' })).toHaveAttribute('aria-pressed', 'true'))
     expect(findingsBox()).toHaveValue('')
     await waitFor(() => expect(row().queryByRole('img', { name: 'AI evidence' })).toBeNull())
@@ -290,7 +285,7 @@ describe('finding and submitting them', () => {
     post.mockResolvedValue({ decision: makeDecision({ suggestionId: 's-i1', itemId: 'i1' }), answer: { itemId: 'i1', status: 'compliant', findings: 'AI reason', evidenceImages: [] } } as never)
     mount([filled('i1')])
     await userEvent.click(await screen.findByRole('button', { name: 'Filled in by AI: 1 to check' }))
-    await userEvent.click(row().getByRole('button', { name: 'Keep' }))
+    await userEvent.click(row().getByRole('button', { name: 'Yes' }))
     expect(await screen.findByRole('button', { name: 'Filled in by AI: 0 to check' })).toHaveAttribute('aria-pressed', 'true')
   })
 
