@@ -137,6 +137,17 @@ describe('the head auditor: sets up', () => {
     expect(screen.queryByText(/screens? saved/)).toBeNull()
   })
 
+  it.each([
+    [false, 'Ready'],
+    [true, 'Audit locked · no new runs'],
+  ])('says how the set-up is on the bar, not the last result (locked: %s)', async (locked, text) => {
+    finished(makeRun({ source: 'app' }))
+    await openAs({ role: 'head_auditor', locked })
+    const bar = within(screen.getByRole('region', { name: 'AI set-up' }))
+    expect(await bar.findByText(text)).toBeInTheDocument()
+    expect(bar.queryByText(/Last run/)).toBeNull()
+  })
+
   it('still says why the screens could not be saved', async () => {
     m.getAppSetup.mockResolvedValue(makeAppSetup({ savingProblem: 'The screens could not be saved.' }))
     await head()

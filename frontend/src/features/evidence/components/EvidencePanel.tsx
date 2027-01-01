@@ -206,7 +206,8 @@ function PanelBody({ projectId, role, hasAuditor, evidence, locked, checklistIte
   const status = barStatus({
     locked,
     run,
-    resultRun,
+    // The last result is for the auditors: a head auditor's bar says how the set-up is.
+    resultRun: mode === 'setup' ? null : resultRun,
     suggestionCount: suggestionsByItem.size,
     flaggedCount,
     items: pickItems,
