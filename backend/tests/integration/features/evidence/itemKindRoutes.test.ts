@@ -41,11 +41,6 @@ describe('POST /api/projects/:id/item-kinds', () => {
     expect(opts).toMatchObject({ apiKey: 'gsk_test', model: 'model-a' })
   })
 
-  it('lets the Head Auditor of the project ask too', async () => {
-    const { app, auth } = setup()
-    expect((await request(app).post(`/api/projects/${P1}/item-kinds`).set(auth(USERS.head))).status).toBe(200)
-  })
-
   it('needs a token', async () => {
     const { app, classify } = setup()
     expect((await request(app).post(`/api/projects/${P1}/item-kinds`)).status).toBe(401)
@@ -55,6 +50,7 @@ describe('POST /api/projects/:id/item-kinds', () => {
   it.each([
     ['an auditor of another project', USERS.auditorP2],
     ['a Head Auditor of another project', USERS.headP2],
+    ['the Head Auditor of the project', USERS.head],
     ['an admin', USERS.admin],
     ['a stranger', USERS.stranger],
   ])('refuses %s', async (_name, user) => {
@@ -103,7 +99,7 @@ describe('POST /api/projects/:id/item-kinds', () => {
     const { app, auth } = setup({ classify })
     await Promise.all([
       request(app).post(`/api/projects/${P1}/item-kinds`).set(auth(USERS.auditor)),
-      request(app).post(`/api/projects/${P1}/item-kinds`).set(auth(USERS.head)),
+      request(app).post(`/api/projects/${P1}/item-kinds`).set(auth(USERS.auditor)),
     ])
     expect(classify).toHaveBeenCalledTimes(2)
     expect(most).toBe(1)

@@ -65,9 +65,9 @@ describe('appRunBlocker', () => {
     [{ locked: true }, 'This audit is locked, so no runs can start.'],
     [{ running: true }, 'A run is already in progress.'],
     [{ secretKeyConfigured: false }, "Checking inside the app isn't set up on the server yet."],
-    [{ hasApp: false }, 'Save the app address first.'],
-    [{ accounts: [] }, 'Add at least one test account.'],
-    [{ accounts: [signedOut] }, 'Reconnect a test account first.'],
+    [{ hasApp: false }, 'Ask the head auditor to save the app address.'],
+    [{ accounts: [] }, 'Ask the head auditor to add a test account.'],
+    [{ accounts: [signedOut] }, 'Ask the head auditor to reconnect a test account.'],
     [{ accounts: [signedOut, connected] }, null],
     // A check signs an account in with its password by itself.
     [{ accounts: [signedOut, notConnected] }, null],
@@ -84,7 +84,7 @@ describe('appRunBlocker', () => {
     expect(appRunBlocker(all)).toBe('This audit is locked, so no runs can start.')
     expect(appRunBlocker({ ...all, locked: false })).toBe('A run is already in progress.')
     expect(appRunBlocker({ ...all, locked: false, running: false })).toBe("Checking inside the app isn't set up on the server yet.")
-    expect(appRunBlocker({ ...all, locked: false, running: false, secretKeyConfigured: true })).toBe('Save the app address first.')
+    expect(appRunBlocker({ ...all, locked: false, running: false, secretKeyConfigured: true })).toBe('Ask the head auditor to save the app address.')
   })
 })
 

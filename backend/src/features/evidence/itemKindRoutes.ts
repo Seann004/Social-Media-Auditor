@@ -4,10 +4,10 @@
  */
 import { Router } from 'express'
 import { requireSession, type Sessions } from '../auth/session.js'
-import type { AuditData, ProjectAccess } from './auditData.js'
+import type { AuditData } from './auditData.js'
 import { API_REQUESTS_PER_MINUTE } from './config.js'
 import { ITEM_KINDS_MAX_ITEMS, classifyItemKinds, confidentKinds, type ClassifyOptions, type ClassifyResult, type KindItem } from './itemKinds.js'
-import { createProjectQueue, jsonErrorHandler, projectGate, route, userLimiter, validParams } from './routeSupport.js'
+import { ONLY_AUDITOR_RUNS, RUN, createProjectQueue, jsonErrorHandler, projectGate, route, userLimiter, validParams } from './routeSupport.js'
 
 export interface ItemKindRouterDeps {
   audit: Pick<AuditData, 'listChecklistItems' | 'getProjectAccess'>
@@ -22,7 +22,6 @@ export interface ItemKindRouterDeps {
 }
 
 const AI_NOT_CONFIGURED = 'AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.'
-const BOTH: readonly ProjectAccess[] = ['head_auditor', 'auditor']
 
 export function createItemKindRouter(deps: ItemKindRouterDeps): Router {
   const router = Router()
@@ -35,7 +34,7 @@ export function createItemKindRouter(deps: ItemKindRouterDeps): Router {
   router.post(
     '/projects/:id/item-kinds',
     ...common,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       if (!deps.aiConfigured) {
         res.status(503).json({ error: AI_NOT_CONFIGURED })

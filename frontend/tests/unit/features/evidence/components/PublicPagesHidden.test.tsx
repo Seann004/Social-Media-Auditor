@@ -34,13 +34,13 @@ const m = {
 // No publicPagesEnabled prop: these use the shipped default.
 function Harness({ role = 'auditor' as 'auditor' | 'head_auditor' }) {
   const evidence = useEvidence('p1', { enabled: true })
-  return <EvidencePanel projectId="p1" role={role} evidence={evidence} locked={false} checklistItems={[]} />
+  return <EvidencePanel hasAuditor projectId="p1" role={role} evidence={evidence} locked={false} checklistItems={[]} />
 }
 
 /** The panel lives in a drawer: open it from the bar, as a user does. */
 async function renderOpen(ui: React.ReactElement) {
   const view = render(ui)
-  await userEvent.click(await screen.findByRole('button', { name: 'Open AI evidence' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Open AI/ }))
   return view
 }
 

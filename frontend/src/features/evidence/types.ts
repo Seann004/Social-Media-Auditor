@@ -279,6 +279,9 @@ export interface AppSetupResponse {
   savingProblem: string | null
 }
 
+/** What the drawer is for: the head auditor sets up, the auditor runs. */
+export type PanelMode = 'setup' | 'run'
+
 // Mirrors AuditOffer in backend/src/features/evidence/autoAuditStart.ts
 /** What an audit of the whole checklist would cover and cost, in whole US dollars. */
 export interface AuditOffer {
@@ -291,8 +294,6 @@ export interface AuditOffer {
   /** Null when the AI isn't paid for; so is the limit. */
   estimate: { low: number; high: number } | null
   limitUsd: number | null
-  /** The title of the project the app is connected from. Only for a project that doesn't exist yet. */
-  from: string | null
 }
 /** `password` is required to add an account; on an update, leave it out or empty to keep the saved one. */
 export interface TestAccountInput {

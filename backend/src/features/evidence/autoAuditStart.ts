@@ -4,7 +4,7 @@
  */
 import { auditEstimate, auditMaxUsd, type AiProvider, type AuditEstimate } from './appBudget.js'
 import { areFresh, savedScreensOf } from './appLibrary.js'
-import { connectedProjectOf, lockSetup, rememberSharedSetup, setupProjectOf, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
+import { lockSetup, rememberSharedSetup, setupProjectOf, type ProjectSetup, type SharedSetupDeps } from './appSharedSetup.js'
 import type { AuditData } from './auditData.js'
 import { APP_PROMPT_VERSION, LOCKED_SUBMISSION_STATUSES, MAX_STALE_SWEEP, SILENT_MS } from './config.js'
 import { createUnderLock, dailyLimitRefusal, isStale, PROJECT_BUSY, refuse, submittedRefusal, sweepStaleRuns, type Prepared, type Refusal, type RunStartDeps, type StartOutcome, type SweepDeps } from './runStart.js'
@@ -70,7 +70,7 @@ export interface AutoAuditDeps extends Omit<RunStartDeps, 'audit' | 'appRepo'>, 
   endAudit(run: EvidenceRun, stop: 'stopped' | 'lost'): Promise<void>
 }
 
-const CONNECT_FIRST = 'Connect a test account first.'
+const CONNECT_FIRST = 'Ask the head auditor to connect a test account first.'
 const NO_ITEMS = "This project's checklist has no items."
 const NOTHING_LEFT = 'Nothing is left to audit.'
 
@@ -166,13 +166,11 @@ export interface AuditOffer {
   estimate: AuditEstimate | null
   /** The most it may cost. Null when the AI isn't paid for. */
   limitUsd: number | null
-  /** The title of the project the app is connected from. Only for a project that doesn't exist yet. */
-  from: string | null
 }
 
-function toOffer({ provider, maxUsd = auditMaxUsd() }: AutoAuditDeps, reason: string | null, items: { all: number; unfinished: number }, from: string | null): AuditOffer {
+function toOffer({ provider, maxUsd = auditMaxUsd() }: AutoAuditDeps, reason: string | null, items: { all: number; unfinished: number }): AuditOffer {
   const estimate = auditEstimate(items.all, provider, maxUsd)
-  return { ready: reason === null, reason, items: items.all, unfinished: items.unfinished, estimate, limitUsd: estimate === null ? null : maxUsd, from }
+  return { ready: reason === null, reason, items: items.all, unfinished: items.unfinished, estimate, limitUsd: estimate === null ? null : maxUsd }
 }
 
 /** What an audit of the project would cover and cost, and why it can't be started now, in the words of the refusal. `notSetUp`: what the server lacks. */
@@ -187,12 +185,5 @@ export async function offerAudit(deps: AutoAuditDeps, projectId: string, notSetU
     if (all.length === 0) return NO_ITEMS
     return (await dailyLimitRefusal(deps, projectId))?.error ?? null
   }
-  return toOffer(deps, await reason(), { all: all.length, unfinished: unfinished.length }, null)
-}
-
-/** The same for a project this head auditor is about to create, on that platform and with that many items. */
-export async function offerForNewProject(deps: AutoAuditDeps, headAuditorId: string, wanted: { platform: string; items: number }, notSetUp: string | null): Promise<AuditOffer> {
-  const lender = await connectedProjectOf(deps, headAuditorId, wanted.platform)
-  const reason = notSetUp ?? (lender === null ? CONNECT_FIRST : wanted.items === 0 ? NO_ITEMS : null)
-  return toOffer(deps, reason, { all: wanted.items, unfinished: 0 }, lender?.title ?? null)
+  return toOffer(deps, await reason(), { all: all.length, unfinished: unfinished.length })
 }

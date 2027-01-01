@@ -28,7 +28,7 @@ const setup = async (user: Who = 'head', project = P3) => (await request(world.a
 const saveAddress = (project: string, appUrl: string) => request(world.app).put(at(project, 'app-source')).set(as('head')).send({ appUrl, loginDomains: [] })
 const addAccount = (project: string, label = 'Teen 15') =>
   request(world.app).post(at(project, 'test-accounts')).set(as('head')).send({ label, ageGroup: 'under_18', age: 15, loginName: LOGIN, password: 'Teen-Pass-111', handles: ['teen15'] })
-const startCheck = (project = P3) => request(world.app).post(at(project, 'app-runs')).set(as('head')).send({ itemIds: ['item-1'] })
+const startCheck = (project = P3) => request(world.app).post(at(project, 'app-runs')).set(as(project === P1 ? 'auditor' : 'auditorP3')).send({ itemIds: ['item-1'] })
 /** The four things done to one account, at this project's address. */
 const actionsOn = (project: string) => {
   const path = at(project, `test-accounts/${accountId}`)

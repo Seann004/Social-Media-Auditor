@@ -10,7 +10,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
-const auth = (world: World) => world.auth(USERS.auditor)
+const auth = (world: World) => world.auth(USERS.head)
 const add = (world: World, body: object) => request(world.app).post(`/api/projects/${P1}/test-accounts`).set(auth(world)).send(body)
 const patch = (world: World, id: string, body: object) =>
   request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(auth(world)).send(body)

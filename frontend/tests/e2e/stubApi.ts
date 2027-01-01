@@ -428,6 +428,12 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
     if (options.appDown && /\/(app-|test-accounts)|\/suggestions\/[^/]+\/steps$/.test(path)) {
       return json(route, { error: 'Checking inside the app is not set up on this server.' }, 503)
     }
+    const role = (route.request().headers().authorization ?? '').split(TOKEN)[1] ?? ''
+    const refusal = roleRefusal(role, method, path)
+    if (refusal) {
+      stub.violations.push(`${role} asked for ${method} ${path}`)
+      return json(route, { error: refusal }, 403)
+    }
     // The AI's item kinds: none is sure here, so the picker and the cards show no hint.
     if (path.endsWith('/item-kinds') && method === 'POST') return json(route, { kinds: {} })
     if (path.endsWith('/item-places')) return json(route, { places: options.checklist?.places ?? {} })
@@ -587,10 +593,25 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
   return stub
 }
 
+/** The session's token carries the role, so the stub can refuse the wrong one as the server does. */
+const TOKEN = 'e2e-auth-token-'
+
+/** Why the server refuses this role, or null. Mirrors SET_UP and RUN in backend/src/features/evidence/routeSupport.ts. */
+export function roleRefusal(role: string, method: string, path: string): string | null {
+  const reads = method === 'GET'
+  const setsUp = /\/sign-in-windows\b/.test(path) || (!reads && /\/(app-source|repo-source|test-accounts)\b/.test(path))
+  const runs =
+    path.endsWith('/audit-offer') ||
+    (!reads && /\/(evidence-sources|evidence-runs|app-runs|repo-runs|audits|item-kinds|reassess|live\/\w+)$/.test(path))
+  if (setsUp && role !== 'head_auditor') return 'Only the head auditor of this project can change the AI set-up.'
+  if (runs && role !== 'auditor') return 'Only an auditor on this project can run AI checks.'
+  return null
+}
+
 const sessionOf = (u: TestUser) => ({
   state: {
     isAuthenticated: true,
-    authToken: 'e2e-auth-token',
+    authToken: `${TOKEN}${u.role}`,
     currentUserId: u.userId,
     users: [{ id: u.userId, name: u.userName, role: u.role, initials: 'XX', color: 'bg-slate-500' }],
   },

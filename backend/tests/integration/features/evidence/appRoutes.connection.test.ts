@@ -36,12 +36,12 @@ const worldWith = (over: WorldOptions = {}): World =>
 
 const as = (user: keyof typeof USERS) => world.auth(USERS[user])
 const accounts = (project = P1) => `/api/projects/${project}/test-accounts`
-const post = (path: string, body: object = {}, user: keyof typeof USERS = 'auditor') => request(world.app).post(path).set(as(user)).send(body)
+const post = (path: string, body: object = {}, user: keyof typeof USERS = 'head') => request(world.app).post(path).set(as(user)).send(body)
 const connect = (id = accountId) => post(`${accounts()}/${id}/sign-in`)
 const checkAgain = (id = accountId) => post(`${accounts()}/${id}/check`)
-const edit = (body: object) => request(world.app).patch(`${accounts()}/${accountId}`).set(as('auditor')).send(body)
+const edit = (body: object) => request(world.app).patch(`${accounts()}/${accountId}`).set(as('head')).send(body)
 const done = (windowId: string, body: object = {}) => post(`/api/projects/${P1}/sign-in-windows/${windowId}/done`, body)
-const picture = (windowId: string) => request(world.app).get(`/api/projects/${P1}/sign-in-windows/${windowId}/picture`).set(as('auditor'))
+const picture = (windowId: string) => request(world.app).get(`/api/projects/${P1}/sign-in-windows/${windowId}/picture`).set(as('head'))
 const account = async (): Promise<TestAccount> => (await world.appRepo.getTestAccount(accountId))!
 const setAppPage = (path: string) => world.appRepo.saveAppSource(P1, { appUrl: `${app.social.url}${path}`, loginDomains: [] }, USERS.auditor.userId)
 
@@ -157,7 +157,7 @@ describe("saving the app's screens after an account is connected", () => {
     const both = await Promise.all([done(windowId), done(windowId)])
     expect(both.map((r) => r.body.connected)).toEqual([true, true])
     const runs = await savings()
-    expect(runs).toMatchObject([{ kind: 'collect', source: 'app', scope: 'all', status: 'queued', startedBy: USERS.auditor.userId, server: TEST_SERVER }])
+    expect(runs).toMatchObject([{ kind: 'collect', source: 'app', scope: 'all', status: 'queued', startedBy: USERS.head.userId, server: TEST_SERVER }])
     expect(world.enqueued).toEqual([runs[0].id])
   })
 
@@ -223,7 +223,7 @@ describe("while the app's screens are being saved", () => {
     await startSaving()
   })
 
-  const remove = (id: string) => request(world.app).delete(`${accounts()}/${id}`).set(as('auditor'))
+  const remove = (id: string) => request(world.app).delete(`${accounts()}/${id}`).set(as('head'))
 
   it('a second account can be connected', async () => {
     expect((await connect(secondId)).status).toBe(201)
@@ -246,7 +246,7 @@ describe("while the app's screens are being saved", () => {
   })
 
   it('a check can be started: it waits its turn', async () => {
-    expect((await post(`/api/projects/${P1}/app-runs`, { itemIds: ['item-1'] })).status).toBe(202)
+    expect((await post(`/api/projects/${P1}/app-runs`, { itemIds: ['item-1'] }, 'auditor')).status).toBe(202)
   })
 })
 
@@ -260,7 +260,7 @@ describe("while another project saves the app's screens with the shared accounts
   })
 
   it('they are neither checked nor removed where they belong', async () => {
-    for (const res of [await checkAgain(), await request(world.app).delete(`${accounts()}/${accountId}`).set(as('auditor'))]) {
+    for (const res of [await checkAgain(), await request(world.app).delete(`${accounts()}/${accountId}`).set(as('head'))]) {
       expect(res.status).toBe(409)
       expect(res.body).toEqual({ error: IN_USE })
     }
@@ -269,7 +269,7 @@ describe("while another project saves the app's screens with the shared accounts
   it('that project keeps using them until it has finished', async () => {
     const res = await request(world.app)
       .put(`/api/projects/${P3}/app-source`)
-      .set(as('auditorP3'))
+      .set(as('head'))
       .send({ appUrl: 'https://example.com', loginDomains: [] })
     expect(res.status).toBe(409)
     expect(res.body).toEqual({ error: SAVING })
@@ -325,7 +325,7 @@ describe('checking an account again', () => {
     await connected()
     await checkAgain()
     const runs = await savings()
-    expect(runs).toMatchObject([{ kind: 'collect', status: 'queued', startedBy: USERS.auditor.userId }])
+    expect(runs).toMatchObject([{ kind: 'collect', status: 'queued', startedBy: USERS.head.userId }])
     expect(world.enqueued).toEqual([runs[0].id])
   })
 
@@ -466,12 +466,12 @@ describe('two at the same moment', () => {
     world = worldWith({ repo: world.repo as never, appRepo: world.appRepo, appDeps: { connectionCheck: { secondLookMs: 1_500 } } })
     const checking = checkAgain().then((r) => r)
     await vi.waitFor(() => expect(app.browser.contexts().length).toBeGreaterThan(0), { timeout: 10_000, interval: 20 })
-    const run = await post(`/api/projects/${P1}/app-runs`, { itemIds: ['item-1'] })
+    const run = await post(`/api/projects/${P1}/app-runs`, { itemIds: ['item-1'] }, 'auditor')
     expect(run.status).toBe(409)
     expect(run.body).toEqual({ error: PROJECT_BUSY })
     expect((await connect()).body).toEqual({ error: PROJECT_BUSY })
     expect((await edit({ password: 'New-Pass-222' })).body).toEqual({ error: PROJECT_BUSY })
-    expect((await request(world.app).delete(`${accounts()}/${accountId}`).set(as('auditor'))).body).toEqual({ error: PROJECT_BUSY })
+    expect((await request(world.app).delete(`${accounts()}/${accountId}`).set(as('head'))).body).toEqual({ error: PROJECT_BUSY })
     expect((await checking).body.account.connection).toBe('connected')
     // The project is free again afterwards; the account is in use for saving its screens again.
     expect((await connect()).body).toEqual({ error: SAVING })
@@ -505,8 +505,8 @@ describe('a new password or login name', () => {
 
 describe('refusals', () => {
   it("another project's account is not found, and a stranger is refused", async () => {
-    expect((await post(`${accounts(P2)}/${accountId}/check`, {}, 'auditorP2')).status).toBe(404)
-    expect((await post(`${accounts(P2)}/${accountId}/sign-in`, {}, 'auditorP2')).status).toBe(404)
+    expect((await post(`${accounts(P2)}/${accountId}/check`, {}, 'headP2')).status).toBe(404)
+    expect((await post(`${accounts(P2)}/${accountId}/sign-in`, {}, 'headP2')).status).toBe(404)
     expect((await post(`${accounts()}/${accountId}/check`, {}, 'stranger')).status).toBe(403)
   })
 
@@ -535,7 +535,7 @@ describe('the evidence feature as the server builds it', () => {
     const server = express().use('/api', ...module.routers)
     await connected()
     app.social.setMode({ expireSessions: true })
-    const res = await request(server).post(`${accounts()}/${accountId}/check`).set(as('auditor')).send({})
+    const res = await request(server).post(`${accounts()}/${accountId}/check`).set(as('head')).send({})
     expect(res.body.account.connection).toBe('needs_reconnect')
     await vi.waitFor(() => expect(tables.Notification).toEqual([expect.objectContaining({ userId: USERS.head.userId, kind: 'account_reconnect', title: 'Teen 15 needs reconnecting' })]), { timeout: 5_000 })
   })

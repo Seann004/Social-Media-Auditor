@@ -137,7 +137,7 @@ describe('a run with no account to use', () => {
   it('fails before anything is opened when every account needs reconnecting', async () => {
     for (const id of ['acc-teen', 'acc-adult']) await change(id, { connection: 'needs_reconnect', connectionNote: STILL_ASKS })
     const run = await kit.run({ checkedItemIds: ['i1'] })
-    expect(run).toMatchObject({ status: 'failed', error: 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.' })
+    expect(run).toMatchObject({ status: 'failed', error: 'Every test account needs reconnecting. The head auditor can reconnect one, and an auditor can then start the check again.' })
     expect(kit.browserProvider).not.toHaveBeenCalled()
     expect(kit.aiCalls).toEqual([])
     expect(told).toEqual([])

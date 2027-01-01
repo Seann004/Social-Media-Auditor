@@ -186,8 +186,9 @@ export function isAccountInUse(account: Pick<TestAccount, 'connection'>, active:
   return active.some((run) => usesAccounts(run) && !waits(run) && (account.connection === 'connected' || !opensConnectedOnly(run)))
 }
 
-export const ALL_NEED_RECONNECTING = 'Every test account needs reconnecting. Press Reconnect beside the account, then start the check again.'
-export const ALL_NEED_RECONNECTING_ELSEWHERE = 'Every test account needs reconnecting. Press Reconnect in the project they belong to, then start the check again.'
+// Read by both roles: a check that fails keeps the sentence.
+export const ALL_NEED_RECONNECTING = 'Every test account needs reconnecting. The head auditor can reconnect one, and an auditor can then start the check again.'
+export const ALL_NEED_RECONNECTING_ELSEWHERE = 'Every test account needs reconnecting. The head auditor can reconnect one in the project they belong to, and an auditor can then start the check again.'
 const NEEDS_RECONNECTING = 'This account needs reconnecting.'
 const TYPED_TODAY = 'The app asks this account to log in again, and SafetyAudit types a password at most once a day.'
 const TYPED_ELSEWHERE = 'Another check is signing this account in right now.'

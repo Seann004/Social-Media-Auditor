@@ -77,9 +77,9 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('repo source', () => {
-  it('lets an auditor save and read it back, with the address normalised', async () => {
+  it('lets the head auditor save it and an auditor read it, with the address normalised', async () => {
     const w = setup()
-    const put = await request(w.api).put(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.auditor)).send({ repoUrl: ` ${URL_OK}.git/ `, branch: 'main' })
+    const put = await request(w.api).put(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.head)).send({ repoUrl: ` ${URL_OK}.git/ `, branch: 'main' })
     expect(put.status).toBe(200)
     expect(put.body.repo).toMatchObject({ repoUrl: URL_OK, branch: 'main' })
     const get = await request(w.api).get(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.auditor))
@@ -102,20 +102,20 @@ describe('repo source', () => {
     ['too long', `https://github.com/a/${'b'.repeat(3000)}`],
   ])('refuses a bad address (%s) with its sentence', async (_n, repoUrl) => {
     const w = setup()
-    const res = await request(w.api).put(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.auditor)).send({ repoUrl })
+    const res = await request(w.api).put(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.head)).send({ repoUrl })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe(BAD_ADDRESS)
   })
 
   it('refuses a missing address body', async () => {
     const w = setup()
-    const res = await request(w.api).put(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.auditor)).send({})
+    const res = await request(w.api).put(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.head)).send({})
     expect(res.body.error).toBe(BAD_ADDRESS)
   })
 
   it.each(['a..b', '-x', 'a b', 'x.lock', '/x'])('refuses the bad branch %j with its sentence', async (branch) => {
     const w = setup()
-    const res = await request(w.api).put(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.auditor)).send({ repoUrl: URL_OK, branch })
+    const res = await request(w.api).put(`/api/projects/${P1}/repo-source`).set(w.auth(USERS.head)).send({ repoUrl: URL_OK, branch })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe(BAD_BRANCH)
   })
@@ -132,16 +132,16 @@ describe('repo source', () => {
 
   it('lets a user of another project act on their own project only', async () => {
     const w = setup()
-    expect((await request(w.api).put(`/api/projects/${P2}/repo-source`).set(w.auth(USERS.auditorP2)).send({ repoUrl: URL_OK })).status).toBe(200)
+    expect((await request(w.api).put(`/api/projects/${P2}/repo-source`).set(w.auth(USERS.headP2)).send({ repoUrl: URL_OK })).status).toBe(200)
     expect(await w.repoRepo.getRepoSource(P1)).toBeNull()
   })
 })
 
 describe('repo runs', () => {
-  it('lets a head auditor start a run: 202 and queued', async () => {
+  it('lets an auditor start a run: 202 and queued', async () => {
     const w = setup()
     await w.repoRepo.saveRepoSource(P1, { repoUrl: URL_OK, owner: 'octo', name: 'safe-app', branch: null }, null)
-    const res = await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.head)).send({ itemIds: ['item-1'] })
+    const res = await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.auditor)).send({ itemIds: ['item-1'] })
     expect(res.status).toBe(202)
     expect(res.body.run).toMatchObject({ source: 'repo' })
     expect(w.enqueued).toEqual([res.body.run.id])
@@ -151,20 +151,20 @@ describe('repo runs', () => {
     const w = setup()
     const res = await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.auditor)).send({ itemIds: ['item-1'] })
     expect(res.status).toBe(400)
-    expect(res.body.error).toBe('Save the repository address before starting a code run.')
+    expect(res.body.error).toBe('Ask the head auditor to save the repository address.')
     expect(w.enqueued).toEqual([])
   })
 
   it('answers 503 as the app route does when the AI is not configured', async () => {
     const w = setup({ aiConfigured: false })
-    const res = await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.head)).send({ itemIds: ['item-1'] })
+    const res = await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.auditor)).send({ itemIds: ['item-1'] })
     expect(res.status).toBe(503)
     expect(res.body.error).toBe('AI assessment is not configured on this server: set CLAUDE_API_KEY or GROQ_API_KEY.')
   })
 
   it('refuses a bad body and another project', async () => {
     const w = setup()
-    expect((await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.head)).send({ itemIds: 'x' })).status).toBe(400)
+    expect((await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.auditor)).send({ itemIds: 'x' })).status).toBe(400)
     expect((await request(w.api).post(`/api/projects/${P1}/repo-runs`).set(w.auth(USERS.auditorP2)).send({ itemIds: ['item-1'] })).status).toBe(403)
   })
 })

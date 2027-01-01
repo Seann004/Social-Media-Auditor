@@ -283,11 +283,6 @@ export function getAuditOffer(projectId: string): Promise<AuditOffer> {
   return call(`${project(projectId)}/audit-offer`)
 }
 
-/** The same for a project that doesn't exist yet. For head auditors. */
-export function getNewProjectOffer(platform: string, items: number): Promise<AuditOffer> {
-  return call(`/evidence/audit-offer?${new URLSearchParams({ platform, items: String(items) }).toString()}`)
-}
-
 /** `unfinished`: only what the last audit didn't check. */
 export function startAudit(projectId: string, scope: RunScope): Promise<RunStartResponse> {
   return call(`${project(projectId)}/audits`, 'POST', { scope })

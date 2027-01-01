@@ -1,14 +1,21 @@
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { RobotIcon as Robot, XIcon as X } from '@phosphor-icons/react'
-import { SUGGESTIONS_NOTE } from '../barStatus'
+import { SETUP_NOTE, SUGGESTIONS_NOTE } from '../barStatus'
+import type { PanelMode } from '../types'
 
 /** DESIGN.md §11: the expand/collapse spring, and a plain fade for the backdrop. */
 const SLIDE = { type: 'spring', stiffness: 200, damping: 28 } as const
 const FADE = { duration: 0.2 } as const
 const INSTANT = { duration: 0 } as const
 
+const WORDS: Record<PanelMode, { title: string; close: string; note: string }> = {
+  run: { title: 'AI evidence assessment', close: 'Close AI evidence', note: SUGGESTIONS_NOTE },
+  setup: { title: 'AI set-up', close: 'Close AI set-up', note: SETUP_NOTE },
+}
+
 interface Props {
+  mode: PanelMode
   id: string
   open: boolean
   onClose(): void
@@ -23,7 +30,7 @@ interface Props {
  * It stays mounted while closed (hidden and out of the accessibility tree), so the hooks and the
  * picked items inside it live on between openings.
  */
-export default function EvidenceDrawer({ id, open, onClose, panelRef, children }: Props) {
+export default function EvidenceDrawer({ mode, id, open, onClose, panelRef, children }: Props) {
   const reduce = useReducedMotion() ?? false
   const titleId = useId()
   // Visible from the moment it opens until the slide-out has ended.
@@ -79,14 +86,14 @@ export default function EvidenceDrawer({ id, open, onClose, panelRef, children }
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <Robot size={18} className="shrink-0 text-blue-600" aria-hidden="true" />
-              <h2 id={titleId} className="text-sm font-semibold text-slate-900">AI evidence assessment</h2>
+              <h2 id={titleId} className="text-sm font-semibold text-slate-900">{WORDS[mode].title}</h2>
             </div>
-            <p className="mt-1 text-xs text-slate-500">{SUGGESTIONS_NOTE}</p>
+            <p className="mt-1 text-xs text-slate-500">{WORDS[mode].note}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close AI evidence"
+            aria-label={WORDS[mode].close}
             className="shrink-0 rounded-lg p-1.5 text-slate-500 ring-1 ring-slate-200 hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <X size={16} weight="bold" aria-hidden="true" />

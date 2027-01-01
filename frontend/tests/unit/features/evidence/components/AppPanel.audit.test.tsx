@@ -37,9 +37,9 @@ const m = vi.mocked(api)
 const items: ChecklistItem[] = [1, 2, 3].map((n) => ({ id: `i${n}`, guidelineId: 'g1', category: 'Privacy', text: `Text ${n}`, itemName: `Item ${n}`, severity: 'major' }))
 const START = { name: 'Audit this checklist' }
 
-function Harness({ locked = false }: { locked?: boolean }) {
+function Harness({ locked = false, role = 'auditor' }: { locked?: boolean; role?: 'auditor' | 'head_auditor' }) {
   const evidence = useEvidence('p1', { enabled: true })
-  return <EvidencePanel projectId="p1" role="auditor" evidence={evidence} locked={locked} checklistItems={items} />
+  return <EvidencePanel hasAuditor projectId="p1" role={role} evidence={evidence} locked={locked} checklistItems={items} />
 }
 
 const latest = (run: RunView | null) => m.getLatestRun.mockResolvedValue({ run, pages: [] })
@@ -48,10 +48,10 @@ const result = (run: RunView) => {
   m.getSuggestions.mockResolvedValue({ run, suggestions: [], decisions: [] })
 }
 
-async function open(locked = false) {
+async function open(locked = false, role: 'auditor' | 'head_auditor' = 'auditor') {
   const user = userEvent.setup()
-  render(<Harness locked={locked} />)
-  await user.click(await screen.findByRole('button', { name: 'Open AI evidence' }))
+  render(<Harness locked={locked} role={role} />)
+  await user.click(await screen.findByRole('button', { name: /^Open AI/ }))
   return user
 }
 
@@ -293,7 +293,7 @@ describe('the test accounts while the screens are saved', () => {
     m.getAppSetup.mockResolvedValue(
       makeAppSetup({ saving: true, accounts: [makeAccount(), makeAccount({ id: 'a2', label: 'Adult 30', connection: 'not_connected', connectionCheckedAt: null })] }),
     )
-    const user = await open()
+    const user = await open(false, 'head_auditor')
     await user.click(await screen.findByRole('button', { name: 'Edit set-up' }))
     const check = screen.getByRole('button', { name: 'Check again Teen 15' })
     expect(check).toBeDisabled()
@@ -303,7 +303,7 @@ describe('the test accounts while the screens are saved', () => {
 
   it('offers to sign in again when only a person confirmed the sign-in', async () => {
     m.getAppSetup.mockResolvedValue(makeAppSetup({ accounts: [makeAccount({ connectionNote: "Confirmed by a person. SafetyAudit couldn't check it itself." }), makeAccount({ id: 'a2', label: 'Adult 30' })] }))
-    const user = await open()
+    const user = await open(false, 'head_auditor')
     await user.click(await screen.findByRole('button', { name: 'Edit set-up' }))
     expect(screen.getByRole('button', { name: 'Sign in again Teen 15' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Sign in again Adult 30' })).toBeNull()

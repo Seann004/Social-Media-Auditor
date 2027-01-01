@@ -99,24 +99,26 @@ interface Endpoint {
   path: (s: Seeded) => string
   body?: object
   ok: number
+  /** Left out when both roles of the project may use it. */
+  only?: Who
 }
 
 const ENDPOINTS: Endpoint[] = [
   { name: 'app setup', method: 'get', path: () => `/api/projects/${P1}/app-setup`, ok: 200 },
-  { name: 'save app source', method: 'put', path: () => `/api/projects/${P1}/app-source`, body: { appUrl: 'https://example.com/', loginDomains: ['www.example.com'] }, ok: 200 },
-  { name: 'add account', method: 'post', path: () => `/api/projects/${P1}/test-accounts`, body: ACCOUNT, ok: 201 },
-  { name: 'edit account', method: 'patch', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}`, body: { label: 'Adult 31' }, ok: 200 },
-  { name: 'remove account', method: 'delete', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}`, ok: 204 },
+  { name: 'save app source', method: 'put', path: () => `/api/projects/${P1}/app-source`, body: { appUrl: 'https://example.com/', loginDomains: ['www.example.com'] }, ok: 200, only: 'head' },
+  { name: 'add account', method: 'post', path: () => `/api/projects/${P1}/test-accounts`, body: ACCOUNT, ok: 201, only: 'head' },
+  { name: 'edit account', method: 'patch', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}`, body: { label: 'Adult 31' }, ok: 200, only: 'head' },
+  { name: 'remove account', method: 'delete', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}`, ok: 204, only: 'head' },
   // Its account was never connected, so there is nothing to check yet.
-  { name: 'check account', method: 'post', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}/check`, ok: 409 },
-  { name: 'start app run', method: 'post', path: () => `/api/projects/${P1}/app-runs`, body: { itemIds: ['item-1'] }, ok: 202 },
+  { name: 'check account', method: 'post', path: (s) => `/api/projects/${P1}/test-accounts/${s.accountId}/check`, ok: 409, only: 'head' },
+  { name: 'start app run', method: 'post', path: () => `/api/projects/${P1}/app-runs`, body: { itemIds: ['item-1'] }, ok: 202, only: 'auditor' },
   { name: 'run app changes', method: 'get', path: (s) => `/api/projects/${P1}/evidence-runs/${s.runId}/app-changes`, ok: 200 },
   { name: 'suggestion steps', method: 'get', path: (s) => `/api/suggestions/${s.suggestionId}/steps`, ok: 200 },
 ]
 
 const WHO: Who[] = ['head', 'auditor', 'auditorP2', 'headP2', 'admin', 'stranger']
 const appPermissionMatrix = ENDPOINTS.flatMap((e) =>
-  WHO.map((who) => [e.method, e.name, who, who === 'head' || who === 'auditor' ? e.ok : 403] as const),
+  WHO.map((who) => [e.method, e.name, who, (e.only ? who === e.only : who === 'head' || who === 'auditor') ? e.ok : 403] as const),
 )
 const endpointNamed = (name: string): Endpoint => ENDPOINTS.find((e) => e.name === name) as Endpoint
 
@@ -126,7 +128,7 @@ function send(world: World, e: Endpoint, seeded: Seeded, user?: TestUser) {
   return e.body === undefined ? req : req.send(e.body)
 }
 
-const addAccount = (world: World, body: object = ACCOUNT, user: TestUser = USERS.auditor) =>
+const addAccount = (world: World, body: object = ACCOUNT, user: TestUser = USERS.head) =>
   request(world.app).post(`/api/projects/${P1}/test-accounts`).set(world.auth(user)).send(body)
 
 describe('who may use the app endpoints', () => {
@@ -150,10 +152,11 @@ describe('secrets stay secret', () => {
     expect(created.status).toBe(201)
     bodies.push(created.text)
     const id = created.body.account.id
+    const headAuth = world.auth(USERS.head)
     const auth = world.auth(USERS.auditor)
     bodies.push((await request(world.app).get(`/api/projects/${P1}/app-setup`).set(auth)).text)
-    bodies.push((await request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(auth).send({ age: 16 })).text)
-    bodies.push((await request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(auth).send({ password: PASSWORD })).text)
+    bodies.push((await request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(headAuth).send({ age: 16 })).text)
+    bodies.push((await request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(headAuth).send({ password: PASSWORD })).text)
     const run = await request(world.app).post(`/api/projects/${P1}/app-runs`).set(auth).send({ itemIds: ['item-1'] })
     expect(run.status).toBe(202)
     bodies.push(run.text)
@@ -173,12 +176,12 @@ describe('secrets stay secret', () => {
       Promise.reject(new Error(`row failed: ${PASSWORD} ${input.passwordCiphertext ?? ''}`))
     vi.spyOn(world.appRepo, 'addTestAccount').mockImplementation(leak)
     vi.spyOn(world.appRepo, 'updateTestAccount').mockImplementation((_id, patch) => leak(patch))
-    const auth = world.auth(USERS.auditor)
+    const headAuth = world.auth(USERS.head)
     const created = await addAccount(world)
-    const patched = await request(world.app).patch(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(auth).send({ password: PASSWORD })
+    const patched = await request(world.app).patch(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(headAuth).send({ password: PASSWORD })
     const malformed = await request(world.app)
       .post(`/api/projects/${P1}/test-accounts`)
-      .set(auth)
+      .set(headAuth)
       .set('Content-Type', 'application/json')
       .send(`{"label":"x","password":"${PASSWORD}",`)
     expect([created.status, patched.status, malformed.status]).toEqual([500, 500, 400])
@@ -194,13 +197,13 @@ describe('secrets stay secret', () => {
     const id = (await addAccount(world)).body.account.id
     const before = (await world.appRepo.getTestAccount(id)) as TestAccount
     expect(decryptSecret(before.passwordCiphertext, TEST_SECRET_KEY, secretAad(P1, id))).toBe(PASSWORD)
-    const auth = world.auth(USERS.auditor)
-    const renamed = await request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(auth).send({ label: 'Teen 16', age: 16 })
+    const headAuth = world.auth(USERS.head)
+    const renamed = await request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(headAuth).send({ label: 'Teen 16', age: 16 })
     expect(renamed.status).toBe(200)
     expect(renamed.body.account).toMatchObject({ label: 'Teen 16', age: 16, hasPassword: true })
     const kept = (await world.appRepo.getTestAccount(id)) as TestAccount
     expect(kept.passwordCiphertext).toBe(before.passwordCiphertext)
-    await request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(auth).send({ password: 'New-Pass-333' })
+    await request(world.app).patch(`/api/projects/${P1}/test-accounts/${id}`).set(headAuth).send({ password: 'New-Pass-333' })
     const after = (await world.appRepo.getTestAccount(id)) as TestAccount
     expect(after.passwordCiphertext).not.toBe(before.passwordCiphertext)
     expect(decryptSecret(after.passwordCiphertext, TEST_SECRET_KEY, secretAad(P1, id))).toBe('New-Pass-333')
@@ -217,7 +220,7 @@ describe('secrets stay secret', () => {
 
 describe('the app address and login domains', () => {
   const save = (world: World, body: object) =>
-    request(world.app).put(`/api/projects/${P1}/app-source`).set(world.auth(USERS.auditor)).send(body)
+    request(world.app).put(`/api/projects/${P1}/app-source`).set(world.auth(USERS.head)).send(body)
 
   it('rejects an internal app address with one sentence and a bad login domain with 400', async () => {
     const { world } = await setup()
@@ -296,13 +299,13 @@ describe('without EVIDENCE_SECRET_KEY', () => {
   it('test-account routes and app runs answer 503 without EVIDENCE_SECRET_KEY; app-setup still works', async () => {
     const { world, seeded } = await setup({ secretKey: null })
     for (const name of ['add account', 'start app run']) {
-      const res = await send(world, endpointNamed(name), seeded, USERS.auditor)
+      const res = await send(world, endpointNamed(name), seeded, USERS[endpointNamed(name).only ?? 'auditor'])
       expect(res.status, name).toBe(503)
       expect(res.body).toEqual({ error: APP_NOT_CONFIGURED })
     }
     const withPassword = await request(world.app)
       .patch(`/api/projects/${P1}/test-accounts/${seeded.accountId}`)
-      .set(world.auth(USERS.auditor))
+      .set(world.auth(USERS.head))
       .send({ password: 'New-Pass-333' })
     expect(withPassword.status).toBe(503)
     expect(withPassword.body).toEqual({ error: APP_NOT_CONFIGURED })
@@ -318,7 +321,7 @@ describe('without EVIDENCE_SECRET_KEY', () => {
     const before = (await world.appRepo.getTestAccount(seeded.accountId)) as TestAccount
     const res = await request(world.app)
       .patch(`/api/projects/${P1}/test-accounts/${seeded.accountId}`)
-      .set(world.auth(USERS.auditor))
+      .set(world.auth(USERS.head))
       .send({ label: 'Adult 31', handles: ['@a31'] })
     expect(res.status).toBe(200)
     expect(res.body.account).toMatchObject({ label: 'Adult 31', handles: ['@a31'] })
@@ -327,14 +330,14 @@ describe('without EVIDENCE_SECRET_KEY', () => {
 
   it('a test account can be removed without the key, but still not during a run', async () => {
     const { world, seeded } = await setup({ secretKey: null })
-    const auth = world.auth(USERS.auditor)
+    const headAuth = world.auth(USERS.head)
     const other = await storeAccount(world, P1, 'Teen 2')
     const active = await world.repo.createRun({ projectId: P1, startedBy: 'u-aud', scope: 'all', source: 'app' })
-    const refused = await request(world.app).delete(`/api/projects/${P1}/test-accounts/${other.id}`).set(auth)
+    const refused = await request(world.app).delete(`/api/projects/${P1}/test-accounts/${other.id}`).set(headAuth)
     expect(refused.status).toBe(409)
     expect(refused.body).toEqual({ error: "Test accounts can't be removed while a run is in progress." })
     await world.repo.updateRun(active.id, { status: 'failed' })
-    expect((await request(world.app).delete(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(auth)).status).toBe(204)
+    expect((await request(world.app).delete(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(headAuth)).status).toBe(204)
     expect(await world.appRepo.getTestAccount(seeded.accountId)).toBeNull()
   })
 
@@ -363,27 +366,27 @@ describe('test accounts', () => {
     expect(seventh.status).toBe(409)
     expect(seventh.body).toEqual({ error: 'This project already has 6 test accounts.' })
 
-    const auth = world.auth(USERS.auditor)
-    const renamed = await request(world.app).patch(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(auth).send({ label: 'Teen 2' })
+    const headAuth = world.auth(USERS.head)
+    const renamed = await request(world.app).patch(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(headAuth).send({ label: 'Teen 2' })
     expect(renamed.status).toBe(409)
     expect(renamed.body).toEqual({ error: 'A test account with this label already exists.' })
 
     const active = await world.repo.createRun({ projectId: P1, startedBy: 'u-aud', scope: 'all', source: 'app' })
-    const refused = await request(world.app).delete(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(auth)
+    const refused = await request(world.app).delete(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(headAuth)
     expect(refused.status).toBe(409)
     expect(refused.body).toEqual({ error: "Test accounts can't be removed while a run is in progress." })
     expect(await world.appRepo.getTestAccount(seeded.accountId)).not.toBeNull()
     await world.repo.updateRun(active.id, { status: 'completed' })
-    expect((await request(world.app).delete(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(auth)).status).toBe(204)
+    expect((await request(world.app).delete(`/api/projects/${P1}/test-accounts/${seeded.accountId}`).set(headAuth)).status).toBe(204)
     expect(await world.appRepo.getTestAccount(seeded.accountId)).toBeNull()
   })
 
   it('an account of another project is 404 on PATCH and DELETE', async () => {
     const { world } = await setup()
     const other = await storeAccount(world, P2, 'Other')
-    const auth = world.auth(USERS.auditor)
-    expect((await request(world.app).patch(`/api/projects/${P1}/test-accounts/${other.id}`).set(auth).send({ age: 3 })).status).toBe(404)
-    expect((await request(world.app).delete(`/api/projects/${P1}/test-accounts/${other.id}`).set(auth)).status).toBe(404)
+    const headAuth = world.auth(USERS.head)
+    expect((await request(world.app).patch(`/api/projects/${P1}/test-accounts/${other.id}`).set(headAuth).send({ age: 3 })).status).toBe(404)
+    expect((await request(world.app).delete(`/api/projects/${P1}/test-accounts/${other.id}`).set(headAuth)).status).toBe(404)
     expect((await world.appRepo.getTestAccount(other.id))?.age).toBe(30)
   })
 
@@ -395,7 +398,7 @@ describe('test accounts', () => {
     expect(res.body.account.handles).toEqual([])
     const stored = (await world.appRepo.getTestAccount(res.body.account.id)) as TestAccount
     expect(stored.handles).toEqual([])
-    expect(stored.createdBy).toBe(USERS.auditor.userId)
+    expect(stored.createdBy).toBe(USERS.head.userId)
     const empty = await addAccount(world, { ...ACCOUNT, label: 'Empty handles', handles: [] }, USERS.head)
     expect((await world.appRepo.getTestAccount(empty.body.account.id))?.handles).toEqual([])
     expect((await world.appRepo.getTestAccount(empty.body.account.id))?.createdBy).toBe(USERS.head.userId)
@@ -435,7 +438,7 @@ describe('test accounts', () => {
     await storeAccount(world, P1, 'Teen 9')
     const patched = await request(world.app)
       .patch(`/api/projects/${P1}/test-accounts/${seeded.accountId}`)
-      .set(world.auth(USERS.auditor))
+      .set(world.auth(USERS.head))
       .send({ label: 'Teen 9' })
     expect(patched.status).toBe(409)
     expect(patched.body).toEqual({ error: 'A test account with this label already exists.' })
@@ -459,7 +462,7 @@ describe('test accounts', () => {
     expect((await addAccount(world, { ...ACCOUNT, label: 'C', ageGroup: 'adult', age: 18 })).status).toBe(201)
     expect((await addAccount(world, { ...ACCOUNT, label: 'D', ageGroup: 'under_18', age: null })).status).toBe(201)
     // The seeded account is an adult of 30: a new age alone, or a new group alone, is checked against the other.
-    const auth = world.auth(USERS.auditor)
+    const auth = world.auth(USERS.head)
     const path = `/api/projects/${P1}/test-accounts/${seeded.accountId}`
     expect((await request(world.app).patch(path).set(auth).send({ age: 15 })).body).toEqual({ error: sentence })
     expect((await request(world.app).patch(path).set(auth).send({ ageGroup: 'under_18' })).body).toEqual({ error: sentence })
@@ -498,9 +501,9 @@ describe('app runs', () => {
     expect((await start(bare, { itemIds: 'item-1' })).status).toBe(400)
     expect((await start(bare, {})).status).toBe(400)
     expect((await start(bare, { itemIds: [42] })).status).toBe(400)
-    expect((await start(bare, { itemIds: ['item-1'] })).body).toEqual({ error: 'Save the app address before starting an app run.' })
+    expect((await start(bare, { itemIds: ['item-1'] })).body).toEqual({ error: 'Ask the head auditor to save the app address.' })
     await bare.appRepo.saveAppSource(P1, { appUrl: 'https://example.com/', loginDomains: [] }, null)
-    expect((await start(bare, { itemIds: ['item-1'] })).body).toEqual({ error: 'Add at least one test account before starting an app run.' })
+    expect((await start(bare, { itemIds: ['item-1'] })).body).toEqual({ error: 'Ask the head auditor to add a test account.' })
     await storeAccount(bare, P1)
     expect((await start(bare, { itemIds: [] })).body).toEqual({ error: 'Pick at least one checklist item to check in the app.' })
     const six = Array.from({ length: 6 }, (_, i) => `item-${i + 1}`)

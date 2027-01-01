@@ -39,7 +39,7 @@ afterEach(() => {
 
 /** The picture as the page shows it: 300 px wide for a 1 200 px page, so every point is multiplied by 4. */
 async function shownPicture(): Promise<HTMLElement> {
-  render(<LiveRunView projectId="p1" run={appRun} />)
+  render(<LiveRunView mode="run" projectId="p1" run={appRun} />)
   await settle()
   const picture = screen.getByRole('img', { name: 'Live view of the app page' })
   picture.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 150, right: 300, bottom: 150, x: 0, y: 0, toJSON: () => ({}) })
@@ -69,7 +69,7 @@ describe('LiveRunView while the AI works', () => {
 describe('LiveRunView when the picture cannot be loaded', () => {
   it('says so instead of waiting for the first picture', async () => {
     getLivePicture.mockRejectedValue(new api.EvidenceApiError(200, 'The server sent a reply that could not be read.'))
-    render(<LiveRunView projectId="p1" run={appRun} />)
+    render(<LiveRunView mode="run" projectId="p1" run={appRun} />)
     await settle()
     expect(screen.getByText('The live picture could not be loaded. Trying again…')).toBeInTheDocument()
     expect(screen.queryByText('Waiting for the first picture…')).not.toBeInTheDocument()
@@ -156,7 +156,7 @@ describe('LiveRunView for other runs', () => {
     ['a finished app run', makeRun({ id: 'run-4', status: 'completed', source: 'app' })],
     ['no run', null],
   ])('shows nothing and asks nothing for %s', async (_name, run) => {
-    const { container } = render(<LiveRunView projectId="p1" run={run} />)
+    const { container } = render(<LiveRunView mode="run" projectId="p1" run={run} />)
     await tick(3000)
     expect(container).toBeEmptyDOMElement()
     expect(getLiveState).not.toHaveBeenCalled()

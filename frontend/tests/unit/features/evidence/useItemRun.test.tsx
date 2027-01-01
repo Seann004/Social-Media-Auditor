@@ -19,7 +19,7 @@ function open(startRun: () => Promise<unknown>, after: RunView | null = null) {
 describe('useItemRun: a refused start', () => {
   it.each([
     [409, RECONNECT],
-    [409, 'A sign-in window is open on this project. Finish or cancel it first.'],
+    [409, 'The head auditor is signing in a test account. Try again once they have finished.'],
     [429, "You have reached this project's limit for today."],
   ])('says why nothing started (%i: %s)', async (status, sentence) => {
     const { hook, onStarted, start } = open(refusal(status, sentence))

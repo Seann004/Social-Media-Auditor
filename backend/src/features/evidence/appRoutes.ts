@@ -21,7 +21,7 @@ import { INPUT_FAILED } from './appSignInLive.js'
 import { lockReason, missingSetup } from './itemPlace.js'
 import type { AgeGroup, AppStep, TestAccount, TestAccountPatch } from './appTypes.js'
 import { toAppChangeView, toAppSourceView, toAppStepView, toSavedScreensView, toSharedAccountView, toTestAccountView, type SavedScreensView, type SharedFromView } from './appViews.js'
-import type { AuditData, ProjectAccess } from './auditData.js'
+import type { AuditData } from './auditData.js'
 import { activeCollect, activeRunsOf } from './autoAuditStart.js'
 import {
   API_REQUESTS_PER_MINUTE,
@@ -36,7 +36,7 @@ import {
 import type { EvidenceNotices } from './evidenceNotices.js'
 import type { RunQueue } from './queue.js'
 import type { EvidenceRepository } from './repository.js'
-import { createProjectQueue, fail, invalid, jsonErrorHandler, notFound, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
+import { ONLY_AUDITOR_RUNS, ONLY_HEAD_SETS_UP, RUN, SET_UP, VIEW, createProjectQueue, fail, invalid, jsonErrorHandler, notFound, projectGate, route, sessionOf, userLimiter, validParams } from './routeSupport.js'
 import { PROJECT_BUSY, type RunStartDeps, type StartOutcome } from './runStart.js'
 import { encryptSecret, secretAad } from './secrets.js'
 import { liveRunOf, liveState, noteInput, noteWatched, type LiveRun } from './liveRun.js'
@@ -93,7 +93,6 @@ export const NOT_WAITING = 'The run is not waiting at a check.'
 /** Far above the per-run item limit, which startAppRun answers with its own sentence. */
 const MAX_ITEM_IDS_IN_BODY = 100
 
-const BOTH: readonly ProjectAccess[] = ['head_auditor', 'auditor']
 
 const label = z.string().trim().min(1).max(60)
 const accountFields = {
@@ -285,7 +284,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   router.get(
     '/projects/:id/app-setup',
     ...common,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       const setup = await setupProjectOf(runDeps, req.params.id)
       const isShared = setup?.shared ?? false
@@ -308,7 +307,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   router.get(
     '/projects/:id/item-places',
     ...common,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       const [items, setup] = await Promise.all([deps.audit.listChecklistItems(req.params.id), setupProjectOf(runDeps, req.params.id)])
       const accounts = setup?.accounts ?? []
@@ -323,7 +322,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     '/projects/:id/app-source',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const body = appSourceBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -341,7 +340,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     '/projects/:id/test-accounts',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     needsKey,
     route(async (req, res) => {
       const body = createAccountBody.safeParse(req.body)
@@ -385,7 +384,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     '/projects/:id/test-accounts/:accountId',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     route(async (req, res) => {
       const body = patchAccountBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -420,7 +419,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   router.delete(
     '/projects/:id/test-accounts/:accountId',
     ...common,
-    onProject(BOTH),
+    onProject(SET_UP, ONLY_HEAD_SETS_UP),
     // No key needed (ruling A24): removing a stored secret must always be possible.
     route(async (req, res) => {
       const projectId = req.params.id
@@ -445,7 +444,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     '/projects/:id/app-runs',
     ...common,
     json,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       if (!deps.aiConfigured) return fail(res, 503, AI_NOT_CONFIGURED)
       if (!deps.secretKey) return fail(res, 503, APP_NOT_CONFIGURED)
@@ -455,8 +454,8 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     }),
   )
 
-  // The live view of a running website check: anyone on the project may watch, and clear a bot check while the
-  // run waits at one. Its own limit: the picture is asked for up to twice a second.
+  // The live view of a running website check: anyone on the project may watch, and an auditor may clear a bot
+  // check while the run waits at one. Its own limit: the picture is asked for up to twice a second.
   const live = [requireSession(deps.sessions), userLimiter(LIVE_REQUESTS_PER_MINUTE), validParams]
   /** Inputs of one run reach its page one at a time. */
   const inputQueues = new Map<string, Promise<void>>()
@@ -471,10 +470,11 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   router.get(
     '/projects/:id/app-runs/:runId/live',
     ...live,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       if (!liveRunIn(res, req.params.id, req.params.runId)) return
-      noteWatched(req.params.runId)
+      // A head auditor only watches: a check must not wait for them to clear it.
+      if (sessionOf(res).role === 'auditor') noteWatched(req.params.runId)
       res.json(liveState(req.params.runId))
     }),
   )
@@ -482,7 +482,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   router.get(
     '/projects/:id/app-runs/:runId/live/picture',
     ...live,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       const run = liveRunIn(res, req.params.id, req.params.runId)
       if (!run) return
@@ -536,7 +536,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     '/projects/:id/app-runs/:runId/live/click',
     ...live,
     json,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       const body = liveClickBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -548,7 +548,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     '/projects/:id/app-runs/:runId/live/keys',
     ...live,
     json,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       const body = liveKeysBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -560,7 +560,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     '/projects/:id/app-runs/:runId/live/drag',
     ...live,
     json,
-    onProject(BOTH),
+    onProject(RUN, ONLY_AUDITOR_RUNS),
     route(async (req, res) => {
       const body = liveDragBody.safeParse(req.body)
       if (!body.success) return invalid(res)
@@ -571,7 +571,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
   router.get(
     '/projects/:id/evidence-runs/:runId/app-changes',
     ...common,
-    onProject(BOTH),
+    onProject(VIEW),
     route(async (req, res) => {
       const run = await repo.getRun(req.params.runId)
       if (!run || run.projectId !== req.params.id) return notFound(res)
@@ -586,7 +586,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     route(async (req, res) => {
       const suggestion = await repo.getSuggestion(req.params.id)
       if (!suggestion) return notFound(res)
-      if (!(await authorise(res, suggestion.projectId, BOTH))) return
+      if (!(await authorise(res, suggestion.projectId, VIEW))) return
       // A copy carried forward shows the steps of the run that first assessed it.
       const origin = suggestion.originSuggestionId ? await repo.getSuggestion(suggestion.originSuggestionId) : suggestion
       if (!origin || origin.source !== 'app') return notFound(res, NO_STEPS)

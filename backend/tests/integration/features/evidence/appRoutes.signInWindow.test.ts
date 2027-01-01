@@ -22,7 +22,7 @@ beforeEach(async () => {
   await world.appRepo.saveAppSource(P1, { appUrl: `${app.social.url}/start`, loginDomains: [] }, USERS.auditor.userId)
   const added = await request(world.app)
     .post(`/api/projects/${P1}/test-accounts`)
-    .set(world.auth(USERS.auditor))
+    .set(world.auth(USERS.head))
     .send({ label: 'Teen 15', ageGroup: 'under_18', age: 15, loginName: app.teen.loginName, password: TEEN_PASSWORD, handles: ['teen15'] })
   accountId = added.body.account.id as string
 })
@@ -40,9 +40,9 @@ afterAll(async () => {
 const as = (user: keyof typeof USERS) => world.auth(USERS[user])
 const openPath = (project = P1, account = accountId) => `/api/projects/${project}/test-accounts/${account}/sign-in`
 const windowPath = (windowId: string, project = P1) => `/api/projects/${project}/sign-in-windows/${windowId}`
-const open = (user: keyof typeof USERS = 'auditor') => request(world.app).post(openPath()).set(as(user)).send({})
+const open = (user: keyof typeof USERS = 'head') => request(world.app).post(openPath()).set(as(user)).send({})
 
-/** Opens a window and signs the teen in through it, as the auditor would by hand. */
+/** Opens a window and signs the teen in through it, as the head auditor would by hand. */
 async function openAndSignIn(): Promise<string> {
   const windowId = (await open()).body.windowId as string
   const page = signInWindowOf(windowId)!.page()
@@ -50,7 +50,7 @@ async function openAndSignIn(): Promise<string> {
     const box = (await page.locator(selector).first().boundingBox())!
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   }
-  const post = (path: string, body: object) => request(world.app).post(`${windowPath(windowId)}/${path}`).set(as('auditor')).send(body)
+  const post = (path: string, body: object) => request(world.app).post(`${windowPath(windowId)}/${path}`).set(as('head')).send(body)
   expect((await post('click', await centre('input[name="username"]'))).status).toBe(204)
   expect((await post('keys', { text: app.teen.loginName })).status).toBe(204)
   expect((await post('click', await centre('input[type="password"]'))).status).toBe(204)
@@ -66,10 +66,10 @@ describe('opening a sign-in window and signing in through it', () => {
   it('opens on the app, shows its picture, and Done saves the sign-in', async () => {
     expect((await setup()).accounts[0].hasSavedSignIn).toBe(false)
     const windowId = await openAndSignIn()
-    const picture = await request(world.app).get(`${windowPath(windowId)}/picture`).set(as('auditor'))
+    const picture = await request(world.app).get(`${windowPath(windowId)}/picture`).set(as('head'))
     expect(picture.status).toBe(200)
     expect(picture.headers['content-type']).toBe('image/jpeg')
-    const done = await request(world.app).post(`${windowPath(windowId)}/done`).set(as('auditor')).send({})
+    const done = await request(world.app).post(`${windowPath(windowId)}/done`).set(as('head')).send({})
     expect(done.status).toBe(200)
     expect(done.body).toEqual({ connected: true, canKeep: false, note: null })
     expect(signInWindowOf(windowId)).toBeNull()
@@ -80,13 +80,13 @@ describe('opening a sign-in window and signing in through it', () => {
 
   it('Cancel closes the window and saves nothing', async () => {
     const windowId = await openAndSignIn()
-    expect((await request(world.app).delete(windowPath(windowId)).set(as('auditor'))).status).toBe(204)
+    expect((await request(world.app).delete(windowPath(windowId)).set(as('head'))).status).toBe(204)
     expect((await setup()).accounts[0].hasSavedSignIn).toBe(false)
   })
 })
 
 describe('a window left behind by a page that was closed', () => {
-  const pictureOf = (windowId: string) => request(world.app).get(`${windowPath(windowId)}/picture`).set(as('auditor'))
+  const pictureOf = (windowId: string) => request(world.app).get(`${windowPath(windowId)}/picture`).set(as('head'))
   const startCheck = () => request(world.app).post(`/api/projects/${P1}/app-runs`).set(as('auditor')).send({ itemIds: ['item-1'] })
   /** Moves the clock on by the time after which nobody looks at a window any more. */
   const nobodyLooks = (): void => {
@@ -105,7 +105,7 @@ describe('a window left behind by a page that was closed', () => {
 
   it('makes way for a check', async () => {
     const left = (await open()).body.windowId as string
-    expect((await startCheck()).body.error).toBe('A sign-in window is open on this project. Finish or cancel it first.')
+    expect((await startCheck()).body.error).toBe('The head auditor is signing in a test account. Try again once they have finished.')
     nobodyLooks()
     expect((await startCheck()).status).toBe(202)
     expect((await pictureOf(left)).status).toBe(404)
@@ -132,16 +132,16 @@ describe('refusals', () => {
 
   it('a click outside the picture is refused', async () => {
     const windowId = (await open()).body.windowId as string
-    const res = await request(world.app).post(`${windowPath(windowId)}/click`).set(as('auditor')).send({ x: 50_000, y: 10 })
+    const res = await request(world.app).post(`${windowPath(windowId)}/click`).set(as('head')).send({ x: 50_000, y: 10 })
     expect(res.status).toBe(400)
   })
 
   it("another project's window, or a closed one, is not found", async () => {
     const windowId = (await open()).body.windowId as string
-    expect((await request(world.app).get(`${windowPath(windowId, P2)}/picture`).set(as('auditorP2'))).status).toBe(404)
-    await request(world.app).delete(windowPath(windowId)).set(as('auditor'))
-    expect((await request(world.app).get(`${windowPath(windowId)}/picture`).set(as('auditor'))).status).toBe(404)
-    expect((await request(world.app).post(`${windowPath(windowId)}/done`).set(as('auditor')).send({})).status).toBe(404)
+    expect((await request(world.app).get(`${windowPath(windowId, P2)}/picture`).set(as('headP2'))).status).toBe(404)
+    await request(world.app).delete(windowPath(windowId)).set(as('head'))
+    expect((await request(world.app).get(`${windowPath(windowId)}/picture`).set(as('head'))).status).toBe(404)
+    expect((await request(world.app).post(`${windowPath(windowId)}/done`).set(as('head')).send({})).status).toBe(404)
   })
 
   it('a user who is not on the project is refused', async () => {
@@ -150,13 +150,13 @@ describe('refusals', () => {
 
   it('a server without the secret key refuses to open one', async () => {
     world = makeWorld({ secretKey: null, appDeps: { guard: () => app.baseGuard, signInBrowser: async () => app.browser } })
-    expect((await request(world.app).post(openPath()).set(as('auditor')).send({})).status).toBe(503)
+    expect((await request(world.app).post(openPath()).set(as('head')).send({})).status).toBe(503)
   })
 
   it('a failed input logs only its kind, never the typed text', async () => {
     const windowId = (await open()).body.windowId as string
     await signInWindowOf(windowId)!.cancel()
-    await request(world.app).post(`${windowPath(windowId)}/keys`).set(as('auditor')).send({ text: 'secret-typed-text' })
+    await request(world.app).post(`${windowPath(windowId)}/keys`).set(as('head')).send({ text: 'secret-typed-text' })
     for (const log of logs) expect(JSON.stringify(log.mock.calls)).not.toContain('secret-typed-text')
   })
 })

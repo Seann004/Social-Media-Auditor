@@ -13,6 +13,8 @@ export interface UseRepoSetupResult {
   state: 'loading' | 'ok' | 'error'
   /** Resolves to the server's refusal sentence, or null when saved. */
   save(input: RepoInput): Promise<string | null>
+  /** Loads it again: someone else may have saved one. */
+  reload(): void
 }
 
 interface Loaded {
@@ -23,11 +25,12 @@ interface Loaded {
 
 const sentence = (err: unknown): string => (err instanceof EvidenceApiError ? err.message : 'Something went wrong. Try again.')
 
-/** Loads the saved repository of a project once, and saves a new one. */
+/** Loads the saved repository of a project once, and again on reload(), and saves a new one. */
 export function useRepoSetup(projectId: string, options: { enabled: boolean }): UseRepoSetupResult {
   const { enabled } = options
   const authToken = useStore((s) => s.authToken)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!enabled) return
@@ -37,12 +40,15 @@ export function useRepoSetup(projectId: string, options: { enabled: boolean }): 
         if (alive) setLoaded({ projectId, repo: res.repo, failed: false })
       })
       .catch(() => {
-        if (alive) setLoaded((prev) => ({ projectId, repo: prev?.projectId === projectId ? prev.repo : null, failed: true }))
+        // What was loaded before stays, and so do the items picked beside it.
+        if (alive) setLoaded((prev) => (prev?.projectId === projectId ? prev : { projectId, repo: null, failed: true }))
       })
     return () => {
       alive = false
     }
-  }, [projectId, enabled, authToken])
+  }, [projectId, enabled, authToken, attempt])
+
+  const reload = useCallback(() => setAttempt((n) => n + 1), [])
 
   const save = useCallback(
     async (input: RepoInput): Promise<string | null> => {
@@ -59,5 +65,5 @@ export function useRepoSetup(projectId: string, options: { enabled: boolean }): 
 
   const current = loaded?.projectId === projectId ? loaded : null
   const state = !enabled || current === null ? 'loading' : current.failed ? 'error' : 'ok'
-  return { repo: enabled ? (current?.repo ?? null) : null, state, save }
+  return { repo: enabled ? (current?.repo ?? null) : null, state, save, reload }
 }

@@ -5,7 +5,7 @@ import { isAppSetupComplete, needsReconnecting, toPickItems } from '../appState'
 import { SOURCE_LABEL, barStatus } from '../barStatus'
 import type { SetupState } from '../barStatus'
 import { PUBLIC_PAGES_ENABLED_IN_BUILD } from '../config'
-import type { EvidencePermission, RunScope, RunSource } from '../types'
+import type { EvidencePermission, PanelMode, RunScope, RunSource } from '../types'
 import type { UseEvidenceResult } from '../useEvidence'
 import { isRunActive } from '../useItemRun'
 import { useAppSetup } from '../useAppSetup'
@@ -27,6 +27,8 @@ import SourceChoice from './SourceChoice'
 interface Props {
   projectId: string
   role: UserRole
+  /** The project has an auditor: only an auditor can run a check. */
+  hasAuditor: boolean
   evidence: UseEvidenceResult
   /** The audit is pending review or approved: nothing may start. */
   locked: boolean
@@ -95,7 +97,8 @@ export default function EvidencePanel(props: Props) {
   )
 }
 
-function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPagesEnabled = PUBLIC_PAGES_ENABLED_IN_BUILD }: Props) {
+function PanelBody({ projectId, role, hasAuditor, evidence, locked, checklistItems, publicPagesEnabled = PUBLIC_PAGES_ENABLED_IN_BUILD }: Props) {
+  const mode: PanelMode = role === 'head_auditor' ? 'setup' : 'run'
   const [text, setText] = useState('')
   const [savedLinks, setSavedLinks] = useState<string[]>([])
   const [permission, setPermissionState] = useState<EvidencePermission | null>(null)
@@ -118,8 +121,8 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
   const pickItems = useMemo(() => toPickItems(checklistItems ?? []), [checklistItems])
   // The drawer's open state lives here, is not saved, and starts closed.
   const [open, setOpen] = useState(false)
-  // Asked for when the drawer first opens, and kept for the session; the audit page's cards read it too.
-  const itemKinds = useItemKinds(projectId, open)
+  // Asked for when an auditor first opens the drawer, and kept for the session; the audit page's cards read it too.
+  const itemKinds = useItemKinds(projectId, open && mode === 'run')
   const openerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const drawerId = useId()
@@ -177,6 +180,7 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
     }
     return (
       <BlockedBar
+        mode={mode}
         message={blocking.status === 401 ? SIGN_IN_AGAIN : blocking.message}
         onRetry={blocking === actionError && blocking.status !== 401 ? retry : undefined}
       />
@@ -184,8 +188,16 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
   }
 
   const openDrawer = (): void => {
-    if (open) panelRef.current?.focus()
-    else setOpen(true)
+    if (open) {
+      panelRef.current?.focus()
+      return
+    }
+    // The head auditor may have changed the set-up since: an auditor can't refresh it by saving.
+    if (mode === 'run') {
+      void appSetup.reload()
+      repoSetup.reload()
+    }
+    setOpen(true)
   }
   const closeDrawer = (): void => {
     setOpen(false)
@@ -261,6 +273,7 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
   return (
     <>
       <EvidenceBar
+        mode={mode}
         sourceLabel={SOURCE_LABEL[source]}
         status={status}
         locked={locked}
@@ -269,10 +282,11 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
         onOpen={openDrawer}
         openerRef={openerRef}
       />
-      <EvidenceDrawer id={drawerId} open={open} onClose={closeDrawer} panelRef={panelRef}>
+      <EvidenceDrawer mode={mode} id={drawerId} open={open} onClose={closeDrawer} panelRef={panelRef}>
         {evidence.error ? <p role="alert" className="text-xs text-rose-600">{evidence.error.message}</p> : null}
         {message ? <p role="alert" className="text-xs text-rose-600">{message}</p> : null}
         <RunResults
+          mode={mode}
           run={run}
           pages={pages}
           resultRun={resultRun}
@@ -290,10 +304,12 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
         </DrawerStep>
 
         {source === 'repo' ? (
-          <RepoRunSection projectId={projectId} setup={repoSetup} items={pickItems} evidence={evidence} locked={locked} onStarted={refresh} kinds={itemKinds.kinds} />
+          <RepoRunSection mode={mode} hasAuditor={hasAuditor} projectId={projectId} setup={repoSetup} items={pickItems} evidence={evidence} locked={locked} onStarted={refresh} kinds={itemKinds.kinds} />
         ) : source === 'app' ? (
           appSetup.setup ? (
             <AppRunSection
+              mode={mode}
+              hasAuditor={hasAuditor}
               projectId={projectId}
               setup={appSetup.setup}
               items={pickItems}
@@ -308,6 +324,7 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
           )
         ) : (
           <PagesSection
+            mode={mode}
             text={text}
             onText={setText}
             linkCount={parseLinks(text).length}
@@ -318,7 +335,7 @@ function PanelBody({ projectId, role, evidence, locked, checklistItems, publicPa
             hasSavedLinks={savedLinks.length > 0}
             canStart={canStart}
             onRun={() => void onRun()}
-            showPermission={role === 'head_auditor' && sourcesState === 'ok'}
+            showPermission={mode === 'setup' && sourcesState === 'ok'}
             permission={permission}
             onSavePermission={onSavePermission}
           />

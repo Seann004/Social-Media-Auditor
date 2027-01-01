@@ -1,24 +1,16 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { AUDITOR, answeredCount, ITEMS, PROJECT_ID, installStub, seedSession, type Stub } from './stubApi'
+import { barOf, panelOf } from './evidenceDrawer'
+import { AUDITOR, HEAD, answeredCount, ITEMS, PROJECT_ID, installStub, seedSession, switchSession, type Stub, type TestUser } from './stubApi'
 
-async function openAudit(page: Page): Promise<Stub> {
+async function openAudit(page: Page, user: TestUser): Promise<Stub> {
   const stub = await installStub(page, { withRun: false })
-  await seedSession(page, AUDITOR)
+  await seedSession(page, user)
   await page.goto(`/projects/${PROJECT_ID}`)
   await expect(page.getByText(ITEMS[0].text)).toBeVisible()
   return stub
 }
 
 const row = (page: Page, index: number): Locator => page.locator('div.px-6.py-5').filter({ hasText: ITEMS[index].text })
-const barOf = (page: Page): Locator => page.getByRole('region', { name: 'AI evidence assessment' })
-
-/** The panel lives in a drawer opened from the slim bar at the top of the audit page. */
-async function panelOf(page: Page): Promise<Locator> {
-  await barOf(page).getByRole('button', { name: 'Open AI evidence' }).click()
-  const panel = page.getByRole('dialog', { name: 'AI evidence assessment' })
-  await expect(panel).toBeVisible()
-  return panel
-}
 
 test.describe('AI evidence from a code repository', () => {
   for (const width of [390, 820, 1280]) {
@@ -41,16 +33,21 @@ test.describe('AI evidence from a code repository', () => {
     })
   }
 
-  test('auditor saves a repository, picks items, runs, opens the code and accepts one suggestion', async ({ page }) => {
-    const stub = await openAudit(page)
-    const panel = await panelOf(page)
+  test('the head auditor saves a repository; the auditor picks items, runs, opens the code and accepts one suggestion', async ({ page }) => {
+    const stub = await openAudit(page, HEAD)
+    let panel = await panelOf(page)
 
     await panel.getByRole('radio', { name: 'Code repository' }).check()
     await panel.getByLabel('Repository address').fill('https://github.com/acme/social-app')
     await panel.getByRole('button', { name: 'Save repository' }).click()
     await expect(panel.getByText('Saved:')).toBeVisible()
     expect(stub.repoBodies).toEqual([{ repoUrl: 'https://github.com/acme/social-app', branch: null }])
+    await expect(panel.getByRole('button', { name: 'Check the code' })).toHaveCount(0)
 
+    await switchSession(page, AUDITOR)
+    await page.goto(`/projects/${PROJECT_ID}`)
+    panel = await panelOf(page)
+    await panel.getByRole('radio', { name: 'Code repository' }).check()
     await panel.getByLabel(ITEMS[0].text).check()
     await panel.getByLabel(ITEMS[1].text).check()
     await expect(panel.getByRole('group', { name: 'Run' }).getByText('2 items · repository saved')).toBeVisible()

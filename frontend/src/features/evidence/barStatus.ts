@@ -31,6 +31,9 @@ export interface BarInput {
 export const SUGGESTIONS_NOTE =
   'In a whole-checklist audit, answers with proof are filled in and marked. Everything else changes nothing until you accept or override it.'
 
+/** The same place for a head auditor, who sets the checks up and doesn't decide on their answers. */
+export const SETUP_NOTE = 'You set up what the AI checks use. An auditor on this project runs the checks and decides on each answer.'
+
 /** The short name of each source, as the bar shows it. */
 export const SOURCE_LABEL: Record<RunSource, string> = { app: 'App', repo: 'Code repository', pages: 'Public pages' }
 

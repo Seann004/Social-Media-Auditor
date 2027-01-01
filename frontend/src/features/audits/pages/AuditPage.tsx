@@ -41,7 +41,6 @@ import SeverityBadge from '../components/SeverityBadge'
 import AuditorAvatar from '../../../components/ui/AuditorAvatar'
 import ScoreRing from '../components/ScoreRing'
 import { useEvidence } from '../../evidence/useEvidence'
-import AuditNotStarted from '../../evidence/components/AuditNotStarted'
 import EvidencePanel from '../../evidence/components/EvidencePanel'
 import ItemSuggestion from '../../evidence/components/ItemSuggestion'
 import { useItemKinds } from '../../evidence/useItemKinds'
@@ -1620,8 +1619,8 @@ helpText: newItemHelp.trim() || undefined,
 
       {responseFlow.dialogProps && <OverrideDialog {...responseFlow.dialogProps} />}
 
-      <AuditNotStarted hasRun={aiEvidence.run !== null} />
       <EvidencePanel
+        hasAuditor={project.auditorIds.some((uid) => users.find((u) => u.id === uid)?.role === 'auditor')}
         projectId={project.id}
         role={currentUser?.role ?? 'admin'}
         evidence={aiEvidence}
