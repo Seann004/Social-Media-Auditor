@@ -81,7 +81,7 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
     create: runCreate,
   })
   const followUp = createFollowUp({ repo, people, notifier })
-  const newsWatch = createNewsWatch({ repo, people, notifier, search: createNewsSearch(env) })
+  const newsWatch = createNewsWatch({ repo, people, notifier, search: createNewsSearch(env), textOf: (version) => tracker.textOf(version.guidelineId, version.id) })
   const scheduler = createScheduler({
     async runDue() {
       const scheduled = env.GUIDELINE_TRACKING_SCHEDULE !== 'off'

@@ -9,11 +9,14 @@ import { buildSheetLayout } from './exportRows'
 const FORBIDDEN_IN_FILE_NAMES = /[\\/:*?"<>|]/g
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
-/** "<short name> v<version>.xlsx", with characters Windows refuses in file names replaced. */
+/** Long enough for any real title, and well inside what Windows allows for a whole path. */
+const MAX_TITLE = 120
+
+/** "<title> v<version>.xlsx", with characters Windows refuses in file names replaced. */
 export function exportFileName(guideline: Guideline): string {
-  const base = guideline.shortName.trim() || guideline.name
+  const title = (guideline.name.trim() || guideline.shortName.trim()).slice(0, MAX_TITLE).trim()
   const version = guideline.version.split(' (')[0].trim()
-  return `${base} v${version}.xlsx`.replace(FORBIDDEN_IN_FILE_NAMES, '-')
+  return `${title} v${version}.xlsx`.replace(FORBIDDEN_IN_FILE_NAMES, '-')
 }
 
 function download(data: ArrayBuffer, fileName: string): void {

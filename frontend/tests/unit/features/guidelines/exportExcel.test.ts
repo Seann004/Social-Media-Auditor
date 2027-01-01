@@ -13,14 +13,22 @@ const item = (over: Partial<ChecklistItem>): ChecklistItem => ({
 })
 
 describe('exportFileName', () => {
-  it('uses the short name and the version without its source note', () => {
-    expect(exportFileName(guideline({ shortName: 'UK_ICO_CHE' }))).toBe('UK_ICO_CHE v1.0.xlsx')
+  it('uses the title and the version without its source note', () => {
+    expect(exportFileName(guideline({ name: '1.2 Malaysian Online Safety Act (ONSA)-Child Protection Code', shortName: '1.2-MALAYS', version: '1.1' })))
+      .toBe('1.2 Malaysian Online Safety Act (ONSA)-Child Protection Code v1.1.xlsx')
+    expect(exportFileName(guideline())).toBe('Test Code v1.0.xlsx')
   })
   it('replaces characters Windows refuses', () => {
-    expect(exportFileName(guideline({ shortName: 'A/B\\C:D*E?F"G<H>I|J', version: '2.0' }))).toBe('A-B-C-D-E-F-G-H-I-J v2.0.xlsx')
+    expect(exportFileName(guideline({ name: 'A/B\\C:D*E?F"G<H>I|J', version: '2.0' }))).toBe('A-B-C-D-E-F-G-H-I-J v2.0.xlsx')
   })
-  it('falls back to the full name when there is no short name', () => {
-    expect(exportFileName(guideline({ shortName: '', version: '1.0' }))).toBe('Test Code v1.0.xlsx')
+  it('falls back to the short name when there is no title', () => {
+    expect(exportFileName(guideline({ name: '  ', shortName: 'UK_ICO_CHE', version: '1.0' }))).toBe('UK_ICO_CHE v1.0.xlsx')
+  })
+  it('keeps a very long title short enough for a file name', () => {
+    const name = exportFileName(guideline({ name: 'Guidelines '.repeat(30), version: '1.0' }))
+    expect(name.length).toBeLessThanOrEqual(130)
+    expect(name.endsWith(' v1.0.xlsx')).toBe(true)
+    expect(name).toMatch(/\S v1\.0\.xlsx$/)
   })
 })
 
@@ -44,7 +52,7 @@ describe('exportGuidelineToExcel', () => {
   it('saves one styled workbook under the guideline file name', async () => {
     await exportGuidelineToExcel(guideline({ shortName: 'UK_ICO_CHE' }), [item({})])
     expect(saved).toHaveLength(1)
-    expect(saved[0].name).toBe('UK_ICO_CHE v1.0.xlsx')
+    expect(saved[0].name).toBe('Test Code v1.0.xlsx')
     const back = new ExcelJS.Workbook()
     await back.xlsx.load(await saved[0].blob.arrayBuffer())
     expect(back.worksheets.map((s) => s.name)).toEqual(['Audit Checklist', 'OptionLists'])

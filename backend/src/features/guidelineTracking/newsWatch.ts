@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { Notifier } from '../notifications/notifier.js'
 import type { NotificationRepository } from '../notifications/repository.js'
+import { printedDate } from './editionDate.js'
 import { needsAdmin } from './foundPdfs.js'
 import { knownSourceFor } from './knownSources.js'
-import { isAfter, type NewsFind, type NewsQuestion, type NewsSearch } from './newsSearch.js'
+import { isAfter, lastDayOf, type NewsFind, type NewsQuestion, type NewsSearch } from './newsSearch.js'
 import type { CheckStatus, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingRepository } from './repository.js'
+import type { PdfText } from './types.js'
 
 export interface NewsWatch {
   /** Looks for news about each guideline that is due. Never rejects. */
@@ -17,6 +19,8 @@ export interface NewsWatchDeps {
   notifier: Notifier
   /** Null: there is no AI to search with. */
   search: NewsSearch | null
+  /** Reads a saved version, for the date its edition was published. Without it, the day it was saved counts. */
+  textOf?: (version: GuidelineVersion) => Promise<PdfText>
   now?: () => Date
 }
 
@@ -54,7 +58,18 @@ const isTrackedPdf = (source: GuidelineSource | null): boolean => source !== nul
  * second check for a PDF that the app reads itself. It only reads search results; an admin then downloads the document
  * and uploads it.
  */
-export function createNewsWatch({ repo, people, notifier, search, now = () => new Date() }: NewsWatchDeps): NewsWatch {
+export function createNewsWatch({ repo, people, notifier, search, textOf, now = () => new Date() }: NewsWatchDeps): NewsWatch {
+  /** When the edition of this version was published, as printed on it. Null when it cannot be told. */
+  async function publishedOn(version: GuidelineVersion): Promise<string | null> {
+    if (!textOf) return null
+    try {
+      return printedDate(await textOf(version), dayOf(now()))
+    } catch (err) {
+      console.error(`[guideline-tracking] The publication date of version ${version.id} was not read:`, err instanceof Error ? err.message : err)
+      return null
+    }
+  }
+
   /** Keeps a search from being paid for again when its result could not be saved. */
   const tried = new Map<string, number>()
 
@@ -71,6 +86,9 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
     if (known === null && !isKeptOut(source, latest) && !isTrackedPdf(source)) return null
     if (!(await isDue(guideline.guidelineId))) return null
     const from = latest ? latest.archivedAt ?? latest.createdAt : new Date(now().getTime() - RECENT_MS)
+    // The edition here is as old as its publication, not as the day it was saved: an older edition can be saved today.
+    const published = latest ? await publishedOn(latest) : null
+    const when = published ? `published ${published}` : 'publication date not known'
     return {
       guideline,
       isReadable: isReadable(source, latest),
@@ -79,8 +97,8 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
         publisher: known?.publisher ?? null,
         address: source?.url ?? known?.url ?? null,
         webPages: known?.webPages ?? false,
-        have: latest ? `${latest.label ? `${latest.label}, ` : ''}file ${latest.fileName}, saved on ${dayOf(from)}` : null,
-        since: dayOf(from),
+        have: latest ? `${latest.label ? `${latest.label}, ` : ''}${when}, file ${latest.fileName}, saved in the app on ${dayOf(from)}` : null,
+        since: (published && lastDayOf(published)) ?? dayOf(from),
       },
     }
   }
