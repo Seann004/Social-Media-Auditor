@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react'
 import { CaretRightIcon as CaretRight } from '@phosphor-icons/react'
 import { startAppRun } from '../api'
-import { MAX_APP_ITEMS, accountsLine, appRunBlocker, isAppSetupComplete, pickNote, usesAccounts } from '../appState'
+import { MAX_APP_ITEMS, accountsLine, appRunBlocker, isAppSetupComplete, needsReconnecting, pickNote, usesAccounts } from '../appState'
 import type { PickItem } from '../appState'
 import { isAudit } from '../auditState'
 import type { AppSetupResponse, ItemKindView, PanelMode } from '../types'
@@ -88,6 +88,7 @@ function AppRun({ mode, projectId, setup, items, evidence, locked, onStarted, ki
   const mark = [...setup.accounts.map((a) => `${a.id}:${a.connection}:${a.untouched}:${a.ageGroup}:${a.age}:${a.label}`), ...items.map((i) => `${i.id}:${i.label}`)].join('|')
   const places = useItemPlaces(projectId, { enabled: true, mark })
   const choosable = useMemo(() => items.filter((item) => pickNote(places.get(item.id)).canPick), [items, places])
+  const needAccounts = items.some((item) => (places.get(item.id)?.missing.length ?? 0) > 0 && !pickNote(places.get(item.id)).isLocked)
   const audit = useWholeAudit({ projectId, run: evidence.run, setup, onStarted })
   const { setChosen, picked, busy, message, running, start: run } = useItemRun({
     items: choosable,
@@ -99,6 +100,7 @@ function AppRun({ mode, projectId, setup, items, evidence, locked, onStarted, ki
     hasApp: setup.app !== null,
     accounts: setup.accounts,
     picked: picked.size,
+    allNeedAccounts: needAccounts && choosable.length === 0,
     secretKeyConfigured: setup.secretKeyConfigured,
     locked,
     running,
@@ -136,7 +138,12 @@ function AppRun({ mode, projectId, setup, items, evidence, locked, onStarted, ki
           </button>
           <div id={pickerId}>
             {!isPicking ? null : setup.secretKeyConfigured ? (
-              <AppItemPicker items={items} picked={picked} onChange={setChosen} limit={MAX_APP_ITEMS} source="app" kinds={kinds} places={places} />
+              <>
+                {needAccounts && choosable.length > 0 && setup.accounts.length > 0 && !needsReconnecting(setup) ? (
+                  <p className="mb-2 text-xs text-slate-600">Some items need a test account that isn't set up yet. Ask the head auditor to set it up.</p>
+                ) : null}
+                <AppItemPicker items={items} picked={picked} onChange={setChosen} limit={MAX_APP_ITEMS} source="app" kinds={kinds} places={places} />
+              </>
             ) : (
               <p className="text-xs text-slate-500">Items can be picked once the server is set up for checks inside the app.</p>
             )}

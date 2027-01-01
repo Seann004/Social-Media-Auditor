@@ -17,7 +17,7 @@ export function startRepoRun(
   itemIds: string[],
 ): Promise<StartOutcome> {
   return createAndQueue(deps, { projectId, userId, scope: 'all' }, async () => {
-    if ((await deps.repoRepo.getRepoSource(projectId)) === null) return refusal('Save the repository address before starting a code run.')
+    if ((await deps.repoRepo.getRepoSource(projectId)) === null) return refusal('Ask the head auditor to save the repository address.')
     const picked = new Set(itemIds)
     if (picked.size === 0) return refusal('Pick at least one checklist item to check in the code.')
     if (picked.size > REPO_MAX_ITEMS_PER_RUN) return refusal(`Pick at most ${REPO_MAX_ITEMS_PER_RUN} items for one code run.`)

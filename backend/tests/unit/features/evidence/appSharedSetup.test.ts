@@ -210,9 +210,9 @@ describe('whyNobodyCanBeUsed', () => {
   it("says where to reconnect: beside the account, or in the project holding it", async () => {
     await hold(HOLDER, 'needs_reconnect')
     await link(HOLDER)
-    expect(whyNobodyCanBeUsed((await setupProjectOf(deps, HOLDER))!)).toBe('Every test account needs reconnecting. Ask the head auditor to reconnect one, then start the check again.')
+    expect(whyNobodyCanBeUsed((await setupProjectOf(deps, HOLDER))!)).toBe('Every test account needs reconnecting. The head auditor can reconnect one, and an auditor can then start the check again.')
     expect(whyNobodyCanBeUsed((await setupProjectOf(deps, NEW))!)).toBe(
-      'Every test account needs reconnecting. Ask the head auditor to reconnect one in the project they belong to, then start the check again.',
+      'Every test account needs reconnecting. The head auditor can reconnect one in the project they belong to, and an auditor can then start the check again.',
     )
   })
 })

@@ -259,6 +259,53 @@ describe('the auditor: runs', () => {
     expect(buttonNames().filter((name) => SETUP_BUTTONS.test(name))).toEqual([])
   })
 
+  describe('items that need an account that is not connected', () => {
+    const needs = { group: 'app' as const, part: null, why: null, lock: null, missing: ['a test account that is connected'] }
+    const free = { ...needs, missing: [] }
+    const ALL = 'Ask the head auditor to set up the test accounts these items need.'
+    const SOME = "Some items need a test account that isn't set up yet. Ask the head auditor to set it up."
+
+    it('says whom to ask when no item can be picked', async () => {
+      m.getAppSetup.mockResolvedValue(makeAppSetup({ accounts: [makeAccount({ connection: 'not_connected' })] }))
+      m.getItemPlaces.mockResolvedValue({ places: { i1: needs, i2: needs } } as never)
+      await auditor()
+      expect(await screen.findByText(ALL)).toBeInTheDocument()
+      expect(screen.queryByText(SOME)).toBeNull()
+      expect(screen.queryByText('Pick at least one item.')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Run app check' })).toBeDisabled()
+    })
+
+    it('says so beside the items that can be picked', async () => {
+      m.getItemPlaces.mockResolvedValue({ places: { i1: needs, i2: free } } as never)
+      await auditor()
+      expect(await screen.findByText(SOME)).toBeInTheDocument()
+      expect(screen.getByText('Pick at least one item.')).toBeInTheDocument()
+    })
+
+    it('says it once when there is no account at all', async () => {
+      m.getAppSetup.mockResolvedValue(makeAppSetup({ accounts: [] }))
+      m.getItemPlaces.mockResolvedValue({ places: { i1: needs, i2: free } } as never)
+      await auditor()
+      expect(await screen.findByText(/Needs a test account/)).toBeInTheDocument()
+      expect(screen.getAllByText(/[Aa]sk the head auditor to/)).toHaveLength(1)
+    })
+  })
+
+  it('keeps the repository and the picked items when loading it again fails', async () => {
+    m.getRepoSource.mockResolvedValue({ repo: { repoUrl: 'https://github.com/o/n', branch: null, updatedAt: '' } })
+    const user = await auditor()
+    await user.click(screen.getByRole('radio', { name: /code repository/i }))
+    await user.click(await screen.findByRole('checkbox', { name: /Item 1/ }))
+    m.getRepoSource.mockRejectedValue(new EvidenceApiError(500, 'Down.'))
+    const before = m.getRepoSource.mock.calls.length
+    await user.click(screen.getByRole('button', { name: 'Close AI evidence' }))
+    await user.click(screen.getByRole('button', { name: 'Open AI evidence' }))
+    await waitFor(() => expect(m.getRepoSource.mock.calls.length).toBeGreaterThan(before))
+    await Promise.resolve()
+    expect(await screen.findByRole('checkbox', { name: /Item 1/ })).toBeChecked()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('says whom to ask without a code repository', async () => {
     const user = await auditor()
     await user.click(screen.getByRole('radio', { name: /code repository/i }))

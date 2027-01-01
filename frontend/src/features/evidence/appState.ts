@@ -145,6 +145,8 @@ export interface AppRunBlockerInput {
   hasApp: boolean
   accounts: readonly Connected[]
   picked: number
+  /** Every item waits for a test account that is still to be set up. */
+  allNeedAccounts?: boolean
   secretKeyConfigured: boolean
   locked: boolean
   running: boolean
@@ -158,6 +160,7 @@ export function appRunBlocker(input: AppRunBlockerInput): string | null {
   if (!input.hasApp) return 'Ask the head auditor to save the app address.'
   if (input.accounts.length === 0) return 'Ask the head auditor to add a test account.'
   if (input.accounts.every((a) => a.connection === 'needs_reconnect')) return 'Ask the head auditor to reconnect a test account.'
+  if (input.allNeedAccounts) return 'Ask the head auditor to set up the test accounts these items need.'
   if (input.picked === 0) return 'Pick at least one item.'
   if (input.picked > MAX_APP_ITEMS) return `Pick at most ${MAX_APP_ITEMS} items.`
   return null

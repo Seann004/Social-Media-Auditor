@@ -105,7 +105,7 @@ describe('a window left behind by a page that was closed', () => {
 
   it('makes way for a check', async () => {
     const left = (await open()).body.windowId as string
-    expect((await startCheck()).body.error).toBe('A sign-in window is open on this project. Finish or cancel it first.')
+    expect((await startCheck()).body.error).toBe('The head auditor is signing in a test account. Try again once they have finished.')
     nobodyLooks()
     expect((await startCheck()).status).toBe(202)
     expect((await pictureOf(left)).status).toBe(404)

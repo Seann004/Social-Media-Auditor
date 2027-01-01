@@ -40,7 +40,8 @@ export function useRepoSetup(projectId: string, options: { enabled: boolean }): 
         if (alive) setLoaded({ projectId, repo: res.repo, failed: false })
       })
       .catch(() => {
-        if (alive) setLoaded((prev) => ({ projectId, repo: prev?.projectId === projectId ? prev.repo : null, failed: true }))
+        // What was loaded before stays, and so do the items picked beside it.
+        if (alive) setLoaded((prev) => (prev?.projectId === projectId ? prev : { projectId, repo: null, failed: true }))
       })
     return () => {
       alive = false

@@ -67,7 +67,7 @@ describe('startRepoRun', () => {
   })
 
   it.each([
-    ['no repository address', 400, 'Save the repository address before starting a code run.', ['i1']],
+    ['no repository address', 400, 'Ask the head auditor to save the repository address.', ['i1']],
     ['no item picked', 400, 'Pick at least one checklist item to check in the code.', []],
     [`more than ${REPO_MAX_ITEMS_PER_RUN} items`, 400, `Pick at most ${REPO_MAX_ITEMS_PER_RUN} items for one code run.`, Array.from({ length: REPO_MAX_ITEMS_PER_RUN + 1 }, (_, i) => `x${i}`)],
     ['an item not on the checklist', 400, 'One of the picked items is not on this checklist.', ['i1', 'nope']],
