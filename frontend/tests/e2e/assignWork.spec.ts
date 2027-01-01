@@ -1,0 +1,104 @@
+import { expect, test, type Page } from '@playwright/test'
+import { CORE_ITEMS, GUIDELINE, SECOND_AUDITOR, SEEDED_PROJECT, seedCoreSession, switchCoreSession } from './coreStub'
+import { AUDITOR, HEAD, type TestUser } from './stubApi'
+import { BLANK_PAGE, installWorkStub, itemId } from './workStub'
+
+const CATEGORY = GUIDELINE.categories[0]
+const row = (page: Page, index: number) => page.locator('div.px-6.py-5').filter({ hasText: CORE_ITEMS[index].text })
+const tab = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+
+async function openAs(page: Page, user: TestUser): Promise<void> {
+  // From an empty page: the open one could still write its own session over the new one.
+  await page.goto(BLANK_PAGE)
+  await switchCoreSession(page, user)
+  await page.goto(`/projects/${SEEDED_PROJECT.id}`)
+  await expect(page.getByRole('heading', { level: 1, name: SEEDED_PROJECT.title })).toBeVisible()
+}
+async function answer(page: Page, index: number, label: string): Promise<void> {
+  const button = row(page, index).getByRole('button', { name: label, exact: true })
+  const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/results'))
+  await button.click()
+  await saved
+}
+async function submitPart(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Submit my part' }).click()
+  const sent = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/submit'))
+  await page.getByRole('dialog').getByRole('button', { name: 'Submit', exact: true }).click()
+  await sent
+}
+async function expectNoSidewaysScroll(page: Page): Promise<void> {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+}
+
+for (const width of [390, 768, 1280]) {
+  test(`work is divided, done, sent back, approved and read per auditor at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await seedCoreSession(page, HEAD)
+    const stub = await installWorkStub(page)
+    await page.goto(`/projects/${SEEDED_PROJECT.id}`)
+
+    // The first auditor does items 1 and 2, the second does 2, 3 and 4.
+    await tab(page, 'Assign work').click()
+    await expect(page.getByText('Right now everyone does everything.')).toBeVisible()
+    await page.getByRole('button', { name: `Show the items of ${CATEGORY}` }).click()
+    const tick = (user: TestUser, index: number) => page.getByRole('checkbox', { name: `${user.userName} does ${CORE_ITEMS[index].text}` })
+    await tick(AUDITOR, 2).uncheck()
+    await tick(AUDITOR, 3).uncheck()
+    await tick(SECOND_AUDITOR, 0).uncheck()
+    await expectNoSidewaysScroll(page)
+    await expect(tab(page, 'Save')).toBeInViewport()
+    await tab(page, 'Save').click()
+    await expect(page.getByText(`Waiting for ${AUDITOR.userName} and ${SECOND_AUDITOR.userName}`)).toBeVisible()
+    expect(stub.work().assignments).toHaveLength(5)
+
+    // Each auditor sees and submits only their own part.
+    await openAs(page, AUDITOR)
+    await expect(row(page, 0)).toBeVisible()
+    await expect(row(page, 2)).toHaveCount(0)
+    await expect(tab(page, 'Assign work')).toHaveCount(0)
+    await answer(page, 0, 'Yes')
+    await answer(page, 1, 'No')
+    await submitPart(page)
+    await expect(page.getByText('You submitted your part')).toBeVisible()
+    await expect(page.getByText(`Waiting for ${SECOND_AUDITOR.userName}`)).toBeVisible()
+    await expect(row(page, 0).getByRole('button', { name: 'Yes', exact: true })).toBeDisabled()
+
+    await openAs(page, SECOND_AUDITOR)
+    await expect(row(page, 0)).toHaveCount(0)
+    await expect(row(page, 1).getByText('Also done by another auditor')).toBeVisible()
+    for (const [index, label] of [[1, 'No'], [2, 'Yes'], [3, 'Partially']] as const) await answer(page, index, label)
+    await submitPart(page)
+
+    // One part goes back. The other stays submitted.
+    await openAs(page, HEAD)
+    await page.getByRole('button', { name: 'Review Submission' }).click()
+    await page.getByRole('checkbox', { name: AUDITOR.userName }).uncheck()
+    await tab(page, 'Reject').click()
+    await expect(page.getByText(`Waiting for ${SECOND_AUDITOR.userName}`)).toBeVisible()
+    expect(stub.work().submittedBy).toEqual([AUDITOR.userId])
+
+    await openAs(page, SECOND_AUDITOR)
+    await answer(page, 3, 'Yes')
+    await submitPart(page)
+    await openAs(page, HEAD)
+    await page.getByRole('button', { name: 'Review Submission' }).click()
+    await tab(page, 'Approve').click()
+    await expect(page.getByText('Submission Approved')).toBeVisible()
+
+    // The results of each auditor.
+    await tab(page, 'Results').click()
+    await expect(page.getByRole('row', { name: new RegExp(`${AUDITOR.userName}.*2/2.*50%.*Submitted`) })).toBeVisible()
+    await expect(page.getByRole('row', { name: new RegExp(`${SECOND_AUDITOR.userName}.*3/3.*66\\.7%.*Submitted`) })).toBeVisible()
+    await expectNoSidewaysScroll(page)
+    await page.getByRole('button', { name: SECOND_AUDITOR.userName }).click()
+    await expect(page.getByRole('article')).toHaveCount(3)
+    await expect(page.getByRole('article').filter({ hasText: CORE_ITEMS[1].text })).toContainText(`${AUDITOR.userName}: Non-Compliant`)
+    await expectNoSidewaysScroll(page)
+
+    // After approval an auditor sees everyone's answers.
+    await openAs(page, AUDITOR)
+    await expect(row(page, 1).getByText(`${SECOND_AUDITOR.userName}: No`)).toBeVisible()
+    expect(stub.answers(SEEDED_PROJECT.id).some((a) => a.itemId === itemId('a3') && a.userId === AUDITOR.userId)).toBe(false)
+    expect(stub.violations).toEqual([])
+  })
+}
