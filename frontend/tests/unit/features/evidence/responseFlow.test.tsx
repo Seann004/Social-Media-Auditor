@@ -205,10 +205,10 @@ describe('answer buttons with a suggestion', () => {
   it('after Flag the card is no longer "Accepted"', async () => {
     setStatus('compliant')
     render(<Harness suggestion={makeSuggestion()} decision={makeDecision()} />)
-    expect(screen.getByText('Accepted')).toBeInTheDocument()
+    expect(screen.getByText('Matches your answer')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Flag' }))
     await waitFor(() => expect(status()).toBe('needs_review'))
-    expect(screen.queryByText('Accepted')).not.toBeInTheDocument()
+    expect(screen.queryByText('Matches your answer')).not.toBeInTheDocument()
   })
 
   it('without a suggestion, buttons save exactly as before', async () => {

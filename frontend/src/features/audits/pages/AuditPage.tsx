@@ -7,7 +7,6 @@ import {
   XCircleIcon as XCircle,
   MinusCircleIcon as MinusCircle,
   CircleHalfIcon as CircleHalf,
-  NotePencilIcon as NotePencil,
   CaretRightIcon as CaretRight,
   FlagIcon as Flag,
   PaperPlaneTiltIcon as PaperPlaneTilt,
@@ -38,7 +37,15 @@ import {
 } from '../../../lib/db'
 import type { ChecklistItemStatus, Severity, ChecklistItem, ProjectScore, AuditResponse } from '../../../types'
 import NamedFindings from '../components/NamedFindings'
-import StatusBadge from '../components/StatusBadge'
+import ProjectStatus from '../components/ProjectStatus'
+import type { SaveState } from '../components/SaveIndicator'
+import { ANSWER_BUTTONS, STATUS_LABELS } from '../answerButtons'
+import AuditorChecklist from '../auditorChecklist/AuditorChecklist'
+import AuditorHeader from '../auditorChecklist/AuditorHeader'
+import ChecklistFilters, { FILTER_LABEL } from '../auditorChecklist/ChecklistFilters'
+import EarlierAnswerCard from '../auditorChecklist/EarlierAnswerCard'
+import OpenItem from '../auditorChecklist/OpenItem'
+import { countsAsAnswered, entriesFor, filterCounts, groupBySection, inListOrder, nextUnanswered, sectionOrder, type ItemFilter, type ListEntry } from '../auditorChecklist/itemList'
 import { formatAnswerOptions } from '../answerOptions'
 import { evidenceLabel } from '../../guidelines/evidenceSource'
 import SeverityBadge from '../components/SeverityBadge'
@@ -50,8 +57,6 @@ import ItemSuggestion from '../../evidence/components/ItemSuggestion'
 import { useItemKinds } from '../../evidence/useItemKinds'
 import { useItemPlaces } from '../../evidence/useItemPlaces'
 import SimilarItemsNotice from '../components/SimilarItemsNotice'
-import FlaggedFilterToggle from '../../evidence/components/FlaggedFilterToggle'
-import AiFilledToggle from '../../evidence/components/AiFilledToggle'
 import ProvenanceBadge from '../../evidence/components/ProvenanceBadge'
 import { categoryKey, flaggedCountsByCategory, isFilledByAi, isFlagged } from '../../evidence/state'
 import type { SuggestionView } from '../../evidence/types'
@@ -88,59 +93,7 @@ const SEVERITY_OPTIONS: { value: Severity; label: string }[] = [
   { value: 'minor', label: 'Minor' },
 ]
 
-type SaveState = 'saving' | 'saved' | 'error'
-
-const AUDITOR_RESPONSE_OPTIONS: {
-  value: ChecklistItemStatus; label: string; icon: typeof CheckCircle
-  active: string; inactive: string
-}[] = [
-  { value: 'compliant', label: 'Yes', icon: CheckCircle,
-    active: 'bg-emerald-600 text-white ring-emerald-600',
-    inactive: 'bg-white text-slate-500 ring-slate-200 hover:ring-emerald-300 hover:text-emerald-600' },
-  { value: 'non_compliant', label: 'No', icon: XCircle,
-    active: 'bg-rose-600 text-white ring-rose-600',
-    inactive: 'bg-white text-slate-500 ring-slate-200 hover:ring-rose-300 hover:text-rose-600' },
-  { value: 'partially', label: 'Partially', icon: CircleHalf,
-    active: 'bg-amber-500 text-white ring-amber-500',
-    inactive: 'bg-white text-slate-500 ring-slate-200 hover:ring-amber-300 hover:text-amber-600' },
-  { value: 'not_applicable', label: 'N/A', icon: MinusCircle,
-    active: 'bg-slate-500 text-white ring-slate-500',
-    inactive: 'bg-white text-slate-500 ring-slate-200 hover:ring-slate-400 hover:text-slate-600' },
-]
-
 const NO_SUGGESTIONS: ReadonlyMap<string, SuggestionView> = new Map()
-
-const STATUS_LABELS: Record<ChecklistItemStatus, string> = {
-  not_started: 'Not started',
-  compliant: 'Yes',
-  non_compliant: 'No',
-  partially: 'Partially',
-  not_applicable: 'N/A',
-  needs_review: 'Flagged',
-}
-
-function SaveIndicator({ state }: { state?: SaveState }) {
-  if (!state) return null
-  if (state === 'saving') {
-    return (
-      <span className="flex items-center gap-1 text-2xs text-slate-400" role="status">
-        <Spinner size={10} className="animate-spin" /> Saving…
-      </span>
-    )
-  }
-  if (state === 'saved') {
-    return (
-      <span className="flex items-center gap-1 text-2xs text-emerald-600" role="status">
-        <CheckIcon size={10} weight="bold" /> Saved
-      </span>
-    )
-  }
-  return (
-    <span className="flex items-center gap-1 text-2xs text-rose-600" role="status">
-      <WarningCircle size={10} weight="fill" /> Not saved
-    </span>
-  )
-}
 
 const container = { hidden: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.05, delayChildren: 0.05 } } }
 const rowVar = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 100, damping: 22 } } }
@@ -331,7 +284,6 @@ function AuditPageContent() {
     try { return (JSON.parse(msg) as { error: string }).error ?? msg } catch { return msg }
   }
 
-  const [expandedNotes, setExpandedNotes] = useState<Set<string>>(new Set())
   const [noteValues, setNoteValues] = useState<Record<string, string>>({})
   const [findingsValues, setFindingsValues] = useState<Record<string, string>>({})
 
@@ -373,7 +325,8 @@ function AuditPageContent() {
 
   const [reliability, setReliability] = useState<ProjectReliability | null>(null)
   useEffect(() => {
-    if (!id) return
+    // The agreement is for the head auditor; auditors read it in Reports.
+    if (!id || isAuditor) return
     let cancelled = false
     const timer = window.setTimeout(() => {
       fetchProjectReliability(id).then((r) => { if (!cancelled) setReliability(r) }).catch(() => {})
@@ -382,7 +335,7 @@ function AuditPageContent() {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [id, responses])
+  }, [id, responses, isAuditor])
 
   const [showReviewPanel, setShowReviewPanel] = useState(false)
   const [confirmSubmit, setConfirmSubmit] = useState(false)
@@ -464,7 +417,12 @@ function AuditPageContent() {
     () => checklistItems.filter((ci) => responses[`${id}__${ci.id}`]?.status === 'needs_review' || resolutions[`${id}__${ci.id}`]?.lookAgain),
     [checklistItems, responses, resolutions, id],
   )
-  const [aiFilter, setAiFilter] = useState<'flagged' | 'filled' | null>(null)
+  // The auditor's list: at most one item is open, and a filter other than All lists the whole project.
+  const [openItemId, setOpenItemId] = useState<string | null>(null)
+  const [itemFilter, setItemFilter] = useState<ItemFilter>('all')
+  const [askedToSubmit, setAskedToSubmit] = useState(false)
+  // Set once an item was opened: the page opens the first one itself, unless the auditor was quicker.
+  const hasOpenedFirst = useRef(false)
   // The AI's results are for the auditors, who answer with them: the head auditor's checklist leaves them out.
   const shownSuggestions = isHeadAuditor ? NO_SUGGESTIONS : aiEvidence.suggestionsByItem
   const flaggedByAiCounts = useMemo(
@@ -472,9 +430,6 @@ function AuditPageContent() {
     [shownSuggestions, checklistItems],
   )
   const flaggedByAiIn = (guidelineId: string, category: string) => flaggedByAiCounts.get(categoryKey(guidelineId, category)) ?? 0
-  const hasSuggestions = shownSuggestions.size > 0
-  // The AI-review filter only narrows what is listed; scores, progress and Submit do not use it
-  const filteringByAi = aiFilter === 'flagged' && hasSuggestions
   /** The day the AI filled the item's answer in; null once somebody kept, changed or resolved it. */
   function filledOn(itemId: string): string | null {
     const key = `${id}__${itemId}`
@@ -482,18 +437,23 @@ function AuditPageContent() {
     return isFilledByAi(rows) && !resolutions[key] ? rows[0].updatedAt : null
   }
   const uncheckedFills = checklistItems.filter((ci) => filledOn(ci.id) !== null)
-  const filteringByFill = aiFilter === 'filled'
   const fillCount = checklistItems.filter((ci) => filledOn(ci.id) !== null || aiEvidence.filledItemIds.has(ci.id)).length
   const [showFlaggedList, setShowFlaggedList] = useState(false)
-  const [flaggedNavTarget, setFlaggedNavTarget] = useState<{ itemId: string; guidelineId: string; category: string } | null>(null)
+  const [flaggedNavTarget, setFlaggedNavTarget] = useState<{ itemId: string; guidelineId: string; category: string; isQuiet: boolean } | null>(null)
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null)
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
-  function goToItem(item: ChecklistItem, { keepFilter = false } = {}) {
+  /** Opens the item's section, and for an auditor the item. `isQuiet`: it is the next step, so it isn't pointed out. */
+  function goToItem(item: ChecklistItem, { isQuiet = false } = {}) {
     setShowFlaggedList(false)
-    if (!keepFilter) setAiFilter(null) // the target may not be one the filter shows
+    if (isAuditor) {
+      hasOpenedFirst.current = true
+      setOpenItemId(item.id)
+      // The target may not be one the filter shows.
+      if (entriesFor(entries.filter((e) => e.item.id === item.id), itemFilter).length === 0) setItemFilter('all')
+    }
     setActiveTab('checklist')
-    setFlaggedNavTarget({ itemId: item.id, guidelineId: item.guidelineId, category: item.category })
+    setFlaggedNavTarget({ itemId: item.id, guidelineId: item.guidelineId, category: item.category, isQuiet })
     if (item.guidelineId !== activeGuidelineTab) {
       setActiveGuidelineTab(item.guidelineId)
     } else if (item.category !== selectedCategory) {
@@ -513,9 +473,11 @@ function AuditPageContent() {
     const t = setTimeout(() => {
       const el = itemRefs.current[target.itemId]
       if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        setHighlightedItemId(target.itemId)
-        setTimeout(() => setHighlightedItemId(null), 2200)
+        el.scrollIntoView({ behavior: 'smooth', block: target.isQuiet ? 'nearest' : 'center' })
+        if (!target.isQuiet) {
+          setHighlightedItemId(target.itemId)
+          setTimeout(() => setHighlightedItemId(null), 2200)
+        }
       }
       setFlaggedNavTarget(null)
     }, 80)
@@ -566,7 +528,6 @@ function AuditPageContent() {
   }, [fillKey])
 
   const [suggestions, setSuggestions] = useState<Record<string, AnswerSuggestion>>({})
-  const [showSuggestionList, setShowSuggestionList] = useState(false)
   const [suggestionBusy, setSuggestionBusy] = useState<string | null>(null)
   const [suggestionError, setSuggestionError] = useState<string | null>(null)
   const suggestionsEnabled = isAuditor && !!project
@@ -619,6 +580,32 @@ function AuditPageContent() {
     [checklistItems, suggestions, allResponses, id, currentUserId],
   )
   const suggestedIds = new Set(suggestedItems.map((ci) => ci.id))
+
+  const sentBackIds = new Set(sentBacks.open.map((r) => r.itemId))
+  /** The auditor's items in the order of the sections, with what their lines and the filter show. */
+  const entries: ListEntry[] = !isAuditor ? [] : inListOrder(checklistItems, sectionOrder(allCategories.filter((c) => c.enabled))).map((ci) => {
+    const answer = getResponse(ci.id)
+    const suggestion = shownSuggestions.get(ci.id)
+    return {
+      item: ci,
+      status: answer?.status,
+      isAnswered: countsAsAnswered(answer, isPart),
+      isSentBack: sentBackIds.has(ci.id),
+      hasEarlierAnswer: suggestionsEnabled && suggestedIds.has(ci.id),
+      isFlaggedByAi: suggestion !== undefined && isFlagged(suggestion),
+      isFilledByAi: filledOn(ci.id) !== null,
+      suggested: suggestion?.suggestedResult ?? null,
+    }
+  })
+
+  // The page opens on the first item without an answer, once it is known which items are the auditor's.
+  const isListReady = isAuditor && !loading && entries.length > 0 && !(assignments.isLoading && work === null)
+  useEffect(() => {
+    if (!isListReady || hasOpenedFirst.current) return
+    hasOpenedFirst.current = true
+    const first = nextUnanswered(entries, null)
+    if (first && !auditLocked) goToItem(first.item, { isQuiet: true })
+  }, [isListReady])
 
   function applyAcceptedAnswers(accepted: AcceptedAnswer[]) {
     if (!id || accepted.length === 0) return
@@ -688,7 +675,6 @@ function AuditPageContent() {
           ? 'Nothing was reused. Those items already have an answer.'
           : `Reused ${accepted.length} of ${itemIds.length} answers. The rest already had an answer.`)
       }
-      setShowSuggestionList(false)
       await loadSuggestions()
     } catch (err) {
       setSuggestionError(err instanceof Error ? err.message : "Couldn't reuse that answer. Try again.")
@@ -878,15 +864,6 @@ function AuditPageContent() {
   const headAuditor = users.find((u) => u.id === project.headAuditorId)
   const auditors = project.auditorIds.map((uid) => users.find((u) => u.id === uid)).filter(Boolean) as typeof users
   const itemsInCategory = guidelineItems.filter((ci) => ci.category === selectedCategory)
-  const categoryItems = filteringByAi
-    ? itemsInCategory.filter((ci) => {
-        const suggestion = shownSuggestions.get(ci.id)
-        return suggestion !== undefined && isFlagged(suggestion)
-      })
-    : filteringByFill
-      ? itemsInCategory.filter((ci) => filledOn(ci.id) !== null)
-      : itemsInCategory
-
   const projectOriginalGuidelineIds = (project.guidelineIds ?? []).map((gid) => {
     const g = guidelines.find((x) => x.id === gid)
     return g?.originalGuidelineId || gid
@@ -901,12 +878,7 @@ function AuditPageContent() {
   const submittableItems = isAuditor
     ? checklistItems.filter((ci) => enabledCategoryKeys.has(`${ci.guidelineId}__${ci.category}`))
     : checklistItems
-  const incompleteItems = submittableItems.filter((ci) => {
-    const resp = getResponse(ci.id)
-    // In a divided project, flagging an item for review is an answer, and the AI's is not.
-    if (ownPart) return !resp || resp.status === 'not_started' || resp.filledByAi === true
-    return !resp || resp.status === 'not_started' || resp.status === 'needs_review'
-  })
+  const incompleteItems = submittableItems.filter((ci) => !countsAsAnswered(getResponse(ci.id), isPart))
   const allAnswered = submittableItems.length > 0 && incompleteItems.length === 0
   function openTab(tab: typeof activeTab) {
     // Auditors may have answered since the page was opened.
@@ -997,14 +969,16 @@ function AuditPageContent() {
       if (filledIn && filledIn.length > 0) showFilledIn(filledIn)
       // A partly-overlapping item is never filled in, but it now has an answer to show the auditor, so its card is loaded.
       else if ((linkedItems[itemId] ?? []).length > 0) loadSuggestions()
+      // Findings typed before the first answer could not be saved until now.
+      if (!hasOwnAnswer(current) && (findingsValues[itemId] ?? '').trim()) await saveTypedFindings(itemId, findingsValues[itemId])
     } catch (err) {
       settle([])
       setResponseError(reasonOr(err, 'Failed to save your response. Check your connection and try again.'))
     }
   }
 
-  function toggleNotes(itemId: string) {
-    setExpandedNotes((prev) => { const n = new Set(prev); n.has(itemId) ? n.delete(itemId) : n.add(itemId); return n })
+  function hasOwnAnswer(answer: AuditResponse | undefined): boolean {
+    return answer !== undefined && answer.status !== 'not_started'
   }
 
   function markSaved(key: string) {
@@ -1040,12 +1014,17 @@ function AuditPageContent() {
   async function handleFindingsBlur(itemId: string) {
     if (answersLocked) return
     const current = getMyResponse(itemId)
+    if (!hasOwnAnswer(current)) return // the server takes findings only with an answer: they are saved with it
     const findings = textOnBlur(findingsValues[itemId], current?.findings)
     if (current?.filledByAi && ['', current.findings?.trim()].includes(findings.trim())) {
       // Only looked at: it stays the AI's, and the box shows its reason again.
       setFindingsValues(({ [itemId]: _typed, ...rest }) => rest)
       return
     }
+    await saveTypedFindings(itemId, findings)
+  }
+
+  async function saveTypedFindings(itemId: string, findings: string) {
     const key = `${itemId}__findings`
     setFieldSaveState((prev) => ({ ...prev, [key]: 'saving' }))
     setFieldSaveError((prev) => ({ ...prev, [key]: '' }))
@@ -1282,21 +1261,207 @@ helpText: newItemHelp.trim() || undefined,
     (u) => u.role === 'auditor' && !project.auditorIds.includes(u.id),
   )
 
+  const shownEntries = itemFilter === 'all'
+    ? entries.filter((e) => e.item.guidelineId === activeGuidelineTab && e.item.category === selectedCategory)
+    // An item answered under "Not answered" stays until the auditor moves on.
+    : entries.filter((e) => e.item.id === openItemId || entriesFor([e], itemFilter).length > 0)
+
+  const positions = new Map(groupBySection(entries).flatMap((g) => g.entries.map((e, i) => [e.item.id, i + 1] as const)))
+  const listedCount = isAuditor ? shownEntries.length : itemsInCategory.length
+
+  function chooseFilter(filter: ItemFilter) {
+    setItemFilter(filter)
+    const listed = filter === 'all' ? shownEntriesOfSection(selectedCategory) : entriesFor(entries, filter)
+    if (!listed.some((e) => e.item.id === openItemId)) setOpenItemId(null)
+  }
+  function shownEntriesOfSection(category: string): ListEntry[] {
+    return entries.filter((e) => e.item.guidelineId === activeGuidelineTab && e.item.category === category)
+  }
+  function chooseSection(category: string) {
+    setFlaggedNavTarget(null) // a jump to an item that is still on its way would bring the old section back
+    setSelectedCategory(category)
+    if (!isAuditor) return
+    setItemFilter('all')
+    setOpenItemId(shownEntriesOfSection(category).find((e) => !e.isAnswered)?.item.id ?? null)
+  }
+  function chooseGuideline(guidelineId: string) {
+    const first = entries.find((e) => e.item.guidelineId === guidelineId && !e.isAnswered)
+    setItemFilter('all')
+    if (first) return goToItem(first.item, { isQuiet: true })
+    setFlaggedNavTarget(null)
+    setOpenItemId(null)
+    setActiveGuidelineTab(guidelineId)
+  }
+
+  function handleSubmitClick() {
+    if (incompleteItems.length === 0) {
+      setAskedToSubmit(false)
+      setConfirmSubmit(true)
+      return
+    }
+    setAskedToSubmit(true)
+    const first = nextUnanswered(entries, null)
+    if (first) goToItem(first.item)
+  }
+
   const submitButton = (
-    <Button
-      variant="primary"
-      size="sm"
-      disabled={!canSubmit || submitting}
-      onClick={() => setConfirmSubmit(true)}
-      title={!canSubmit && incompleteItems.length > 0 ? `${incompleteItems.length} item${incompleteItems.length !== 1 ? 's' : ''} still to answer` : undefined}
-    >
+    <Button variant="primary" size="sm" disabled={submitting || submittableItems.length === 0 || (allAnswered && !canSubmit)} onClick={handleSubmitClick}>
       {submitting ? <Spinner size={13} className="animate-spin" /> : <PaperPlaneTilt size={13} />}
       {ownPart ? 'Submit my part' : project.submissionStatus === 'rejected' ? 'Resubmit for Review' : 'Submit for Review'}
     </Button>
   )
 
+  const isMine = (photo: { auditorId: string }) => photo.auditorId === currentUserId
+
+  function renderOpenItem({ item: ci }: ListEntry) {
+    const group = getResponse(ci.id)
+    const mine = getMyResponse(ci.id)
+    const raters = getRaters(ci.id)
+    const resolution = resolutions[`${id}__${ci.id}`]
+    const nameOf = (auditorId: string) => users.find((u) => u.id === auditorId)?.name ?? 'Auditor'
+    const earlier = suggestionsEnabled && suggestedIds.has(ci.id) ? suggestions[ci.id] : null
+    const next = nextUnanswered(entries, ci.id)
+    const note = noteValues[ci.id] ?? mine?.notes ?? ''
+    const clashes = disagreeingLinks(linkedItems[ci.id] ?? [], mine?.status, (otherId) => getMyResponse(otherId)?.status)
+    return (
+      <OpenItem
+        item={ci}
+        status={mine?.status ?? 'not_started'}
+        isLocked={auditLocked}
+        isBusy={responseFlow.isBusy(ci.id)}
+        answers={raters.map((r) => ({
+          auditorId: r.auditorId, isMine: isMine(r),
+          text: `${r.filledByAi ? 'Filled in by AI' : isMine(r) ? 'You' : nameOf(r.auditorId)}: ${STATUS_LABELS[r.status]}`,
+        }))}
+        auditorsDisagree={group?.status === 'needs_review' && raters.length > 1}
+        clashes={clashes.map((l) => `${l.guidelineName} ${l.label}: ${STATUS_LABELS[getMyResponse(l.itemId)!.status]}`).join('\n')}
+        finalAnswer={resolution
+          ? `${resolution.lookAgain ? 'Your earlier final answer' : `Resolved by ${users.find((u) => u.id === resolution.resolvedBy)?.name ?? 'Head auditor'}`}: ${STATUS_LABELS[resolution.status]}${resolution.notes ? `: ${resolution.notes}` : ''}`
+          : null}
+        links={(linkedItems[ci.id] ?? []).filter((l) => checklistItems.some((x) => x.id === l.itemId))}
+        sentBackNote={<SentBackNote rows={sentBacks.open.filter((r) => r.itemId === ci.id)} />}
+        aiSuggestion={(
+          <ItemSuggestion
+            itemId={ci.id}
+            flow={responseFlow}
+            suggestion={shownSuggestions.get(ci.id)}
+            decision={aiEvidence.decisionsByItem.get(ci.id) ?? null}
+            currentStatus={group?.status}
+            kind={itemKinds.kinds.get(ci.id)}
+            onlyWord={itemPlaces.get(ci.id)?.group === 'word'}
+            resultRun={aiEvidence.resultRun}
+            filledOn={filledOn(ci.id)}
+          />
+        )}
+        earlierAnswer={earlier && (
+          <EarlierAnswerCard earlier={earlier} disabled={suggestionBusy !== null} isSaving={suggestionBusy === ci.id}
+            onUse={() => handleAcceptSuggestions([ci.id])} onDismiss={() => handleDismissSuggestion(earlier)} />
+        )}
+        findings={{
+          value: findingsValues[ci.id] ?? group?.findings ?? '',
+          state: fieldSaveState[`${ci.id}__findings`],
+          error: fieldSaveError[`${ci.id}__findings`],
+          onChange: (value) => setFindingsValues((prev) => ({ ...prev, [ci.id]: value })),
+          onBlur: () => void handleFindingsBlur(ci.id),
+        }}
+        namedFindings={raters.length > 1 && isApproved ? { answers: raters, nameOf } : null}
+        note={note || noteValues[ci.id] !== undefined ? {
+          value: note,
+          state: fieldSaveState[`${ci.id}__notes`],
+          error: fieldSaveError[`${ci.id}__notes`],
+          onChange: (value) => setNoteValues((prev) => ({ ...prev, [ci.id]: value })),
+          onBlur: () => void handleNotesBlur(ci.id, ci.guidelineId),
+        } : null}
+        photos={evidence[ci.id] ?? []}
+        canRemovePhoto={(photo) => !auditLocked && isMine(photo)}
+        onNext={next && !auditLocked ? () => goToItem(next.item, { isQuiet: true }) : null}
+        onAnswer={(status) => void handleResponseClick(ci.id, ci.guidelineId, status)}
+        onAddPhoto={() => handleImageClick(ci.id)}
+        onViewPhoto={setLightbox}
+        onRemovePhoto={(photo) => void removeEvidence(ci.id, photo)}
+        onGoToItem={(itemId) => { const found = checklistItems.find((x) => x.id === itemId); if (found) goToItem(found) }}
+      />
+    )
+  }
+
+  const isOneGuideline = projectGuidelines.length < 2
+  function sectionTitle(guidelineId: string, category: string): string {
+    const guideline = projectGuidelines.find((g) => g.id === guidelineId)
+    return isOneGuideline || !guideline ? category : `${guideline.shortName} · ${category}`
+  }
+
+  const evidencePanel = (
+    <EvidencePanel
+      hasAuditor={project.auditorIds.some((uid) => users.find((u) => u.id === uid)?.role === 'auditor')}
+      projectId={project.id}
+      role={currentUser?.role ?? 'admin'}
+      evidence={aiEvidence}
+      locked={auditLocked}
+      checklistItems={checklistItems}
+    />
+  )
+  /** What can go wrong or wait, under either header. */
+  const headerMessages = (
+    <>
+      {(isHeadAuditor || isAuditor) && project && id && (
+        <SimilarItemsNotice projectId={id} />
+      )}
+
+      {loadError && (
+        <div role="alert" className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
+          <WarningCircle size={14} weight="fill" className="shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="font-semibold">Couldn't load this audit's checklist.</p>
+            <p className="mt-0.5 break-words text-rose-600">{loadError}</p>
+          </div>
+          <Button variant="danger" size="xs" onClick={() => reload()} className="shrink-0">
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {categoryError && (
+        <div role="alert" className="mt-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
+          <WarningCircle size={14} className="shrink-0" />
+          <span className="flex-1">{categoryError}</span>
+          <button type="button" onClick={() => setCategoryError(null)} aria-label="Dismiss"
+            className="text-rose-400 hover:text-rose-600 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600">
+            <XIcon size={12} weight="bold" />
+          </button>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <div className="flex flex-col min-h-full">
+      {isAuditor ? (
+        <AuditorHeader
+          project={project}
+          answered={submittableItems.length - incompleteItems.length}
+          total={submittableItems.length}
+          aiEvidence={evidencePanel}
+          submit={isOpen ? (ownPart ? <PartStatus work={ownPart}>{submitButton}</PartStatus> : submitButton) : project.submissionStatus === 'pending_review' ? (
+            <span className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg">
+              <Lock size={13} /> Submitted, waiting for the head auditor
+            </span>
+          ) : null}
+        >
+          {askedToSubmit && incompleteItems.length > 0 && (
+            <p role="status" aria-label="Before you submit" className="mt-2 flex items-center gap-1.5 text-xs text-amber-800">
+              <WarningCircle size={13} weight="fill" className="shrink-0 text-amber-600" />
+              {incompleteItems.length === 1 ? '1 item still needs an answer. It is open below.' : `${incompleteItems.length} items still need an answer. The first one is open below.`}
+            </p>
+          )}
+          {submitError && (
+            <p role="alert" className="flex items-center gap-1.5 text-xs text-rose-600 mt-2">
+              <WarningCircle size={13} weight="fill" className="shrink-0" /> {submitError}
+            </p>
+          )}
+          {isOpen && ownPart && ownPart.mySubmittedAt !== null && <WaitingFor names={namesOf(ownPart.waitingFor)} unassigned={ownPart.unassigned} />}
+          {headerMessages}
+        </AuditorHeader>
+      ) : (
       <div className="border-b border-slate-200 bg-white px-4 md:px-8 pt-4 pb-4">
         <Link to="/projects" className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-600 transition-colors mb-3 group">
           <ArrowLeft size={12} className="group-hover:-translate-x-0.5 transition-transform" />
@@ -1307,20 +1472,7 @@ helpText: newItemHelp.trim() || undefined,
           <div>
             <h1 className="text-lg font-semibold text-slate-900 tracking-tight">{project.name}</h1>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
-              {(project.submissionStatus === 'not_submitted' || project.submissionStatus === 'rejected') && (
-                <StatusBadge type="audit" status={project.status} />
-              )}
-              {project.submissionStatus !== 'not_submitted' && (
-                <span className={[
-                  'text-2xs px-2 py-0.5 rounded-md font-medium border',
-                  project.submissionStatus === 'approved' ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                  : project.submissionStatus === 'rejected' ? 'text-rose-700 bg-rose-50 border-rose-200'
-                  : 'text-amber-700 bg-amber-50 border-amber-200',
-                ].join(' ')}>
-                  {project.submissionStatus === 'pending_review' ? 'Pending Review'
-                    : project.submissionStatus === 'approved' ? 'Approved' : 'Rejected'}
-                </span>
-              )}
+              <ProjectStatus project={project} />
             </div>
           </div>
 
@@ -1336,23 +1488,9 @@ helpText: newItemHelp.trim() || undefined,
                   </Button>
                 </>
               )}
-              {isAuditor && isOpen && (ownPart ? <PartStatus work={ownPart}>{submitButton}</PartStatus> : submitButton)}
-              {isAuditor && project.submissionStatus === 'pending_review' && (
-                <span className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg">
-                  <Lock size={13} /> Submitted, waiting for the head auditor
-                </span>
-              )}
             </div>
           </div>
         </div>
-        {isAuditor && isOpen && <p className="mt-2 text-xs text-slate-500">Your head auditor can see your answers as you save them.</p>}
-
-        {submitError && (
-          <p role="alert" className="flex items-center gap-1.5 text-xs text-rose-600 mt-2">
-            <WarningCircle size={13} weight="fill" className="shrink-0" /> {submitError}
-          </p>
-        )}
-        {isOpen && ownPart && ownPart.mySubmittedAt !== null && <WaitingFor names={namesOf(ownPart.waitingFor)} unassigned={ownPart.unassigned} />}
         {project.notes && <p className="text-xs text-slate-400 mt-2 mb-2 max-w-xl leading-relaxed">{project.notes}</p>}
 
         <div className="flex items-center gap-5 mt-3 flex-wrap">
@@ -1361,7 +1499,7 @@ helpText: newItemHelp.trim() || undefined,
               <ScoreRing percentage={score.percentage} size={44} strokeWidth={4} showLabel={false} />
               <div>
                 <p className="font-sans text-sm font-semibold text-slate-800 tabular-nums leading-none">{formatPercent(score.percentage)}%</p>
-                <p className="text-2xs text-slate-400 mt-0.5">{ownPart ? 'Your part' : 'Compliance'}</p>
+                <p className="text-2xs text-slate-400 mt-0.5">Compliance</p>
               </div>
             </div>
             <div className="w-px h-8 bg-slate-200 hidden sm:block" />
@@ -1454,93 +1592,11 @@ helpText: newItemHelp.trim() || undefined,
             </div>
           )}
 
-          {suggestionsEnabled && suggestedItems.length > 0 && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowSuggestionList((v) => !v)}
-                aria-expanded={showSuggestionList}
-                className={[
-                  'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium ring-1 transition-colors cursor-pointer',
-                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600',
-                  showSuggestionList
-                    ? 'bg-blue-600 text-white ring-blue-600'
-                    : 'bg-blue-50 text-blue-700 ring-blue-200 hover:bg-blue-100',
-                ].join(' ')}
-              >
-                <LinkSimple size={12} weight="bold" />
-                {suggestedItems.length} from earlier audits
-                <CaretRight size={11} weight="bold" className={`transition-transform duration-200 ${showSuggestionList ? 'rotate-90' : ''}`} />
-              </button>
-
-              <AnimatePresence>
-                {showSuggestionList && (
-                  <>
-                    <div className="fixed inset-0 z-10" onClick={() => setShowSuggestionList(false)} />
-                    <motion.div
-                      initial={{ opacity: 0, y: -6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.15 }}
-                      className="absolute left-0 top-full mt-1.5 w-80 max-h-80 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg z-20 py-1.5"
-                    >
-                      {suggestedItems.map((item) => {
-                        const s = suggestions[item.id]
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => { setShowSuggestionList(false); goToItem(item) }}
-                            className="w-full text-left px-3 py-2 hover:bg-blue-50 transition-colors flex items-start gap-2 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600"
-                          >
-                            <LinkSimple size={12} weight="bold" className="text-blue-500 mt-0.5 shrink-0" />
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium text-slate-700 truncate">{item.itemName || item.text}</p>
-                              <p className="text-2xs text-slate-400 truncate">
-                                {STATUS_LABELS[s.suggestedStatus]} in {s.sourceGuideline}
-                                {s.relation === 'partial' ? ' · partly related' : ''}
-                              </p>
-                            </div>
-                          </button>
-                        )
-                      })}
-                    </motion.div>
-                  </>
-                )}
-              </AnimatePresence>
-            </div>
-          )}
-
         </div>
 
-        {(isHeadAuditor || isAuditor) && project && id && (
-          <SimilarItemsNotice projectId={id} />
-        )}
-
-        {loadError && (
-          <div role="alert" className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
-            <WarningCircle size={14} weight="fill" className="shrink-0 mt-0.5" />
-            <div className="flex-1 min-w-0">
-              <p className="font-semibold">Couldn't load this audit's checklist.</p>
-              <p className="mt-0.5 break-words text-rose-600">{loadError}</p>
-            </div>
-            <Button variant="danger" size="xs" onClick={() => reload()} className="shrink-0">
-              Retry
-            </Button>
-          </div>
-        )}
-
-        {categoryError && (
-          <div role="alert" className="mt-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
-            <WarningCircle size={14} className="shrink-0" />
-            <span className="flex-1">{categoryError}</span>
-            <button type="button" onClick={() => setCategoryError(null)} aria-label="Dismiss"
-              className="text-rose-400 hover:text-rose-600 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600">
-              <XIcon size={12} weight="bold" />
-            </button>
-          </div>
-        )}
+        {headerMessages}
       </div>
+      )}
 
       <AnimatePresence>
         {isHeadAuditor && project.submissionStatus === 'pending_review' && (
@@ -1695,14 +1751,7 @@ helpText: newItemHelp.trim() || undefined,
       </AnimatePresence>
 
 
-      <EvidencePanel
-        hasAuditor={project.auditorIds.some((uid) => users.find((u) => u.id === uid)?.role === 'auditor')}
-        projectId={project.id}
-        role={currentUser?.role ?? 'admin'}
-        evidence={aiEvidence}
-        locked={auditLocked}
-        checklistItems={checklistItems}
-      />
+      {!isAuditor && evidencePanel}
 
       {/* Tab bar (head auditor: Checklist / Assign work / Results / Guidelines) */}
       {isHeadAuditor && (
@@ -1864,7 +1913,7 @@ helpText: newItemHelp.trim() || undefined,
               <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
                 {projectGuidelines.map((g) => (
                   <button key={g.id} type="button" title={g.name}
-                    onClick={() => setActiveGuidelineTab(g.id)}
+                    onClick={() => (isAuditor ? chooseGuideline(g.id) : setActiveGuidelineTab(g.id))}
                     aria-current={activeGuidelineTab === g.id ? 'true' : undefined}
                     className={[
                       'px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap',
@@ -1884,7 +1933,7 @@ helpText: newItemHelp.trim() || undefined,
             <select
               id="mobile-category-select"
               value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
+              onChange={(e) => chooseSection(e.target.value)}
               className="w-full text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
             >
               {sections.map((section, sIdx) => (
@@ -1894,7 +1943,7 @@ helpText: newItemHelp.trim() || undefined,
                     const flaggedByAi = flaggedByAiIn(sub.guidelineId, sub.originalCategory)
                     return (
                       <option key={sub.originalCategory} value={sub.originalCategory}>
-                        {sIdx + 1}.{subIdx + 1} {sub.subcategoryName}{!sub.enabled && isHeadAuditor ? ' (Deactivated)' : !isItemsOnly && cs.applicable > 0 ? ` (${cs.percentage.toFixed(0)}%)` : ''}{flaggedByAi > 0 ? ` (${flaggedByAi} flagged by AI)` : ''}
+                        {sIdx + 1}.{subIdx + 1} {sub.subcategoryName}{!sub.enabled && isHeadAuditor ? ' (Deactivated)' : isAuditor ? ` (${cs.answered}/${cs.total})` : !isItemsOnly && cs.applicable > 0 ? ` (${cs.percentage.toFixed(0)}%)` : ''}{flaggedByAi > 0 ? ` (${flaggedByAi} flagged by AI)` : ''}
                       </option>
                     )
                   })}
@@ -1964,7 +2013,7 @@ helpText: newItemHelp.trim() || undefined,
                                       />
                                     </div>
                                   )}
-                                  <button type="button" onClick={() => setSelectedCategory(sub.originalCategory)}
+                                  <button type="button" onClick={() => chooseSection(sub.originalCategory)}
                                     aria-current={active ? 'true' : undefined}
                                     className={['flex-1 text-left py-2 pr-2.5 text-slate-600 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600', isHeadAuditor ? 'pl-1' : 'pl-2.5', !sub.enabled && isHeadAuditor ? 'opacity-50' : ''].join(' ')}>
                                     <div className="flex items-center justify-between mb-0.5">
@@ -2008,23 +2057,23 @@ helpText: newItemHelp.trim() || undefined,
           </nav>
 
           <div className="relative flex-1 overflow-y-auto">
+            {/* Outside the list that is drawn again for each filter: the pressed one keeps the keyboard and its place in the row. */}
+            {isAuditor && !loading && !loadError && entries.length > 0 && (
+              <div className="max-w-4xl px-4 pt-5 sm:px-8"><ChecklistFilters chosen={itemFilter} counts={filterCounts(entries)} onChoose={chooseFilter} /></div>
+            )}
             <AnimatePresence mode="wait">
-              <motion.div key={selectedCategory} variants={container} initial="hidden" animate="show" className="px-8 py-8 max-w-4xl">
+              <motion.div key={isAuditor && itemFilter !== 'all' ? itemFilter : selectedCategory} variants={container} initial="hidden" animate="show" className={`max-w-4xl ${isAuditor ? 'px-4 pb-5 pt-4 sm:px-8' : 'px-8 py-8'}`}>
                 <div className="mb-5">
                   <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                     <h2 className="text-base font-semibold text-slate-800 leading-snug min-w-48 flex-1">
-                      {selectedCategory
+                      {isAuditor && itemFilter !== 'all' ? FILTER_LABEL[itemFilter] : selectedCategory
                         ? selectedCategory.includes(' > ')
                           ? selectedCategory.split(' > ').slice(1).join(' > ')
                           : selectedCategory
                         : 'Select a category'}
                     </h2>
                     <div className="flex flex-wrap items-center gap-2">
-                      {!isItemsOnly && (uncheckedFills.length > 0 || filteringByFill) && (
-                        <AiFilledToggle active={filteringByFill} count={uncheckedFills.length} onToggle={() => setAiFilter(filteringByFill ? null : 'filled')} />
-                      )}
-                      {hasSuggestions && <FlaggedFilterToggle active={filteringByAi} onToggle={() => setAiFilter(filteringByAi ? null : 'flagged')} />}
-                      <span className="text-xs text-slate-400 font-sans tabular-nums">{itemsInCategory.length} item{itemsInCategory.length !== 1 ? 's' : ''}</span>
+                      <span className="text-xs text-slate-400 font-sans tabular-nums">{listedCount} item{listedCount !== 1 ? 's' : ''}</span>
                       {isHeadAuditor && !answersLocked && selectedCategory && (
                         <Button variant="primary" size="xs" onClick={() => { setAddItemError(null); setShowAddItemModal(true) }}>
                           <Plus size={12} weight="bold" /> Add Item
@@ -2103,40 +2152,39 @@ helpText: newItemHelp.trim() || undefined,
                       Retry
                     </Button>
                   </div>
-                ) : categoryItems.length === 0 && filteringByAi && itemsInCategory.length > 0 ? (
+                ) : isAuditor && shownEntries.length > 0 ? (
+                  <AuditorChecklist
+                    entries={shownEntries}
+                    showSections={itemFilter !== 'all'}
+                    sectionTitle={sectionTitle}
+                    positionOf={(itemId) => positions.get(itemId) ?? 1}
+                    openItemId={openItemId}
+                    highlightedItemId={highlightedItemId}
+                    hasUnsavedText={(itemId) => fieldSaveState[`${itemId}__findings`] === 'error' || fieldSaveState[`${itemId}__notes`] === 'error'}
+                    onToggle={({ item }) => (item.id === openItemId ? setOpenItemId(null) : goToItem(item, { isQuiet: true }))}
+                    rowRef={(itemId, el) => { itemRefs.current[itemId] = el }}
+                    renderOpenItem={renderOpenItem}
+                  />
+                ) : isAuditor && itemFilter !== 'all' ? (
                   <div className="py-12 text-center">
-                    <p className="text-slate-500 text-sm">No flagged suggestions in this category.</p>
-                    <button type="button" onClick={() => setAiFilter(null)}
+                    <p className="text-slate-500 text-sm">{itemFilter === 'unanswered' ? 'Every item is answered.' : 'No items here any more.'}</p>
+                    <button type="button" onClick={() => chooseFilter('all')}
                       className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-700">Show all items</button>
                   </div>
-                ) : categoryItems.length === 0 && filteringByFill && itemsInCategory.length > 0 ? (
-                  <div className="py-12 text-center">
-                    <p className="text-slate-500 text-sm">Every answer the AI filled in here has been checked.</p>
-                    <div className="mt-2 flex justify-center gap-4">
-                      {uncheckedFills.length > 0 && (
-                        <button type="button" onClick={() => goToItem(uncheckedFills[0], { keepFilter: true })}
-                          className="text-xs font-medium text-blue-600 hover:text-blue-700">Go to the next one</button>
-                      )}
-                      <button type="button" onClick={() => setAiFilter(null)}
-                        className="text-xs font-medium text-blue-600 hover:text-blue-700">Show all items</button>
-                    </div>
-                  </div>
-                ) : categoryItems.length === 0 ? (
+                ) : itemsInCategory.length === 0 ? (
                   <div className="py-12 text-center">
                     <p className="text-slate-400 text-sm">{itemsTurnedOff.length > 0 ? 'Nothing in this section is audited.' : 'No checklist items in this category.'}</p>
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white overflow-hidden">
-                    {categoryItems.map((ci, itemIdx) => {
+                    {itemsInCategory.map((ci, itemIdx) => {
                       const resp = isItemsOnly ? undefined : getResponse(ci.id)
                       const groupStatus = resp?.status ?? 'not_started'
                       const myResp = isItemsOnly ? undefined : getMyResponse(ci.id)
-                      const currentStatus = myResp?.status ?? 'not_started'
                       const raters = isItemsOnly ? [] : getRaters(ci.id)
                       const resolution = isItemsOnly ? undefined : resolutions[`${id}__${ci.id}`]
                       const needsSettling = resolution?.lookAgain === true || (groupStatus === 'needs_review' && !resolution)
-                      const notesOpen = expandedNotes.has(ci.id)
-                      const currentNotes = noteValues[ci.id] ?? myResp?.notes ?? ''
+                      const currentNotes = myResp?.notes ?? ''
                       const isEditing = editingItemId === ci.id
                       const isConfirmingDelete = confirmDeleteItemId === ci.id
 
@@ -2220,11 +2268,6 @@ helpText: newItemHelp.trim() || undefined,
                                       <Flag size={9} weight="fill" /> Look again
                                     </span>
                                   )}
-                                  {ownPart?.sharedItemIds.includes(ci.id) && (
-                                    <span className="flex items-center gap-1 text-2xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium">
-                                      <UsersThree size={10} /> Also done by another auditor
-                                    </span>
-                                  )}
                                   {(() => {
                                     const clash = disagreeingLinks(linkedItems[ci.id] ?? [], myResp?.status, (otherId) => getMyResponse(otherId)?.status)
                                     if (clash.length === 0) return null
@@ -2268,7 +2311,6 @@ helpText: newItemHelp.trim() || undefined,
                                     })}
                                   </div>
                                 )}
-                                {!isHeadAuditor && <SentBackNote rows={sentBacks.open.filter((r) => r.itemId === ci.id)} />}
                                 {resolution && (
                                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                     <p className="inline-flex items-center gap-1 text-2xs text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-md">
@@ -2406,110 +2448,6 @@ helpText: newItemHelp.trim() || undefined,
                             />
                           )}
 
-                          {suggestionsEnabled && !isEditing && suggestedIds.has(ci.id) && (() => {
-                            const s = suggestions[ci.id]
-                            const exact = s.relation === 'equivalent'
-                            const busy = suggestionBusy !== null
-                            return (
-                              <div className={`mt-3 rounded-lg border px-4 py-3 ${exact ? 'bg-blue-50/60 border-blue-200' : 'bg-slate-50 border-slate-200'}`}>
-                                <div className="flex items-start gap-2">
-                                  <LinkSimple size={14} weight="bold" className={`mt-0.5 shrink-0 ${exact ? 'text-blue-600' : 'text-slate-400'}`} />
-                                  <div className="flex-1 min-w-0">
-                                    <p className="text-xs text-slate-700">
-                                      {exact ? 'Same requirement' : 'Related requirement'} answered{' '}
-                                      <strong>{STATUS_LABELS[s.suggestedStatus]}</strong> in "{s.sourceProjectTitle}"
-                                    </p>
-                                    <p className="text-2xs text-slate-500 mt-0.5">
-                                      {s.sourceGuideline}{s.sourceItemCode ? ` ${s.sourceItemCode}` : ''} ·{' '}
-                                      {new Date(s.answeredAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
-                                      {s.evidenceCount > 0 && ` · ${s.evidenceCount} photo${s.evidenceCount > 1 ? 's' : ''}`}
-                                      {s.otherSources > 0 && ` · ${s.otherSources} more audit${s.otherSources > 1 ? 's' : ''}`}
-                                    </p>
-                                    {s.sourceItemText && (
-                                      <p className="text-xs text-slate-600 mt-1.5 line-clamp-3 break-words">Earlier item: {s.sourceItemText}</p>
-                                    )}
-                                    {s.findings && (
-                                      <p className="text-xs text-slate-600 mt-1.5 line-clamp-2 italic break-words">"{s.findings}"</p>
-                                    )}
-                                    {!exact && (
-                                      <p className="text-2xs text-slate-500 mt-1.5">Only partly overlaps, so check it yourself before answering.</p>
-                                    )}
-                                    {exact && s.suggestedStatus === 'not_applicable' && (
-                                      <p className="text-2xs text-slate-500 mt-1.5">N/A depends on each project's scope, so make sure it still applies here.</p>
-                                    )}
-                                    <div className="flex items-center gap-1.5 flex-wrap mt-2.5">
-                                      {exact && (
-                                        <Button variant="primary" size="xs" disabled={busy} onClick={() => handleAcceptSuggestions([ci.id])}>
-                                          {suggestionBusy === ci.id && <Spinner size={12} className="animate-spin" />}
-                                          Use answer
-                                        </Button>
-                                      )}
-                                      <Button variant="ghost" size="xs" disabled={busy} onClick={() => handleDismissSuggestion(s)}>
-                                        Dismiss
-                                      </Button>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            )
-                          })()}
-
-                          {isAuditor && !isEditing && (
-                            <div className="mt-3 space-y-1">
-                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                                {AUDITOR_RESPONSE_OPTIONS.map(({ value, label, icon: Icon, active, inactive }) => {
-                                  const isActive = currentStatus === value
-                                  return (
-                                    <motion.button key={value} type="button" whileTap={{ scale: 0.97 }}
-                                      disabled={answersDisabled(ci.id)}
-                                      aria-pressed={isActive}
-                                      onClick={() => handleResponseClick(ci.id, ci.guidelineId, value)}
-                                      className={['flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold ring-1 transition-all',
-                                        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600',
-                                        isActive ? `${active} shadow-sm` : inactive, answersDisabled(ci.id) ? 'opacity-50 cursor-not-allowed' : ''].join(' ')}>
-                                      <Icon size={15} weight={isActive ? 'fill' : 'regular'} /> {label}
-                                    </motion.button>
-                                  )
-                                })}
-                              </div>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <motion.button type="button" whileTap={{ scale: 0.97 }}
-                                  disabled={answersDisabled(ci.id)}
-                                  aria-pressed={currentStatus === 'needs_review'}
-                                  onClick={() => handleResponseClick(ci.id, ci.guidelineId, 'needs_review')}
-                                  className={['flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600',
-                                    currentStatus === 'needs_review'
-                                      ? 'bg-amber-500 text-white'
-                                      : 'text-slate-400 hover:text-amber-600 hover:bg-amber-50',
-                                    answersDisabled(ci.id) ? 'opacity-50 cursor-not-allowed' : '',
-                                  ].join(' ')}>
-                                  <Flag size={13} weight={currentStatus === 'needs_review' ? 'fill' : 'regular'} /> Flag
-                                </motion.button>
-                                <button type="button" onClick={() => toggleNotes(ci.id)}
-                                  aria-expanded={notesOpen}
-                                  className={['flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600',
-                                    notesOpen || currentNotes ? 'text-blue-600 bg-blue-50' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100',
-                                  ].join(' ')}>
-                                  <NotePencil size={13} weight={currentNotes ? 'fill' : 'regular'} />
-                                  {currentNotes ? 'Notes' : 'Add note'}
-                                </button>
-                                <button type="button" onClick={() => handleImageClick(ci.id)}
-                                  disabled={answersLocked}
-                                  title={answersLocked ? 'Locked after submitting' : 'Attach image as evidence'}
-                                  className={['flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600',
-                                    (evidence[ci.id]?.length ?? 0) > 0 ? 'text-violet-600 bg-violet-50' : 'text-slate-400 hover:text-violet-600 hover:bg-violet-50',
-                                    answersLocked ? 'opacity-50 cursor-not-allowed' : '',
-                                  ].join(' ')}>
-                                  <Image size={13} weight={(evidence[ci.id]?.length ?? 0) > 0 ? 'fill' : 'regular'} />
-                                  {(evidence[ci.id]?.length ?? 0) > 0 ? `${evidence[ci.id].length} photo${evidence[ci.id].length > 1 ? 's' : ''}` : 'Add photo'}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-
                           {isHeadAuditor && !isEditing && (needsSettling || amendingResolutionId === ci.id) && (
                             <div className="mt-3 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 space-y-2">
                               <p className="text-xs font-semibold text-amber-800 flex items-center gap-1.5">
@@ -2526,7 +2464,7 @@ helpText: newItemHelp.trim() || undefined,
                               />
                               <p className="text-2xs text-amber-700">Add a note first if needed. Choosing an answer saves the resolution.</p>
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                                {AUDITOR_RESPONSE_OPTIONS.map(({ value, label, icon: Icon }) => (
+                                {ANSWER_BUTTONS.map(({ value, label, icon: Icon }) => (
                                   <button key={value} type="button"
                                     disabled={resolvingItemId === ci.id}
                                     onClick={() => handleResolve(ci.id, value)}
@@ -2572,70 +2510,29 @@ helpText: newItemHelp.trim() || undefined,
                             </div>
                           )}
 
-                          {raters.length > 1 && (isHeadAuditor || isApproved) ? (
+                          {raters.length > 1 ? (
                             <NamedFindings answers={raters} nameOf={(auditorId) => users.find((u) => u.id === auditorId)?.name ?? 'Auditor'} />
-                          ) : (isAuditor || isHeadAuditor) && groupStatus !== 'not_started' && (
+                          ) : groupStatus !== 'not_started' && (
                             <div className="mt-5">
-                              <div className="flex items-center justify-between gap-2 mb-1">
-                                <label htmlFor={`findings-${ci.id}`} className="block text-2xs font-semibold text-slate-400 uppercase tracking-widest">
-                                  Findings{!isAuditor && ' (read-only)'}
-                                </label>
-                                <SaveIndicator state={fieldSaveState[`${ci.id}__findings`]} />
-                              </div>
+                              <label htmlFor={`findings-${ci.id}`} className="block mb-1 text-2xs font-semibold text-slate-400 uppercase tracking-widest">Findings (read-only)</label>
                               <textarea
                                 id={`findings-${ci.id}`}
-                                value={findingsValues[ci.id] ?? getResponse(ci.id)?.findings ?? ''}
-                                onChange={(e) => setFindingsValues((prev) => ({ ...prev, [ci.id]: e.target.value }))}
-                                onBlur={isAuditor ? () => handleFindingsBlur(ci.id) : undefined}
-                                readOnly={answersLocked || !isAuditor || responseFlow.isBusy(ci.id)}
-                                placeholder={isAuditor ? 'Describe what you observed on the platform…' : 'No findings recorded.'}
+                                value={resp?.findings ?? ''}
+                                readOnly
+                                placeholder="No findings recorded."
                                 rows={2}
-                                className={['w-full text-sm text-slate-700 placeholder:text-slate-300 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 resize-none focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-transparent leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600', answersLocked || !isAuditor ? 'opacity-70' : ''].join(' ')}
+                                className="w-full text-sm text-slate-700 placeholder:text-slate-300 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 resize-none focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-transparent leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 opacity-70"
                               />
-                              {fieldSaveError[`${ci.id}__findings`] && (
-                                <p role="alert" className="mt-1 flex items-center gap-1.5 text-2xs text-rose-700">
-                                  <WarningCircle size={12} weight="fill" className="shrink-0" />
-                                  {fieldSaveError[`${ci.id}__findings`]}
-                                </p>
-                              )}
                             </div>
                           )}
 
-                          {isAuditor && (
-                            <AnimatePresence>
-                              {notesOpen && (
-                                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}
-                                  exit={{ opacity: 0, height: 0 }} transition={{ type: 'spring', stiffness: 200, damping: 28 }} className="overflow-hidden">
-                                  <div className="flex items-center justify-between gap-2 mt-3 mb-1">
-                                    <label htmlFor={`notes-${ci.id}`} className="block text-2xs font-semibold text-slate-400 uppercase tracking-widest">Notes</label>
-                                    <SaveIndicator state={fieldSaveState[`${ci.id}__notes`]} />
-                                  </div>
-                                  <textarea id={`notes-${ci.id}`} value={currentNotes}
-                                    onChange={(e) => setNoteValues((prev) => ({ ...prev, [ci.id]: e.target.value }))}
-                                    onBlur={() => handleNotesBlur(ci.id, ci.guidelineId)}
-                                    readOnly={answersLocked || responseFlow.isBusy(ci.id)}
-                                    placeholder="Record evidence references or remediation notes…" rows={2}
-                                    className={['w-full text-sm text-slate-700 placeholder:text-slate-300 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 resize-none focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-transparent leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600', answersLocked ? 'opacity-70 cursor-not-allowed' : ''].join(' ')} />
-                                  {fieldSaveError[`${ci.id}__notes`] && (
-                                    <p role="alert" className="mt-1 flex items-center gap-1.5 text-2xs text-rose-700">
-                                      <WarningCircle size={12} weight="fill" className="shrink-0" />
-                                      {fieldSaveError[`${ci.id}__notes`]}
-                                    </p>
-                                  )}
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
-                          )}
-
-                          {!notesOpen && currentNotes && (
+                          {currentNotes && (
                             <p className="mt-2 text-xs text-slate-500 bg-slate-50 rounded-md px-3 py-2 border border-slate-100 leading-relaxed max-w-[65ch]">{currentNotes}</p>
                           )}
 
                           {!isItemsOnly && (evidence[ci.id]?.length ?? 0) > 0 && (
                             <div className="mt-3">
-                              {!isAuditor && (
-                                <p className="text-2xs font-semibold text-slate-400 uppercase tracking-widest mb-1.5">Evidence</p>
-                              )}
+                              <p className="text-2xs font-semibold text-slate-400 uppercase tracking-widest mb-1.5">Evidence</p>
                               <div className="flex flex-wrap gap-2">
                                 {evidence[ci.id].map((img, idx) => (
                                   <div key={`${img.auditorId}_${idx}`} className="w-20 shrink-0">
@@ -2648,17 +2545,6 @@ helpText: newItemHelp.trim() || undefined,
                                     >
                                       <img src={img.url} alt={img.name} className="w-full h-full object-cover object-top" />
                                     </button>
-                                    {isAuditor && !answersLocked && img.auditorId === currentUserId && (
-                                      <button
-                                        type="button"
-                                        onClick={() => removeEvidence(ci.id, img)}
-                                        className="absolute top-0.5 right-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity bg-white rounded-full shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
-                                        title="Remove"
-                                        aria-label={`Remove evidence ${img.name}`}
-                                      >
-                                        <XCircleFill size={16} className="text-rose-500" weight="fill" />
-                                      </button>
-                                    )}
                                     <p className="absolute bottom-0 left-0 right-0 text-2xs text-white bg-black/50 px-1 py-0.5 truncate pointer-events-none">{img.name}</p>
                                   </div>
                                   {isHeadAuditor && (
@@ -2668,16 +2554,6 @@ helpText: newItemHelp.trim() || undefined,
                                   )}
                                   </div>
                                 ))}
-                                {isAuditor && !answersLocked && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleImageClick(ci.id)}
-                                    aria-label="Add another evidence photo"
-                                    className="w-20 h-20 rounded-lg border-2 border-dashed border-slate-300 flex items-center justify-center text-slate-400 hover:border-violet-400 hover:text-violet-500 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600"
-                                  >
-                                    <Image size={18} />
-                                  </button>
-                                )}
                               </div>
                             </div>
                           )}
@@ -2742,7 +2618,8 @@ helpText: newItemHelp.trim() || undefined,
         <p className="text-sm text-slate-500 text-center mb-4">
           {ownPart
             ? 'Your answers are locked until the head auditor sends them back. Other auditors can go on with theirs.'
-            : 'Answers are locked for every auditor on this project until the head auditor reviews it.'}
+            : 'Answers are locked for every auditor on this project until the head auditor reviews it.'}{' '}
+          Your head auditor can already see your answers.
         </p>
         <ul className="mb-6 divide-y divide-slate-100 border border-slate-200 rounded-lg">
           {auditors.filter((u) => u.role === 'auditor' && (!ownPart || u.id === currentUserId)).map((u) => {

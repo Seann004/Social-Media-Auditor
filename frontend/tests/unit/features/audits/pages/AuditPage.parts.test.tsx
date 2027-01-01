@@ -67,6 +67,14 @@ function open({ as = 'ali', submissionStatus = 'not_submitted', rows = [] as Ret
   return render(<MemoryRouter initialEntries={['/audits/p1']}><Routes><Route path="/audits/:id" element={<AuditPage />} /></Routes></MemoryRouter>)
 }
 const rowOf = (text: string) => within(screen.getByText(text).closest('[class*="px-6 py-5"]') as HTMLElement)
+/** At most one item is open on the auditor's page. */
+async function openItem(text: string) {
+  await screen.findByRole('button', { name: new RegExp(text) })
+  // The page opens one item itself, which can come just before the click: then the click closed it.
+  while (screen.getByRole('button', { name: new RegExp(text) }).getAttribute('aria-expanded') !== 'true') {
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(text) }))
+  }
+}
 const yes = (text: string) => rowOf(text).getByRole('button', { name: /^Yes$/ })
 
 beforeEach(() => {
@@ -101,22 +109,16 @@ describe("an auditor's own part", () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Submit' }))
     expect(await screen.findByText('You submitted your part')).toBeInTheDocument()
     expect(screen.getByText('Waiting for Mei')).toBeInTheDocument()
+    await openItem('Item one')
     expect(yes('Item one')).toBeDisabled()
   })
 
   it('counts a flagged item as answered, and not an answer that only the AI gave', async () => {
     open({ rows: [answer('i1', 'ali', 'needs_review'), answer('i2', 'h', 'compliant', { filledByAi: true, notCounted: true })] })
-    const submit = await screen.findByRole('button', { name: 'Submit my part' })
-    expect(submit).toBeDisabled()
-    expect(submit).toHaveAccessibleDescription('1 item still to answer')
-    expect(screen.queryByText(/remaining|go to first/i)).toBeNull()
-  })
-
-  it('says that someone else does an item too, without their answer', async () => {
-    fetchWork.mockResolvedValue(auditorWork({ sharedItemIds: ['i1'] }))
-    open({ rows: bothAnswered })
-    expect(await screen.findByText('Also done by another auditor')).toBeInTheDocument()
-    expect(rowOf('Item two').queryByText('Also done by another auditor')).toBeNull()
+    expect(await screen.findByText('1 of 2 answered')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Submit my part' }))
+    expect(screen.getByRole('status', { name: 'Before you submit' })).toHaveTextContent('1 item still needs an answer')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('has no Submit button when nothing is assigned', async () => {
@@ -132,6 +134,7 @@ describe("an auditor's own part", () => {
     vi.mocked(db.saveAuditFindings).mockRejectedValue(refused(reason, 403))
     vi.mocked(db.upsertAuditResult).mockRejectedValue(refused(reason, 403))
     open({ rows: bothAnswered })
+    await openItem('Item one')
     const box = rowOf('Item one').getByPlaceholderText(/Describe what you observed/)
     await userEvent.type(box, 'What I saw')
     await userEvent.tab()
@@ -151,18 +154,13 @@ describe("an auditor's own part", () => {
     await waitFor(() => expect(screen.queryByText('Not theirs')).toBeNull())
   })
 
-  it('calls the score the own part until approval', async () => {
-    open({ rows: bothAnswered })
-    expect(await screen.findByText('Your part')).toBeInTheDocument()
-  })
-
   it("sees everyone's answers and findings after approval", async () => {
     fetchWork.mockResolvedValue(auditorWork({ mySubmittedAt: '2027-01-02', waitingFor: [], sharedItemIds: ['i1'] }))
     open({ submissionStatus: 'approved', rows: [answer('i1', 'ali', 'compliant', { findings: 'Found in settings' }), answer('i1', 'mei', 'compliant', { findings: 'Found under Family' })] })
+    await openItem('Item one')
     const row = rowOf('Item one')
     expect(await row.findByText('Mei: Yes')).toBeInTheDocument()
     expect(row.getByText('Found under Family')).toBeInTheDocument()
-    expect(screen.queryByText('Your part')).toBeNull()
   })
 
   it('submits for everyone in a project that is not divided, as before', async () => {

@@ -6,8 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 const ITEMS = [
   { id: 'i1', guidelineId: 'g1', category: 'Alpha', text: 'Item one', severity: 'major', itemCode: 'C1', answerOptions: 'Yes/No/Partially/Not Determinable' },
   { id: 'i2', guidelineId: 'g1', category: 'Alpha', text: 'Item two', severity: 'major', itemCode: 'C2' },
-  { id: 'i3', guidelineId: 'g1', category: 'Alpha', text: 'Item three', severity: 'major', itemCode: 'C3', answerOptions: 'Yes | Partially | No', evidenceSource: 'documents' },
-  { id: 'i3', guidelineId: 'g1', category: 'Beta', text: 'Item three', severity: 'major', itemCode: 'C3' },
+  { id: 'i3', guidelineId: 'g1', category: 'Beta', text: 'Item three', severity: 'major', itemCode: 'C3', answerOptions: 'Yes | Partially | No', evidenceSource: 'documents' },
 ]
 vi.mock('../../../../../src/hooks/useProjectData', () => ({
   useProjectData: () => ({ checklistItems: ITEMS, loading: false, error: null, reload: vi.fn(), evidenceMap: {}, responses: {} }),
@@ -64,7 +63,7 @@ const FLAGGED_I1 = makeSuggestion({ id: 's1', itemId: 'i1', flags: [FLAG] })
 const PLAIN_I2 = makeSuggestion({ id: 's2', itemId: 'i2', flags: [] })
 const FLAGGED_I3 = makeSuggestion({ id: 's3', itemId: 'i3', flags: [FLAG] })
 const mount = () => render(<MemoryRouter initialEntries={['/audits/p1']}><Routes><Route path="/audits/:id" element={<AuditPage />} /></Routes></MemoryRouter>)
-const toggle = () => screen.findByRole('button', { name: /Flagged by AI only/ })
+const toggle = () => screen.findByRole('button', { name: /^Flagged by AI/ })
 
 beforeEach(() => {
   for (const m of [sugg, vi.mocked(api.getLatestRun), vi.mocked(api.getSources), vi.mocked(db.fetchProjectComplianceSummary), vi.mocked(api.postDecision), vi.mocked(db.upsertAuditResult)]) m.mockReset()
@@ -80,15 +79,24 @@ describe('flagged filter, counts and provenance on the audit page', () => {
     await userEvent.click(await toggle())
     expect(screen.getByText('Item one')).toBeInTheDocument()
     expect(screen.queryByText('Item two')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /Flagged by AI only/ }))
+    expect(screen.getByText('Item three')).toBeInTheDocument() // from the other section
+    await userEvent.click(screen.getByRole('button', { name: 'All' }))
     expect(screen.getByText('Item two')).toBeInTheDocument()
+  })
+
+  it('keeps the keyboard on the filter that was pressed', async () => {
+    setup(); mount()
+    const filter = await toggle()
+    await userEvent.click(filter)
+    expect(filter).toHaveFocus()
+    expect(filter).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('has no filter when there are no suggestions', async () => {
     setup(); sugg.mockResolvedValue(reply([])); mount()
     await waitFor(() => expect(sugg).toHaveBeenCalled())
     await screen.findByText('Item one')
-    expect(screen.queryByRole('button', { name: /Flagged by AI only/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Flagged by AI/ })).toBeNull()
   })
 
   it('has no AI filter and no flagged counts for the Head Auditor, who sees no AI results in the checklist', async () => {
@@ -96,7 +104,7 @@ describe('flagged filter, counts and provenance on the audit page', () => {
     // Nothing on the head auditor's page says that the suggestions have loaded, so wait for the load itself.
     await waitFor(() => expect(sugg).toHaveBeenCalled())
     await act(async () => { await sugg.mock.results[0].value; await new Promise((done) => setTimeout(done, 0)) })
-    expect(screen.queryByRole('button', { name: /Flagged by AI only/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Flagged by AI/ })).toBeNull()
     expect(screen.queryByLabelText(/flagged by AI/)).toBeNull()
     expect(screen.queryByRole('option', { name: /flagged by AI/ })).toBeNull()
   })
@@ -116,29 +124,24 @@ describe('flagged filter, counts and provenance on the audit page', () => {
     expect(screen.getByRole('option', { name: /^\d+\.\d+ Beta/ }).textContent).not.toMatch(/flagged by AI/)
   })
 
-  it('says so when the category has nothing flagged, and lets the auditor turn the filter off', async () => {
-    setup(); sugg.mockResolvedValue(reply([FLAGGED_I1, PLAIN_I2])); mount()
+  it('goes back to the whole section when the auditor chooses one', async () => {
+    setup(); mount()
     await userEvent.click(await toggle())
     await userEvent.selectOptions(screen.getByRole('combobox'), 'Beta')
-    expect(screen.getByText('No flagged suggestions in this category.')).toBeInTheDocument()
-    expect(screen.queryByText('Item three')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Show all items' }))
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('Item three')).toBeInTheDocument()
+    expect(screen.queryByText('Item one')).toBeNull()
   })
 
   it('leaves progress and Submit alone while it is on', async () => {
-    // i2 is unflagged and unanswered: it is hidden by the filter but still blocks Submit
+    // i2 is unflagged and unanswered: it is hidden by the filter but still stops Submit
     setup({ responses: { p1__i1: resp('i1', 'compliant'), p1__i3: resp('i3', 'compliant') } }); mount()
-    const submit = () => screen.getByRole('button', { name: /Submit for Review/ })
-    await screen.findByText('Item two')
-    expect(submit()).toBeDisabled()
-    const progress = () => screen.getAllByText(/^\d+\/\d+$/).map((e) => e.textContent)
-    const before = progress()
-    expect(before.length).toBeGreaterThan(0)
     await userEvent.click(await toggle())
     expect(screen.queryByText('Item two')).toBeNull()
-    expect(submit()).toBeDisabled()
-    expect(progress()).toEqual(before)
+    expect(screen.getByText('2 of 3 answered')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Submit for Review/ }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(await screen.findByText('Item two')).toBeInTheDocument()
   })
 
   it('enables Submit with the filter on once every item is answered', async () => {
@@ -147,21 +150,13 @@ describe('flagged filter, counts and provenance on the audit page', () => {
     expect(screen.getByRole('button', { name: /Submit for Review/ })).toBeEnabled()
   })
 
-  it('keeps the header item count unfiltered', async () => {
-    setup(); mount()
-    await screen.findByText('3 items')
-    await userEvent.click(await toggle())
-    expect(screen.getByText('3 items')).toBeInTheDocument()
-  })
-
-  it('jumping to an unflagged needs_review item turns the filter off so the item shows', async () => {
+  it('keeps the auditor\'s own flags apart from the AI\'s', async () => {
     setup({ responses: { p1__i2: resp('i2', 'needs_review') } }); mount()
     await userEvent.click(await toggle())
     expect(screen.queryByText('Item two')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /1 Flagged/ }))
-    await userEvent.click(screen.getByText('Item two'))
-    expect(await screen.findByText('Item two')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Flagged by AI only/ })).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(screen.getByRole('button', { name: 'Flagged 1' }))
+    expect(screen.getByText('Item two')).toBeInTheDocument()
+    expect(screen.queryByText('Item one')).toBeNull()
   })
 
   it('answers the flagged items through the same controls while filtering', async () => {
@@ -199,18 +194,22 @@ describe('flagged filter, counts and provenance on the audit page', () => {
 })
 
 describe('answer options on the audit page', () => {
-  it('shows an item\'s answer options under its question, and no line for items without them', async () => {
+  const open = async (text: string) => {
+    const line = await screen.findByRole('button', { name: new RegExp(text) })
+    if (line.getAttribute('aria-expanded') === 'false') await userEvent.click(line)
+  }
+  it('shows an open item\'s answer options, and no line for an item without them', async () => {
     setup(); mount()
-    const one = await screen.findByText('Item one')
-    expect(one.nextElementSibling).toHaveTextContent('Answers: Yes · No · Partially · Not Determinable')
-    expect(screen.getAllByText(/^Answers:/)).toHaveLength(2)
-    expect(screen.getByText('Item two').nextElementSibling?.textContent ?? '').not.toContain('Answers:')
+    await open('Item one')
+    expect(screen.getByText(/^Answers:/)).toHaveTextContent('Answers: Yes · No · Partially · Not Determinable')
+    await open('Item two')
+    expect(screen.queryByText(/^Answers:/)).toBeNull()
   })
 
   it('adds "Needs company documents" to the answers line of an item that needs them', async () => {
     setup(); mount()
-    const three = await screen.findByText('Item three')
-    expect(three.nextElementSibling).toHaveTextContent('Answers: Yes · Partially · No · Needs company documents')
-    expect(screen.getByText('Item one').nextElementSibling?.textContent ?? '').not.toContain('company documents')
+    await userEvent.selectOptions(screen.getByRole('combobox'), 'Beta')
+    await open('Item three')
+    expect(screen.getByText(/^Answers:/)).toHaveTextContent('Answers: Yes · Partially · No · Needs company documents')
   })
 })

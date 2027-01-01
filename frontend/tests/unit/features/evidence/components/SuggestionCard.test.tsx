@@ -145,9 +145,12 @@ describe('SuggestionCard', () => {
     expect(screen.getByText('New suggestion differs from current answer')).toBeInTheDocument()
   })
 
-  it('shows accepted decisions', () => {
+  it('folds to one line once the answer matches, and still opens', async () => {
     renderCard({ decision: makeDecision(), currentStatus: 'compliant' })
-    expect(screen.getByText(/accepted/i)).toBeInTheDocument()
+    expect(screen.getByText('Matches your answer')).toBeInTheDocument()
+    expect(screen.queryByText('Accepted')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Show the AI suggestion' }))
+    expect(screen.getByText('Accepted')).toBeInTheDocument()
   })
 
   it('still shows a reason given with an earlier override', () => {

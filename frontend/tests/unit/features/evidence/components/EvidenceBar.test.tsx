@@ -36,9 +36,9 @@ const items = [item(1), item(2), item(3)]
 
 const ready = makeAppSetup()
 
-function Harness({ locked = false }: { locked?: boolean }) {
+function Harness({ locked = false, role = 'auditor' }: { locked?: boolean; role?: 'auditor' | 'head_auditor' }) {
   const evidence = useEvidence('p1', { enabled: true })
-  return <EvidencePanel hasAuditor projectId="p1" role="auditor" evidence={evidence} locked={locked} checklistItems={items} />
+  return <EvidencePanel hasAuditor projectId="p1" role={role} evidence={evidence} locked={locked} checklistItems={items} />
 }
 
 const bar = () => screen.getByRole('region', { name: 'AI evidence assessment' })
@@ -55,24 +55,18 @@ beforeEach(() => {
   m.getRunChanges.mockResolvedValue({ changes: [] })
 })
 
-describe('EvidenceBar', () => {
-  it('says "Needs setup" for the App source when no address is saved', async () => {
+/** What the button says beside its name, once the set-up and the last result have loaded. */
+const says = async (text: string) => waitFor(() => expect(openButton()).toHaveAccessibleDescription(text))
+
+describe('the AI evidence button, for an auditor', () => {
+  it('says "Needs setup" when no address is saved, or no account is connected', async () => {
     m.getAppSetup.mockResolvedValue({ ...ready, app: null })
-    render(<Harness />)
-    expect(await within(bar()).findByText('Needs setup')).toBeInTheDocument()
-    expect(within(bar()).getByText('App')).toBeInTheDocument()
-    expect(within(bar()).getByText('AI evidence')).toBeInTheDocument()
-  })
-
-  it('says "Ready" once the app is saved and an account is connected', async () => {
-    render(<Harness />)
-    expect(await within(bar()).findByText('Ready')).toBeInTheDocument()
-  })
-
-  it('says "Needs setup" while no account is connected yet', async () => {
+    const { unmount } = render(<Harness />)
+    await says('Needs setup')
+    unmount()
     m.getAppSetup.mockResolvedValue(makeAppSetup({ accounts: [makeAccount({ connection: 'not_connected' })] }))
     render(<Harness />)
-    expect(await within(bar()).findByText('Needs setup')).toBeInTheDocument()
+    await says('Needs setup')
   })
 
   it('says "Needs reconnect" when the app signed out the last connected account, also after an earlier result', async () => {
@@ -81,19 +75,7 @@ describe('EvidenceBar', () => {
     m.getSuggestions.mockResolvedValue({ run, suggestions: [makeSuggestion({ itemId: 'i1' })], decisions: [] })
     m.getAppSetup.mockResolvedValue(makeAppSetup({ accounts: [makeAccount({ connection: 'needs_reconnect' })] }))
     render(<Harness />)
-    expect(await within(bar()).findByText('Needs reconnect')).toBeInTheDocument()
-  })
-
-  it('gives the last result', async () => {
-    const run = makeRun({ source: 'app' })
-    m.getLatestRun.mockResolvedValue({ run, pages: [] })
-    m.getSuggestions.mockResolvedValue({
-      run,
-      suggestions: [makeSuggestion({ itemId: 'i1' }), makeSuggestion({ id: 's2', itemId: 'i2', flags: [{ type: 'low_confidence', reason: 'x' }] })],
-      decisions: [],
-    })
-    render(<Harness />)
-    expect(await within(bar()).findByText('Last run: 2 suggestions · 1 flagged')).toBeInTheDocument()
+    await says('Needs reconnect')
   })
 
   it('shows a spinner and the item being checked while a run is going', async () => {
@@ -102,36 +84,41 @@ describe('EvidenceBar', () => {
       pages: [],
     })
     render(<Harness />)
-    const text = await within(bar()).findByText('Checking Item 2 · 2 of 3')
-    expect(text.closest('[data-running="true"]')).not.toBeNull()
-    expect(bar().querySelector('.animate-spin')).not.toBeNull()
+    await says('Checking Item 2 · 2 of 3')
+    expect(openButton().querySelector('.animate-spin')).not.toBeNull()
   })
 
-  it('says the audit is locked', async () => {
-    render(<Harness locked />)
-    expect(await within(bar()).findByText('Audit locked · no new runs')).toBeInTheDocument()
+  it('says nothing more when all is ready, after a result, or on a locked audit', async () => {
+    const run = makeRun({ source: 'app' })
+    m.getLatestRun.mockResolvedValue({ run, pages: [] })
+    m.getSuggestions.mockResolvedValue({ run, suggestions: [makeSuggestion({ itemId: 'i1' })], decisions: [] })
+    const { rerender } = render(<Harness />)
+    await says('')
+    rerender(<Harness locked />)
+    await says('')
+    expect(within(bar()).queryByText(/Last run|locked/)).toBeNull()
   })
 
-  it('keeps the suggestions-only note reachable from the bar', async () => {
+  it('gives the reason in place of the button when the AI checks cannot be used', async () => {
+    m.getLatestRun.mockRejectedValue(new api.EvidenceApiError(503, 'The AI checks are switched off.'))
     render(<Harness />)
-    const info = await within(bar()).findByRole('button', { name: 'About AI suggestions' })
-    expect(info).toHaveAccessibleDescription('The AI only suggests. Nothing is answered until you choose an answer.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The AI checks are switched off.')
+    expect(screen.queryByRole('button', { name: 'Open AI evidence' })).toBeNull()
   })
 
-  it('offers no Run shortcut on the bar', async () => {
-    render(<Harness />)
-    await within(bar()).findByText('Ready')
-    expect(within(bar()).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual([
-      'About AI suggestions',
-      'Open AI evidence',
-    ])
+  it('leaves the head auditor the set-up bar, with the source and how the set-up is', async () => {
+    render(<Harness role="head_auditor" />)
+    const setup = within(screen.getByRole('region', { name: 'AI set-up' }))
+    expect(await setup.findByText('Ready')).toBeInTheDocument()
+    expect(setup.getByText('App')).toBeInTheDocument()
+    expect(setup.getByRole('button', { name: 'About the AI set-up' })).toBeInTheDocument()
   })
 })
 
 describe('EvidenceDrawer', () => {
   it('starts closed: nothing auto-opens', async () => {
     render(<Harness />)
-    await within(bar()).findByText('Ready')
+    await screen.findByRole('button', { name: 'Open AI evidence' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(openButton()).toHaveAttribute('aria-expanded', 'false')
   })
@@ -172,7 +159,7 @@ describe('EvidenceDrawer', () => {
   it('dims the page behind with a grey backdrop at every width, and a click on it closes the drawer', async () => {
     const user = userEvent.setup()
     const { container } = render(<Harness />)
-    await within(bar()).findByText('Ready')
+    await screen.findByRole('button', { name: 'Open AI evidence' })
     expect(container.querySelector('[data-drawer-backdrop]')).toBeNull()
     await user.click(openButton())
     const backdrop = container.querySelector('[data-drawer-backdrop]')!

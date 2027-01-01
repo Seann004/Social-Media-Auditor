@@ -28,6 +28,7 @@ export interface SuggestionCardProps {
 
 const STATE_NOTE: Partial<Record<CardState, string>> = {
   agrees: 'Matches your answer',
+  accepted: 'Matches your answer',
   disagrees: 'AI disagrees with your answer',
   new_differs: 'New suggestion differs from current answer',
 }
@@ -125,7 +126,6 @@ export default function SuggestionCard({
   filledOn = null,
   onlyWord = false,
 }: SuggestionCardProps) {
-  const [isOpen, setIsOpen] = useState(true)
   const bodyId = useId()
   const [replaying, setReplaying] = useState(false)
   const [showCode, setShowCode] = useState(false)
@@ -138,6 +138,10 @@ export default function SuggestionCard({
   const isFilled = state === 'filled'
   const isPlatformsWord = onlyWord && suggestion.source === 'app' && suggested !== null && suggestion.quotes.some((q) => q.source === 'help' || q.source === 'policy')
   const note = STATE_NOTE[state]
+  // Once the answer matches, what the AI found is in Findings and the photos, so the card folds to one line.
+  const isMatched = state === 'agrees' || state === 'accepted'
+  const [choice, setChoice] = useState<{ isOpen: boolean; whenMatched: boolean } | null>(null)
+  const isOpen = choice?.whenMatched === isMatched ? choice.isOpen : !isMatched
 
   return (
     <section aria-label="AI suggestion" className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
@@ -166,7 +170,7 @@ export default function SuggestionCard({
           aria-expanded={isOpen}
           aria-controls={isOpen ? bodyId : undefined}
           aria-label={`${isOpen ? 'Hide' : 'Show'} the AI suggestion`}
-          onClick={() => setIsOpen((open) => !open)}
+          onClick={() => setChoice({ isOpen: !isOpen, whenMatched: isMatched })}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           <span className="hidden sm:inline">{isOpen ? 'Hide' : 'Show'}</span>

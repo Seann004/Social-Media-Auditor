@@ -2,6 +2,7 @@ import { XIcon } from '@phosphor-icons/react'
 import Modal from '../../../components/ui/Modal'
 import Button from '../../../components/ui/Button'
 import type { ChecklistItem } from '../../../types'
+import { itemDetails } from '../itemDetails'
 
 export interface ChecklistItemDetailModalProps {
   item: ChecklistItem | null
@@ -10,24 +11,13 @@ export interface ChecklistItemDetailModalProps {
   parseLegacyFeature?: boolean
 }
 
-function splitLegacyFeature(feature: string | undefined) {
-  const text = feature ?? ''
-  const idx = text.indexOf('[TRACEABILITY]')
-  return {
-    help: idx !== -1 ? text.substring(0, idx).trim() : text,
-    trace: idx !== -1 ? text.substring(idx + '[TRACEABILITY]'.length).trim() : '',
-  }
-}
-
 export default function ChecklistItemDetailModal({
   item,
   tab,
   onClose,
   parseLegacyFeature = false,
 }: ChecklistItemDetailModalProps) {
-  const legacy = parseLegacyFeature ? splitLegacyFeature(item?.feature) : { help: '', trace: '' }
-  const helpText = item?.helpText || legacy.help
-  const traceText = item?.verbatimClauseText || legacy.trace
+  const { help: helpText, clause: traceText } = itemDetails(item, parseLegacyFeature)
   const titleId = 'checklist-item-detail-title'
 
   return (

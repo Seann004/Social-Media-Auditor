@@ -1,5 +1,6 @@
 import type { PanelMode, RunView } from '../types'
 import { isRunActive } from '../useItemRun'
+import { useReportWaiting } from '../liveWaiting'
 import { useLiveRun } from '../useLiveRun'
 import LivePictureView from './LivePicture'
 
@@ -21,8 +22,9 @@ interface Props {
 export default function LiveRunView({ mode, projectId, run }: Props) {
   const runId = run !== null && run.source === 'app' && isRunActive(run) ? run.id : null
   const live = useLiveRun(projectId, runId)
-  if (runId === null) return null
   const waiting = live.state?.waiting ?? null
+  useReportWaiting(runId !== null && waiting !== null)
+  if (runId === null) return null
 
   return (
     <section aria-label="Live view" className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
