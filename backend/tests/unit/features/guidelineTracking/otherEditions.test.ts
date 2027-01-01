@@ -191,6 +191,68 @@ describe('when something goes wrong at the start', () => {
   })
 })
 
+describe('what every check does with the PDFs that were never read', () => {
+  /** As tracking left them before this release. */
+  const neverRead = async (...docs: DocumentLink[]) => {
+    for (const d of docs) await memory.repo.patchFound((await rowOf(d)).id, { status: 'seen_before', readAt: null, flag: null, share: null, backShare: null, textHash: null })
+  }
+
+  it('finds the newer edition that was on the page already, and tells it once', async () => {
+    page(PAGE, [V2, V1])
+    await tracker.track(G, { ...REQUEST, documentUrl: V1.url }, 'admin-1')
+    await neverRead(V2)
+    await tracker.check(G, 'manual')
+    expect(await rowOf(V2)).toMatchObject({ status: 'waiting', flag: 'likely' })
+    expect(news).toMatchObject([{ count: 1, best: { label: V2.label, flag: 'likely' } }])
+    opened = []
+    await tracker.check(G, 'manual')
+    expect(opened).toEqual([PAGE, V1.url])
+    expect(news).toHaveLength(1)
+  })
+
+  it('tells nothing when they are other documents', async () => {
+    page(PAGE, [V2, LETTER])
+    await track()
+    await neverRead(LETTER)
+    await tracker.check(G, 'manual')
+    expect(await rowOf(LETTER)).toMatchObject({ flag: 'different' })
+    expect(news).toEqual([])
+  })
+
+  it('reads 10 at a check, and the rest at the next one', async () => {
+    const annexes = Array.from({ length: 17 }, (_, i) => doc(`annex_${i}`, `Annex ${i}`))
+    annexes.forEach((a) => pdfAt(a, OTHER))
+    page(PAGE, [V2, ...annexes])
+    await track()
+    const unread = async () => (await found()).filter((r) => r.readAt === null)
+    expect(await unread()).toHaveLength(12)
+    await tracker.check(G, 'manual')
+    expect((await unread()).map((r) => r.status)).toEqual(['seen_before', 'seen_before'])
+    await tracker.check(G, 'manual')
+    expect(await unread()).toEqual([])
+  })
+
+  it('does not open those of linked pages or of other websites', async () => {
+    const deeper = doc('deceptive_design_replies', 'Guidelines on deceptive design, replies')
+    const abroad = doc('deceptive_design_ro', 'Guidelines on deceptive design, Romanian', 'https://elsewhere.test')
+    page(PAGE, [V2, abroad], [{ url: `${SITE}/replies`, text: 'Replies', inMain: true }])
+    page(`${SITE}/replies`, [deeper])
+    await track()
+    await tracker.check(G, 'manual')
+    expect(openedOthers()).toEqual([])
+  })
+
+  it('leaves alone what was turned down', async () => {
+    page(PAGE, [V2, V1])
+    await track()
+    await tracker.dismissFound(G, (await rowOf(V1)).id)
+    opened = []
+    await tracker.check(G, 'manual')
+    expect(openedOthers()).toEqual([])
+    expect(await rowOf(V1)).toMatchObject({ status: 'dismissed' })
+  })
+})
+
 describe('choosing the same page again', () => {
   it('lists a PDF that was seen before and never read', async () => {
     page(PAGE, [V2, V1])

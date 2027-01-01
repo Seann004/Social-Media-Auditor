@@ -23,10 +23,12 @@ const FLAG_ORDER: readonly FoundPdf['flag'][] = ['likely', 'older', 'part', 'uns
 const mostLikelyFirst = (a: FoundPdf, b: FoundPdf): number =>
   FLAG_ORDER.indexOf(a.flag) - FLAG_ORDER.indexOf(b.flag) || Number(a.problem !== null) - Number(b.problem !== null) || (b.share ?? 0) - (a.share ?? 0)
 
-/** The PDFs that checks found on the website, with what each seems to be. An admin decides on each. */
+/** The PDFs on the website that may be this guideline, until an admin has decided on each. */
 export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onSaved, onWorking }: FoundPdfsProps) {
   const [pdfs, setPdfs] = useState<readonly FoundPdf[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
+  /** Turned down since the page was opened: these can still be brought back. */
+  const [justDismissed, setJustDismissed] = useState<readonly string[]>([])
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'save' | 'move' | null>(null)
@@ -64,16 +66,16 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
       onSaved(done.state, `${pdf.label} is saved as ${as === 'newest' ? 'the newest version' : 'version 1'}.`)
       return done
     }),
-    onDismiss: (pdf) => void decide('move', () => dismissFoundPdf(guidelineId, pdf.id)),
+    onDismiss: (pdf) => void decide('move', () => {
+      setJustDismissed((ids) => [...ids, pdf.id])
+      return dismissFoundPdf(guidelineId, pdf.id)
+    }),
     onBringBack: (pdf) => void decide('move', () => bringBackFoundPdf(guidelineId, pdf.id)),
   } : null
 
   const sorted = [...pdfs].sort(mostLikelyFirst)
-  const isElsewhere = (p: FoundPdf) => p.flag === 'different' && !p.isFollowed
-  const waiting = sorted.filter((p) => p.status === 'waiting' && !isElsewhere(p))
-  const different = sorted.filter((p) => p.status === 'waiting' && isElsewhere(p))
-  const seen = sorted.filter((p) => p.status === 'seen_before')
-  const dismissed = sorted.filter((p) => p.status === 'dismissed')
+  const waiting = sorted.filter((p) => p.status === 'waiting' && (p.flag !== 'different' || p.isFollowed))
+  const dismissed = sorted.filter((p) => p.status === 'dismissed' && (p.isFollowed || justDismissed.includes(p.id)))
 
   if (loadError && pdfs.length === 0) {
     return (
@@ -83,7 +85,7 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
       </div>
     )
   }
-  if (waiting.length + different.length + seen.length + dismissed.length === 0) return null
+  if (waiting.length + dismissed.length === 0) return null
 
   const rows = (list: readonly FoundPdf[]) => list.map((pdf) => <FoundPdfRow key={pdf.id} pdf={pdf} actions={actions} />)
   return (
@@ -92,8 +94,6 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
       {error && <ErrorNote>{error}</ErrorNote>}
       {busy === 'save' && <p role="status" className="text-xs text-slate-600">Downloading the document. A large one from a slow website can take a few minutes.</p>}
       {waiting.length > 0 && <ul className="border border-slate-200 rounded-lg divide-y divide-slate-100">{rows(waiting)}</ul>}
-      <Fold count={different.length} text={`${different.length} different ${different.length === 1 ? 'document' : 'documents'}`}>{rows(different)}</Fold>
-      <Fold count={seen.length} text={`${seen.length} seen before`}>{rows(seen)}</Fold>
       <Fold count={dismissed.length} text={`${dismissed.length} not this document`}>{rows(dismissed)}</Fold>
     </div>
   )

@@ -58,7 +58,6 @@ describe('FoundPdfs', () => {
     expect(await row('The code')).toHaveTextContent('Different document')
     expect(screen.getByRole('heading', { name: 'New PDFs found (1)' })).toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: 'Letter' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '1 different document' })).toBeInTheDocument()
   })
 
   it('shows nothing on a server that has no list yet', async () => {
@@ -68,21 +67,30 @@ describe('FoundPdfs', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 
-  it('folds away other documents, the ones seen before and the ones turned down', async () => {
+  it('shows only what may be this guideline', async () => {
     api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [
-      likely, foundPdf('x', { label: 'A letter', flag: 'different', share: 0.02 }), foundPdf('y', { label: 'A form', flag: 'different', share: 0.01 }),
+      likely, foundPdf('x', { label: 'A letter', flag: 'different', share: 0.02 }),
       foundPdf('s', { label: 'Old news', status: 'seen_before', flag: null, share: null, readAt: null }), foundPdf('z', { label: 'Turned down', status: 'dismissed' }),
       foundPdf('u', { label: 'Saved', status: 'used' }),
     ] })
-    const { user } = open()
+    open({ isAdmin: false })
     await row('Code, version 3')
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
-    expect(screen.queryByText('Saved')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '1 seen before' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByRole('button', { name: '1 not this document' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '2 different documents' }))
-    expect(within(await row('A letter')).getByText('Different document')).toBeInTheDocument()
-    expect(await row('A form')).toBeInTheDocument()
+    expect(screen.queryByText(/letter|different|Old news|seen before|Turned down|not this document|Saved/)).not.toBeInTheDocument()
+  })
+
+  it('shows nothing when only other documents and decided ones are left', async () => {
+    api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [foundPdf('x', { flag: 'different' }), foundPdf('s', { status: 'seen_before' }), foundPdf('z', { status: 'dismissed' })] })
+    open()
+    await waitFor(() => expect(api.fetchFoundPdfs).toHaveBeenCalled())
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+  })
+
+  it('lets the tracked file itself be brought back after it was turned down', async () => {
+    api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [foundPdf('t', { label: 'The code', status: 'dismissed', isFollowed: true })] })
+    const { user } = open()
+    await user.click(await screen.findByRole('button', { name: '1 not this document' }))
+    expect(within(await row('The code')).getByRole('button', { name: 'Bring back' })).toBeInTheDocument()
   })
 
   it.each([
@@ -107,7 +115,7 @@ describe('FoundPdfs', () => {
     expect(onWorking).toHaveBeenLastCalledWith(true)
   })
 
-  it('hides one that is not this document, and brings it back', async () => {
+  it('hides one that is not this document, and brings it back while the page is open', async () => {
     const turnedDown = { ...older, status: 'dismissed' as const }
     api.dismissFoundPdf.mockResolvedValue({ foundPdfs: [likely, turnedDown] })
     api.bringBackFoundPdf.mockResolvedValue({ foundPdfs: [likely, older] })

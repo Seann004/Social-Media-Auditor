@@ -31,7 +31,7 @@ type Followed = Pick<GuidelineSource, 'guidelineId' | 'documentUrl' | 'documentL
 export interface Seen {
   source: Followed
   /** The page's PDFs besides the tracked one, the most alike name first. */
-  documents: readonly Link[]
+  documents: readonly DocumentLink[]
   /** The one that seems to have taken the place of the tracked link. */
   replacement: Link | null
 }
@@ -59,6 +59,12 @@ export interface FoundPdfs {
   get(guidelineId: string, id: string): Promise<FoundPdf>
   dismiss(guidelineId: string, id: string): Promise<void>
   bringBack(guidelineId: string, id: string): Promise<void>
+}
+
+/** The PDFs that the tracked page itself links to, on the website of the tracked one: other editions are there. */
+const ownOf = (documents: readonly DocumentLink[], documentUrl: string): DocumentLink[] => {
+  const { host } = new URL(documentUrl)
+  return documents.filter((doc) => !doc.foundOn && new URL(doc.url).host === host)
 }
 
 const FLAG_ORDER: readonly (Likeness | null)[] = ['likely', 'older', 'part', 'unsure', 'different', null]
@@ -158,6 +164,16 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
     return read
   }
 
+  /** Puts the page's own PDFs that were never read in the queue, as far as this check has time for them. */
+  async function queueUnread({ guidelineId, documentUrl }: Followed, documents: readonly DocumentLink[], { most }: Limits): Promise<void> {
+    if (!documentUrl) return
+    const rows = await repo.listFound(guidelineId)
+    const isUnread = (row: FoundPdf | undefined, status: FoundPdf['status']) => row !== undefined && row.status === status && row.readAt === null && row.tries < MAX_TRIES
+    const room = most - documents.filter(({ url }) => isUnread(rowAt(rows, url), 'waiting')).length
+    const unread = ownOf(documents, documentUrl).flatMap(({ url }) => rowAt(rows, url) ?? []).filter((row) => isUnread(row, 'seen_before'))
+    for (const row of unread.slice(0, Math.max(0, room))) await repo.patchFound(row.id, { status: 'waiting' })
+  }
+
   async function get(guidelineId: string, id: string): Promise<FoundPdf> {
     const row = (await repo.listFound(guidelineId)).find((r) => r.id === id)
     if (!row) throw new TrackingError(404, 'This PDF does not exist in the list any more. Reload the page.')
@@ -170,15 +186,10 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
 
     async start(source, documents) {
       const { guidelineId, documentUrl, documentLabel } = source
-      const { host } = new URL(documentUrl)
-      const own = documents.filter((doc) => !doc.foundOn && new URL(doc.url).host === host)
-      const likely = rankDocuments(own, { url: documentUrl, label: documentLabel ?? '' }).others.slice(0, AT_THE_START.most)
-      const before = await repo.listFound(guidelineId)
-      await repo.addFound(documents.map((doc) => newRow(guidelineId, doc, likely.includes(doc) ? {} : { status: 'seen_before' })))
-      for (const row of likely.flatMap(({ url }) => rowAt(before, url) ?? [])) {
-        if (row.status === 'seen_before' && row.readAt === null) await repo.patchFound(row.id, { status: 'waiting' })
-      }
-      await readWaiting(source, likely, AT_THE_START)
+      const ranked = rankDocuments(documents, { url: documentUrl, label: documentLabel ?? '' }).others
+      await repo.addFound(documents.map((doc) => newRow(guidelineId, doc, { status: 'seen_before' })))
+      await queueUnread(source, ranked, AT_THE_START)
+      await readWaiting(source, ranked, AT_THE_START)
     },
 
     async note({ source, documents, replacement }) {
@@ -190,6 +201,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       await repo.addFound(fresh.map((link) => newRow(guidelineId, link, known.has(stableAddress(link.url)) ? { status: 'seen_before' } : {})))
       const again = replacement && rowAt(rows, replacement.url)
       if (again?.status === 'seen_before') await repo.patchFound(again.id, { status: 'waiting' })
+      await queueUnread(source, documents, AT_A_CHECK)
       const news = mostAlikeFirst((await readWaiting(source, documents, AT_A_CHECK)).filter((row) => needsAdmin(row)))
       const [best] = news.map(({ label, share, flag }) => ({ label, share, flag }))
       return { count: news.length, best: best ?? null }
