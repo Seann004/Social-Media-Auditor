@@ -91,8 +91,17 @@ describe('flagged filter, counts and provenance on the audit page', () => {
     expect(screen.queryByRole('button', { name: /Flagged by AI only/ })).toBeNull()
   })
 
-  it('shows the flagged count per category, only when above zero', async () => {
+  it('has no AI filter and no flagged counts for the Head Auditor, who sees no AI results in the checklist', async () => {
     setup({ role: 'head_auditor' }); mount()
+    // The set-up bar names the suggestions once they have loaded.
+    await screen.findAllByText(/suggestions? ·/)
+    expect(screen.queryByRole('button', { name: /Flagged by AI only/ })).toBeNull()
+    expect(screen.queryByLabelText(/flagged by AI/)).toBeNull()
+    expect(screen.queryByRole('option', { name: /flagged by AI/ })).toBeNull()
+  })
+
+  it('shows the flagged count per category, only when above zero', async () => {
+    setup(); mount()
     await toggle()
     expect(screen.getByRole('option', { name: /Alpha.*1 flagged by AI/ })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Beta.*1 flagged by AI/ })).toBeInTheDocument()

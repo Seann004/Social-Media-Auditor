@@ -339,9 +339,11 @@ describe('for the head auditor', () => {
     expect(row().queryByText(MARK)).toBeNull()
   })
 
-  it('carries the mark once, also when the card shows it', async () => {
+  it('carries the mark once, without the AI card', async () => {
     mount([filled('i1')], { me: HEAD })
-    expect(await screen.findByRole('region', { name: 'AI suggestion' })).toBeInTheDocument()
+    expect(await screen.findByText(/^Filled in by AI ·/)).toBeInTheDocument()
+    await screen.findAllByText(/suggestions? ·/)
+    expect(screen.queryByRole('region', { name: 'AI suggestion' })).toBeNull()
     expect(screen.getAllByText(/^Filled in by AI ·/)).toHaveLength(1)
     expect(row().queryByText('Manual')).toBeNull()
   })

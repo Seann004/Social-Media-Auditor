@@ -195,9 +195,10 @@ describe('page wiring (should hold)', () => {
     r.rerender(tree())
     expect(within(rowOf('Item one')).getByRole('button', { name: /2 photos/ })).toBeInTheDocument()
   })
-  it('W7 Head Auditor sees a read-only card and no answer buttons, no decision', async () => {
+  it('W7 Head Auditor sees no AI card, no answer buttons and no decision', async () => {
     setup({ role: 'head_auditor', responses: { p1__i1: resp('non_compliant') } }); mount()
-    await within(rowOf('Item one')).findByRole('region', { name: 'AI suggestion' })
+    await screen.findAllByText(/suggestions? ·/)
+    expect(screen.queryByRole('region', { name: 'AI suggestion' })).toBeNull()
     expect(within(rowOf('Item one')).queryByRole('button', { name: /Accept|Override|Keep/ })).toBeNull()
     expect(within(rowOf('Item one')).queryByRole('button', { name: /^Yes$/ })).toBeNull()
   })
