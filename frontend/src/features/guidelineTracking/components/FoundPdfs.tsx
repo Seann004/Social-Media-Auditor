@@ -69,8 +69,9 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
   } : null
 
   const sorted = [...pdfs].sort(mostLikelyFirst)
-  const waiting = sorted.filter((p) => p.status === 'waiting' && p.flag !== 'different')
-  const different = sorted.filter((p) => p.status === 'waiting' && p.flag === 'different')
+  const isElsewhere = (p: FoundPdf) => p.flag === 'different' && !p.isFollowed
+  const waiting = sorted.filter((p) => p.status === 'waiting' && !isElsewhere(p))
+  const different = sorted.filter((p) => p.status === 'waiting' && isElsewhere(p))
   const seen = sorted.filter((p) => p.status === 'seen_before')
   const dismissed = sorted.filter((p) => p.status === 'dismissed')
 

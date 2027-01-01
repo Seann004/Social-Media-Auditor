@@ -70,6 +70,8 @@ const savedVersion = (id: string, number: string, changes: object | null) =>
   ({ id, number, createdAt: '2026-02-01T09:00:00Z', createdBy: 'Ada Admin', basedOn: { versionNo: 1, label: null, deleted: false }, restoredFrom: null, itemCount: 1, changes })
 
 export interface TrackingSeed {
+  /** A check finds this one PDF: the tracked file itself, changed. */
+  changedFile?: boolean
   /** An AI update is finished and waits for its review. */
   review?: boolean
   noChecklist?: boolean
@@ -170,8 +172,8 @@ export async function installTrackingStub(page: Page, seed: TrackingSeed = {}) {
       return json(route, { state })
     }
     if (at === `POST /guidelines/${ID}/tracking/check`) {
-      found = FOUND_PDFS
-      const check = { id: 'c2', trigger: 'manual', status: 'unchanged', detail: 'No change since the last version. 2 new PDFs were found on the page.', versionId: 'v2', checkedAt: '2026-02-08T09:00:00Z' }
+      found = seed.changedFile ? [{ ...FOUND_PDFS[0], label: 'code.pdf', url: source.url }] : FOUND_PDFS
+      const check = { id: 'c2', trigger: 'manual', status: 'unchanged', detail: seed.changedFile ? 'A changed file waits for your decision.' : 'No change since the last version. Found new PDFs that wait for your decision.', versionId: 'v2', checkedAt: '2026-02-08T09:00:00Z' }
       state = { ...state, checks: [check, ...state.checks] }
       return json(route, { check, state })
     }

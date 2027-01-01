@@ -96,7 +96,7 @@ function Untracked({ publisher, isAdmin, onSetUp }: Pick<SourceCardProps, 'publi
     <div className="flex flex-wrap items-center justify-between gap-4">
       <p className="text-sm text-slate-600 max-w-2xl">
         {isAdmin
-          ? 'Give the web address where the regulator publishes this guideline. It is checked on a schedule, and every changed edition is saved here as a new version.'
+          ? 'Give the web address where the regulator publishes this guideline. It is checked on a schedule. Every new PDF is listed here, and an admin chooses which one is the new version.'
           : 'No web address is tracked for this guideline. An admin can add one.'}
         {isAdmin && publisher && ` ${publisher} publishes it: the official address is filled in for you.`}
       </p>

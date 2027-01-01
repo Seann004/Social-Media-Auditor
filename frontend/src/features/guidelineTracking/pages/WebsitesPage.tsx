@@ -20,10 +20,16 @@ const needsLook = (o: GuidelineOverview | undefined): boolean => o !== undefined
 const PASSES: Readonly<Record<Show, (o: GuidelineOverview | undefined) => boolean>> = { all: () => true, look: needsLook }
 const SHOW_LABEL: readonly [Show, string][] = [['all', 'All'], ['look', 'Needs a look']]
 
-function summaryOf(found: readonly (CheckStatus | null)[]): string {
+type Checked = { id: string; status: CheckStatus | null }
+
+function summaryOf(checked: readonly Checked[], overview: ReadonlyMap<string, GuidelineOverview> | null): string {
+  const found = checked.map((c) => c.status)
+  const waiting = checked.filter(({ id }) => (overview?.get(id)?.waitingPdfs ?? 0) > 0).length
   const [fresh, failed] = [found.filter((s) => s === 'new_version').length, found.filter((s) => s === 'failed' || s === null).length]
   const facts = [
-    fresh === 0 ? 'nothing new' : `${fresh} new ${fresh === 1 ? 'version' : 'versions'}`,
+    ...(fresh > 0 ? [`${fresh} new ${fresh === 1 ? 'version' : 'versions'}`] : []),
+    ...(waiting > 0 ? [`${waiting} ${waiting === 1 ? 'has' : 'have'} PDFs to look at`] : []),
+    ...(fresh + waiting === 0 ? ['nothing new'] : []),
     ...(failed > 0 ? [`${failed} could not be checked`] : []),
   ]
   return `${found.length} ${found.length === 1 ? 'website' : 'websites'} checked: ${facts.join(', ')}.`
@@ -42,7 +48,8 @@ export default function WebsitesPage() {
   const [show, setShow] = useState<Show>('all')
   const [dialog, setDialog] = useState<'add' | null>(null)
   const [checking, setChecking] = useState<{ id: string; at: number; of: number } | null>(null)
-  const [said, setSaid] = useState<string | null>(null)
+  /** A text, or the websites of a check of all: what waits there is known once the list is loaded again. */
+  const [said, setSaid] = useState<string | readonly Checked[] | null>(null)
   const isOpen = useIsOpen()
 
   const hasNoLibrary = guidelines.length === 0 && !isLoadingLibrary && libraryError !== null
@@ -53,19 +60,19 @@ export default function WebsitesPage() {
   /** One after another, to go easy on the websites. Stops when the page is left. */
   async function check(list: readonly Named[]) {
     setSaid(null)
-    let found: readonly { status: CheckStatus | null; text: string }[] = []
+    let found: readonly (Checked & { text: string })[] = []
     for (const [i, { id, name }] of list.entries()) {
       if (!isOpen()) return
       setChecking({ id, at: i + 1, of: list.length })
       const one = await checkNow(id).then(
-        ({ check: { status, detail } }) => ({ status, text: `${name}: ${detail ?? 'The check is finished.'}` }),
-        (err: unknown) => ({ status: null, text: `${name}: ${messageOf(err)}` }),
+        ({ check: { status, detail } }) => ({ id, status, text: `${name}: ${detail ?? 'The check is finished.'}` }),
+        (err: unknown) => ({ id, status: null, text: `${name}: ${messageOf(err)}` }),
       )
       found = [...found, one]
     }
     if (!isOpen()) return
     setChecking(null)
-    setSaid(list.length === 1 ? found[0].text : summaryOf(found.map((f) => f.status)))
+    setSaid(list.length === 1 ? found[0].text : found)
     reload()
   }
 
@@ -99,7 +106,7 @@ export default function WebsitesPage() {
 
       <div className="space-y-5">
         {problem && <div className="space-y-3"><ErrorNote>{problem}</ErrorNote><Button variant="secondary" size="sm" onClick={tryAgain}>Try again</Button></div>}
-        {said && <p role="status" className="text-sm text-slate-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2.5 break-words">{said}</p>}
+        {said && <p role="status" className="text-sm text-slate-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2.5 break-words">{typeof said === 'string' ? said : summaryOf(said, overview)}</p>}
         {!overview && !error && <div className={`${CARD} h-64 animate-pulse`} aria-label="Loading" />}
         {overview && !hasNoLibrary && (
           <section aria-label="Tracked websites" className={CARD}>

@@ -13,7 +13,7 @@ export const CHANGE_STYLE: Readonly<Record<ChangeType, { label: string; badge: s
 const CHECK_TONE: Readonly<Record<CheckStatus, { label: string; badge: string }>> = {
   first_version: { label: 'First version', badge: 'bg-blue-50 text-blue-700 ring-blue-200' },
   new_version: { label: 'New version', badge: 'bg-amber-50 text-amber-700 ring-amber-200' },
-  unchanged: { label: 'No change', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
+  unchanged: { label: 'No new version', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
   failed: { label: 'Could not check', badge: 'bg-rose-50 text-rose-700 ring-rose-200' },
 }
 

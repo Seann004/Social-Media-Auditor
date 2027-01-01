@@ -25,6 +25,8 @@ const web: WebReader = {
 }
 const pdfAt = (bytes: Buffer, archivedAt?: string) => pages.set(FILE, () => ({ kind: 'pdf', url: FILE, bytes, ...(archivedAt ? { archivedAt } : {}) }))
 const track = (over = {}) => tracker.track(G, { url: FILE, mode: 'file', frequency: 'weekly', ...over }, 'admin-1')
+/** The admin uses the one PDF that waits. */
+const accept = async () => tracker.useFound(G, (await tracker.foundPdfs(G)).find((row) => row.status === 'waiting')!.id, 'newest', 'admin-1')
 const later = (iso: string) => { now = new Date(iso) }
 
 beforeEach(() => {
@@ -48,11 +50,13 @@ describe('copies from the Internet Archive', () => {
     expect((await tracker.state(G)).versions[0]).toMatchObject({ origin: 'archive', archivedAt: '2026-12-01T10:00:00.000Z' })
   })
 
-  it('saves a newer copy as a new version', async () => {
+  it('lets a newer copy wait for an admin, and says that it is an archive copy', async () => {
     await track()
     later('2027-01-20T08:00:00.000Z')
     pdfAt(V2, '2027-01-10T08:00:00.000Z')
-    expect(await tracker.check(G, 'schedule')).toMatchObject({ status: 'new_version', detail: expect.stringMatching(/Internet Archive/) })
+    expect(await tracker.check(G, 'schedule')).toMatchObject({ status: 'unchanged', detail: expect.stringMatching(/waits for your decision.*Internet Archive copy of 10 January 2027/) })
+    expect(memory.versions.size).toBe(1)
+    await accept()
     expect((await tracker.state(G)).versions[0]).toMatchObject({ versionNo: 2, origin: 'archive' })
     expect(troubles).toEqual([])
   })
@@ -198,8 +202,9 @@ describe('an edition that was uploaded by hand first', () => {
     await track()
     pdfAt(V2)
     await tracker.check(G, 'schedule')
+    await accept()
     pdfAt(V1)
-    expect((await tracker.check(G, 'schedule')).status).toBe('new_version')
+    expect((await tracker.check(G, 'schedule')).detail).toContain('waits for your decision')
   })
 })
 
@@ -259,6 +264,8 @@ describe('what follows a new version', () => {
     expect(found).toEqual([])
     pdfAt(V2)
     await tracker.check(G, 'manual')
+    expect(found).toEqual([])
+    await accept()
     expect(found).toEqual([expect.objectContaining({ versionNo: 2, followedUpAt: null })])
     await tracker.upload(G, { bytes: V0, fileName: 'old.pdf', label: null, placement: 'oldest' }, null)
     expect(found).toHaveLength(1)
@@ -271,12 +278,13 @@ describe('what follows a new version', () => {
     expect(found).toEqual([expect.objectContaining({ origin: 'upload', createdBy: 'admin-1' })])
   })
 
-  it('never lets a listener spoil the check', async () => {
+  it('never lets a listener spoil the save', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     tracker = createTracker({ repo: memory.repo, files: memory.files, web, now: () => now, events: { newVersion: () => { throw new Error('boom') }, trouble: () => {} } })
     await track()
     pdfAt(V2)
-    expect((await tracker.check(G, 'manual')).status).toBe('new_version')
+    await tracker.check(G, 'manual')
+    expect(await accept()).toMatchObject({ versionNo: 2 })
     expect(errors).toHaveBeenCalled()
     errors.mockRestore()
   })

@@ -52,6 +52,15 @@ describe('FoundPdfs', () => {
     expect(within(rows[0]).getByRole('link', { name: /Code, version 3/ })).toHaveAttribute('href', likely.url)
   })
 
+  it('never folds away the changed file at the tracked address, also when it became a different document', async () => {
+    api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [foundPdf('x', { label: 'Letter', flag: 'different', share: 0.02 }), foundPdf('t', { label: 'The code', flag: 'different', share: 0.03, isFollowed: true })] })
+    open()
+    expect(await row('The code')).toHaveTextContent('Different document')
+    expect(screen.getByRole('heading', { name: 'New PDFs found (1)' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: 'Letter' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '1 different document' })).toBeInTheDocument()
+  })
+
   it('shows nothing on a server that has no list yet', async () => {
     api.fetchFoundPdfs.mockRejectedValue(new trackingApi.TrackingApiError(404, 'That was not found.'))
     open()
