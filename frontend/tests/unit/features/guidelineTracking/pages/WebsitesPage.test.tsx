@@ -14,6 +14,7 @@ vi.mock('../../../../../src/features/guidelineTracking/api', async (importOrigin
   previewNewAddress: vi.fn(),
   trackNewGuideline: vi.fn(),
   uploadVersion: vi.fn(),
+  createGuidelineFromPdf: vi.fn(),
 }))
 
 import * as trackingApi from '../../../../../src/features/guidelineTracking/api'
@@ -86,7 +87,7 @@ describe('WebsitesPage', () => {
     const user = open()
     await within(await row('Children Code')).findByText('New version')
     const filters = within(screen.getByRole('group', { name: 'Which websites' }))
-    expect(filters.getAllByRole('button').map((b) => b.textContent)).toEqual(['All 2', 'Needs a look 1'])
+    expect(filters.getAllByRole('button').map((b) => b.textContent)).toEqual(['All 2', 'Needs a look 1', 'No website 1'])
     await user.click(filters.getByRole('button', { name: /^Needs a look 1/ }))
     expect(screen.getAllByRole('listitem').map((r) => r.getAttribute('aria-label'))).toEqual(['Children Code'])
     await user.click(filters.getByRole('button', { name: /^All 2/ }))
@@ -236,14 +237,14 @@ describe('WebsitesPage', () => {
     })
 
     it.each([
-      ['a new guideline', 'Open the Generator', '/generator'],
-      ['a guideline in the library', 'Upload the PDF instead', '/guidelines/G3/versions?upload=1'],
-    ])('does not add a website that keeps the app out, for %s', async (_, link, to) => {
+      ['a new guideline', 'button'],
+      ['a guideline in the library', 'link'],
+    ] as const)('does not add a website that keeps the app out, for %s', async (_, way) => {
       const blocked = { kind: 'blocked' as const, url: NEW_PDF, problem: 'refused' as const, reason: REFUSED }
       api.previewNewAddress.mockResolvedValue(blocked)
       api.previewAddress.mockResolvedValue(blocked)
       const { user, dialog } = await start()
-      if (to === '/generator') {
+      if (way === 'button') {
         await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
         await user.type(dialog.getByLabelText('Name of the guideline'), 'New Code')
       } else await user.selectOptions(dialog.getByLabelText('Guideline'), 'G3')
@@ -252,7 +253,12 @@ describe('WebsitesPage', () => {
       await user.type(step.getByLabelText('Web address'), NEW_PDF)
       await user.click(step.getByRole('button', { name: 'Open address' }))
       expect(await step.findByRole('alert')).toHaveTextContent('It was not added')
-      expect(step.getByRole('link', { name: link })).toHaveAttribute('href', to)
+      const upload = step.getByRole(way, { name: 'Upload the PDF instead' })
+      if (way === 'link') expect(upload).toHaveAttribute('href', '/guidelines/G3/versions?upload=1')
+      else {
+        await user.click(upload)
+        expect(within(screen.getByRole('dialog', { name: 'Upload the PDF' })).getByText('New Code')).toBeInTheDocument()
+      }
       expect(api.trackNewGuideline).not.toHaveBeenCalled()
       expect(api.trackAddress).not.toHaveBeenCalled()
     })
@@ -273,6 +279,72 @@ describe('WebsitesPage', () => {
       expect(reloadLibrary).not.toHaveBeenCalled()
     })
 
+    describe('without a website', () => {
+      const PDF = new File(['%PDF-1.4'], 'code.pdf', { type: 'application/pdf' })
+      const skip = async () => {
+        const { user, dialog } = await start()
+        await user.click(dialog.getByRole('radio', { name: 'Create my own' }))
+        await user.type(dialog.getByLabelText('Name of the guideline'), 'New Code')
+        await user.click(dialog.getByRole('button', { name: 'Next' }))
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Skip, and upload the PDF' }))
+        return { user, form: within(screen.getByRole('dialog', { name: 'Upload the PDF' })) }
+      }
+
+      it('skips to the upload of a guideline in the library', async () => {
+        const { user, dialog } = await start()
+        await user.selectOptions(dialog.getByLabelText('Guideline'), 'G3')
+        await user.click(dialog.getByRole('button', { name: 'Next' }))
+        expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Skip, and upload the PDF' })).toHaveAttribute('href', '/guidelines/G3/versions?upload=1')
+      })
+
+      it('creates a guideline of my own from its PDF, once, and opens its versions', async () => {
+        let answer = (_: Awaited<ReturnType<typeof trackingApi.createGuidelineFromPdf>>) => {}
+        api.createGuidelineFromPdf.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+        const { user, form } = await skip()
+        expect(form.getByText('New Code')).toBeInTheDocument()
+        const create = form.getByRole('button', { name: 'Create guideline' })
+        expect(create).toBeDisabled()
+        await user.upload(form.getByLabelText(/PDF file/), PDF)
+        await user.type(form.getByLabelText('Name of this version (optional)'), '2025 edition')
+        await user.dblClick(create)
+        expect(api.createGuidelineFromPdf).toHaveBeenCalledOnce()
+        expect(api.createGuidelineFromPdf).toHaveBeenCalledWith('New Code', expect.objectContaining({ file: PDF, label: '2025 edition' }))
+        await act(async () => answer({ guidelineId: 'G9', version: version(1), state: state() }))
+        expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/G9/versions')
+        expect(reloadLibrary).toHaveBeenCalledOnce()
+        expect(api.trackNewGuideline).not.toHaveBeenCalled()
+      })
+
+      it('keeps the form and its file when the server refuses', async () => {
+        api.createGuidelineFromPdf.mockRejectedValue(new trackingApi.TrackingApiError(400, 'This file is not a PDF.'))
+        const { user, form } = await skip()
+        await user.upload(form.getByLabelText(/PDF file/), PDF)
+        await user.click(form.getByRole('button', { name: 'Create guideline' }))
+        expect(await form.findByRole('alert')).toHaveTextContent('This file is not a PDF.')
+        expect(form.getByRole('button', { name: 'Create guideline' })).toBeEnabled()
+        expect(reloadLibrary).not.toHaveBeenCalled()
+      })
+
+      it('sends no file of another kind, and none over the limit', async () => {
+        const { form } = await skip()
+        const user = userEvent.setup({ applyAccept: false })
+        await user.upload(form.getByLabelText(/PDF file/), new File(['x'], 'code.docx'))
+        expect(form.getByRole('alert')).toBeInTheDocument()
+        const large = new File(['x'], 'large.pdf', { type: 'application/pdf' })
+        Object.defineProperty(large, 'size', { value: 31 * 1024 * 1024 })
+        await user.upload(form.getByLabelText(/PDF file/), large)
+        expect(form.getByRole('alert')).toHaveTextContent('larger than 30 MB')
+        expect(form.getByRole('button', { name: 'Create guideline' })).toBeDisabled()
+      })
+
+      it('makes nothing when cancelled', async () => {
+        const { user, form } = await skip()
+        await user.click(form.getByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+        expect(api.createGuidelineFromPdf).not.toHaveBeenCalled()
+      })
+    })
+
     it.each([['the first step', false], ['the address step', true]])('makes nothing when cancelled at %s', async (_, onAddress) => {
       const { user, dialog } = await start()
       if (onAddress) {
@@ -282,6 +354,59 @@ describe('WebsitesPage', () => {
       await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
       expect([api.trackAddress, api.trackNewGuideline, api.previewAddress, api.previewNewAddress].map((f) => f.mock.calls.length)).toEqual([0, 0, 0, 0])
+    })
+  })
+
+  describe('guidelines without a website', () => {
+    const noWebsite = (id: string, over = {}) => overview(id, { tracked: false, url: null, frequency: null, nextCheckAt: null, lastStatus: null, lastDetail: null, lastCheckedAt: null, versionCount: 1, latestVersionNo: 1, ...over })
+    const filter = (name: RegExp) => screen.findByRole('button', { name })
+
+    it('are listed on their own, with an upload in place of a check', async () => {
+      const user = open()
+      await row('Children Code')
+      expect(screen.queryByRole('listitem', { name: 'Risk Mitigation Code' })).not.toBeInTheDocument()
+      expect(await filter(/^All/)).toHaveTextContent('All 2')
+      await user.click(await filter(/^No website/))
+      expect(await filter(/^No website/)).toHaveTextContent('No website 1')
+      const own = within(await row('Risk Mitigation Code'))
+      expect(own.getByText('Not checked automatically')).toBeInTheDocument()
+      expect(own.getByText('Version 1')).toBeInTheDocument()
+      expect(own.getByRole('link', { name: 'Upload new version of Risk Mitigation Code' })).toHaveAttribute('href', '/guidelines/G3/versions?upload=1')
+      expect(own.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    })
+
+    it('leave out a guideline with no saved version, and say so when none is left', async () => {
+      api.fetchOverview.mockResolvedValue([overview('G1'), noWebsite('G3', { versionCount: 0, latestVersionNo: null })])
+      const user = open()
+      await row('Children Code')
+      await user.click(await filter(/^No website/))
+      expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+      expect(screen.getByText('Every guideline with a saved version has a website.')).toBeInTheDocument()
+    })
+
+    it('are there when no website is tracked, and a website can still be added', async () => {
+      api.fetchOverview.mockResolvedValue([noWebsite('G3')])
+      const user = open()
+      expect(await screen.findByRole('button', { name: 'Add website' })).toBeInTheDocument()
+      await user.click(await filter(/^No website/))
+      expect(await row('Risk Mitigation Code')).toBeInTheDocument()
+    })
+
+    it('give a head auditor no upload', async () => {
+      const user = open('head_auditor')
+      await row('Children Code')
+      await user.click(await filter(/^No website/))
+      expect(within(await row('Risk Mitigation Code')).queryByRole('link', { name: /Upload/ })).not.toBeInTheDocument()
+    })
+
+    it('are left out when all websites are checked', async () => {
+      api.checkNow.mockResolvedValue({ check: check(), state: state() })
+      const user = open()
+      await row('Children Code')
+      await user.click(screen.getByRole('button', { name: 'Check all websites' }))
+      await screen.findByRole('status')
+      expect(api.checkNow.mock.calls.map(([id]) => id)).toEqual(['G1', 'G2'])
     })
   })
 

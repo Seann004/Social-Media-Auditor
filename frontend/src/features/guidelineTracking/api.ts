@@ -110,6 +110,9 @@ export const trackAddress = (guidelineId: string, request: TrackRequest) => call
 export const previewNewAddress = (name: string, url: string) => call<Preview>('/guideline-tracking/preview', { method: 'POST', json: { name, url } })
 export const trackNewGuideline = (name: string, request: TrackRequest) =>
   call<Checked & { guidelineId: string }>('/guideline-tracking/guidelines', { method: 'POST', json: { name, ...request } })
+/** Makes a new guideline with the PDF as its version 1. No website is tracked. */
+export const createGuidelineFromPdf = (name: string, { file, label }: UploadRequest) =>
+  call<Changed & { guidelineId: string; version: GuidelineVersion }>(`/guideline-tracking/guidelines/from-pdf?${new URLSearchParams({ name, fileName: file.name, label })}`, { method: 'POST', pdf: file })
 export const setFrequency = (guidelineId: string, frequency: Frequency) => call<Changed>(`${of(guidelineId)}/tracking`, { method: 'PATCH', json: { frequency } })
 export const stopTracking = (guidelineId: string) => call<Changed>(`${of(guidelineId)}/tracking`, { method: 'DELETE' })
 export const checkNow = (guidelineId: string) => call<Checked>(`${of(guidelineId)}/tracking/check`, { method: 'POST' })

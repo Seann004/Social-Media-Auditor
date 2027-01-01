@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowsClockwiseIcon, ArrowSquareOutIcon } from '@phosphor-icons/react'
-import Button from '../../../components/ui/Button'
+import Button, { buttonClasses } from '../../../components/ui/Button'
 import { checkTone, FREQUENCY_LABEL, shownTime, versionTitle, WAIT_FOR_CHECK } from '../format'
-import { versionsPath } from '../paths'
+import { uploadPath, versionsPath } from '../paths'
 import type { Frequency, GuidelineOverview } from '../types'
 import FrequencySelect from './FrequencySelect'
 import { BADGE, FOCUS } from './styles'
@@ -20,9 +20,10 @@ const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).host :
 /** Null while the only news is a PDF that waits: that has its own label. */
 function stateOf(overview: GuidelineOverview | undefined): { label: string; badge: string } | null {
   if (overview?.unreviewed) return checkTone('new_version')
-  if (overview?.lastStatus === 'failed') return checkTone('failed')
-  if (overview !== undefined && overview.waitingPdfs > 0) return null
-  return { label: overview?.lastStatus ? 'Up to date' : 'Not checked yet', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
+  if (!overview?.tracked) return null
+  if (overview.lastStatus === 'failed') return checkTone('failed')
+  if (overview.waitingPdfs > 0) return null
+  return { label: overview.lastStatus ? 'Up to date' : 'Not checked yet', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
 }
 
 function Fact({ name, children }: { name: string; children: ReactNode }) {
@@ -34,7 +35,7 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
-/** One tracked website: the guideline it is for, what is saved, and how the last check went. */
+/** One guideline: its website and how the last check went, or that it has none, and what is saved. */
 export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowProps) {
   const state = stateOf(overview)
   const latest = overview?.latestVersionNo ? versionTitle({ versionNo: overview.latestVersionNo, label: overview.latestLabel }) : null
@@ -44,6 +45,7 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
         <p className="flex flex-wrap items-center gap-2">
           <Link to={versionsPath(guideline.id)} className={`text-sm font-semibold text-slate-900 hover:text-blue-700 break-words min-w-0 rounded-sm ${FOCUS}`}>{guideline.name}</Link>
           {state && <span className={`${BADGE} ${state.badge}`}>{state.label}</span>}
+          {!overview?.tracked && <span className={`${BADGE} bg-slate-100 text-slate-600 ring-slate-200`}>Not checked automatically</span>}
           {overview !== undefined && overview.waitingPdfs > 0 && (
             <Link to={versionsPath(guideline.id)} className={`${BADGE} bg-amber-50 text-amber-700 ring-amber-200 hover:bg-amber-100 ${FOCUS}`}>
               {overview.waitingPdfs} {overview.waitingPdfs === 1 ? 'PDF' : 'PDFs'} to look at
@@ -71,9 +73,10 @@ export default function WebsiteRow({ guideline, overview, actions }: WebsiteRowP
       </Fact>
       {actions && (
         <div className="flex items-start lg:justify-end sm:col-span-2 lg:col-span-1">
-          <Button variant="secondary" size="xs" onClick={actions.onCheck} disabled={actions.disabled} aria-label={`Check ${guideline.name} now`}>
+          {!overview?.tracked && <Link to={uploadPath(guideline.id)} aria-label={`Upload new version of ${guideline.name}`} className={buttonClasses('secondary', 'xs')}>Upload new version</Link>}
+          {overview?.tracked && <Button variant="secondary" size="xs" onClick={actions.onCheck} disabled={actions.disabled} aria-label={`Check ${guideline.name} now`}>
             <ArrowsClockwiseIcon size={14} className={actions.isChecking ? 'animate-spin' : ''} aria-hidden />{actions.isChecking ? 'Checking…' : 'Check now'}
-          </Button>
+          </Button>}
         </div>
       )}
     </li>
