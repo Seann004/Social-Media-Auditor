@@ -128,7 +128,7 @@ export const MAX_URL_LENGTH = 2_048
 export const MAX_PERMISSION_NOTE_CHARS = 500
 
 // App evidence: the AI checks items by using the platform's web app
-export const APP_PROMPT_VERSION = 'app-evidence-v15'
+export const APP_PROMPT_VERSION = 'app-evidence-v16'
 /** Steps of looking around that one check may take. Steps that sign an account in are not counted: see APP_MAX_SIGN_IN_STEPS. */
 export const APP_MAX_STEPS_PER_CHECK = 15
 /** Steps for an item whose answer is spread over several places: an action on a post, comment or account, or one between two people. */
@@ -272,6 +272,10 @@ export const SCREENS_FRESH_MS = 604_800_000
 export const SCREENS_RETRY_MS = 86_400_000
 /** How many of a project's newest savings are looked through for the last complete walk of each account. */
 export const COLLECT_RUNS_READ = 20
+/** How many more visits of an account are looked through for other versions of its settings pages. */
+export const OTHER_VISITS_READ = 10
+/** How many words a page of another visit must hold that the newest doesn't: one more may be another value of the same setting. */
+export const OTHER_VERSION_WORDS = 2
 
 // Visits: what the saved screens don't show is looked for in the app, one item at a time
 /** What one visit may use for its steps: as much as a checked item may (APP_TOKENS_PER_ITEM), less what is kept for its judge. */

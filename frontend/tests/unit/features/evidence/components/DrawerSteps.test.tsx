@@ -167,22 +167,11 @@ describe('the set-up step', () => {
 describe('AppSetup: address and advanced', () => {
   const base = setup()
 
-  it('keeps login domains in an Advanced fold, closed by default when none are saved', async () => {
-    const user = userEvent.setup()
-    render(<AppSetup projectId="p1" setup={base} onSaved={vi.fn()} />)
-    const advanced = screen.getByRole('button', { name: 'Advanced' })
-    expect(advanced).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByLabelText('Login domains (one per line)')).not.toBeInTheDocument()
-    await user.click(advanced)
-    expect(advanced).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByLabelText('Login domains (one per line)')).toHaveAccessibleDescription('Only needed if sign-in goes through another website.')
-  })
-
-  it('opens Advanced by default when login domains exist', () => {
-    const withDomains = setup({ app: { ...base.app!, loginDomains: ['login.example'] } })
-    render(<AppSetup projectId="p1" setup={withDomains} onSaved={vi.fn()} />)
-    expect(screen.getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByLabelText('Login domains (one per line)')).toHaveValue('login.example')
+  it('asks for the address only', () => {
+    render(<AppSetup projectId="p1" setup={setup({ app: { ...base.app!, loginDomains: ['login.example'] } })} onSaved={vi.fn()} />)
+    expect(screen.getByLabelText('App address')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Advanced' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/login domains/i)).not.toBeInTheDocument()
   })
 
   it('makes "Save app address" the primary button', () => {

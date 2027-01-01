@@ -246,7 +246,7 @@ async function judgeOpenAgain(ctx: RunCtx, setup: CheckSetup, entries: readonly 
     isOver = isOver || ctx.signal.aborted || setup.meter.used() >= setup.runCap
     const second = isOpen && !isOver ? await judgeAgain(ctx, setup, entry.item, look, memory) : null
     if (second === 'limit') isOver = true
-    after.push(second !== null && second !== 'limit' && second.verifiedAnswer ? await withStored(ctx, entry, { judgement: second, addition: null }) : entry)
+    after.push(second !== null && second !== 'limit' && second.verifiedAnswer && betterOf(kept?.judgement ?? null, second) === second ? await withStored(ctx, entry, { judgement: second, addition: null }) : entry)
   }
   return after
 }

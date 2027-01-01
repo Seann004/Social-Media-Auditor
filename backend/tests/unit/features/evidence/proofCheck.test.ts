@@ -7,6 +7,7 @@ import type { AssessItem } from '../../../../src/features/evidence/assess.js'
 import { agentAccountOf } from '../../../../src/features/evidence/loginKind.js'
 import { answerWithLiveProof, type LiveAnswer } from '../../../../src/features/evidence/proofCheck.js'
 import { createMeter } from '../../../../src/features/evidence/runnerShared.js'
+import type { ItemPlace } from '../../../../src/features/evidence/itemPlaceTypes.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
 import { PROJECT_ID, startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { connectAccount } from '../../../fixtures/connectedAccounts.js'
@@ -14,11 +15,12 @@ import { HELP_REPORT_TEXT, startHelpSite, type HelpSite } from '../../../fixture
 import { createJudgeKit, type JudgeKit } from '../../../fixtures/judgeKit.js'
 import { mapAi, quoteOf, replying, type MapAi } from '../../../fixtures/mapAi.js'
 import { item } from '../../../fixtures/runnerWorld.js'
-import { finishedSaving, saveHelpPage, savePages } from '../../../fixtures/savedScreens.js'
+import { finishedSaving, saveHelpPage, savePages, saveSweep } from '../../../fixtures/savedScreens.js'
 
 /** The page an answer rests on is opened once more in the practice app before the answer is stored. */
 const NOW = 'Hide posts that contain words you choose.'
 const BEFORE = 'Posts with bad words are always hidden.'
+const IN_SETTINGS: ItemPlace = { group: 'look', part: 'privacy', needs: [], measure: 'none', why: '', textHash: 'x' }
 const WORDS: AssessItem = item('words', 'Safety', 'Can a teenager hide posts that contain certain words?')
 
 let world: AppWorld
@@ -70,11 +72,11 @@ const quotingEither = (now: string = NOW): MapAi =>
 
 const save = (text: string, action?: AppAction) => savePages(kit, saving.id, world.teen, [{ at: `${world.social.url}/filters`, title: 'Filters', texts: [text], action }])
 
-async function answer(ai: MapAi, { connected = true, memory, cap = 400_000 }: { connected?: boolean; memory?: LiveAnswer['memory']; cap?: number } = {}): Promise<LiveAnswer> {
+async function answer(ai: MapAi, { connected = true, memory, cap = 400_000, place = null }: { place?: ItemPlace | null; connected?: boolean; memory?: LiveAnswer['memory']; cap?: number } = {}): Promise<LiveAnswer> {
   const ctx = { ...kit.ctx, browser: async () => world.browser, deps: { ...kit.ctx.deps, guard: world.baseGuard, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: ai.ask } } }
   const known = memory ?? (await auditMemoryOf(ctx, kit.appRepo, { source: app, accounts: [world.teen] }, 'The app'))
   const setup = { appRepo: kit.appRepo, pool, source: app, agents: [agentAccountOf(world.teen)], connected: new Set(connected ? [world.teen.id] : []) }
-  return answerWithLiveProof(ctx, setup, { item: WORDS, memory: known, place: null, stoppedBy: null, meter: createMeter(), cap })
+  return answerWithLiveProof(ctx, setup, { item: WORDS, memory: known, place, stoppedBy: null, meter: createMeter(), cap })
 }
 
 describe('the page an answer rests on', () => {
@@ -98,6 +100,53 @@ describe('the page an answer rests on', () => {
     expect(await kit.appRepo.listSteps(kit.run.id, WORDS.id)).toHaveLength(1)
     // Read twice before its words count as gone; the page saved now isn't opened again.
     expect(opened).toEqual(['/filters', '/filters'])
+  })
+
+  /** A visit some minutes ago that saw the page with this text, and then the record that all settings were opened. */
+  async function aVisit(minutesAgo: number, text: string): Promise<void> {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - minutesAgo * 60_000 })
+    const visit = await finishedSaving(kit, { app, who: [world.teen] })
+    await savePages(kit, visit.id, world.teen, [{ at: `${world.social.url}/filters`, title: 'Filters', texts: [text] }])
+    await saveSweep(kit, visit.id, world.teen, ['Filters'])
+    vi.useRealTimers()
+  }
+  const livePage = async (): Promise<string> => {
+    const session = await pool.open(world.teen.id)
+    await session.gotoInApp(`${world.social.url}/filters`)
+    return (await session.read()).text
+  }
+
+  it('is not taken for gone when the app shows the version of another visit', async () => {
+    await aVisit(20, `${BEFORE} Filters for comments and for messages.`)
+    await aVisit(10, `Filters ${NOW} ${await livePage()}`)
+    const ai = quotingEither()
+    const { judgement, addition } = await answer(ai)
+    expect(ai.asked).toHaveLength(1)
+    expect(judgement).toMatchObject({ result: 'yes', proven: false })
+    expect(addition).toMatch(/the app showed another version of it, without these words/)
+    expect((await judgement.store())?.reason).toMatch(/on an earlier visit \(\d{1,2} \w+ \d{4}\), and not on the newest/)
+  })
+
+  it('is taken for gone when its own version has another value now', async () => {
+    await aVisit(20, 'Something else entirely: birthdays, languages and colours.')
+    await aVisit(10, `${await livePage()} ${BEFORE}`)
+    const ai = quotingEither()
+    await answer(ai)
+    expect(ai.asked).toHaveLength(2)
+  })
+
+  it.each([
+    ['one that rests on not finding it', true],
+    ['none', false],
+  ])('whose words are gone does not turn the answer into %s', async (_what, isSwept) => {
+    await save(BEFORE)
+    if (isSwept) await saveSweep(kit, saving.id, world.teen, ['Filters'])
+    for (const n of [1, 2, 3]) await saveHelpPage(kit, saving.id, { at: `${help.url}/article-${n}`, title: `Help ${n}`, texts: [`Help text ${n}.`] })
+    const ai = quotingEither('Words that no page holds.')
+    const { judgement, addition } = await answer(ai, { place: IN_SETTINGS })
+    expect(ai.asked).toHaveLength(2)
+    expect(judgement).toMatchObject({ result: 'yes', verifiedAnswer: false, proven: false })
+    expect(addition).toMatch(/Check this answer yourself/)
   })
 
   it('is not opened when no account is connected: the answer says when the page was saved', async () => {

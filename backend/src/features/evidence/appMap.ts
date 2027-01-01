@@ -4,6 +4,7 @@
  */
 import type { AuditMemory } from './appAuditItem.js'
 import { withoutChrome } from './appChrome.js'
+import { stepsOfWalks } from './appLibrary.js'
 import type { HelpPages } from './appHelpPages.js'
 import { groupByPage, STEP_LINE_POSITION } from './appJudge.js'
 import { rankPages } from './appRelevance.js'
@@ -30,6 +31,8 @@ export interface MapPage {
   passages: readonly Passage[]
   /** The fewest clicks to this page from the app's start page. Undefined: no way to it is known. */
   clicks?: number
+  /** The app showed the page like this on another visit, and differently on the newest. */
+  otherVisit?: boolean
 }
 
 /** SafetyAudit's own record that it opened every settings section of an account. */
@@ -49,7 +52,7 @@ const POLICY_ADDRESS = /polic(?:y|ies)|terms|legal|privacy|guidelines|standards|
 /** What an official page of the platform outside the app is, by its address. */
 export const officialKind = (url: string): 'help' | 'policy' => (POLICY_ADDRESS.test(pathOf(url)) ? 'policy' : 'help')
 
-const screensOf = (memory: AuditMemory): AppStep[] => [...memory.screens.walks.flatMap((w) => w.steps), ...memory.visited].filter((s) => s.pageId !== null && memory.outdated?.has(s.pageId) !== true)
+const screensOf = (memory: AuditMemory): AppStep[] => [...stepsOfWalks(memory.screens.walks), ...memory.visited].filter((s) => s.pageId !== null && memory.outdated?.has(s.pageId) !== true)
 
 const pageOf = (summary: PageSummary | undefined, pageId: string, rest: Pick<MapPage, 'kind' | 'account' | 'passages'>): MapPage => ({
   ...rest,
@@ -79,7 +82,11 @@ async function screenPages(ctx: RunCtx, memory: AuditMemory): Promise<MapPage[]>
   // A step's own line is SafetyAudit's words, and holds what the AI typed.
   const passagesOf = (pageId: string): Passage[] => (memory.passages.get(pageId) ?? []).filter((p) => p.position !== STEP_LINE_POSITION)
   const rankable = [...accountOf].map(([pageId, account]) => ({ pageId, accountKey: account ?? '', passages: passagesOf(pageId) }))
-  return withoutChrome(rankable).map(({ pageId, passages }) => pageOf(summaries.get(pageId), pageId, { kind: 'screen', account: accountOf.get(pageId) ?? null, passages }))
+  const ofOtherVisits = new Set(memory.screens.walks.flatMap((w) => w.otherVisits.map((s) => s.pageId)))
+  return withoutChrome(rankable).map(({ pageId, passages }) => {
+    const page = pageOf(summaries.get(pageId), pageId, { kind: 'screen', account: accountOf.get(pageId) ?? null, passages })
+    return ofOtherVisits.has(pageId) ? { ...page, otherVisit: true } : page
+  })
 }
 
 async function publicPages(ctx: RunCtx, { help, outdated }: AuditMemory): Promise<MapPage[]> {

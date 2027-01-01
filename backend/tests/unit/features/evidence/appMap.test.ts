@@ -3,6 +3,7 @@ import { auditMemoryOf, type AuditMemory } from '../../../../src/features/eviden
 import { appMapOf, readMapPages, type AppMap } from '../../../../src/features/evidence/appMap.js'
 import type { AppSource, TestAccount } from '../../../../src/features/evidence/appTypes.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
+import { bookOf } from '../../../../src/features/evidence/mapPrompt.js'
 import { PROJECT_ID } from '../../../fixtures/appWorld.js'
 import { createJudgeKit, PRIVATE_ITEM, PRIVATE_TEXT, type JudgeKit } from '../../../fixtures/judgeKit.js'
 import { finishedSaving, SAVED_APP, saveHelpPage, savePages, saveSweep } from '../../../fixtures/savedScreens.js'
@@ -88,6 +89,22 @@ describe('the map of an app', () => {
   it("leaves SafetyAudit's own step lines out, and what the AI typed in them", async () => {
     await savePages(kit, saving.id, TEEN, [{ at: '/search', texts: ['No results.'], action: { type: 'type', element: 'e1', text: 'parental controls' } as never }])
     expect(textsOf(await mapOf())).toEqual(['No results.'])
+  })
+
+  it('holds both versions of a settings page that differs per visit, and says which is of another visit', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 60_000 })
+    const before = await finishedSaving(kit, { app: APP, who: [TEEN] })
+    await savePages(kit, before.id, TEEN, [{ at: '/settings', texts: ['Private account. Only approved people follow you.'] }])
+    await saveSweep(kit, before.id, TEEN, ['Privacy'])
+    vi.useRealTimers()
+    const last = await finishedSaving(kit, { app: APP, who: [TEEN] })
+    await savePages(kit, last.id, TEEN, [{ at: '/settings', texts: ['Direct messages. Who can message you.'] }])
+    await saveSweep(kit, last.id, TEEN, ['Privacy'])
+    const memory = await memoryOf()
+    const map = await appMapOf(kit.ctx, memory)
+    expect(map.pages.map((p) => [p.passages[0]?.text.split('.')[0], p.otherVisit === true])).toEqual([['Private account', true], ['Direct messages', false]])
+    const { text } = bookOf(map, map.pages.flatMap((p) => p.passages), { platform: 'The app', accounts: [], names: [] })
+    expect(text.match(/"otherVisit":"\d{4}-\d\d-\d\dT\d\d:\d\d"/g)).toHaveLength(1)
   })
 
   it('knows for which accounts every settings section was opened, with the record of it', async () => {

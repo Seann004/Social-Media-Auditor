@@ -7,8 +7,9 @@ import type { CheckOutcome } from './appCheck.js'
 import { isScreenSaved, nextPosition } from './appCollect.js'
 import type { HelpPages } from './appHelpPages.js'
 import { groupByPage, liveHighlighter, type Judgement } from './appJudge.js'
-import { pickSavedScreens, savedScreensOf, type SavedScreens } from './appLibrary.js'
+import { pickSavedScreens, savedScreensOf, stepsOfWalks, type SavedScreens } from './appLibrary.js'
 import { appMapOf } from './appMap.js'
+import { withOtherVisits } from './appVersions.js'
 import type { AppRepository } from './appRepository.js'
 import { changedAccountsOf, checkInApp, helpPagesOf, memoryStepsOf, pagesOf, putBack, restApp, seenScreenLines, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
 import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
@@ -58,7 +59,7 @@ export interface AuditMemory {
   outdated?: ReadonlySet<string>
 }
 
-const walkSteps = ({ screens }: AuditMemory): AppStep[] => screens.walks.flatMap((w) => w.steps)
+const walkSteps = ({ screens }: AuditMemory): AppStep[] => stepsOfWalks(screens.walks)
 
 async function textsOf(ctx: RunCtx, steps: readonly AppStep[]): Promise<Map<string, Passage[]>> {
   return groupByPage(await ctx.deps.repo.listPassagesOfPages(steps.flatMap((s) => s.pageId ?? [])))
@@ -108,14 +109,17 @@ function withoutOldSweeps(screens: SavedScreens, now: number): SavedScreens {
  * again. `app`: null when its test accounts were removed since, which leaves what the run itself did.
  */
 export async function auditMemoryOf(ctx: RunCtx, appRepo: AppRepository, app: Pick<ProjectSetup, 'source' | 'accounts'> | null, platform: string): Promise<AuditMemory> {
-  const screens = app === null ? NO_SCREENS : withoutOldSweeps(await savedScreensOf({ repo: ctx.deps.repo, appRepo }, ctx.run.projectId, app), ctx.deps.now())
+  const deps = { repo: ctx.deps.repo, appRepo }
+  const now = ctx.deps.now()
+  const saved = app === null ? NO_SCREENS : await withOtherVisits(deps, ctx.run.projectId, app, await savedScreensOf(deps, ctx.run.projectId, app), now)
+  const screens = withoutOldSweeps(saved, now)
   let memory: AuditMemory = {
     platform,
     screens,
     swept: screens.swept,
     visited: [],
     typed: [],
-    passages: await textsOf(ctx, screens.walks.flatMap((w) => w.steps)),
+    passages: await textsOf(ctx, stepsOfWalks(screens.walks)),
     help: await helpOf(ctx, appRepo, screens),
     accounts: (app?.accounts ?? []).map(agentAccountOf),
     names: (app?.accounts ?? []).map(({ label, loginName, handles }) => ({ label, loginName, handles })),
@@ -275,8 +279,15 @@ export async function visitForMissingEvidence(ctx: RunCtx, setup: CheckSetup, it
   return { ...visit, leftChanged: [...input.leftChanged.filter((c) => c.itemId !== item.id), ...stillChanged] }
 }
 
-/** Which judgement an item keeps: its visit's when something seen backs it, else the first that has an answer. */
+/** Whether a page showed the answer, rather than that nothing did. */
+const isShown = (judgement: Judgement | null): boolean => judgement !== null && judgement.result !== null && judgement.isByAbsence !== true && (judgement.proof ?? []).length > 0
+
+/**
+ * Which judgement an item keeps: its visit's when something seen backs it, else the first that has an answer. What a page showed
+ * isn't given up because it wasn't found later: an app may show its pages differently on each visit.
+ */
 export function betterOf(first: Judgement | null, second: Judgement | null): Judgement | null {
+  if (isShown(first) && second?.isByAbsence === true) return first
   if (second !== null && (isSettled(second) || second.backed)) return second
   if (first !== null && first.result !== null) return first
   return second ?? first

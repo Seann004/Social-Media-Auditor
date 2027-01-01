@@ -4,6 +4,7 @@
  */
 import { helpOf, withVisit, type AuditMemory } from './appAuditItem.js'
 import { looksLikeVisitorsPage } from './appConnection.js'
+import { stepsOfWalks } from './appLibrary.js'
 import { nextPosition } from './appCollect.js'
 import type { Judgement } from './appJudge.js'
 import { appMapOf, type AppMap, type MapPage } from './appMap.js'
@@ -11,9 +12,11 @@ import type { CheckSetup } from './appRunSetup.js'
 import { capturePages, type CapturedPageData } from './capture.js'
 import { checkAction, detectBlock } from './appSafety.js'
 import type { AppSession } from './appSession.js'
+import { isOtherVersion } from './appVersions.js'
 import { appPassagesOf, pathOf, recordStep, restoreAddress } from './appSteps.js'
 import type { AgentAccount, AppStep, AppView } from './appTypes.js'
 import { answerFromMap, type MapAnswerInput } from './mapAnswer.js'
+import { dayOf } from './dayOf.js'
 import { OverBudgetError } from './mapCost.js'
 import { isQuoteVerified } from './quotes.js'
 import { passagesOf, storePage } from './runnerCapture.js'
@@ -47,7 +50,7 @@ function proofsOf(judgement: Judgement, map: AppMap): Proof[] {
     .map((page) => ({ page, quotes: quotes.filter((q) => q.pageId === page.pageId).map((q) => q.text) }))
 }
 
-const stepOf = ({ screens, visited }: AuditMemory, pageId: string): AppStep | undefined => [...screens.walks.flatMap((w) => w.steps), ...visited].find((s) => s.pageId === pageId)
+const stepOf = ({ screens, visited }: AuditMemory, pageId: string): AppStep | undefined => [...stepsOfWalks(screens.walks), ...visited].find((s) => s.pageId === pageId)
 
 const holdsAll = (view: AppView, quotes: readonly string[]): boolean => {
   const passages = appPassagesOf('', view).slice(1)
@@ -145,6 +148,8 @@ export interface ProofCheck {
   state: ProofState
   /** The pages that were not opened again. */
   unopened: MapPage[]
+  /** Those that were opened, and showed another version of the page. */
+  otherVersions: MapPage[]
   memory: AuditMemory
 }
 
@@ -153,6 +158,7 @@ export async function proofStillThere(ctx: RunCtx, setup: ProofSetup, itemId: st
   let known = memory
   let isGone = false
   const unopened: MapPage[] = []
+  const otherVersions: MapPage[] = []
   for (const proof of proofsOf(judgement, map).slice(0, MAX_PAGES)) {
     const { page } = proof
     if (isOpenedInRun(ctx, known, page.pageId)) continue
@@ -173,6 +179,10 @@ export async function proofStillThere(ctx: RunCtx, setup: ProofSetup, itemId: st
       }
       if (step === undefined || who === undefined) continue
       const { state, seen } = await reopen(setup, who, proof, step)
+      if (seen !== null && (await isOtherVersion(ctx.deps.repo, known, { step, quotes: proof.quotes, passages: appPassagesOf('', seen.view) }))) {
+        otherVersions.push(page)
+        continue
+      }
       if (state === 'not_opened') unopened.push(page)
       if (state === 'there') known = { ...known, reopened: new Set([...(known.reopened ?? []), page.pageId]) }
       if (seen !== null) {
@@ -185,15 +195,19 @@ export async function proofStillThere(ctx: RunCtx, setup: ProofSetup, itemId: st
       unopened.push(page)
     }
   }
-  return { state: isGone ? 'gone' : unopened.length > 0 ? 'not_opened' : 'there', unopened, memory: known }
+  return { state: isGone ? 'gone' : unopened.length > 0 ? 'not_opened' : 'there', unopened, otherVersions, memory: known }
 }
-
-const dayOf = (iso: string): string => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
 
 /** When the pages that weren't opened again were saved. */
 function savedOn(pages: readonly MapPage[]): string | null {
   const days = pages.map((p) => p.savedAt).filter((at) => at !== '').sort()
   return days.length === 0 ? null : `This rests on a page saved on ${dayOf(days[0] as string)}, which was not opened again.`
+}
+
+/** What to add to the answer about the pages that don't show its words now. */
+function noteOn({ unopened, otherVersions }: ProofCheck): string | null {
+  const notes = [otherVersions.length === 0 ? null : OTHER_VERSION, savedOn(unopened)].filter((n) => n !== null)
+  return notes.length === 0 ? null : notes.join(' ')
 }
 
 /** The sentence for an answer that is stored before the pages it rests on are opened again. */
@@ -210,7 +224,7 @@ export async function answerWithLiveProof(ctx: RunCtx, setup: ProofSetup, input:
 export async function confirmWithLiveProof(ctx: RunCtx, setup: ProofSetup, input: Omit<MapAnswerInput, 'map'>, judgement: Judgement): Promise<LiveAnswer> {
   const map = await appMapOf(ctx, input.memory)
   const check = await proofStillThere(ctx, setup, input.item.id, judgement, map, input.memory)
-  if (check.state !== 'gone') return { judgement, memory: check.memory, addition: savedOn(check.unopened) }
+  if (check.state !== 'gone') return { judgement, memory: check.memory, addition: noteOn(check) }
   const newMap = await appMapOf(ctx, check.memory)
   let again: Judgement
   try {
@@ -218,12 +232,18 @@ export async function confirmWithLiveProof(ctx: RunCtx, setup: ProofSetup, input
   } catch (err) {
     if (!(err instanceof OverBudgetError)) throw err
     // Its quote is gone from the app: a person decides, and it settles nothing.
-    return { judgement: { ...judgement, verifiedAnswer: false, backed: false, proven: false }, memory: check.memory, addition: NOT_JUDGED_AGAIN }
+    return { judgement: forPerson(judgement), memory: check.memory, addition: NOT_JUDGED_AGAIN }
   }
+  // One visit that doesn't show it says too little to give up an answer that an earlier one showed.
+  if ((again.result === null || again.isByAbsence === true) && judgement.isByAbsence !== true) return { judgement: forPerson(judgement), memory: check.memory, addition: NOT_THERE_NOW }
   const last = await proofStillThere(ctx, setup, input.item.id, again, newMap, check.memory)
   // Changed again, on another page: the item isn't judged a third time.
-  return { judgement: again, memory: last.memory, addition: last.state === 'gone' ? CHANGING : savedOn(last.unopened) }
+  return { judgement: again, memory: last.memory, addition: last.state === 'gone' ? CHANGING : noteOn(last) }
 }
 
+const forPerson = (judgement: Judgement): Judgement => ({ ...judgement, verifiedAnswer: false, backed: false, proven: false })
+
+const OTHER_VERSION = "When this page was opened again, the app showed another version of it, without these words."
+const NOT_THERE_NOW = "When the page this rests on was opened again, these words weren't on it, and no other page shows this. Check this answer yourself."
 const CHANGING = 'Another page this rests on had changed too when it was opened again. Check this answer yourself.'
 const NOT_JUDGED_AGAIN = "The page this rests on has changed since it was saved, and the run's money limit left no room to judge it again. Check this answer yourself."
