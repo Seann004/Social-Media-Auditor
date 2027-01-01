@@ -67,6 +67,15 @@ describe('readHelpPages', () => {
     expect(result.pages.map((p) => p.title).sort()).toEqual(['Accounts for teens', 'Help Center', 'Report a post'])
   })
 
+  it('makes room before the first page opens, and only when there is something to read', async () => {
+    const ctx = await setUp()
+    const before = vi.fn(async () => expect(help.requests()).toEqual([]))
+    await readHelpPages(ctx, { links: front(), items: [TEEN_ITEM], alreadyRead: new Set([`${help.url}/`]), pagesLeft: 15, before })
+    expect(before).not.toHaveBeenCalled()
+    await readHelpPages(ctx, { links: front(), items: [TEEN_ITEM], alreadyRead: new Set(), pagesLeft: 15, before })
+    expect(before).toHaveBeenCalledTimes(1)
+  })
+
   it('never follows a link to another site', async () => {
     const ctx = await setUp()
     await readHelpPages(ctx, { links: front(), items: [TEEN_ITEM], alreadyRead: new Set(), pagesLeft: 15 })

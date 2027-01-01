@@ -146,6 +146,14 @@ describe('the page an answer rests on', () => {
     expect(opened).toEqual([])
   })
 
+  it('that is public is opened with no page of the app open beside it', async () => {
+    await saveHelpPage(kit, saving.id, { at: `${help.url}/reporting`, texts: [HELP_REPORT_TEXT] })
+    await save('Something else.')
+    const session = await pool.open(world.teen.id)
+    await answer(quotingEither(HELP_REPORT_TEXT))
+    expect(session.page.isClosed()).toBe(true)
+  })
+
   it('that is public is saved again when its words are gone, and the item is judged once more without the old page', async () => {
     await saveHelpPage(kit, saving.id, { at: `${help.url}/reporting`, texts: [BEFORE] })
     await save('Something else.')

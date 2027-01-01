@@ -10,7 +10,7 @@ import { isInAppScope } from './appGuard.js'
 import { isHelpName, type HelpLink } from './appHelpLinks.js'
 import { readHelpPages } from './appHelpPages.js'
 import type { AppRepository } from './appRepository.js'
-import { checkInApp, closeCheckSetup, configuredApp, leftChangedOf, openCheckSetup, putBack, putBackLeftOver, recordHelpRead, setupOf, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
+import { checkInApp, closeCheckSetup, configuredApp, leftChangedOf, openCheckSetup, putBack, putBackLeftOver, recordHelpRead, restApp, setupOf, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
 import { addressOpens, DESTRUCTIVE_ACTION, GENERIC_LINK, SWEEP_SKIP } from './appSafety.js'
 import { decodeSafely, handleName, mentionsOf, parseUrl, plain } from './appSafetyText.js'
 import { LOGIN_PATH } from './appSafetyWords.js'
@@ -233,6 +233,8 @@ export async function collectAccount(ctx: RunCtx, setup: CheckSetup, who: TestAc
     logRunProblem(ctx, `Could not finish saving the screens of ${who.label}`, err)
   } finally {
     await putBack(ctx, own, null, who.id)
+    // The next account's page, or the help pages, need the room.
+    await restApp(ctx, own)
   }
   const isCutOff = outcome === null || (outcome.stop !== null && !isFirst && tried + 1 < COLLECT_MAX_TRIES)
   if (outcome === null || isCutOff) return saveState(ctx, { ...started, walking: null })

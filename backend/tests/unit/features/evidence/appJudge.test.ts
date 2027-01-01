@@ -167,6 +167,8 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
+const APP = { accounts: [TEEN], appUrl: 'http://app.test/', loginDomains: [] }
+
 describe('judgeItem', () => {
   it('sends the step lines and the evidence steps’ pages with evidenceKind app', async () => {
     const kit = await createKit()
@@ -721,7 +723,8 @@ describe('liveHighlighter', () => {
     } as unknown as AppSession & { photographQuote: ReturnType<typeof vi.fn> }
   }
   function poolOf(sessions: Record<string, AppSession>): AppSessionPool {
-    return { get: (id: string) => sessions[id] ?? null } as unknown as AppSessionPool
+    const get = (id: string) => sessions[id] ?? null
+    return { get, reopened: async (id: string) => get(id) } as unknown as AppSessionPool
   }
   async function pagesOf(kit: Kit): Promise<Map<string, CapturedPage>> {
     const pages = new Map<string, CapturedPage>()
@@ -736,7 +739,7 @@ describe('liveHighlighter', () => {
     const kit = await createKit()
     await recordDefault(kit)
     const session = fakeSession(() => SETTINGS.url)
-    const highlighter = liveHighlighter(kit.ctx, poolOf({ [TEEN.id]: session }), kit.steps, await pagesOf(kit))
+    const highlighter = liveHighlighter(kit.ctx, poolOf({ [TEEN.id]: session }), kit.steps, await pagesOf(kit), APP)
     const home = kit.steps[0].pageId as string
     const settings = kit.steps[1].pageId as string
 
@@ -754,6 +757,54 @@ describe('liveHighlighter', () => {
     expect(kit.browserProvider).not.toHaveBeenCalled()
   })
 
+  it('opens the page again for the close-up when the app rests', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    let at = 'http://app.test/'
+    const session = Object.assign(fakeSession(() => at), {
+      gotoInApp: vi.fn(async (url: string) => {
+        at = url
+        return { blockedReason: null }
+      }),
+      read: vi.fn(async () => SETTINGS),
+    })
+    const pool = { get: () => null, reopened: async () => session } as unknown as AppSessionPool
+    const settings = kit.steps[1].pageId as string
+    const quote = 'Only approved followers see your posts.'
+
+    const paths = await liveHighlighter(kit.ctx, pool, kit.steps, await pagesOf(kit), APP)(new Map([[settings, [quote]]]))
+
+    expect(session.gotoInApp).toHaveBeenCalledWith(SETTINGS.url)
+    expect(session.read).toHaveBeenCalledTimes(1)
+    expect([...paths.keys()]).toEqual([highlightKey(settings, quote)])
+  })
+
+  it('opens a resting page at its address without hidden values, and never one that the safety rules refuse', async () => {
+    const quote = 'Only approved followers see your posts.'
+    const gone: string[] = []
+    for (const path of ['/settings?token=redacted&tab=2', '/logout']) {
+      const kit = await createKit()
+      const shown = `http://app.test${path}`
+      await kit.record({ action: { type: 'click', ref: 'e1' }, detail: 'page opened', view: { ...SETTINGS, url: shown } })
+      const session = Object.assign(fakeSession(() => shown), {
+        gotoInApp: vi.fn(async (url: string) => (gone.push(url), { blockedReason: null })),
+        read: vi.fn(async () => SETTINGS),
+      })
+      const pool = { get: () => null, reopened: async () => session } as unknown as AppSessionPool
+      await liveHighlighter(kit.ctx, pool, kit.steps, await pagesOf(kit), APP)(new Map([[kit.steps[0].pageId as string, [quote]]]))
+    }
+    expect(gone).toEqual(['http://app.test/settings?tab=2'])
+  })
+
+  it('leaves the close-up out when a resting app cannot be opened again', async () => {
+    const kit = await createKit()
+    await recordDefault(kit)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const pool = { get: () => null, reopened: async () => Promise.reject(new Error('gone')) } as unknown as AppSessionPool
+    const paths = await liveHighlighter(kit.ctx, pool, kit.steps, await pagesOf(kit), APP)(new Map([[kit.steps[1].pageId as string, ['Only approved followers see your posts.']]]))
+    expect(paths.size).toBe(0)
+  })
+
   it('liveHighlighter matches a page whose URL had a token, by its redacted form', async () => {
     const kit = await createKit()
     const raw = 'http://app.test/feed?token=abc123secret'
@@ -761,7 +812,7 @@ describe('liveHighlighter', () => {
     expect(shown).not.toBe(raw)
     await kit.record({ action: { type: 'open_link', url: '/feed' }, detail: 'page /feed opened', view: { ...view('/feed', HOME_TEXT), url: shown } })
     const session = fakeSession(() => shown, () => raw)
-    const highlighter = liveHighlighter(kit.ctx, poolOf({ [TEEN.id]: session }), kit.steps, await pagesOf(kit))
+    const highlighter = liveHighlighter(kit.ctx, poolOf({ [TEEN.id]: session }), kit.steps, await pagesOf(kit), APP)
     const pageId = kit.steps[0].pageId as string
 
     const paths = await highlighter(new Map([[pageId, ['Your feed shows the newest posts first.']]]))
@@ -777,7 +828,7 @@ describe('liveHighlighter', () => {
     const [older, newer] = [kit.steps[0].pageId as string, kit.steps[1].pageId as string]
     const quote = 'Only approved followers see your posts.'
 
-    const paths = await liveHighlighter(kit.ctx, poolOf({ [TEEN.id]: session }), kit.steps, await pagesOf(kit))(
+    const paths = await liveHighlighter(kit.ctx, poolOf({ [TEEN.id]: session }), kit.steps, await pagesOf(kit), APP)(
       new Map([
         [older, [quote]],
         [newer, [quote]],
@@ -795,12 +846,12 @@ describe('liveHighlighter', () => {
     session.photographQuote.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('boom'))
     const settings = kit.steps[1].pageId as string
 
-    const paths = await liveHighlighter(kit.ctx, poolOf({ [TEEN.id]: session }), kit.steps, await pagesOf(kit))(
+    const paths = await liveHighlighter(kit.ctx, poolOf({ [TEEN.id]: session }), kit.steps, await pagesOf(kit), APP)(
       new Map([[settings, ['Only approved followers see your posts.', 'Your account is private.']]]),
     )
     expect(paths.size).toBe(0)
 
-    const none = await liveHighlighter(kit.ctx, poolOf({}), kit.steps, await pagesOf(kit))(
+    const none = await liveHighlighter(kit.ctx, poolOf({}), kit.steps, await pagesOf(kit), APP)(
       new Map([[settings, ['Only approved followers see your posts.']]]),
     )
     expect(none.size).toBe(0)

@@ -107,6 +107,20 @@ describe('the order of a run', () => {
     expect((await kit.suggestions(run.id)).find((s) => s.itemId === 'i3')?.suggestedResult).toBe('yes')
   })
 
+  it('holds no page of the app open between two items, and signs in no second time', async () => {
+    kit.judge.current = replying((_, id) => nothing(id))
+    const openPages = (): number => world.browser.contexts().flatMap((c) => c.pages()).length
+    let between = -1
+    kit.scripts.i1 = [OPEN_APP]
+    kit.scripts.i2 = [OPEN_APP]
+    // By now the help pages are read, which closes the app as well.
+    kit.scripts.i3 = [() => ((between = openPages()), OPEN_APP)]
+    const run = await kit.run({ checkedItemIds: ['i1', 'i2', 'i3'] })
+    expect(between).toBe(0)
+    expect(run.status).toBe('completed')
+    expect((await kit.appRepo.listSteps(run.id, 'i3')).filter((s) => s.outcome === 'done').length).toBeGreaterThan(0)
+  })
+
   it('keeps the first answer when a better one cannot be stored', async () => {
     kit.judge.current = replying((input) => (input.passages.some((p) => isAppText(p.text)) ? quoting(input, isAppText) : quoting(input, isFilters, { suggestedResult: 'partially' })))
     kit.scripts.i1 = [OPEN_APP]

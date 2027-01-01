@@ -9,7 +9,7 @@ import { itemTokenLimit } from './appBudget.js'
 import { nextPosition } from './appCollect.js'
 import { liveHighlighter, type Judgement } from './appJudge.js'
 import { appMapOf } from './appMap.js'
-import { checkInApp, pagesOf, putBack, seenScreenLines, type CheckSetup, type HelpState } from './appRunSetup.js'
+import { checkInApp, pagesOf, putBack, restApp, seenScreenLines, type CheckSetup, type HelpState } from './appRunSetup.js'
 import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import { isFullSweep } from './appSteps.js'
 import type { AppChange, AppStep, StoppedBy } from './appTypes.js'
@@ -208,7 +208,7 @@ async function lookInApp(ctx: RunCtx, setup: CheckSetup, entry: Entry, known: Ca
   if (outcome.stop !== null) return { entry: looked, carried, stop: outcome.stop === 'error' ? null : outcome.stop }
 
   const judged = await judgeOrStop(ctx, { meter, maxTokens: cap }, async (): Promise<Kept> => {
-    const highlighter = liveHighlighter(ctx, setup.pool, steps, await pagesOf(ctx, steps))
+    const highlighter = liveHighlighter(ctx, setup.pool, steps, await pagesOf(ctx, steps), { ...setup.source, accounts: setup.agents })
     const found = await answerAfterCheck(ctx, appRepo, now, { item, steps, stoppedBy, highlighter, meter, cap })
     const better = betterKept(entry.kept, { judgement: found, addition: null })
     // It may be stored again at the end of the run: its close-ups are taken now, while its pages are still open.
@@ -264,6 +264,7 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
     carried = { ...carried, memory: confirmed.memory }
     await updateRun(ctx, { categoriesDone: entries.filter(isDone).length, tokensUsed: meter.used() })
   }
+  await restApp(ctx, setup)
 
   const open = entries.filter((e) => !isDone(e))
   let done = entries.length - open.length
@@ -279,7 +280,8 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
       carried = { ...carried, leftChanged: [...carried.leftChanged, ...(await putBack(ctx, setup, entry.item.id))] }
     }
     // An app may renew a sign-in while it is used: kept after each item, none is lost with a server that stops.
-    await setup.pool.saveSignIns()
+    // The next item starts at the app's address anyway.
+    await restApp(ctx, setup)
     done += 1
     await updateRun(ctx, { categoriesDone: done, tokensUsed: meter.used() })
   }

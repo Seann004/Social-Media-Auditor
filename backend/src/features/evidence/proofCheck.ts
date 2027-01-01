@@ -121,6 +121,8 @@ async function lookAsVisitor(ctx: RunCtx, page: MapPage): Promise<CapturedPageDa
 async function reopenPublic(ctx: RunCtx, setup: ProofSetup, { page, quotes }: Proof, memory: AuditMemory): Promise<{ state: ProofState; memory: AuditMemory }> {
   const saysSo = (data: CapturedPageData): boolean => quotes.every((q) => passagesOf(data).some((p) => isQuoteVerified(q, p.text)))
   const there = { state: 'there' as const, memory: { ...memory, reopened: new Set([...(memory.reopened ?? []), page.pageId]) } }
+  // A long policy page beside an open app is the most a small server has to hold.
+  await setup.pool.rest()
   const first = await lookAsVisitor(ctx, page)
   if (first === null) return { state: 'not_opened', memory }
   if (saysSo(first)) return there
