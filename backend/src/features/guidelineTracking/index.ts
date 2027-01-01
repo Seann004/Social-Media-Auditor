@@ -13,11 +13,14 @@ import { createSupabaseUpdateRepository } from '../checklistUpdate/supabaseRepos
 import { createArchive, withArchive } from './archive.js'
 import { createChecklistVersions } from './checklistVersions.js'
 import { createFollowUp } from './followUp.js'
+import { createGuidelineLink } from './linkGuideline.js'
+import { createLinkRouter } from './linkRoutes.js'
 import { createNewsSearch } from './newsSearch.js'
 import { createNewsWatch } from './newsWatch.js'
 import { createTrackingRouter } from './routes.js'
 import { createScheduler, DEFAULT_TICK_MS } from './scheduler.js'
 import { createSupabaseChecklistVersions } from './supabaseChecklistVersions.js'
+import { createSupabaseLinkRepository } from './supabaseLink.js'
 import { createSupabaseDocumentStore, createSupabaseTrackingRepository } from './supabaseRepository.js'
 import { createTracker, type GuidelineLibrary, type Tracker } from './tracker.js'
 import { createWebReader, type WebReader } from './webDocument.js'
@@ -56,9 +59,10 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
   const repo = createSupabaseTrackingRepository(db)
   const people = createSupabaseNotificationRepository(db)
   const notifier = createNotifier({ repo: people, mailer: createBrevoMailer(env), appUrl: appUrlOf(env) })
+  const files = createSupabaseDocumentStore(db)
   const tracker: Tracker = createTracker({
     repo,
-    files: createSupabaseDocumentStore(db),
+    files,
     web: createReader(env),
     library,
     pdfGuard: { assertPdfFree: (versionId) => updates.assertPdfFree(versionId) },
@@ -90,7 +94,8 @@ export function createGuidelineTracking(env: Env, db: SupabaseClient, library?: 
     },
   }, tickOf(env))
   const router = Router()
-  router.use(createNotificationRouter(people), createTrackingRouter(tracker, versions, updates))
+  const link = createGuidelineLink({ repo, files, links: createSupabaseLinkRepository(db) })
+  router.use(createNotificationRouter(people), createTrackingRouter(tracker, versions, updates), createLinkRouter(link))
   return {
     router,
     start: () => scheduler.start(),

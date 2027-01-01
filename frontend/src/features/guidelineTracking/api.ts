@@ -3,7 +3,7 @@ import { useStore } from '../../store/useStore'
 import type {
   ChecklistUpdateJob, StartUpdateRequest, BlockedBy, FoundPdf, Frequency,
   ChecklistDraft, ChecklistVersionList, DraftQuestionEdit, NewDraftQuestion, SavedChecklistVersion, VersionQuestion,
-  GuidelineCheck, GuidelineOverview, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
+  GuidelineCheck, GuidelineOverview, LinkCandidates, GuidelineVersion, KnownSource, Preview, TrackingState, TrackRequest, UploadRequest, VersionComparison,
 } from './types'
 
 interface FailureDetails {
@@ -184,3 +184,10 @@ export const isNotThere = (err: unknown): boolean => err instanceof TrackingApiE
 
 /** What to show the user for any failure. */
 export const messageOf = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong. Try again.')
+
+export const fetchLinkCandidates = (guidelineId: string, signal?: AbortSignal): Promise<LinkCandidates> =>
+  call(`${of(guidelineId)}/tracking/link-candidates`, { signal })
+
+/** Moves this guideline's PDFs and tracking onto a library checklist; this guideline is then deleted. */
+export const linkGuideline = (guidelineId: string, into: string): Promise<{ guidelineId: string }> =>
+  call(`${of(guidelineId)}/tracking/link`, { method: 'POST', json: { into } })
