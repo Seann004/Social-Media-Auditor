@@ -106,7 +106,7 @@ function ScoreBar({ pct, color }: { pct: number; color: string }) {
 }
 
 export default function DashboardPage() {
-  const { projects, users, currentUserId, guidelines, complianceMap, ownPartScores, initFromDb, loading, dbError, onlineUserIds } = useStore()
+  const { projects, users, currentUserId, complianceMap, ownPartScores, initFromDb, loading, dbError, onlineUserIds } = useStore()
   const [teamOpen, setTeamOpen] = useState(false)
   const currentUser = users.find((u) => u.id === currentUserId)
   const location = useLocation()
@@ -303,9 +303,6 @@ export default function DashboardPage() {
             ) : (
               recentProjects.map((project) => {
                 const scorePct = complianceMap[project.id] ?? 0
-                const projGuidelines = project.guidelineIds
-                  .map((gid) => guidelines.find((g) => g.id === gid))
-                  .filter(Boolean) as typeof guidelines
                 const auditors = project.auditorIds
                   .map((uid) => users.find((u) => u.id === uid))
                   .filter(Boolean) as typeof users
@@ -318,6 +315,7 @@ export default function DashboardPage() {
                     className="flex items-center gap-4 px-5 py-5 hover:bg-slate-50 transition-colors group focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600"
                   >
                     <div
+                      title={project.platform}
                       className={`w-8 h-8 rounded-lg ${platformColor(project.platform)} flex items-center justify-center shrink-0`}
                     >
                       <span className="text-white text-2xs font-bold">
@@ -327,19 +325,6 @@ export default function DashboardPage() {
 
                     <div className="flex-1 min-w-0">
                       <p className="text-base font-medium text-slate-800 truncate">{project.name}</p>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium">
-                          {project.platform}
-                        </span>
-                        {projGuidelines.map((g) => (
-                          <span
-                            key={g.id}
-                            className="text-2xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium"
-                          >
-                            {g.shortName}
-                          </span>
-                        ))}
-                      </div>
                     </div>
 
                     <div className="hidden sm:flex flex-col items-end gap-1">
