@@ -144,7 +144,6 @@ function mapDbProject(p: db.DbProject): AuditProject {
     dueDate: p.dueDate ?? undefined,
     createdAt: p.timeCreated?.split('T')[0] ?? '',
     updatedAt: p.updatedAt?.split('T')[0] ?? '',
-    scope: [],
   }
 }
 
@@ -226,12 +225,11 @@ interface StoreState {
     name: string; platform: Platform; guidelineIds: string[]
     auditorIds: string[]; dueDate?: string; notes?: string
   }) => Promise<string>
-  updateProject: (projectId: string, updates: Partial<Pick<AuditProject, 'name' | 'platform' | 'status' | 'notes' | 'dueDate' | 'scope'>>) => Promise<void>
+  updateProject: (projectId: string, updates: Partial<Pick<AuditProject, 'name' | 'platform' | 'status' | 'notes' | 'dueDate'>>) => Promise<void>
   deleteProject: (projectId: string) => Promise<void>
 
   syncProjectGuidelines: (projectId: string, guidelineIds: string[]) => Promise<void>
 
-  syncProjectScope: (projectId: string, features: string[]) => Promise<void>
 
   addAuditorToProject: (projectId: string, userId: string) => Promise<void>
   removeAuditorFromProject: (projectId: string, userId: string) => Promise<void>
@@ -534,13 +532,6 @@ export const useStore = create<StoreState>()(
     await db.syncProjectGuidelines(projectId, guidelineIds)
     set((state) => ({
       projects: state.projects.map((p) => p.id === projectId ? { ...p, guidelineIds } : p),
-    }))
-  },
-
-  syncProjectScope: async (projectId, features) => {
-    await db.syncProjectScope(projectId, features)
-    set((state) => ({
-      projects: state.projects.map((p) => p.id === projectId ? { ...p, scope: features } : p),
     }))
   },
 

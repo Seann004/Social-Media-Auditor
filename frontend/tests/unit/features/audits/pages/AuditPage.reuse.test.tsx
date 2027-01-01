@@ -45,7 +45,7 @@ function setup(status: 'draft' | 'in_progress') {
   useStore.setState({
     currentUserId: 'u1', authToken: 't', isAuthenticated: true, loading: false,
     users: [{ id: 'u1', name: 'A', email: 'a@x', role: 'auditor' }],
-    projects: [{ id: 'p1', name: 'P', platform: 'X', description: '', status, submissionStatus: 'not_submitted', guidelineIds: ['g1'], auditorIds: ['u1'], scope: [], createdAt: '2026-01-01', dueDate: '2026-12-01', createdBy: 'u1' }],
+    projects: [{ id: 'p1', name: 'P', platform: 'X', description: '', status, submissionStatus: 'not_submitted', guidelineIds: ['g1'], auditorIds: ['u1'], createdAt: '2026-01-01', dueDate: '2026-12-01', createdBy: 'u1' }],
     guidelines: [{ id: 'g1', name: 'G', shortName: 'G', version: '1', description: '', source: '', categories: ['Cat'], itemCount: 2, lastUpdated: '' }],
     checklistItems: ITEMS,
     responses: {}, allResponses: {}, resolutions: {}, projectItemCounts: {}, complianceMap: {},

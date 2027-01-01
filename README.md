@@ -150,7 +150,7 @@ cd frontend && npm run dev
 | Role | Permissions |
 |---|---|
 | **Admin** | Manage global guidelines, run AI generator. No access to audit projects. |
-| **Head Auditor** | Create and delete audit projects, assign auditors, configure guidelines and scope per project, enable/disable checklist categories, review and approve/reject submissions. Set up the AI checks: the app address, test accounts and code repository. |
+| **Head Auditor** | Create and delete audit projects, assign auditors, configure guidelines per project, enable/disable checklist categories, review and approve/reject submissions. Set up the AI checks: the app address, test accounts and code repository. |
 | **Auditor** | Answer checklist items, record findings and notes, upload evidence, run the AI checks and decide on their suggestions, submit completed audits for review. |
 
 ---
@@ -182,7 +182,7 @@ Create Project → in_progress → (Auditor submits) → under_review → (Head 
                                                                  ↘ (Rejected) → in_progress
 ```
 
-1. **Head Auditor** creates a project: selects platform, regulatory guidelines, assigns auditors, sets due date and scope
+1. **Head Auditor** creates a project: selects platform, regulatory guidelines, assigns auditors, sets due date
 2. **Auditors** work through checklist items organised by guideline and category
 3. Each item supports: **Yes / No / Partially / N/A** responses, a **Flag** for items needing follow-up, findings text, and evidence image uploads
 4. Each item has a **Help** panel (audit guidance) and **Traceability** tab (verbatim regulatory clause + clause reference)

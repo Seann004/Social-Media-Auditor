@@ -81,7 +81,6 @@ export interface AuditProject {
   createdAt: string
   updatedAt: string
   dueDate?: string
-  scope: string[]
   notes?: string
 }
 

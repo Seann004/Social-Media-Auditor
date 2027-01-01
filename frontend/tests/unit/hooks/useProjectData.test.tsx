@@ -24,7 +24,6 @@ const result = (itemId: string, userId: string, value: string, time = '2026-03-0
 })
 const DETAILS = {
   guidelines: [{ guidelineId: 'pg1', guidelineName: 'EDPB (project copy)', shortName: null, originalGuidelineId: 'g1', itemCount: 2 }],
-  scope: ['Sign-up'],
   members: [{ userId: 'u1' }, { userId: 'u2' }],
 }
 
@@ -51,8 +50,8 @@ beforeEach(() => {
     checklistItems: [{ id: 'other', guidelineId: 'g2', category: 'X', text: 'Other project item', severity: 'minor' }],
     guidelines: [{ id: 'g1', name: 'EDPB', shortName: 'EDPB', version: '1', description: '', source: '', categories: [], itemCount: 2, lastUpdated: '' }],
     projects: [
-      { id: 'p1', name: 'P', platform: 'X', guidelineIds: ['g1'], status: 'in_progress', submissionStatus: 'not_submitted', headAuditorId: 'u1', auditorIds: [], createdAt: '', updatedAt: '', scope: [] },
-      { id: 'p2', name: 'Q', platform: 'X', guidelineIds: ['g1'], status: 'in_progress', submissionStatus: 'not_submitted', headAuditorId: 'u1', auditorIds: [], createdAt: '', updatedAt: '', scope: [] },
+      { id: 'p1', name: 'P', platform: 'X', guidelineIds: ['g1'], status: 'in_progress', submissionStatus: 'not_submitted', headAuditorId: 'u1', auditorIds: [], createdAt: '', updatedAt: '' },
+      { id: 'p2', name: 'Q', platform: 'X', guidelineIds: ['g1'], status: 'in_progress', submissionStatus: 'not_submitted', headAuditorId: 'u1', auditorIds: [], createdAt: '', updatedAt: '' },
     ],
     responses: {}, allResponses: {}, resolutions: {},
   } as never)
@@ -90,7 +89,7 @@ describe('useProjectData', () => {
     expect(hook.current.resolutions.p1__i1).toEqual({ status: 'non_compliant', resolvedBy: 'u1', notes: 'agreed', resolvedAt: '2026-03-03' })
   })
 
-  it('merges the project into the store: items, answers, project guideline copies, scope and members', async () => {
+  it('merges the project into the store: items, answers, project guideline copies and members', async () => {
     resolutions.mockResolvedValue([{ itemId: 'i2', resolvedBy: 'u1', resolvedStatus: 'compliant', notes: null, resolvedAt: null }] as never)
     const { result: hook } = renderHook(() => useProjectData('p1'))
     await waitFor(() => expect(hook.current.loading).toBe(false))
@@ -101,22 +100,15 @@ describe('useProjectData', () => {
     expect(state.resolutions.p1__i2).toEqual({ status: 'compliant', resolvedBy: 'u1', notes: undefined, resolvedAt: '' })
     expect(state.guidelines.map((g) => g.id)).toEqual(['g1', 'pg1'])
     expect(state.guidelines[1]).toMatchObject({ name: 'EDPB (project copy)', shortName: 'EDPB (project copy)', version: '1.0', projectId: 'p1', originalGuidelineId: 'g1', itemCount: 2 })
-    expect(state.projects[0]).toMatchObject({ id: 'p1', guidelineIds: ['pg1'], scope: ['Sign-up'], auditorIds: ['u1', 'u2'] })
+    expect(state.projects[0]).toMatchObject({ id: 'p1', guidelineIds: ['pg1'], auditorIds: ['u1', 'u2'] })
     expect(state.projects[1]).toMatchObject({ id: 'p2', guidelineIds: ['g1'] })
-  })
-
-  it('returns the saved scope even when the project list has not loaded yet (page opened by its address)', async () => {
-    useStore.setState({ projects: [] } as never)
-    const { result: hook } = renderHook(() => useProjectData('p1'))
-    await waitFor(() => expect(hook.current.loading).toBe(false))
-    expect(hook.current.scope).toEqual(['Sign-up'])
   })
 
   it('copes with a project that has no details', async () => {
     details.mockResolvedValue(null as never)
     const { result: hook } = renderHook(() => useProjectData('p1'))
     await waitFor(() => expect(hook.current.loading).toBe(false))
-    expect(useStore.getState().projects[0]).toMatchObject({ guidelineIds: [], scope: [], auditorIds: [] })
+    expect(useStore.getState().projects[0]).toMatchObject({ guidelineIds: [], auditorIds: [] })
   })
 
   it('reports a load error', async () => {

@@ -59,14 +59,13 @@ describe('GET /api/projects/compliance-summary', () => {
 })
 
 describe('GET /api/projects/:id', () => {
-  it('answers the project with members, guidelines and scope to a member', async () => {
-    tables.Project_Scope.push({ id: 's1', projectId: P, feature: 'Direct messages' })
+  it('answers the project with members and guidelines to a member', async () => {
     const res = await request(app).get(`/api/projects/${P}`).set('Authorization', as.aud)
     expect(res.status).toBe(200)
     expect(res.body.project.projectTitle).toBe('TikTok 2026')
     expect(res.body.members).toContainEqual({ userId: U.aud, userName: 'Ali Auditor', role: 'auditor' })
     expect(res.body.guidelines.map((g: any) => g.guidelineId)).toEqual([PG])
-    expect(res.body.scope).toEqual(['Direct messages'])
+    expect(res.body).not.toHaveProperty('scope')
   })
 
   it('answers 403 to someone outside the project, and 404 for an unknown or malformed id', async () => {
@@ -167,17 +166,9 @@ describe('DELETE /api/projects/:id', () => {
 })
 
 describe('POST /api/projects/:id/scope', () => {
-  it('replaces the scope features', async () => {
-    tables.Project_Scope.push({ id: 's1', projectId: P, feature: 'Live' }, { id: 's2', projectId: P, feature: 'Chat' })
-    const res = await request(app).post(`/api/projects/${P}/scope`).set('Authorization', as.head).send({ features: ['Chat', 'Search'] })
-    expect(res.status).toBe(200)
-    expect(tables.Project_Scope.filter((s) => s.projectId === P).map((s) => s.feature).sort()).toEqual(['Chat', 'Search'])
-  })
-
-  it('answers 400 for a bad body, 403 for an auditor and 403 when locked', async () => {
-    expect((await request(app).post(`/api/projects/${P}/scope`).set('Authorization', as.head).send({ features: [1] })).status).toBe(400)
-    expect((await request(app).post(`/api/projects/${P}/scope`).set('Authorization', as.aud).send({ features: [] })).status).toBe(403)
-    expect((await request(app).post(`/api/projects/${LOCKED}/scope`).set('Authorization', as.head).send({ features: [] })).status).toBe(403)
+  it('no longer exists', async () => {
+    const res = await request(app).post(`/api/projects/${P}/scope`).set('Authorization', as.head).send({ features: ['Chat'] })
+    expect(res.status).toBe(404)
   })
 })
 

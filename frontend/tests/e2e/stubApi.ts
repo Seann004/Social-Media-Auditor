@@ -522,7 +522,6 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
         project: project(),
         members: [HEAD, AUDITOR].map((u) => ({ userId: u.userId, userName: u.userName, role: u.role })),
         guidelines,
-        scope: [],
       })
     }
     if (method === 'GET' && path === `/projects/${PROJECT_ID}/checklist`) return json(route, items)

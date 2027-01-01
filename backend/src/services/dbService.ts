@@ -327,7 +327,6 @@ export async function fetchProjectDetails(projectId: string) {
     { data: project, error: pError },
     { data: membersData, error: mError },
     { data: gData, error: gError },
-    { data: scopeData, error: sError },
   ] = await Promise.all([
     supabase.from('Audit_Project').select('*').eq('projectId', projectId).single(),
     supabase.from('Project_Member').select('userId, User(userName, role)').eq('projectId', projectId),
@@ -335,12 +334,10 @@ export async function fetchProjectDetails(projectId: string) {
       .from('Guideline')
       .select('guidelineId, guidelineName, shortName, version, description, source, categories, lastUpdated, originalGuidelineId')
       .eq('projectId', projectId),
-    supabase.from('Project_Scope').select('feature').eq('projectId', projectId),
   ])
   if (pError) throw pError
   if (mError) throw mError
   if (gError) throw gError
-  if (sError) throw sError
 
   const members = (membersData || []).map((row: any) => ({
     userId: row.userId,
@@ -360,10 +357,6 @@ export async function fetchProjectDetails(projectId: string) {
     originalGuidelineId: row.originalGuidelineId || null,
   }))
 
-  const scope = (scopeData || []).map((row: any) => row.feature)
-
-
-
   return {
 
     project: project as DbProject,
@@ -371,8 +364,6 @@ export async function fetchProjectDetails(projectId: string) {
     members,
 
     guidelines,
-
-    scope,
 
   }
 
@@ -758,37 +749,6 @@ export async function syncProjectGuidelines(projectId: string, globalGuidelineId
 
   await initializeProjectChecklists(projectId)
 }
-
-export async function syncProjectScope(projectId: string, features: string[]): Promise<void> {
-  await assertProjectEditable(projectId)
-
-  const { data: existing, error: existingError } = await supabase
-    .from('Project_Scope')
-    .select('id, feature')
-    .eq('projectId', projectId)
-  if (existingError) throw existingError
-
-  const existingFeatures = (existing ?? []) as { id: string; feature: string }[]
-  const nextFeatures = new Set(features)
-
-  const toRemoveIds = existingFeatures.filter((f) => !nextFeatures.has(f.feature)).map((f) => f.id)
-  const existingFeatureSet = new Set(existingFeatures.map((f) => f.feature))
-  const toAdd = features.filter((f) => !existingFeatureSet.has(f))
-
-  if (toRemoveIds.length > 0) {
-    const { error } = await supabase.from('Project_Scope').delete().in('id', toRemoveIds)
-    if (error) throw error
-  }
-  if (toAdd.length > 0) {
-    const { error } = await supabase.from('Project_Scope').insert(toAdd.map((feature) => ({ projectId, feature })))
-    if (error) throw error
-  }
-}
-
-
-
-
-
 
 export async function fetchGuidelines(): Promise<DbGuideline[]> {
 

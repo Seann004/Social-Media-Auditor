@@ -6,29 +6,6 @@ import { ADMIN, SEEDED_PROJECT, installCoreStub, seedCoreSession } from './coreS
 // The backend is stubbed (coreStub), so these check what the screens show and send.
 
 test.describe('Fixed failures', () => {
-  test('TC-11 (FR-006): saved scope features still show after the project page is reloaded', async ({ page }) => {
-    const stub = await installCoreStub(page, { project: 'in_progress' })
-    await seedCoreSession(page, HEAD)
-    // Opened directly by its address, not from the project list.
-    await page.goto(`/projects/${SEEDED_PROJECT.id}`)
-    await page.getByRole('button', { name: /Scope \/ Features/ }).click()
-
-    const input = page.getByLabel('Add a feature to the audit scope')
-    for (const feature of ['Login', 'Privacy Settings']) {
-      await input.fill(feature)
-      await input.press('Enter')
-    }
-    await page.getByRole('button', { name: 'Save Scope' }).click()
-    await expect.poll(() => stub.project(SEEDED_PROJECT.id)?.scope).toEqual(['Login', 'Privacy Settings'])
-
-    await page.reload()
-    await page.getByRole('button', { name: /Scope \/ Features/ }).click()
-    await expect(page.getByRole('button', { name: 'Remove Login from scope' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Remove Privacy Settings from scope' })).toBeVisible()
-    await expect(page.getByText('No features defined yet. Add features above.')).toHaveCount(0)
-    expect(stub.violations).toEqual([])
-  })
-
   test('TC-85 (NFR-06): the Excel tab refuses a .txt file even when the picker is set to All files', async ({ page }) => {
     const stub = await installCoreStub(page, { project: 'none' })
     await seedCoreSession(page, ADMIN)

@@ -12,7 +12,7 @@ const ITEMS = [
 let photos: Record<string, { userId: string; images: { url: string; name: string }[] }> = {}
 
 vi.mock('../../../../../src/hooks/useProjectData', () => ({
-  useProjectData: () => ({ checklistItems: ITEMS, loading: false, error: null, reload: vi.fn(), responses: {}, scope: null }),
+  useProjectData: () => ({ checklistItems: ITEMS, loading: false, error: null, reload: vi.fn(), responses: {} }),
 }))
 vi.mock('../../../../../src/lib/db', async (orig) => ({
   ...(await orig<typeof import('../../../../../src/lib/db')>()),
@@ -71,7 +71,7 @@ function mount(answers: Record<string, unknown>[], { me = AUDITOR, submissionSta
   useStore.setState({
     currentUserId: me.id, authToken: 't', isAuthenticated: true, loading: false,
     users: [AUDITOR, HEAD],
-    projects: [{ id: 'p1', name: 'P', platform: 'X', status: 'in_progress', submissionStatus, headAuditorId: 'head', guidelineIds: ['g1'], auditorIds: ['u1'], scope: [], createdAt: '2026-01-01', updatedAt: '2026-01-01' }],
+    projects: [{ id: 'p1', name: 'P', platform: 'X', status: 'in_progress', submissionStatus, headAuditorId: 'head', guidelineIds: ['g1'], auditorIds: ['u1'], createdAt: '2026-01-01', updatedAt: '2026-01-01' }],
     guidelines: [{ id: 'g1', name: 'G', shortName: 'G', version: '1', description: '', source: '', categories: ['Cat', 'Other'], itemCount: 3, lastUpdated: '' }],
     checklistItems: ITEMS,
     responses: Object.fromEntries(answers.map((a) => [`p1__${a.checklistItemId}`, a])),

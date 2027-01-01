@@ -149,13 +149,13 @@ function AuditPageContent() {
     submitForReview, reviewSubmission,
     addAuditorToProject, removeAuditorFromProject,
     updateChecklistItem, deleteChecklistItem,
-    syncProjectGuidelines, syncProjectScope,
+    syncProjectGuidelines,
     updateProject, deleteProject,
     addChecklistItem, toggleProjectChecklistCategory,
   } = useStore()
   const navigate = useNavigate()
 
-  const { checklistItems, scope: loadedScope, loading, error: loadError, reload: reloadData } = useProjectData(id)
+  const { checklistItems, loading, error: loadError, reload: reloadData } = useProjectData(id)
   const storeLoading = useStore((s) => s.loading)
   const responses = useStore((s) => s.responses)
   const allResponses = useStore((s) => s.allResponses)
@@ -298,7 +298,7 @@ function AuditPageContent() {
     }
   }, [categories, selectedCategory])
 
-  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'results' | 'guidelines' | 'scope'>('checklist')
+  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'results' | 'guidelines'>('checklist')
   const [showAddItemModal, setShowAddItemModal] = useState(false)
   const [newItemText, setNewItemText] = useState('')
   const [newItemSeverity, setNewItemSeverity] = useState<Severity>('minor')
@@ -310,7 +310,6 @@ function AuditPageContent() {
   const [itemActionError, setItemActionError] = useState<string | null>(null)
   const [itemActionPending, setItemActionPending] = useState(false)
   const [manageAuditorsError, setManageAuditorsError] = useState<string | null>(null)
-  const [scopeError, setScopeError] = useState<string | null>(null)
 
   function unwrapApiError(err: unknown): string {
     const msg = err instanceof Error ? err.message : String(err)
@@ -423,21 +422,6 @@ function AuditPageContent() {
   const [savingGuidelines, setSavingGuidelines] = useState(false)
   const [saveGuidelinesError, setSaveGuidelinesError] = useState<string | null>(null)
   const [showManageGuidelines, setShowManageGuidelines] = useState(false)
-
-  const [scopeInput, setScopeInput] = useState('')
-  const [scopeFeatures, setScopeFeatures] = useState<string[]>(loadedScope ?? [])
-
-  // Seed from the project details the page loaded itself, not from the project list:
-  // when the page is opened by its address the list arrives later and carries no scope.
-  useEffect(() => {
-    if (loadedScope) {
-      setScopeFeatures(loadedScope)
-    }
-  }, [loadedScope])
-  const [savingScope, setSavingScope] = useState(false)
-
-
-
 
   const guidelineItems = useMemo(
     () => activeGuidelineTab
@@ -1207,18 +1191,6 @@ helpText: newItemHelp.trim() || undefined,
     } finally { setSavingGuidelines(false) }
   }
 
-  async function handleSaveScope() {
-    setSavingScope(true)
-    setScopeError(null)
-    try {
-      await syncProjectScope(id!, scopeFeatures)
-    } catch (err) {
-      setScopeError(unwrapApiError(err))
-    } finally {
-      setSavingScope(false)
-    }
-  }
-
   async function handleDeleteProject() {
     setDeleting(true)
     setDeleteError(null)
@@ -1678,7 +1650,7 @@ helpText: newItemHelp.trim() || undefined,
         checklistItems={checklistItems}
       />
 
-      {/* Tab bar (head auditor: Checklist / Guidelines / Scope) */}
+      {/* Tab bar (head auditor: Checklist / Assign work / Results / Guidelines) */}
       {isHeadAuditor && (
         <div className="flex items-center gap-0 border-b border-slate-200 bg-white px-3 md:px-8 overflow-x-auto scrollbar-none">
           {[
@@ -1686,7 +1658,6 @@ helpText: newItemHelp.trim() || undefined,
             ...(headWork || assignments.error ? [{ key: 'assign', label: 'Assign work', icon: UsersThree }] : []),
             ...(headWork ? [{ key: 'results', label: 'Results', icon: ChartBar }] : []),
             { key: 'guidelines', label: 'Guidelines', icon: BookOpen },
-            { key: 'scope', label: 'Scope / Features', icon: ListChecks },
           ].map(({ key, label, icon: Icon }) => (
             <button key={key} type="button"
               onClick={() => {
@@ -1825,46 +1796,6 @@ helpText: newItemHelp.trim() || undefined,
             </AnimatePresence>
 
           </div>
-        </div>
-      )}
-
-      {isHeadAuditor && activeTab === 'scope' && (
-        <div className="px-8 py-8 max-w-2xl">
-          <h2 className="text-base font-semibold text-slate-800 mb-1">Manage Audit Features / Scope</h2>
-          <p className="text-sm text-slate-500 mb-5">Define which features or functions of the social media app are in scope for this audit.</p>
-          {scopeError && (
-            <p role="alert" className="flex items-center gap-1.5 text-xs text-rose-600 mb-4">
-              <WarningCircle size={13} weight="fill" className="shrink-0" /> {scopeError}
-            </p>
-          )}
-          <div className="flex gap-2 mb-4">
-            <label htmlFor="scope-input" className="sr-only">Add a feature to the audit scope</label>
-            <input id="scope-input" value={scopeInput} onChange={(e) => setScopeInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && scopeInput.trim()) { const v = scopeInput.trim(); setScopeFeatures((p) => p.includes(v) ? p : [...p, v]); setScopeInput('') } }}
-              placeholder="e.g. Login, Data Sharing, Privacy Settings…"
-              className="flex-1 text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
-            <Button variant="neutral" size="md"
-              onClick={() => { if (scopeInput.trim()) { const v = scopeInput.trim(); setScopeFeatures((p) => p.includes(v) ? p : [...p, v]); setScopeInput('') } }}>
-              Add
-            </Button>
-          </div>
-          {scopeFeatures.length > 0 && (
-            <div className="flex flex-wrap gap-2 mb-5">
-              {scopeFeatures.map((f) => (
-                <span key={f} className="flex items-center gap-1.5 pl-3 pr-2 py-1.5 bg-slate-100 text-slate-700 text-xs font-medium rounded-md">
-                  {f}
-                  <button type="button" onClick={() => setScopeFeatures((p) => p.filter((x) => x !== f))}
-                    aria-label={`Remove ${f} from scope`}
-                    className="text-slate-400 hover:text-rose-500 transition-colors rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"><XIcon size={11} weight="bold" /></button>
-                </span>
-              ))}
-            </div>
-          )}
-          {scopeFeatures.length === 0 && <p className="text-sm text-slate-400 mb-5">No features defined yet. Add features above.</p>}
-          <Button variant="primary" size="md" onClick={handleSaveScope} disabled={savingScope}>
-            {savingScope ? <Spinner size={14} className="animate-spin" /> : <CheckIcon size={14} weight="bold" />}
-            Save Scope
-          </Button>
         </div>
       )}
 

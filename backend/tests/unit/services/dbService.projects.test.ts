@@ -80,12 +80,11 @@ describe('fetchProjectDetails', () => {
     const details = await db.fetchProjectDetails(OTHER)
     expect(details.members).toEqual([{ userId: 'ghost', userName: '', role: '' }])
     expect(details.guidelines).toEqual([{ guidelineId: 'bare', guidelineName: '', shortName: '', version: '', description: '', source: '', categories: [], lastUpdated: '', originalGuidelineId: null }])
-    expect(details.scope).toEqual([])
   })
 
   it('throws for an unknown project and when a read fails', async () => {
     await expect(db.fetchProjectDetails(id(999))).rejects.toMatchObject({ code: 'PGRST116' })
-    for (const table of ['Project_Member', 'Guideline', 'Project_Scope']) {
+    for (const table of ['Project_Member', 'Guideline']) {
       failNext(table)
       await expect(db.fetchProjectDetails(P)).rejects.toBeTruthy()
     }
@@ -154,18 +153,6 @@ describe('members', () => {
     for (const [table, op] of [['User', 'select'], ['Project_Member', 'select'], ['Project_Member', 'delete'], ['Project_Member', 'insert']] as const) {
       failNext(table, op)
       await expect(db.syncProjectMembers(P, [U.outsider])).rejects.toBeTruthy()
-    }
-  })
-})
-
-describe('syncProjectScope', () => {
-  it('adds and removes features, and throws when a step fails', async () => {
-    tables.Project_Scope.push({ id: 's1', projectId: P, feature: 'Live' })
-    await db.syncProjectScope(P, ['Chat'])
-    expect(tables.Project_Scope.map((s) => s.feature)).toEqual(['Chat'])
-    for (const op of ['select', 'delete', 'insert'] as const) {
-      failNext('Project_Scope', op)
-      await expect(db.syncProjectScope(P, op === 'insert' ? ['Chat', 'New'] : [])).rejects.toBeTruthy()
     }
   })
 })

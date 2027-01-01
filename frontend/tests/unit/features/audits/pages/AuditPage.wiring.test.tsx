@@ -4,13 +4,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 let evidenceMapValue: Record<string, { url: string; name: string }[]> = {}
-let loadedScopeValue: string[] | null = null
 const ITEMS = [
   { id: 'i1', guidelineId: 'g1', category: 'Cat', text: 'Item one', severity: 'major', itemCode: 'C1' },
   { id: 'i2', guidelineId: 'g1', category: 'Cat', text: 'Item two', severity: 'major', itemCode: 'C2' },
 ]
 vi.mock('../../../../../src/hooks/useProjectData', () => ({
-  useProjectData: () => ({ checklistItems: ITEMS, loading: false, error: null, reload: vi.fn(), evidenceMap: evidenceMapValue, responses: {}, scope: loadedScopeValue }),
+  useProjectData: () => ({ checklistItems: ITEMS, loading: false, error: null, reload: vi.fn(), evidenceMap: evidenceMapValue, responses: {} }),
 }))
 vi.mock('../../../../../src/lib/db', async (orig) => ({
   ...(await orig<typeof import('../../../../../src/lib/db')>()),
@@ -53,7 +52,7 @@ function setup(opts: { role?: string; submissionStatus?: string; responses?: Rec
   useStore.setState({
     currentUserId: 'u1', authToken: 't', isAuthenticated: true, loading: false,
     users: [{ id: 'u1', name: 'A', email: 'a@x', role: opts.role ?? 'auditor' }],
-    projects: [{ id: 'p1', name: 'P', platform: 'X', description: '', status: 'in_progress', submissionStatus: opts.submissionStatus ?? 'not_submitted', guidelineIds: ['g1'], auditorIds: ['u1'], scope: [], createdAt: '2026-01-01', dueDate: '2026-12-01', createdBy: 'u1' }],
+    projects: [{ id: 'p1', name: 'P', platform: 'X', description: '', status: 'in_progress', submissionStatus: opts.submissionStatus ?? 'not_submitted', guidelineIds: ['g1'], auditorIds: ['u1'], createdAt: '2026-01-01', dueDate: '2026-12-01', createdBy: 'u1' }],
     guidelines: [{ id: 'g1', name: 'G', shortName: 'G', version: '1', description: '', source: '', categories: ['Cat'], itemCount: 2, lastUpdated: '' }],
     checklistItems: ITEMS,
     responses: opts.responses ?? {},
@@ -76,7 +75,6 @@ const tick = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(
 
 beforeEach(() => {
   evidenceMapValue = {}
-  loadedScopeValue = null
   for (const m of [post, upsert, saveF, sugg, vi.mocked(api.getLatestRun), vi.mocked(api.getSources), vi.mocked(db.fetchProjectComplianceSummary), vi.mocked(db.saveEvidenceImages)]) m.mockReset()
   upsert.mockResolvedValue(undefined as never)
   saveF.mockResolvedValue(undefined as never)
@@ -204,14 +202,11 @@ describe('page wiring (should hold)', () => {
     expect(within(rowOf('Item one')).queryByRole('button', { name: /Accept|Override|Keep/ })).toBeNull()
     expect(within(rowOf('Item one')).queryByRole('button', { name: /^Yes$/ })).toBeNull()
   })
-  it('W9 the Scope tab shows the saved scope when the page is opened by its address (project list has no scope)', async () => {
-    // The project list in the store carries scope [] (as after a reload); the page's own details load has the real scope.
-    loadedScopeValue = ['Login', 'Privacy Settings']
+  it('W9 the head auditor has Checklist and Guidelines tabs, and no Scope tab', () => {
     setup({ role: 'head_auditor' }); mount()
-    await userEvent.click(screen.getByRole('button', { name: /Scope \/ Features/ }))
-    expect(screen.getByText('Login')).toBeInTheDocument()
-    expect(screen.getByText('Privacy Settings')).toBeInTheDocument()
-    expect(screen.queryByText(/No features defined yet/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Checklist' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Guidelines' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Scope/ })).toBeNull()
   })
   it('W8 Flag saves through setResponse', async () => {
     setup({ responses: { p1__i1: resp('compliant') } })
