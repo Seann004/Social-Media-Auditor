@@ -29,7 +29,7 @@ export default function VersionDialogs({ dialog, guidelineId: id, state, suggest
   switch (dialog?.kind) {
     case 'track':
       return (
-        <TrackDialog onOpen={(url) => previewAddress(id, url)} source={state.source} suggested={suggested} uploadTo={uploadPath(id)} onClose={onClose} onTrack={async (request) => {
+        <TrackDialog onOpen={(url) => previewAddress(id, url)} source={state.source} suggested={suggested} upload={uploadPath(id)} onClose={onClose} onTrack={async (request) => {
           const done = await trackAddress(id, request)
           onState(done.state)
           onChecked(done.check)

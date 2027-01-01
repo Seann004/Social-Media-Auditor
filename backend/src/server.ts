@@ -62,15 +62,15 @@ app.use(express.urlencoded({ limit: '20mb', extended: true }))
 app.use(evidence.sortSavedItems)
 
 // Versions of the guidelines' official documents, and the checks of the websites they come from.
-/** A guideline made from its website: an empty checklist, made like the Generator's, until items are added. */
+/** A guideline made from its website or its PDF: an empty checklist, made like the Generator's, until items are added. */
 const shortNameOf = (name: string): string => name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 12) || 'GUIDELINE'
 const guidelineTracking = createGuidelineTracking(process.env, supabase, {
   async create({ name, url, userId }) {
     const guidelineId = randomUUID()
     await db.createGuideline({
       guideline: {
-        guidelineId, guidelineName: name, shortName: shortNameOf(name), version: '1.0 (Website)', description: '',
-        source: url, categories: [], lastUpdated: new Date().toISOString().split('T')[0], userId: userId ?? '',
+        guidelineId, guidelineName: name, shortName: shortNameOf(name), version: url ? '1.0 (Website)' : '1.0 (PDF)', description: '',
+        source: url ?? '', categories: [], lastUpdated: new Date().toISOString().split('T')[0], userId: userId ?? '',
       },
       items: [],
     })

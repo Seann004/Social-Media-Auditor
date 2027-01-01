@@ -12,6 +12,8 @@ import { FIELD, FOCUS, LABEL } from './styles'
 export const MAX_MB = 30
 
 interface UploadVersionDialogProps {
+  /** The name of a guideline that does not exist yet: the PDF makes it. */
+  creates?: string
   hasVersions: boolean
   /** The official address, to fetch the newest edition from by hand. */
   sourceUrl: string | null
@@ -22,7 +24,7 @@ interface UploadVersionDialogProps {
 export const problemWith = (file: File): string | null =>
   guidelineFileTypeError(file.name, 'pdf') ?? (file.size > MAX_MB * 1024 * 1024 ? `"${file.name}" is larger than ${MAX_MB} MB.` : null)
 
-export default function UploadVersionDialog({ hasVersions, sourceUrl, onUpload, onClose }: UploadVersionDialogProps) {
+export default function UploadVersionDialog({ creates, hasVersions, sourceUrl, onUpload, onClose }: UploadVersionDialogProps) {
   const formId = useId()
   const [file, setFile] = useState<File | null>(null)
   const [label, setLabel] = useState('')
@@ -56,14 +58,15 @@ export default function UploadVersionDialog({ hasVersions, sourceUrl, onUpload, 
 
   return (
     <Dialog
-      title="Upload new version"
+      title={creates ? 'Upload the PDF' : 'Upload new version'}
+      subtitle={creates}
       onClose={onClose}
       busy={busy}
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button type="submit" form={formId} size="sm" disabled={!file || busy} title={file ? undefined : 'Choose a PDF file first'}>
-            {busy ? 'Reading the document…' : warning ? 'Upload anyway' : 'Upload'}
+            {busy ? 'Reading the document…' : warning ? 'Upload anyway' : creates ? 'Create guideline' : 'Upload'}
           </Button>
         </>
       }
@@ -89,7 +92,7 @@ export default function UploadVersionDialog({ hasVersions, sourceUrl, onUpload, 
           {file && <p className="text-2xs text-slate-500 mt-1.5 tabular-nums">{fileSize(file.size)}</p>}
         </div>
         <div>
-          <label htmlFor={`${formId}-label`} className={LABEL}>Name (optional)</label>
+          <label htmlFor={`${formId}-label`} className={LABEL}>{creates ? 'Name of this version (optional)' : 'Name (optional)'}</label>
           <input id={`${formId}-label`} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={MAX_LABEL_CHARS} disabled={busy} placeholder="For example: 2025 edition" className={FIELD} />
         </div>
         {hasVersions && (

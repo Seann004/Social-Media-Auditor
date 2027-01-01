@@ -1,5 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
+import { buildPdf, textPage } from '../../../backend/tests/fixtures/simplePdf'
 import { ADMIN, GUIDELINE, installCoreStub, seedCoreSession } from './coreStub'
+import { version } from './trackingStub'
 
 // Adding a website on the Websites page: by linking a guideline already in the library, or by creating one.
 // The backend is stubbed: what the server does with the address is tested in the backend.
@@ -19,8 +21,8 @@ const DEEPER_PREVIEW = {
   ],
 }
 
-const row = (guidelineId: string, tracked: boolean) => ({
-  guidelineId, versionCount: tracked ? 1 : 0, latestVersionNo: tracked ? 1 : null, latestLabel: null, tracked, url: tracked ? 'https://regulator.test/code.pdf' : null,
+const row = (guidelineId: string, tracked: boolean, hasPdf = tracked) => ({
+  guidelineId, versionCount: hasPdf ? 1 : 0, latestVersionNo: hasPdf ? 1 : null, latestLabel: null, tracked, url: tracked ? 'https://regulator.test/code.pdf' : null,
   frequency: tracked ? 'weekly' : null, nextCheckAt: null, lastStatus: tracked ? 'first_version' : null, lastDetail: null, lastCheckedAt: tracked ? '2026-12-01T09:00:00Z' : null,
   unreviewed: false, waitingPdfs: 0,
 })
@@ -30,18 +32,22 @@ const done = (guidelineId: string) => ({
   state: { source: null, versions: [], checks: [] },
 })
 
+const UPLOADED = version(1, { guidelineId: 'g-pdf', origin: 'upload', sourceUrl: null })
+const ownState = (guidelineId: string) => ({ source: null, versions: guidelineId === 'g-pdf' ? [UPLOADED] : [], checks: [] })
+
 /** Starts with nothing tracked, or with the first guideline tracked. Saving adds the guideline to the list. */
 async function installWebsitesStub(page: Page, start: 'empty' | 'one') {
   const library = [GUIDELINE, OTHER] as { guidelineId: string; guidelineName: string }[]
   const tracked = new Set(start === 'one' ? [GUIDELINE.guidelineId] : [])
+  const uploaded = new Set<string>()
   const sent: { at: string; body: unknown }[] = []
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
   await page.route('**/api/**', async (route) => {
     const request = route.request()
     const at = `${request.method()} ${new URL(request.url()).pathname.replace(/^\/api/, '')}`
-    if (request.method() === 'POST' || request.method() === 'PUT') sent.push({ at, body: request.postDataJSON() })
+    if (request.method() === 'POST' || request.method() === 'PUT') sent.push({ at, body: request.headers()['content-type']?.includes('json') ? request.postDataJSON() : null })
     if (at === 'GET /guidelines') return json(route, library.map((g) => ({ ...GUIDELINE, ...g, itemCount: 4 })))
-    if (at === 'GET /guideline-tracking') return json(route, library.map((g) => row(g.guidelineId, tracked.has(g.guidelineId))))
+    if (at === 'GET /guideline-tracking') return json(route, library.map((g) => row(g.guidelineId, tracked.has(g.guidelineId), tracked.has(g.guidelineId) || uploaded.has(g.guidelineId))))
     if (at === 'GET /guideline-tracking/known-sources') return json(route, [])
     if (at === `POST /guidelines/${OTHER.guidelineId}/tracking/preview`) return json(route, { kind: 'pdf', url: request.postDataJSON().url, pageCount: 3 })
     if (at === `PUT /guidelines/${OTHER.guidelineId}/tracking`) {
@@ -57,6 +63,15 @@ async function installWebsitesStub(page: Page, start: 'empty' | 'one') {
       library.push({ guidelineId: 'g-new', guidelineName: request.postDataJSON().name })
       tracked.add('g-new')
       return json(route, done('g-new'), 201)
+    }
+    if (at === 'POST /guideline-tracking/guidelines/from-pdf') {
+      library.push({ guidelineId: 'g-pdf', guidelineName: new URL(request.url()).searchParams.get('name')! })
+      uploaded.add('g-pdf')
+      return json(route, { guidelineId: 'g-pdf', version: UPLOADED, state: ownState('g-pdf') }, 201)
+    }
+    const own = /^GET \/guidelines\/([^/]+)\/(tracking|found-pdfs|checklist-versions|checklist-update)$/.exec(at)
+    if (own) {
+      return json(route, { tracking: ownState(own[1]), 'found-pdfs': { foundPdfs: [] }, 'checklist-versions': { versions: [], draft: null, next: '1.0' }, 'checklist-update': { update: null } }[own[2]])
     }
     if (at.startsWith('GET /notifications')) return json(route, { notifications: [], unread: 0 })
     return route.fallback()
@@ -113,6 +128,52 @@ test('creates a guideline of my own from its website', async ({ page }) => {
   await expect(page.getByRole('listitem', { name: 'Youth Platform Code' })).toBeVisible()
   expect(stub.sent.at(-1)).toEqual({ at: 'POST /guideline-tracking/guidelines', body: { name: 'Youth Platform Code', url: NEW_PDF, mode: 'file', frequency: 'weekly' } })
 })
+
+for (const width of [390, 768, 1280]) {
+  const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+
+  test(`skips the website and creates a guideline from its PDF, ${width} wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const stub = await openPage(page, 'one')
+    await page.getByRole('button', { name: 'Add website' }).click()
+    const add = page.getByRole('dialog', { name: 'Add website' })
+    await add.getByRole('radio', { name: 'Create my own' }).check()
+    await add.getByLabel('Name of the guideline').fill('Closed code')
+    await add.getByRole('button', { name: 'Next' }).click()
+    await page.getByRole('dialog', { name: 'Track a web address' }).getByRole('button', { name: 'Skip, and upload the PDF' }).click()
+    const form = page.getByRole('dialog', { name: 'Upload the PDF' })
+    await expect(form.getByText('Closed code')).toBeVisible()
+    await form.getByLabel(/PDF file/).setInputFiles({ name: 'code.pdf', mimeType: 'application/pdf', buffer: buildPdf([textPage(['1.1 A rule.'])]) })
+    await fits(page)
+    await form.getByRole('button', { name: 'Create guideline' }).click()
+    await expect(page).toHaveURL(/\/guidelines\/g-pdf\/versions$/)
+    await expect(page.getByText('Closed code').first()).toBeVisible()
+    await expect(page.getByText('Version 1').first()).toBeVisible()
+    expect(stub.sent.map((s) => s.at)).toEqual(['POST /guideline-tracking/guidelines/from-pdf'])
+
+    await page.goto('/guidelines/websites')
+    await expect(page.getByRole('listitem', { name: 'Closed code' })).toHaveCount(0)
+    await page.getByRole('button', { name: /^No website/ }).click()
+    const own = page.getByRole('listitem', { name: 'Closed code' })
+    await expect(own.getByText('Not checked automatically')).toBeVisible()
+    await fits(page)
+    await own.getByRole('link', { name: 'Upload new version of Closed code' }).click()
+    await expect(page.getByRole('dialog', { name: 'Upload new version' })).toBeVisible()
+  })
+
+  test(`skips to the upload of a guideline in the library, ${width} wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const stub = await openPage(page, 'one')
+    await page.getByRole('button', { name: 'Add website' }).click()
+    const add = page.getByRole('dialog', { name: 'Add website' })
+    await add.getByLabel('Guideline', { exact: true }).selectOption({ label: OTHER.guidelineName })
+    await add.getByRole('button', { name: 'Next' }).click()
+    await page.getByRole('dialog', { name: 'Track a web address' }).getByRole('link', { name: 'Skip, and upload the PDF' }).click()
+    await expect(page.getByRole('dialog', { name: 'Upload new version' })).toBeVisible()
+    await fits(page)
+    expect(stub.sent).toEqual([])
+  })
+}
 
 for (const width of [390, 820, 1440]) {
   test(`tracks a PDF found one level below the typed page, ${width} wide`, async ({ page }) => {

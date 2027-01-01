@@ -1,17 +1,19 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import Button from '../../../components/ui/Button'
-import { previewAddress, previewNewAddress, trackAddress, trackNewGuideline } from '../api'
-import { uploadPath } from '../paths'
+import { createGuidelineFromPdf, previewAddress, previewNewAddress, trackAddress, trackNewGuideline } from '../api'
+import { uploadPath, versionsPath } from '../paths'
 import type { KnownSource } from '../types'
 import Dialog, { ErrorNote } from './Dialog'
 import TrackDialog from './TrackDialog'
 import { FIELD, LABEL } from './styles'
+import UploadVersionDialog from './UploadVersionDialog'
 
 /** The same limit as the server's (MAX_NAME_CHARS). */
 export const MAX_NAME_CHARS = 200
 
 type Named = { id: string; name: string }
-type Target = { kind: 'library'; guideline: Named } | { kind: 'own'; name: string }
+type Target = { kind: 'library'; guideline: Named } | { kind: 'own'; name: string; isSkipped: boolean }
 
 interface AddWebsiteDialogProps {
   /** Every library guideline, to keep a new name from repeating one. */
@@ -19,16 +21,17 @@ interface AddWebsiteDialogProps {
   /** The library guidelines whose website is not tracked yet: the ones that can be linked. */
   untracked: readonly Named[]
   known: ReadonlyMap<string, KnownSource>
-  /** After tracking is saved. `created` is true when a new guideline was made. */
+  /** After tracking, or a guideline without a website, is saved. `created` is true when a new guideline was made. */
   onAdded: (text: string, created: boolean) => void
   onClose: () => void
 }
 
 const cleanName = (name: string): string => name.replace(/\s+/g, ' ').trim()
 
-/** Adds a website to track: first which guideline it is for, then its address. */
+/** Adds a website to track: first which guideline it is for, then its address. Without a website, its PDF. */
 export default function AddWebsiteDialog({ library, untracked, known, onAdded, onClose }: AddWebsiteDialogProps) {
   const formId = useId()
+  const navigate = useNavigate()
   const [kind, setKind] = useState<Target['kind']>('library')
   const [picked, setPicked] = useState('')
   const [name, setName] = useState('')
@@ -46,19 +49,28 @@ export default function AddWebsiteDialog({ library, untracked, known, onAdded, o
     if (cleaned === '') return setError('Give the guideline a name.')
     const taken = library.find((g) => cleanName(g.name).toLowerCase() === cleaned.toLowerCase())
     if (taken) return setError(`A guideline called "${taken.name}" is already in the library.`)
-    setTarget({ kind: 'own', name: cleaned })
+    setTarget({ kind: 'own', name: cleaned, isSkipped: false })
   }
 
   if (target?.kind === 'library') {
     const { id, name: shown } = target.guideline
     return (
-      <TrackDialog onOpen={(url) => previewAddress(id, url)} guidelineName={shown} source={null} suggested={known.get(id)} uploadTo={uploadPath(id)} onClose={onClose}
+      <TrackDialog onOpen={(url) => previewAddress(id, url)} guidelineName={shown} source={null} suggested={known.get(id)} upload={uploadPath(id)} onClose={onClose}
         onTrack={async (request) => onAdded(`${shown}: ${(await trackAddress(id, request)).check.detail ?? 'It is tracked now.'}`, false)} />
+    )
+  }
+  if (target?.kind === 'own' && target.isSkipped) {
+    return (
+      <UploadVersionDialog creates={target.name} hasVersions={false} sourceUrl={null} onClose={onClose} onUpload={async (request) => {
+        const { guidelineId } = await createGuidelineFromPdf(target.name, request)
+        onAdded(`${target.name} is added.`, true)
+        navigate(versionsPath(guidelineId))
+      }} />
     )
   }
   if (target?.kind === 'own') {
     return (
-      <TrackDialog onOpen={(url) => previewNewAddress(target.name, url)} guidelineName={target.name} source={null} uploadTo={null} onClose={onClose}
+      <TrackDialog onOpen={(url) => previewNewAddress(target.name, url)} guidelineName={target.name} source={null} upload={() => setTarget({ ...target, isSkipped: true })} onClose={onClose}
         onTrack={async (request) => onAdded(`${target.name} is added. ${(await trackNewGuideline(target.name, request)).check.detail ?? 'It is tracked now.'}`, true)} />
     )
   }

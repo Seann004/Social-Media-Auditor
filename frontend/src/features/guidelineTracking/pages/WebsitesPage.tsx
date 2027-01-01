@@ -13,12 +13,15 @@ import type { CheckStatus, GuidelineOverview } from '../types'
 import { useKnownSources } from '../useKnownSources'
 import { useWebsites } from '../useWebsites'
 
-type Show = 'all' | 'look'
+type Show = 'all' | 'look' | 'none'
 type Named = { id: string; name: string }
 
 const needsLook = (o: GuidelineOverview | undefined): boolean => o !== undefined && (o.unreviewed || o.lastStatus === 'failed' || o.waitingPdfs > 0)
-const PASSES: Readonly<Record<Show, (o: GuidelineOverview | undefined) => boolean>> = { all: () => true, look: needsLook }
-const SHOW_LABEL: readonly [Show, string][] = [['all', 'All'], ['look', 'Needs a look']]
+const isTracked = (o: GuidelineOverview | undefined): boolean => o?.tracked === true
+const PASSES: Readonly<Record<Show, (o: GuidelineOverview | undefined) => boolean>> = {
+  all: isTracked, look: (o) => isTracked(o) && needsLook(o), none: (o) => !isTracked(o) && (o?.versionCount ?? 0) > 0,
+}
+const SHOW_LABEL: readonly [Show, string][] = [['all', 'All'], ['look', 'Needs a look'], ['none', 'No website']]
 
 type Checked = { id: string; status: CheckStatus | null }
 
@@ -35,7 +38,7 @@ function summaryOf(checked: readonly Checked[], overview: ReadonlyMap<string, Gu
   return `${found.length} ${found.length === 1 ? 'website' : 'websites'} checked: ${facts.join(', ')}.`
 }
 
-/** The websites an admin added, each with the guideline it is for. */
+/** The websites an admin added, each with the guideline it is for, and the guidelines that have versions but no website. */
 export default function WebsitesPage() {
   const all = useStore((s) => s.guidelines)
   const isLoadingLibrary = useStore((s) => s.loading)
@@ -54,8 +57,9 @@ export default function WebsitesPage() {
 
   const hasNoLibrary = guidelines.length === 0 && !isLoadingLibrary && libraryError !== null
   const problem = error ?? (hasNoLibrary ? `The guidelines could not be loaded: ${libraryError}` : null)
-  const tracked = guidelines.filter((g) => overview?.get(g.id)?.tracked)
-  const untracked = guidelines.filter((g) => !overview?.get(g.id)?.tracked)
+  const tracked = guidelines.filter((g) => isTracked(overview?.get(g.id)))
+  const untracked = guidelines.filter((g) => !isTracked(overview?.get(g.id)))
+  const passing = (which: Show) => guidelines.filter((g) => PASSES[which](overview?.get(g.id)))
 
   /** One after another, to go easy on the websites. Stops when the page is left. */
   async function check(list: readonly Named[]) {
@@ -89,7 +93,7 @@ export default function WebsitesPage() {
       <div className="flex flex-wrap items-start justify-between gap-4 mt-2 mb-6">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Websites</h1>
-          <p className="text-slate-500 text-sm mt-1 max-w-2xl">The websites that are tracked, the guideline each is for, and how the last check went. Any website can be added: a page, or a PDF.</p>
+          <p className="text-slate-500 text-sm mt-1 max-w-2xl">The websites that are tracked, the guideline each is for, and how the last check went. Any website can be added: a page, or a PDF. A guideline without a website keeps its versions by upload.</p>
         </div>
         {isAdmin && overview && (
           <div className="flex flex-wrap gap-2">
@@ -109,17 +113,17 @@ export default function WebsitesPage() {
         {said && <p role="status" className="text-sm text-slate-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2.5 break-words">{typeof said === 'string' ? said : summaryOf(said, overview)}</p>}
         {!overview && !error && <div className={`${CARD} h-64 animate-pulse`} aria-label="Loading" />}
         {overview && !hasNoLibrary && (
-          <section aria-label="Tracked websites" className={CARD}>
+          <section aria-label={show === 'none' ? 'Guidelines without a website' : 'Tracked websites'} className={CARD}>
             <div role="group" aria-label="Which websites" className="flex flex-wrap gap-1.5 px-5 md:px-6 py-3.5 border-b border-slate-100">
               {SHOW_LABEL.map(([key, label]) => (
                 <button key={key} type="button" aria-pressed={show === key} onClick={() => setShow(key)}
                   className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${FOCUS} ${show === key ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
-                  {label} <span className="tabular-nums">{tracked.filter((g) => PASSES[key](overview.get(g.id))).length}</span>
+                  {label} <span className="tabular-nums">{passing(key).length}</span>
                 </button>
               ))}
             </div>
-            <List guidelines={tracked.filter((g) => PASSES[show](overview.get(g.id)))} isLoading={isLoadingLibrary && guidelines.length === 0}
-              empty={tracked.length > 0 ? 'No website here.' : <Empty onAdd={isAdmin ? () => setDialog('add') : null} />}>
+            <List guidelines={passing(show)} isLoading={isLoadingLibrary && guidelines.length === 0}
+              empty={show === 'none' ? 'Every guideline with a saved version has a website.' : tracked.length > 0 ? 'No website here.' : <Empty onAdd={isAdmin ? () => setDialog('add') : null} />}>
               {(g) => (
                 <WebsiteRow key={g.id} guideline={g} overview={overview.get(g.id)}
                   actions={isAdmin ? {

@@ -102,6 +102,8 @@ export interface Tracker {
   previewNew(name: string, url: string): Promise<Preview>
   /** Makes a new, empty library guideline once its address works, and tracks that address. */
   trackNew(name: string, request: TrackRequest, userId: string): Promise<{ guidelineId: string; check: GuidelineCheck }>
+  /** Makes a new, empty library guideline with an uploaded PDF as its version 1. No website is tracked. */
+  createFromUpload(name: string, request: Pick<UploadRequest, 'bytes' | 'fileName' | 'label'>, userId: string): Promise<{ guidelineId: string; version: GuidelineVersion }>
   /** Counts from the last check. Refused while a check runs, which would write its own next time. */
   setFrequency(guidelineId: string, frequency: Frequency): Promise<void>
   untrack(guidelineId: string): Promise<void>
@@ -139,7 +141,8 @@ export interface TrackerDeps {
 
 /** The library's own way to make an empty guideline, and to take it away again. */
 export interface GuidelineLibrary {
-  create(input: { name: string; url: string; userId: string | null }): Promise<string>
+  /** `url` is null for a guideline made from an uploaded PDF. */
+  create(input: { name: string; url: string | null; userId: string | null }): Promise<string>
   remove(guidelineId: string): Promise<void>
 }
 
@@ -333,6 +336,28 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       console.error(`[guideline-tracking] The new guideline ${guidelineId} could not be removed again:`, err instanceof Error ? err.message : err)
     }
   }
+
+  /** The name as it is saved. Refused when a guideline in the library has it already. */
+  async function freeName(name: string): Promise<string> {
+    const cleaned = cleanName(name)
+    const taken = (await repo.listGuidelines()).find((g) => nameKey(g.guidelineName) === nameKey(cleaned))
+    if (taken) throw new TrackingError(409, `A guideline called "${taken.guidelineName}" is already in the library.`)
+    return cleaned
+  }
+
+  /** Makes a library guideline and saves its first version. Takes the guideline away again when that fails. */
+  async function makeWith<T>(input: Parameters<GuidelineLibrary['create']>[0], made: GuidelineLibrary, save: (guidelineId: string) => Promise<T>): Promise<{ guidelineId: string; saved: T }> {
+    const guidelineId = await made.create(input)
+    try {
+      return { guidelineId, saved: await alone(guidelineId, () => save(guidelineId)) }
+    } catch (err) {
+      await undoNew(made, guidelineId)
+      throw err
+    }
+  }
+
+  const addUpload = (guidelineId: string, document: ReadDocument, { fileName, label, placement = 'newest' }: UploadRequest, userId: string | null) =>
+    add({ ...document, guidelineId, origin: 'upload', sourceUrl: null, fileName, label, createdBy: userId, reviewed: true, placement })
 
   async function guidelineOf(guidelineId: string) {
     const guideline = await repo.getGuideline(guidelineId)
@@ -574,18 +599,20 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
 
     async trackNew(name, request, userId) {
       if (!library) throw new TrackingError(503, 'Guidelines cannot be created here.')
-      const cleaned = cleanName(name)
-      const taken = (await repo.listGuidelines()).find((g) => nameKey(g.guidelineName) === nameKey(cleaned))
-      if (taken) throw new TrackingError(409, `A guideline called "${taken.guidelineName}" is already in the library.`)
+      const cleaned = await freeName(name)
       // Visited before the guideline is made, so that an address that does not work leaves nothing behind.
       const visited = await visit(request)
-      const guidelineId = await library.create({ name: cleaned, url: request.url, userId })
-      try {
-        return { guidelineId, check: await alone(guidelineId, () => saveTracking(guidelineId, request, visited, userId)) }
-      } catch (err) {
-        await undoNew(library, guidelineId)
-        throw err
-      }
+      const { guidelineId, saved } = await makeWith({ name: cleaned, url: request.url, userId }, library, (id) => saveTracking(id, request, visited, userId))
+      return { guidelineId, check: saved }
+    },
+
+    async createFromUpload(name, request, userId) {
+      if (!library) throw new TrackingError(503, 'Guidelines cannot be created here.')
+      const cleaned = await freeName(name)
+      // Read before the guideline is made, so that a file that is no PDF leaves nothing behind.
+      const document = await shelf.read(request.bytes)
+      const { guidelineId, saved } = await makeWith({ name: cleaned, url: null, userId }, library, (id) => addUpload(id, document, request, userId))
+      return { guidelineId, version: saved }
     },
 
     async setFrequency(guidelineId, frequency) {
@@ -659,17 +686,7 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
         const document = await shelf.read(request.bytes)
         await assertNotSaved(guidelineId, document.textHash)
         if (!request.anyway) await assertAlike(guidelineId, document, request.placement ?? 'newest')
-        return add({
-          ...document,
-          guidelineId,
-          origin: 'upload',
-          sourceUrl: null,
-          fileName: request.fileName,
-          label: request.label,
-          createdBy: userId,
-          reviewed: true,
-          placement: request.placement ?? 'newest',
-        })
+        return addUpload(guidelineId, document, request, userId)
       })
     },
 

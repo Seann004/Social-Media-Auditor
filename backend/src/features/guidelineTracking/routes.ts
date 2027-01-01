@@ -35,17 +35,24 @@ const trackBody = z
   })
   .refine((b) => b.mode !== 'link' || b.documentUrl !== undefined, 'Choose which document on the page to track.')
 const uploadQuery = z.object({
-  fileName: z.string().trim().min(1, 'The file has no name.').max(300, 'The file name is too long.'),
+  fileName: z.string('The file has no name.').trim().min(1, 'The file has no name.').max(300, 'The file name is too long.'),
   label: label.optional(),
   placement: z.enum(['newest', 'oldest']).default('newest'),
   anyway: z.literal('true').optional(),
   madeChecklist: z.literal('true').optional(),
 })
+const newUploadQuery = uploadQuery.pick({ fileName: true, label: true }).extend({ name: guidelineName })
 const editBody = z.object({ label: label.optional(), reviewed: z.boolean().optional() })
 
 const shownState = ({ source, versions, checks }: TrackingState) => {
   const { knownUrls: _known, createdBy: _by, ...shown } = source ?? { knownUrls: [], createdBy: null }
   return { source: source ? shown : null, versions: versions.map(shownVersion), checks }
+}
+
+const pdfBody = express.raw({ type: 'application/pdf', limit: MAX_DOCUMENT_BYTES })
+function pdfOf(body: unknown): Buffer {
+  if (!Buffer.isBuffer(body) || body.length === 0) throw new TrackingError(400, 'Choose a PDF file to upload.')
+  return body
 }
 
 /** Admins set tracking up and change versions. Head auditors read the history and compare. */
@@ -81,6 +88,13 @@ export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersi
     res.status(201).json({ guidelineId, check, state: await stateOf(guidelineId) })
   }))
 
+  // A guideline whose website cannot be checked: it is made from its PDF, and no website is tracked.
+  router.post('/guideline-tracking/guidelines/from-pdf', admin, pdfBody, handle(async (req, res) => {
+    const { name, fileName, label: versionName } = parse(newUploadQuery, req.query)
+    const { guidelineId, version } = await tracker.createFromUpload(name, { bytes: pdfOf(req.body), fileName, label: versionName ?? null }, req.user!.userId)
+    res.status(201).json({ guidelineId, version: shownVersion(version), state: await stateOf(guidelineId) })
+  }))
+
   router.get(`${base}/tracking`, reader, handle(async (req, res) => {
     res.json(await stateOf(req.params.guidelineId))
   }))
@@ -111,11 +125,10 @@ export function createTrackingRouter(tracker: Tracker, versions?: ChecklistVersi
     res.json({ check, state: await stateOf(guidelineId) })
   }))
 
-  router.post(`${base}/versions`, admin, express.raw({ type: 'application/pdf', limit: MAX_DOCUMENT_BYTES }), handle(async (req, res) => {
+  router.post(`${base}/versions`, admin, pdfBody, handle(async (req, res) => {
     const { guidelineId } = req.params
     const { fileName, label: name, placement, anyway, madeChecklist } = parse(uploadQuery, req.query)
-    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new TrackingError(400, 'Choose a PDF file to upload.')
-    const version = await tracker.upload(guidelineId, { bytes: req.body, fileName, label: name ?? null, placement, anyway: anyway === 'true' }, req.user!.userId)
+    const version = await tracker.upload(guidelineId, { bytes: pdfOf(req.body), fileName, label: name ?? null, placement, anyway: anyway === 'true' }, req.user!.userId)
     if (madeChecklist) await versions?.setMadeFrom(guidelineId, version.id)
     res.status(201).json({ version: shownVersion(version), state: await stateOf(guidelineId) })
   }))

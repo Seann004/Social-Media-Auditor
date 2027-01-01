@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
-import { Link } from 'react-router-dom'
 import { HandPalmIcon } from '@phosphor-icons/react'
 import Button, { buttonClasses } from '../../../components/ui/Button'
 import type { BlockedBy } from '../types'
+import UploadInstead, { type UploadWay } from './UploadInstead'
 
 export interface Rejection {
   problem: BlockedBy
@@ -13,15 +13,14 @@ export interface Rejection {
 interface RejectedWebsiteProps extends Rejection {
   /** Another website is tracked already, and stays. */
   isChange: boolean
-  /** Null for a guideline that does not exist yet: the Generator makes one from a PDF. */
-  uploadTo: string | null
+  upload: UploadWay
   onRetry: () => void
   /** The link leads to another page or dialog. */
   onLeave: () => void
 }
 
 /** Why a website was not added: its first check did not work, so later checks would not either. */
-export default function RejectedWebsite({ problem, reason, isChange, uploadTo, onRetry, onLeave }: RejectedWebsiteProps) {
+export default function RejectedWebsite({ problem, reason, isChange, upload, onRetry, onLeave }: RejectedWebsiteProps) {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     box.current?.scrollIntoView({ block: 'nearest' })
@@ -35,11 +34,10 @@ export default function RejectedWebsite({ problem, reason, isChange, uploadTo, o
         <p>
           {problem === 'refused' ? 'The app cannot check this website by itself.' : 'The website may be down for a while. Try again later.'}
           {isChange && ' The website that is tracked now stays.'}
-          {uploadTo === null && ' You can also make the guideline from its PDF in the Generator.'}
         </p>
         <div className="flex flex-wrap gap-2 pt-1">
           {problem === 'unreachable' && <Button size="xs" onClick={onRetry}>Try again</Button>}
-          <Link to={uploadTo ?? '/generator'} onClick={onLeave} className={buttonClasses('secondary', 'xs')}>{uploadTo ? 'Upload the PDF instead' : 'Open the Generator'}</Link>
+          <UploadInstead way={upload} onLeave={onLeave} className={buttonClasses('secondary', 'xs')}>Upload the PDF instead</UploadInstead>
         </div>
       </div>
     </div>

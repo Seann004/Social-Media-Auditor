@@ -256,6 +256,48 @@ describe('adding a website for a new guideline', () => {
     expect(made).toEqual([])
   })
 
+  describe('from an uploaded PDF, without a website', () => {
+    const fromPdf = (query: string, body: Buffer = V1, role: 'admin' | 'head_auditor' | 'auditor' = 'admin') =>
+      request(app).post(`/api/guideline-tracking/guidelines/from-pdf?${query}`).set('Authorization', bearer(role)).set('Content-Type', 'application/pdf').send(body)
+    const GOOD = 'name=New%20Code&fileName=code.pdf'
+
+    it('creates the guideline with the PDF as version 1', async () => {
+      const res = await fromPdf(`${GOOD}&label=2025%20edition`)
+      expect(res.status).toBe(201)
+      expect(res.body).toMatchObject({
+        guidelineId: '22222222-2222-4222-8222-222222222220', version: { versionNo: 1, label: '2025 edition', origin: 'upload', createdBy: 'admin-1' },
+        state: { source: null, versions: [{ versionNo: 1 }] },
+      })
+      expect(res.body.version).not.toHaveProperty('storagePath')
+      expect(made).toEqual(['New Code'])
+    })
+
+    it('lets only an admin do it', async () => {
+      expect((await request(app).post(`/api/guideline-tracking/guidelines/from-pdf?${GOOD}`).set('Content-Type', 'application/pdf').send(V1)).status).toBe(401)
+      for (const role of ['head_auditor', 'auditor'] as const) expect((await fromPdf(GOOD, V1, role)).status).toBe(403)
+      expect(made).toEqual([])
+    })
+
+    it.each([
+      ['no name', 'fileName=code.pdf', V1, /Give the guideline a name/],
+      ['no file name', 'name=New%20Code', V1, /file/i],
+      ['no file', GOOD, Buffer.alloc(0), /Choose a PDF file/],
+      ['a file that is no PDF', GOOD, Buffer.from('not a pdf'), /not a PDF/],
+    ])('refuses %s', async (_, query, body, reason) => {
+      const res = await fromPdf(query, body)
+      expect(res.status).toBeGreaterThanOrEqual(400)
+      expect(res.status).toBeLessThan(500)
+      expect(res.body.error).toMatch(reason)
+      expect(made).toEqual([])
+    })
+
+    it('refuses a file over the limit', async () => {
+      const res = await fromPdf(GOOD, Buffer.alloc(31 * 1024 * 1024, 1))
+      expect([res.status, made]).toEqual([413, []])
+      expect(res.body.error).toMatch(/30 MB/)
+    })
+  })
+
   it('refuses a name that is already used', async () => {
     const res = await create({ ...NEW, name: ' code ' })
     expect(res.status).toBe(409)

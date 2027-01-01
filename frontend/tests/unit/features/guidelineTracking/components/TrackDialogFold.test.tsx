@@ -16,7 +16,7 @@ const page = (documents: DocumentLink[], suggestedUrl: string | null): Preview =
 async function openWith(preview: Preview, source: GuidelineSource | null = null) {
   const onTrack = vi.fn().mockResolvedValue(undefined)
   const user = userEvent.setup()
-  render(<TrackDialog onOpen={vi.fn().mockResolvedValue(preview)} source={source} uploadTo={null} onTrack={onTrack} onClose={vi.fn()} />)
+  render(<TrackDialog onOpen={vi.fn().mockResolvedValue(preview)} source={source} upload={null} onTrack={onTrack} onClose={vi.fn()} />)
   const dialog = screen.getByRole('dialog')
   const field = within(dialog).getByLabelText('Web address')
   await user.clear(field)

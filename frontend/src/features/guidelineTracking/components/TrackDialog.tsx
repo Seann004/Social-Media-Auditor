@@ -6,7 +6,8 @@ import type { Frequency, GuidelineSource, KnownSource, Preview, TrackRequest } f
 import Dialog, { ErrorNote } from './Dialog'
 import Findings, { firstChoice, targetOf, type Reachable } from './Findings'
 import RejectedWebsite, { type Rejection } from './RejectedWebsite'
-import { FIELD, LABEL } from './styles'
+import { FIELD, FOCUS, LABEL } from './styles'
+import UploadInstead, { type UploadWay } from './UploadInstead'
 
 interface TrackDialogProps {
   /** Opens the address, to show what is there before anything is saved. */
@@ -17,8 +18,8 @@ interface TrackDialogProps {
   source: GuidelineSource | null
   /** Where the regulator publishes it, when this app knows. */
   suggested?: KnownSource
-  /** Where the PDF can be uploaded when the website keeps the app out. Null for a guideline that does not exist yet. */
-  uploadTo: string | null
+  /** How the PDF is uploaded when there is no website to check, or it keeps the app out. */
+  upload: UploadWay
   onTrack: (request: TrackRequest) => Promise<void>
   onClose: () => void
 }
@@ -34,7 +35,7 @@ const fullAddress = (typed: string): string => {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `https://${address}`
 }
 
-export default function TrackDialog({ onOpen, guidelineName, source, suggested, uploadTo, onTrack, onClose }: TrackDialogProps) {
+export default function TrackDialog({ onOpen, guidelineName, source, suggested, upload, onTrack, onClose }: TrackDialogProps) {
   const formId = useId()
   const [address, setAddress] = useState(source?.url ?? suggested?.url ?? '')
   const [frequency, setFrequency] = useState<Frequency>(source?.frequency ?? 'weekly')
@@ -151,6 +152,12 @@ export default function TrackDialog({ onOpen, guidelineName, source, suggested, 
             <p className="text-2xs text-slate-500 mt-1.5">The regulator's page for this guideline works best: when a new edition gets a new file, the page still leads to it.</p>
           )}
         </div>
+        {!source && !found && !rejection && (
+          <p className="text-xs text-slate-600">
+            No website to check?{' '}
+            <UploadInstead way={upload} onLeave={onClose} className={`font-semibold text-blue-600 hover:text-blue-700 rounded-sm ${FOCUS}`}>Skip, and upload the PDF</UploadInstead>
+          </p>
+        )}
         {found && <Findings formId={formId} preview={found.preview} choice={choice} onChoose={setChoice} disabled={busy !== null} />}
         {found && (
           <div>
@@ -160,7 +167,7 @@ export default function TrackDialog({ onOpen, guidelineName, source, suggested, 
             </select>
           </div>
         )}
-        {rejection && <RejectedWebsite {...rejection} isChange={source !== null} uploadTo={uploadTo} onRetry={openAddress} onLeave={onClose} />}
+        {rejection && <RejectedWebsite {...rejection} isChange={source !== null} upload={upload} onRetry={openAddress} onLeave={onClose} />}
         {error && <ErrorNote>{error}</ErrorNote>}
       </form>
     </Dialog>
