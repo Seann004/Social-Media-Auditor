@@ -89,6 +89,12 @@ describe('GET /api/projects/:id/auditor-results', () => {
     expect(auditors[0].kappa).toBe(auditors[1].kappa)
   })
 
+  it('leaves out the head auditor, who is a member of their own project', async () => {
+    tables.Project_Member.push({ projectId: P, userId: U.head })
+    const { auditors } = await results(as.head)
+    expect(auditors.map((a: { userId: string }) => a.userId)).toEqual([U.aud, U.aud2])
+  })
+
   it('has no score or agreement where there is nothing to work with', async () => {
     divide({ [U.aud]: [PI1], [U.aud2]: [PI2] })
     gave(U.aud, 'needs_review', PI1)

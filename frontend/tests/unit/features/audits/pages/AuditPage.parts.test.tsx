@@ -31,6 +31,7 @@ vi.mock('../../../../../src/features/evidence/api', async (orig) => ({
   getSuggestions: vi.fn(async () => ({ run: null, suggestions: [], decisions: [] })),
   getSources: vi.fn(async () => ({ source: null, permission: null })),
 }))
+vi.mock('../../../../../src/features/auditorResults/api', () => ({ fetchAuditorResults: vi.fn(async () => ({ auditors: [], filledByAi: 0 })) }))
 vi.mock('../../../../../src/features/assignments/api', () => ({ fetchWork: vi.fn(), previewWork: vi.fn(), saveWork: vi.fn() }))
 
 // The store first: lib/db imports the store, so loading the store first gives it the mocked lib/db.
@@ -198,4 +199,25 @@ describe('the head auditor of a divided project', () => {
     await screen.findByRole('button', { name: 'Assign work' })
     expect(rowOf('Item one').queryByText(/Mei/)).toBeNull()
   })
+
+  it('sees who gave a single answer, and who added a picture', async () => {
+    fetchWork.mockResolvedValue(headWork())
+    vi.mocked(db.fetchEvidenceForItems).mockResolvedValueOnce([{ itemId: 'i1', userId: 'mei', images: [{ url: 'https://x/a.png', name: 'shot' }] }])
+    open({ as: 'h', rows: [answer('i1', 'ali', 'compliant')] })
+    expect(await rowOf('Item one').findByText('Ali: Yes')).toBeInTheDocument()
+    expect(await rowOf('Item one').findByText('Added by Mei')).toBeInTheDocument()
+  })
+
+  it('has a Results tab, which an auditor never has', async () => {
+    fetchWork.mockResolvedValue(headWork())
+    open({ as: 'h' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Results' }))
+    expect(await screen.findByText('No auditors on this project yet')).toBeInTheDocument()
+  })
+})
+
+it('an auditor has no Results tab', async () => {
+  open()
+  await screen.findByRole('button', { name: 'Submit my part' })
+  expect(screen.queryByRole('button', { name: 'Results' })).toBeNull()
 })

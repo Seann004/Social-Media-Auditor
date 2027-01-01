@@ -27,6 +27,7 @@ import {
   PlusIcon as Plus,
   LinkSimpleIcon as LinkSimple,
   UsersThreeIcon as UsersThree,
+  ChartBarIcon as ChartBar,
 } from '@phosphor-icons/react'
 import { useStore, calcScore, reconcileResponse, answerFor, standingStatus } from '../../../store/useStore'
 import { useProjectData } from '../../../hooks/useProjectData'
@@ -70,6 +71,7 @@ import AssignWorkTab from '../../assignments/components/AssignWorkTab'
 import PartStatus from '../../assignments/components/PartStatus'
 import WaitingFor from '../../assignments/components/WaitingFor'
 import SendBackChoice from '../../assignments/components/SendBackChoice'
+import ResultsTab from '../../auditorResults/components/ResultsTab'
 
 const SEVERITY_OPTIONS: { value: Severity; label: string }[] = [
   { value: 'critical', label: 'Critical' },
@@ -292,7 +294,7 @@ function AuditPageContent() {
     }
   }, [categories, selectedCategory])
 
-  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'guidelines' | 'scope'>('checklist')
+  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'results' | 'guidelines' | 'scope'>('checklist')
   const [showAddItemModal, setShowAddItemModal] = useState(false)
   const [newItemText, setNewItemText] = useState('')
   const [newItemSeverity, setNewItemSeverity] = useState<Severity>('minor')
@@ -1678,11 +1680,16 @@ helpText: newItemHelp.trim() || undefined,
           {[
             { key: 'checklist', label: 'Checklist', icon: ListChecks },
             ...(headWork || assignments.error ? [{ key: 'assign', label: 'Assign work', icon: UsersThree }] : []),
+            ...(headWork ? [{ key: 'results', label: 'Results', icon: ChartBar }] : []),
             { key: 'guidelines', label: 'Guidelines', icon: BookOpen },
             { key: 'scope', label: 'Scope / Features', icon: ListChecks },
           ].map(({ key, label, icon: Icon }) => (
             <button key={key} type="button"
-              onClick={() => setActiveTab(key as typeof activeTab)}
+              onClick={() => {
+                // Auditors may have answered since the page was opened.
+                if (key === 'results' && activeTab !== 'results') reload()
+                setActiveTab(key as typeof activeTab)
+              }}
               aria-current={activeTab === key ? 'true' : undefined}
               className={[
                 'flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0',
@@ -1700,6 +1707,11 @@ helpText: newItemHelp.trim() || undefined,
       {isHeadAuditor && activeTab === 'assign' && (
         <AssignWorkTab assignments={assignments} auditors={auditors.filter((u) => u.role === 'auditor')} guidelines={projectGuidelines}
           onAddAuditor={() => setShowManageAuditors(true)} onOpenGuidelines={() => setActiveTab('guidelines')} onSaved={reloadData} />
+      )}
+
+      {activeTab === 'results' && headWork && (
+        <ResultsTab projectId={project.id} items={checklistItems} answers={allResponses} finalAnswers={resolutions} divided={headWork.divided}
+          assignments={headWork.assignments} guidelines={projectGuidelines} onViewPicture={setLightbox} />
       )}
 
       {isHeadAuditor && activeTab === 'guidelines' && (
@@ -2263,7 +2275,7 @@ helpText: newItemHelp.trim() || undefined,
                                     ].filter(Boolean).join(' · ')}
                                   </p>
                                 )}
-                                {raters.length > 1 && (
+                                {(raters.length > 1 || (isHeadAuditor && raters.length === 1)) && (
                                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                                     {raters.map((r) => {
                                       const rUser = users.find((u) => u.id === r.auditorId)
@@ -2639,7 +2651,8 @@ helpText: newItemHelp.trim() || undefined,
                               )}
                               <div className="flex flex-wrap gap-2">
                                 {evidence[ci.id].map((img, idx) => (
-                                  <div key={`${img.auditorId}_${idx}`} className="relative group w-20 h-20 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0">
+                                  <div key={`${img.auditorId}_${idx}`} className="w-20 shrink-0">
+                                  <div className="relative group w-20 h-20 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0">
                                     <button
                                       type="button"
                                       onClick={() => setLightbox(img)}
@@ -2660,6 +2673,12 @@ helpText: newItemHelp.trim() || undefined,
                                       </button>
                                     )}
                                     <p className="absolute bottom-0 left-0 right-0 text-2xs text-white bg-black/50 px-1 py-0.5 truncate pointer-events-none">{img.name}</p>
+                                  </div>
+                                  {isHeadAuditor && (
+                                    <p className="mt-1 text-2xs text-slate-500 break-words">
+                                      {img.auditorId === project.headAuditorId ? 'Added by the AI' : `Added by ${users.find((u) => u.id === img.auditorId)?.name ?? 'an auditor'}`}
+                                    </p>
+                                  )}
                                   </div>
                                 ))}
                                 {isAuditor && !answersLocked && (

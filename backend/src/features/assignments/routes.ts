@@ -67,7 +67,8 @@ async function weigh(projectId: string, body: unknown): Promise<{ revision: numb
   const [items, answers, settled, members] = await Promise.all([store.items(projectId), store.answers(projectId), store.settled(projectId), store.members(projectId)])
   const known = new Set(items.map((i) => i.itemId))
   if ([...change.assignments.map((a) => a.itemId), ...change.off, ...change.on].some((id) => !known.has(id))) throw WORK_ERRORS.unknownItem()
-  const onProject = new Set(members)
+  // The head auditor is a member of their own project, and does none of its items.
+  const onProject = new Set(members.filter((userId) => userId !== work.headAuditorId))
   if (change.assignments.some((a) => !onProject.has(a.userId))) throw WORK_ERRORS.unknownAuditor()
   return { revision, change, effects: planAssignmentChange({ work, items, answers, settled }, change) }
 }
@@ -100,9 +101,13 @@ export function createAssignmentsRouter(): Router {
 
   router.get('/projects/:id/auditor-results', ...headOnly, handle(async (req, res) => {
     const projectId = String(req.params.id)
-    const [work, submissionStatus, items, rows, members] = await Promise.all([
+    const [work, submissionStatus, items, allRows, everyone] = await Promise.all([
       store.load(projectId), store.submissionStatus(projectId), store.items(projectId), fetchAuditResults(projectId), store.members(projectId),
     ])
+    // The head auditor is a member too, and is not an auditor of it. Answers the AI filled in are stored under them.
+    const head = req.user!.userId
+    const members = everyone.filter((userId) => userId !== head)
+    const rows = allRows.filter((r) => r.filledByAi || r.userId !== head)
     const names = await fetchUserNames([...new Set([...members, ...rows.map((r) => r.userId)])])
     const on = new Set(items.filter((i) => i.on).map((i) => i.itemId))
     res.json({

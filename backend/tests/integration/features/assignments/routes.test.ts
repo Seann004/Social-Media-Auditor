@@ -114,6 +114,13 @@ describe('PUT /api/projects/:id/work', () => {
     expect(tables.Item_Assignment).toEqual([])
   })
 
+  it('refuses to give work to the head auditor, who is a member of their own project', async () => {
+    tables.Project_Member.push({ projectId: P, userId: U.head })
+    const res = await save(as.head, body({ assignments: gives(U.head, PI1) }))
+    expect(res.status).toBe(400)
+    expect(tables.Item_Assignment).toEqual([])
+  })
+
   it('switches one item off and on again, and its answer comes back', async () => {
     tables.Audit_Result = [answer(P, PI1, U.aud, 'compliant')]
     await save(as.head, body({ off: [PI1] }))
