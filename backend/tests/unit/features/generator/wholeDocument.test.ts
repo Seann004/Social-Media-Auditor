@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getAiUsage, resetAiUsage } from '../../../../src/lib/aiUsage.js'
 import { extractWholeDocument, WholeDocumentError } from '../../../../src/features/generator/wholeDocument.js'
 import { FACT_DEFINITIONS } from '../../../../src/features/generator/definition.js'
+import type { RunProgress } from '../../../../src/features/generator/progress.js'
 import { errorReply, startFakeClaude, streamReply, type FakeClaude } from '../../../helpers/fakeClaudeStream.js'
 
 /** The one Claude request for a whole document, against a fake Messages endpoint on this machine. Nothing is paid for. */
@@ -226,6 +227,14 @@ describe('the run as a whole', () => {
     expect(JSON.stringify(fake.bodies[2].system)).not.toContain('requirementId')
     expect(result.answeredBy).toBe('claude-sonnet-5')
   })
+  it('reports writing the checks, then reviewing them, as its last two steps', async () => {
+    fake.queue(...twoStep([item()]), streamReply('{"changes":[]}'))
+    const reports: RunProgress[] = []
+    await extractWholeDocument({ apiKey: KEY, text: DOC, onProgress: (p) => reports.push(p) }, { baseURL: fake.baseURL, maxRetries: 0 })
+    expect(reports.map((r) => r.step)).toEqual(['reading', 'reading', 'writing', 'reviewing'])
+    expect(reports.slice(-2).every((r) => r.inParts === false && r.partsDone === 1 && r.partsTotal === 1)).toBe(true)
+  })
+
   it('reads a long document in parts, then writes and reviews the checks from the joined list', async () => {
     const section = (label: string) => `${label} begins here with its own rules.\n\n${`${label} must protect children. `.repeat(1200)}`
     const long = `${section('Section A')}\n\n${section('Section B')}`

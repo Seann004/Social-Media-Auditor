@@ -21,6 +21,7 @@ import { WholeDocumentError } from './failure.js'
 import { inOrder } from './inOrder.js'
 import { mergeDuplicates } from './merge.js'
 import { locateSections, splitBySize, splitIntoParts, type Part, type SectionStart } from './parts.js'
+import { progressReporter, type OnProgress } from './progress.js'
 import { sendStep } from './send.js'
 
 export interface Requirement {
@@ -125,6 +126,7 @@ interface StepInput {
   text: string
   model: string
   signal?: AbortSignal
+  onProgress?: OnProgress
 }
 
 interface Tokens {
@@ -164,8 +166,9 @@ async function findSections(input: StepInput, deps: ClaudeCallDeps): Promise<{ s
 }
 
 /** The parts step one reads: the whole text when it fits in one, else cut at its sections or, failing that, by size. */
-async function partsOf(input: StepInput, deps: ClaudeCallDeps): Promise<{ parts: Part[] } & Tokens> {
+async function partsOf(input: StepInput, deps: ClaudeCallDeps, report: ReturnType<typeof progressReporter>): Promise<{ parts: Part[] } & Tokens> {
   if (input.text.length <= PART_MAX_CHARS) return { parts: [{ text: input.text, section: '' }], inputTokens: 0, outputTokens: 0 }
+  report('sections', { partsDone: 0, partsTotal: 0, inParts: true })
   const found = await findSections(input, deps)
   const located = locateSections(input.text, found.starts)
   const parts = located.length >= 2 ? splitIntoParts(input.text, located, PART_MAX_CHARS) : splitBySize(input.text, PART_MAX_CHARS)
@@ -179,7 +182,11 @@ function partLine(index: number, count: number, section: string): string {
 }
 
 export async function listRequirements(input: StepInput, deps: ClaudeCallDeps = {}): Promise<RequirementsResult> {
-  const { parts, ...sectionTokens } = await partsOf(input, deps)
+  const report = progressReporter(input.onProgress)
+  const { parts, ...sectionTokens } = await partsOf(input, deps, report)
+  const inParts = parts.length > 1
+  let partsDone = 0
+  report('reading', { partsDone, partsTotal: parts.length, inParts })
   const replies = await inOrder(parts, PART_CONCURRENCY, async (part, index) => {
     const reply = await sendStep(
       {
@@ -194,11 +201,15 @@ export async function listRequirements(input: StepInput, deps: ClaudeCallDeps = 
       },
       deps,
     )
-    return { ...readEntries(parseJsonReply(reply.text)), reply }
+    const read = { ...readEntries(parseJsonReply(reply.text)), reply }
+    partsDone += 1
+    report('reading', { partsDone, partsTotal: parts.length, inParts })
+    return read
   })
   const joined = numbered(replies.flatMap((r) => r.entries))
+  if (inParts) report('merging', { partsDone, partsTotal: parts.length, inParts })
   const merge =
-    parts.length > 1
+    inParts
       ? await mergeDuplicates({ apiKey: input.apiKey, model: input.model, requirements: joined, ...signalOf(input) }, deps)
       : { requirements: joined, merged: 0, inputTokens: 0, outputTokens: 0 }
   return {
