@@ -36,6 +36,7 @@ import {
   fetchSimilarItems, fillInSameRequirementItems, fetchAnswerSuggestions, acceptAnswerSuggestions, dismissAnswerSuggestion, type AnswerSuggestion, type AcceptedAnswer,
 } from '../../../lib/db'
 import type { ChecklistItemStatus, Severity, ChecklistItem, ProjectScore, AuditResponse } from '../../../types'
+import NamedFindings from '../components/NamedFindings'
 import StatusBadge from '../components/StatusBadge'
 import { formatAnswerOptions } from '../answerOptions'
 import { evidenceLabel } from '../../guidelines/evidenceSource'
@@ -178,8 +179,9 @@ function AuditPageContent() {
   const assignments = useAssignments(isAuditor || isHeadAuditor ? id : undefined, auditorIds)
   const { work } = assignments
   const headWork = isHeadAuditor && isHeadWork(work) ? work : null
-  /** The auditor's own part of a divided project. Null: everyone does everything. */
-  const ownPart = isAuditor && isAuditorWork(work) && work.divided ? work : null
+  const isApproved = project?.submissionStatus === 'approved'
+  /** The auditor's own part of a divided project. Null: everyone does everything, or it is approved and everyone sees all of it. */
+  const ownPart = isAuditor && isAuditorWork(work) && work.divided && !isApproved ? work : null
   const parts = headWork?.divided ? partsLeft(headWork) : null
   function reload() {
     reloadData()
@@ -191,9 +193,11 @@ function AuditPageContent() {
   const hasAppAnswers = [...aiEvidence.suggestionsByItem.values()].some((s) => s.source === 'app')
   const itemPlaces = useItemPlaces(id ?? '', { enabled: hasAppAnswers })
 
+  const isPart = ownPart !== null
   const projectGuidelines = useMemo(
-    () => guidelines.filter((g) => project?.guidelineIds.includes(g.id)),
-    [guidelines, project],
+    // An auditor's own part may leave out whole guidelines.
+    () => guidelines.filter((g) => project?.guidelineIds.includes(g.id) && (!isPart || checklistItems.some((ci) => ci.guidelineId === g.id))),
+    [guidelines, project, isPart, checklistItems],
   )
 
 
@@ -1326,7 +1330,7 @@ helpText: newItemHelp.trim() || undefined,
               <ScoreRing percentage={score.percentage} size={44} strokeWidth={4} showLabel={false} />
               <div>
                 <p className="font-sans text-sm font-semibold text-slate-800 tabular-nums leading-none">{formatPercent(score.percentage)}%</p>
-                <p className="text-2xs text-slate-400 mt-0.5">{ownPart && project.submissionStatus !== 'approved' ? 'Your part' : 'Compliance'}</p>
+                <p className="text-2xs text-slate-400 mt-0.5">{ownPart ? 'Your part' : 'Compliance'}</p>
               </div>
             </div>
             <div className="w-px h-8 bg-slate-200 hidden sm:block" />
@@ -2587,7 +2591,9 @@ helpText: newItemHelp.trim() || undefined,
                             </div>
                           )}
 
-                          {(isAuditor || isHeadAuditor) && groupStatus !== 'not_started' && (
+                          {raters.length > 1 && (isHeadAuditor || isApproved) ? (
+                            <NamedFindings answers={raters} nameOf={(auditorId) => users.find((u) => u.id === auditorId)?.name ?? 'Auditor'} />
+                          ) : (isAuditor || isHeadAuditor) && groupStatus !== 'not_started' && (
                             <div className="mt-5">
                               <div className="flex items-center justify-between gap-2 mb-1">
                                 <label htmlFor={`findings-${ci.id}`} className="block text-2xs font-semibold text-slate-400 uppercase tracking-widest">

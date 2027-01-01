@@ -34,7 +34,7 @@ export default function ResultsTab({ projectId, items, answers, finalAnswers, di
   const filled = results?.filledByAi ?? 0
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+    <div>
       <div className="px-4 md:px-8 py-6 md:py-8 w-full max-w-6xl">
         {opened ? (
           <AuditorDetail key={opened.userId} project={project} auditor={opened} guidelines={guidelines} finalAnswerOf={(itemId) => finalAnswers[`${projectId}__${itemId}`]}

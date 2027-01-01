@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { SpinnerIcon as Spinner, UserPlusIcon as UserPlus, WarningCircleIcon as WarningCircle } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import type { Guideline, User } from '../../../types'
@@ -66,7 +66,7 @@ export default function AssignWorkTab({ assignments, auditors, guidelines, onAdd
   const blocks = [...new Set(work.items.map((i) => i.guidelineId))].map((id) => ({ id, name: guidelines.find((g) => g.id === id)?.name ?? 'Guideline', items: work.items.filter((i) => i.guidelineId === id) }))
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+    <div>
       <div className="px-4 md:px-8 py-6 md:py-8 w-full max-w-6xl">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
           <div className="max-w-2xl">
@@ -93,11 +93,14 @@ export default function AssignWorkTab({ assignments, auditors, guidelines, onAdd
           <p className={`${EMPTY} text-sm text-slate-500`}>This project has no checklist yet. Add a guideline first.</p>
         ) : (
           <>
-            <div className="space-y-5 md:overflow-x-auto">
+            <div className="md:overflow-x-auto">
+              {/* Wide enough for a column for each auditor; a phone lists them under each section instead. */}
+              <div className="space-y-5 md:min-w-[var(--work-width)]" style={{ '--work-width': `${30 + auditors.length * 6}rem` } as CSSProperties}>
               {blocks.map((b) => <GuidelineBlock key={b.id} name={b.name} items={b.items} auditors={auditors} draft={draft} locked={Boolean(lockedBecause) || isSaving} onChange={change} />)}
+              </div>
             </div>
             {!lockedBecause && (
-              <div className="sticky bottom-0 mt-5 -mx-4 md:mx-0 px-4 py-3 flex flex-wrap items-center justify-end gap-3 bg-white border-t md:border border-slate-200 md:rounded-xl">
+              <div className="sticky bottom-0 z-10 mt-5 -mx-4 md:mx-0 px-4 py-3 flex flex-wrap items-center justify-end gap-3 bg-white border-t md:border border-slate-200 md:rounded-xl">
                 {saveError ? (
                   <div role="alert" className="flex flex-wrap items-center gap-2 mr-auto text-sm text-rose-600">
                     <WarningCircle size={15} weight="fill" className="shrink-0" /> {saveError}

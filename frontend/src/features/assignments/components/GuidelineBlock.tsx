@@ -26,7 +26,7 @@ export default function GuidelineBlock({ name, items, auditors, draft, locked, o
       <div className="flex items-end gap-4 px-4 md:px-6 py-3 border-b border-slate-200 bg-slate-50">
         <h3 id={headingId} className="flex-1 min-w-0 text-sm font-semibold text-slate-800">{name}</h3>
         <div className="hidden md:flex shrink-0" aria-hidden="true">
-          {auditors.map((a) => <span key={a.id} title={a.name} className="w-20 px-1 text-center text-xs font-medium text-slate-500 truncate">{a.name}</span>)}
+          {auditors.map((a) => <span key={a.id} title={a.name} className="w-24 px-1 text-center text-xs font-medium text-slate-500 line-clamp-2 break-words">{a.name}</span>)}
           <span className="w-36" />
         </div>
       </div>

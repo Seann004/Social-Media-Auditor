@@ -126,9 +126,28 @@ describe("an auditor's own part", () => {
     await waitFor(() => expect(screen.getAllByText(new RegExp(reason))).toHaveLength(2))
   })
 
+  it('leaves out a guideline in which nothing is assigned', async () => {
+    open({ rows: bothAnswered })
+    useStore.setState((state) => ({
+      projects: state.projects.map((p) => ({ ...p, guidelineIds: ['g1', 'g2'] })),
+      guidelines: [...state.guidelines, { ...state.guidelines[0], id: 'g2', name: 'Not theirs', shortName: 'Not theirs' }],
+    }))
+    await screen.findByRole('button', { name: 'Submit my part' })
+    await waitFor(() => expect(screen.queryByText('Not theirs')).toBeNull())
+  })
+
   it('calls the score the own part until approval', async () => {
     open({ rows: bothAnswered })
     expect(await screen.findByText('Your part')).toBeInTheDocument()
+  })
+
+  it("sees everyone's answers and findings after approval", async () => {
+    fetchWork.mockResolvedValue(auditorWork({ mySubmittedAt: '2027-01-02', waitingFor: [], sharedItemIds: ['i1'] }))
+    open({ submissionStatus: 'approved', rows: [answer('i1', 'ali', 'compliant', { findings: 'Found in settings' }), answer('i1', 'mei', 'compliant', { findings: 'Found under Family' })] })
+    const row = rowOf('Item one')
+    expect(await row.findByText('Mei: Yes')).toBeInTheDocument()
+    expect(row.getByText('Found under Family')).toBeInTheDocument()
+    expect(screen.queryByText('Your part')).toBeNull()
   })
 
   it('submits for everyone in a project that is not divided, as before', async () => {
@@ -181,6 +200,13 @@ describe('the head auditor of a divided project', () => {
     await userEvent.click(mei)
     await userEvent.click(screen.getByRole('button', { name: 'Reject' }))
     await waitFor(() => expect(db.reviewSubmission).toHaveBeenCalledWith('p1', false, '', ['mei']))
+  })
+
+  it('reads the findings of each auditor, with their name, where they disagree', async () => {
+    fetchWork.mockResolvedValue(headWork())
+    open({ as: 'h', rows: [answer('i1', 'ali', 'non_compliant', { findings: 'No link option' }), answer('i1', 'mei', 'compliant', { findings: 'Found under Family' })] })
+    const findings = within(await rowOf('Item one').findByRole('list', { name: 'Findings' }))
+    expect(findings.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['AliNo link option', 'MeiFound under Family'])
   })
 
   it('is asked to look again at a final answer, and sees the earlier one', async () => {
