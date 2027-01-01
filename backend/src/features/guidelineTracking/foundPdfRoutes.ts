@@ -6,7 +6,7 @@ import type { Tracker } from './tracker.js'
 
 const useBody = z.object({ as: z.enum(['newest', 'oldest'], 'Choose whether it is the new version or an earlier one.') })
 
-const shown = ({ textHash: _hash, guidelineId: _guideline, ...row }: FoundPdf) => row
+const shown = ({ textHash: _hash, guidelineId: _guideline, ...row }: FoundPdf & { isFollowed: boolean }) => row
 
 /** The PDFs that checks found: everyone who reads the history sees them, admins decide. */
 export function addFoundPdfRoutes(router: Router, tracker: Tracker, { reader, admin }: Record<'reader' | 'admin', RequestHandler[]>, stateOf: (guidelineId: string) => Promise<object>): void {

@@ -40,6 +40,8 @@ export interface FoundPdfs {
   hold(source: Followed, link: Link, document: ReadDocument, shares: Shares): Promise<{ isNew: boolean; row: Pick<FoundPdf, 'label' | 'share' | 'flag'> }>
   /** Whether an admin turned this text down, or deleted its version. */
   isTurnedDown(guidelineId: string, textHash: string): Promise<boolean>
+  /** Whether an admin saved this text from this address. Another text was there since when the website went back to it. */
+  isUsed(guidelineId: string, url: string, textHash: string): Promise<boolean>
   /** A text became a version: it waits no more. */
   saved(guidelineId: string, textHash: string): Promise<void>
   /** The version of this text goes: the next check must not bring it back. `followed`: the address that is tracked. */
@@ -56,9 +58,16 @@ export interface FoundPdfs {
 const FLAG_ORDER: readonly (Likeness | null)[] = ['likely', 'older', 'part', 'unsure', 'different', null]
 const sharedMost = ({ share, backShare }: { share: number | null; backShare: number | null }): number => Math.max(share ?? 0, backShare ?? 0)
 
+/** The address of the document that is followed. */
+export const followedUrl = ({ documentUrl, url }: Pick<GuidelineSource, 'documentUrl' | 'url'>): string => documentUrl ?? url
+
+/** At the followed address, so it is about this guideline whatever it became. */
+export const isFollowed = (row: Pick<FoundPdf, 'url'>, source: Pick<GuidelineSource, 'documentUrl' | 'url'> | null): boolean =>
+  source !== null && stableAddress(row.url) === stableAddress(followedUrl(source))
+
 /** Waits for an admin: it was read and may be this guideline, or it never opened. */
-export const needsAdmin = ({ status, flag, readAt, tries }: FoundPdf): boolean =>
-  status === 'waiting' && (readAt === null ? tries >= MAX_TRIES : flag !== 'different')
+export const needsAdmin = (row: FoundPdf, source: Pick<GuidelineSource, 'documentUrl' | 'url'> | null = null): boolean =>
+  row.status === 'waiting' && (row.readAt === null ? row.tries >= MAX_TRIES : row.flag !== 'different' || isFollowed(row, source))
 
 export function mostAlikeFirst<T extends Pick<FoundPdf, 'flag' | 'share'> & { backShare?: number | null }>(rows: readonly T[]): T[] {
   const most = (row: T) => sharedMost({ share: row.share, backShare: row.backShare ?? null })
@@ -162,21 +171,31 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       await repo.addFound(fresh.map((link) => newRow(guidelineId, link, known.has(stableAddress(link.url)) ? { status: 'seen_before' } : {})))
       const again = replacement && rowAt(rows, replacement.url)
       if (again?.status === 'seen_before') await repo.patchFound(again.id, { status: 'waiting' })
-      const news = mostAlikeFirst((await readWaiting(source, documents)).filter(needsAdmin))
+      const news = mostAlikeFirst((await readWaiting(source, documents)).filter((row) => needsAdmin(row)))
       const [best] = news.map(({ label, share, flag }) => ({ label, share, flag }))
       return { count: news.length, best: best ?? null }
     },
 
     async hold({ guidelineId }, link, { textHash }, shares) {
-      const row = rowAt(await repo.listFound(guidelineId), link.url)
+      const rows = await repo.listFound(guidelineId)
+      const row = rowAt(rows, link.url)
       const flag = judgeDocument({ ...shares, isOlder: false })
-      const isNew = row?.textHash !== textHash || row.status !== 'waiting'
-      if (isNew) await put(guidelineId, link, { ...shares, flag, textHash, label: link.label, status: 'waiting', problem: null, readAt: stamp(), decidedAt: null })
+      const isWaiting = row?.textHash === textHash && row.status === 'waiting'
+      // The same text at another link was told already. It waits once: at the address that is followed.
+      const twins = rows.filter((other) => other.id !== row?.id && other.status === 'waiting' && other.textHash === textHash)
+      for (const twin of twins) await repo.patchFound(twin.id, { status: 'seen_before' })
+      const isNew = !isWaiting && twins.length === 0
+      if (!isWaiting) await put(guidelineId, link, { ...shares, flag, textHash, label: link.label, status: 'waiting', problem: null, readAt: stamp(), decidedAt: null })
       return { isNew, row: { label: link.label, share: shares.share, flag } }
     },
 
     async isTurnedDown(guidelineId, textHash) {
       return (await repo.listFound(guidelineId)).some((row) => row.turnedDown.includes(textHash))
+    },
+
+    async isUsed(guidelineId, url, textHash) {
+      const row = rowAt(await repo.listFound(guidelineId), url)
+      return row?.status === 'used' && row.textHash === textHash
     },
 
     async saved(guidelineId, textHash) {

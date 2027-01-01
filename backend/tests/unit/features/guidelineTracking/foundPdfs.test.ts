@@ -388,6 +388,65 @@ describe('a changed file that waits', () => {
     expect(await rowOf(TRACKED)).toMatchObject({ status: 'used' })
   })
 
+  it('is not asked about again once it is saved as an earlier version', async () => {
+    pdfAt(TRACKED, EDITION)
+    await check()
+    await accept(TRACKED, 'oldest')
+    expect(await check()).toMatchObject({ status: 'unchanged', detail: 'The file there now is saved as an earlier version.' })
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'used' })
+    expect(news).toHaveLength(1)
+  })
+
+  it('does not let an old archive copy of a saved text become the new version', async () => {
+    pdfAt(TRACKED, EDITION)
+    await check()
+    await accept(TRACKED)
+    pdfAt(TRACKED, REWRITE)
+    await check()
+    pages.set(TRACKED.url, () => ({ kind: 'pdf', url: TRACKED.url, bytes: SAME, archivedAt: '2026-06-01T00:00:00.000Z', because: 'unreachable' }))
+    await expect(accept(TRACKED)).rejects.toMatchObject({ status: 409 })
+    expect(await versions()).toHaveLength(2)
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'waiting' })
+  })
+
+  it('waits once, without a second notice, when another link of the page gave the same text before', async () => {
+    listed(TRACKED, V3)
+    pdfAt(V3, EDITION)
+    await check()
+    pdfAt(TRACKED, EDITION)
+    expect(await check()).toMatchObject(WAITS)
+    expect((await found()).map((r) => [r.url, r.status])).toEqual([[V3.url, 'seen_before'], [TRACKED.url, 'waiting']])
+    expect(news).toHaveLength(1)
+  })
+
+  it('is offered when an older version with its text was deleted and a newer one has it', async () => {
+    pdfAt(TRACKED, EDITION)
+    await check()
+    await accept(TRACKED)
+    pdfAt(TRACKED, SAME)
+    await check()
+    await accept(TRACKED)
+    await tracker.removeVersion(G, (await versions())[2].id)
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'used' })
+    pdfAt(TRACKED, REWRITE)
+    await check()
+    await accept(TRACKED)
+    pdfAt(TRACKED, SAME)
+    expect(await check()).toMatchObject(WAITS)
+  })
+
+  it('counts for the overview whatever it became, unlike a different document elsewhere on the page', async () => {
+    listed(TRACKED, LETTER)
+    pdfAt(LETTER, OTHER)
+    await check()
+    const waiting = async () => (await tracker.overview())[0].waitingPdfs
+    expect(await waiting()).toBe(0)
+    pdfAt(TRACKED, pdfOf('Annual report of the harbour office', ...filler('harbour', 3)))
+    await check()
+    expect(await rowOf(TRACKED)).toMatchObject({ status: 'waiting', flag: 'different' })
+    expect(await waiting()).toBe(1)
+  })
+
   it('can be saved when the tracked address is a web page', async () => {
     printed = SAME
     pages.set(PAGE, () => ({ kind: 'page', url: PAGE, title: 'Design', documents: [], links: [] }))

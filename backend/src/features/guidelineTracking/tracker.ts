@@ -3,7 +3,7 @@ import { dayOf } from './archive.js'
 import { searchDocuments } from './deepSearch.js'
 import { stableAddress, suggestDocument, type DocumentLink } from './documentLinks.js'
 import type { FoundPdf } from './foundPdfRepository.js'
-import { createFoundPdfs, needsAdmin, type News } from './foundPdfs.js'
+import { createFoundPdfs, followedUrl, isFollowed, needsAdmin, type News } from './foundPdfs.js'
 import { knownSourceFor } from './knownSources.js'
 import type {
   CheckStatus, DocumentStore, Frequency, GuidelineCheck, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingMode,
@@ -106,7 +106,7 @@ export interface Tracker {
   setFrequency(guidelineId: string, frequency: Frequency): Promise<void>
   untrack(guidelineId: string): Promise<void>
   /** Every PDF the checks found besides the tracked one. */
-  foundPdfs(guidelineId: string): Promise<FoundPdf[]>
+  foundPdfs(guidelineId: string): Promise<(FoundPdf & { isFollowed: boolean })[]>
   /** Downloads a found PDF again and saves it: as the newest version, which is followed from then on, or as an earlier one. */
   useFound(guidelineId: string, foundId: string, as: 'newest' | 'oldest', userId: string | null): Promise<GuidelineVersion>
   /** "Not this document": it is not offered again. */
@@ -184,6 +184,7 @@ function withArchiveNote(text: string, { asOf, because }: Seen): string {
 const detailOf = (status: keyof typeof FOUND, seen: Seen): string => withArchiveNote(FOUND[status], seen)
 
 const CHANGED_FILE_WAITS = 'A changed file waits for your decision.'
+const SAVED_EARLIER = 'The file there now is saved as an earlier version.'
 const TURNED_DOWN = 'The file there now is one that you deleted or turned down, so nothing was saved.'
 const NEW_PDFS = 'Found new PDFs that wait for your decision.'
 const THEY_WAIT = 'The PDFs that are there now wait for your decision.'
@@ -395,6 +396,8 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     const known = await savedTwin(versions, found)
     if (known) return { status: 'unchanged', version: known, note: null, waits: false, news: NO_NEWS }
     if (await pdfs.isTurnedDown(guidelineId, found.document.textHash)) return { status: 'unchanged', version: versions[0] ?? null, note: TURNED_DOWN, waits: false, news: NO_NEWS }
+    const earlier = versions.find((v) => v.textHash === found.document.textHash)
+    if (earlier && await pdfs.isUsed(guidelineId, found.url, earlier.textHash)) return { status: 'unchanged', version: earlier, note: SAVED_EARLIER, waits: false, news: NO_NEWS }
     assertNewer(found, versions[0])
     if (versions.length === 0) return { ...await save(guidelineId, found, null, versions), note: null, waits: false, news: NO_NEWS }
     const shares = (await shelf.measure(versions))(found.document)
@@ -544,7 +547,7 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
           lastDetail: source?.lastDetail ?? null,
           lastCheckedAt: source?.lastCheckedAt ?? null,
           unreviewed: own.some((v) => v.reviewedAt === null),
-          waitingPdfs: source ? waiting.filter((row) => row.guidelineId === guidelineId && needsAdmin(row)).length : 0,
+          waitingPdfs: source ? waiting.filter((row) => row.guidelineId === guidelineId && needsAdmin(row, source)).length : 0,
         }
       })
     },
@@ -600,15 +603,16 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
 
     async foundPdfs(guidelineId) {
       await guidelineOf(guidelineId)
-      return pdfs.list(guidelineId)
+      const source = await repo.getSource(guidelineId)
+      return (await pdfs.list(guidelineId)).map((row) => ({ ...row, isFollowed: isFollowed(row, source) }))
     },
 
     useFound: (guidelineId, foundId, as, userId) => alone(guidelineId, async () => {
       const row = await pdfs.get(guidelineId, foundId)
       const source = await repo.getSource(guidelineId)
       const { document, archivedAt, title } = await openFound(source, row.url)
-      // The website can go back to an earlier edition: that text is saved, but it is the new version again.
-      await assertNotSaved(guidelineId, document.textHash, as === 'newest' ? 'newest' : 'all')
+      // The website can go back to an earlier edition: that text is saved, but it is the new version again. An archive copy does not show that.
+      await assertNotSaved(guidelineId, document.textHash, as === 'newest' && archivedAt === null ? 'newest' : 'all')
       const version = await add({
         ...document, guidelineId, origin: archivedAt === null ? 'website' : 'archive', archivedAt, sourceUrl: row.url,
         fileName: fileNameOf(row.url, title), label: null, createdBy: userId, reviewed: true, placement: as,
@@ -679,7 +683,9 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
         const version = await versionOf(guidelineId, versionId)
         await pdfGuard?.assertPdfFree(version.id)
         const source = await repo.getSource(guidelineId)
-        await quietly('remember that the version was deleted', () => pdfs.turnDown(version, source && (source.documentUrl ?? source.url)))
+        const versions = await repo.listVersions(guidelineId)
+        const isSavedLater = versions.slice(0, versions.findIndex((v) => v.id === versionId)).some((v) => v.textHash === version.textHash)
+        if (!isSavedLater) await quietly('remember that the version was deleted', () => pdfs.turnDown(version, source && followedUrl(source)))
         await shelf.remove(version)
         await quietly('follow the version before it again', () => followRemaining(source, version))
       })
