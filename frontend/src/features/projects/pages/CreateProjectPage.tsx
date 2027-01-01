@@ -18,6 +18,7 @@ import type { Platform } from '../../../types'
 import AuditorAvatar from '../../../components/ui/AuditorAvatar'
 import { buttonClasses } from '../../../components/ui/Button'
 import { platformColor, platformTextColor } from '../../../lib/platformColors'
+import { versionParts } from '../../guidelines/versionParts'
 
 const PLATFORM_OPTIONS: Platform[] = [
   'TikTok', 'Instagram', 'Facebook', 'Snapchat', 'YouTube', 'Discord', 'X (Twitter)',
@@ -393,7 +394,7 @@ export default function CreateProjectPage() {
                                 {g.shortName}
                               </span>
                               <span className="text-2xs font-mono bg-slate-100 text-slate-400 px-1.5 py-0.5 rounded-md">
-                                v{g.version}
+                                v{versionParts(g.version).number}
                               </span>
                             </div>
                             <p className="text-xs text-slate-500 leading-relaxed mb-2">{g.description}</p>

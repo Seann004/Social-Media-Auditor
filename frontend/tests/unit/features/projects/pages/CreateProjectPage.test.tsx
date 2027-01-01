@@ -24,7 +24,7 @@ const USERS: User[] = [
   { id: 'h2', name: 'Other Head', role: 'head_auditor', initials: 'OH', color: 'bg-violet-500' },
 ]
 const guideline = (over: Partial<Guideline>): Guideline => ({
-  id: 'g1', name: 'EDPB Guidelines', shortName: 'EDPB', version: '2', description: 'Data protection', source: '',
+  id: 'g1', name: 'EDPB Guidelines', shortName: 'EDPB', version: '2 (Excel Import)', description: 'Data protection', source: '',
   categories: ['Consent > Parental', 'Consent > Age', 'Design'], itemCount: 10, lastUpdated: '', ...over,
 })
 const GUIDELINES = [

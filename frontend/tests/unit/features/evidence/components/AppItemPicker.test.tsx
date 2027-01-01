@@ -86,7 +86,7 @@ describe('AppItemPicker', () => {
   describe('guideline headings', () => {
     const guidelines = [
       { id: 'g1', name: 'Demo Child Safety Checklist', shortName: 'DEMO', version: '1.0' },
-      { id: 'g2', name: 'Online Safety Code', shortName: 'OSC', version: '2.1' },
+      { id: 'g2', name: 'Online Safety Code', shortName: 'OSC', version: '2.1 (Llama PDF)' },
     ]
     const two: ChecklistItem[] = [
       { ...item(1, 'Privacy'), guidelineId: 'g1' },

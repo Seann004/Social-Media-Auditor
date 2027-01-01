@@ -66,6 +66,7 @@ import Modal from '../../../components/ui/Modal'
 import { formatPercent } from '../../../lib/scoreColor'
 import { reliabilityLabel } from '../../../lib/statusColors'
 import { reasonOr } from '../../../lib/refusal'
+import { versionParts } from '../../guidelines/versionParts'
 import { useAssignments } from '../../assignments/useAssignments'
 import { isAuditorWork, isHeadWork } from '../../assignments/types'
 import { partsLeft } from '../../assignments/parts'
@@ -1770,7 +1771,7 @@ helpText: newItemHelp.trim() || undefined,
                         <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{g.description}</p>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
-                        <span className="text-2xs font-mono text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">v{g.version}</span>
+                        <span className="text-2xs font-mono text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">v{versionParts(g.version).number}</span>
                         <button type="button"
                           onClick={() => { setActiveGuidelineTab(g.id); setActiveTab('checklist') }}
                           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
@@ -1829,7 +1830,7 @@ helpText: newItemHelp.trim() || undefined,
                                 <p className="text-sm font-semibold text-slate-800">{g.name}</p>
                                 <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{g.description}</p>
                               </div>
-                              <span className="text-2xs font-mono text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md shrink-0">v{g.version}</span>
+                              <span className="text-2xs font-mono text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md shrink-0">v{versionParts(g.version).number}</span>
                             </label>
                           )
                         })}
