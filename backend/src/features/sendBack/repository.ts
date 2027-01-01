@@ -3,7 +3,7 @@ import type { SendBackRow } from './types.js'
 export type NewSendBack = Omit<SendBackRow, 'id' | 'answeredAt'>
 
 export interface SendBackRepository {
-  /** Replaces an open send-back of the same question and auditor. */
+  /** Adds the notes; an earlier open note on the same question and auditor stays. */
   saveOpen(rows: readonly NewSendBack[]): Promise<void>
   /** Open and answered ones, oldest first: of one auditor, or of everyone when none is named. */
   list(projectId: string, userId?: string): Promise<SendBackRow[]>

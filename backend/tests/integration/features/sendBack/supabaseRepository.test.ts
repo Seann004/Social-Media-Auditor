@@ -22,10 +22,10 @@ describe('saving send-backs', () => {
     expect(new Set(tables.Item_Send_Back.map((r) => r.id)).size).toBe(3)
   })
 
-  it('replaces the open record of the same question and auditor, and leaves the others', async () => {
+  it('keeps the earlier open note when the same question is sent to the same auditor again, and leaves the others', async () => {
     await repo.saveOpen([row(PI1, U.aud, 'old'), row(PI1, U.aud2, 'Bea keeps this')])
     await repo.saveOpen([row(PI1, U.aud, 'new', T2)])
-    expect(tables.Item_Send_Back.map((r) => [r.userId, r.note, r.sentAt])).toEqual([[U.aud2, 'Bea keeps this', T1], [U.aud, 'new', T2]])
+    expect(tables.Item_Send_Back.map((r) => [r.userId, r.note, r.sentAt])).toEqual([[U.aud, 'old', T1], [U.aud2, 'Bea keeps this', T1], [U.aud, 'new', T2]])
   })
 
   it('keeps an answered record as history when the question is sent again', async () => {

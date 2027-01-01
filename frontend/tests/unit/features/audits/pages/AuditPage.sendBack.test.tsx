@@ -86,14 +86,96 @@ const sent = (itemId: string, note: string, userId = 'ali') => ({ id: `${itemId}
 describe('questions the head auditor sent back', () => {
   beforeEach(() => fetchSendBacks.mockResolvedValue([]))
 
-  it('tells the auditor, lists them, and shows the note on the question', async () => {
+  it('tells the auditor and shows the note on the question', async () => {
     fetchSendBacks.mockResolvedValue([sent('i1', 'Check the sign-up page')])
     open({ submissionStatus: 'rejected', rows: [answer('i1', 'ali', 'needs_review')] })
     expect(await screen.findByText('The head auditor sent back 1 question')).toBeInTheDocument()
     expect(screen.getByText('Head auditor, 2 Jan 2027:')).toBeInTheDocument()
     expect(screen.getAllByText('Check the sign-up page')).toHaveLength(1)
-    await userEvent.click(screen.getByRole('button', { name: 'Show them' }))
-    expect(screen.getByRole('button', { name: 'Go to' })).toBeInTheDocument()
+  })
+
+  it('keeps every note on the question, answered ones too, newest first', async () => {
+    fetchSendBacks.mockResolvedValue([
+      { ...sent('i1', 'First look'), id: 'n1', sentAt: '2027-01-01T10:00:00.000Z', answeredAt: '2027-01-01T12:00:00.000Z' },
+      { ...sent('i1', 'Second look'), id: 'n2', sentAt: '2027-01-03T10:00:00.000Z' },
+    ])
+    open({ submissionStatus: 'rejected', rows: [answer('i1', 'ali', 'needs_review')] })
+    expect(await screen.findByText('Second look')).toBeInTheDocument()
+    expect(screen.getByText('First look')).toBeInTheDocument()
+    expect(screen.getByText('Answered on 1 Jan 2027')).toBeInTheDocument()
+  })
+
+  it('gives the auditor a Sent back tab that lists the questions and goes to one', async () => {
+    fetchSendBacks.mockResolvedValue([sent('i2', 'Check the age screen')])
+    open({ submissionStatus: 'rejected', rows: [answer('i2', 'ali', 'compliant')] })
+    const tab = await screen.findByRole('button', { name: 'Sent back (1)' })
+    expect(screen.getByRole('button', { name: 'Checklist' })).toBeInTheDocument()
+    await userEvent.click(tab)
+    const card = within(screen.getByRole('article'))
+    expect(card.getByText('C2 Item two')).toBeInTheDocument()
+    expect(card.getByText('Your answer: Yes')).toBeInTheDocument()
+    await userEvent.click(card.getByRole('button', { name: 'Go to the question' }))
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(await screen.findByText('Item two')).toBeInTheDocument()
+  })
+
+  it('opens the Sent back tab from the banner', async () => {
+    fetchSendBacks.mockResolvedValue([sent('i1', 'Check the sign-up page')])
+    open({ submissionStatus: 'rejected' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Open the Sent back tab' }))
+    expect(screen.getByRole('heading', { name: 'Sent back' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sent back (1)' })).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('gives an auditor no tab bar when nothing was sent back', async () => {
+    open({})
+    await screen.findByText('Your head auditor can see your answers as you save them.')
+    expect(screen.queryByRole('button', { name: /^Sent back/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Checklist' })).toBeNull()
+  })
+
+  it('gives the head auditor a Sent back tab with every auditor’s questions', async () => {
+    fetchWork.mockResolvedValue(headWork({ submissionStatus: 'rejected' }))
+    fetchSendBacks.mockResolvedValue([sent('i1', 'one'), sent('i2', 'two', 'mei')])
+    open({ as: 'h', submissionStatus: 'rejected', rows: [answer('i1', 'ali', 'compliant')] })
+    await userEvent.click(await screen.findByRole('button', { name: 'Sent back (2)' }))
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(screen.getByText(/^To Ali, /)).toBeInTheDocument()
+    expect(screen.getByText(/^To Mei, /)).toBeInTheDocument()
+    expect(screen.getByText('Ali’s answer: Yes')).toBeInTheDocument()
+    expect(screen.getByText('Mei’s answer: none yet')).toBeInTheDocument()
+  })
+
+  it('gives the head auditor no Sent back tab when nothing was sent back', async () => {
+    fetchWork.mockResolvedValue(headWork({}))
+    open({ as: 'h' })
+    await screen.findByRole('button', { name: 'Checklist' })
+    expect(screen.queryByRole('button', { name: /^Sent back/ })).toBeNull()
+  })
+
+  it('goes back to the checklist when the auditor’s Sent back tab has nothing left to show', async () => {
+    fetchWork.mockResolvedValue(auditorWork({ divided: false }))
+    vi.mocked(db.submitForReview).mockResolvedValue({ movedToReview: false } as never)
+    fetchSendBacks.mockResolvedValue([sent('i1', 'Check the sign-up page')])
+    open({ submissionStatus: 'rejected', rows: [answer('i1', 'ali', 'compliant'), answer('i2', 'ali', 'compliant')] })
+    await userEvent.click(await screen.findByRole('button', { name: 'Sent back (1)' }))
+    expect(screen.queryByText('Item two')).toBeNull()
+    fetchSendBacks.mockResolvedValue([])
+    await userEvent.click(await screen.findByRole('button', { name: /Resubmit for Review/ }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Submit', exact: true }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Sent back/ })).toBeNull())
+    expect(await screen.findByText('Item two')).toBeInTheDocument()
+  })
+
+  it('has no Flagged shortcut in the header, for the auditor or the head auditor', async () => {
+    const { unmount } = open({ rows: [answer('i1', 'ali', 'needs_review')] })
+    await screen.findByText('Your head auditor can see your answers as you save them.')
+    expect(screen.queryByRole('button', { name: /\d+ Flagged/ })).toBeNull()
+    unmount()
+    fetchWork.mockResolvedValue(headWork({}))
+    open({ as: 'h', rows: [answer('i1', 'ali', 'needs_review')] })
+    await screen.findByRole('button', { name: 'Checklist' })
+    expect(screen.queryByRole('button', { name: /\d+ Flagged/ })).toBeNull()
   })
 
   it('leaves out the rejected banner when the audit opened only because questions came back', async () => {

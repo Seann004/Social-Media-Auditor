@@ -32,7 +32,7 @@ describe('023_item_send_back.sql', () => {
     expect(code).toMatch(/note text not null check \(char_length\(note\) between 1 and 1000\)/)
   })
 
-  it('keeps one open send-back per question and auditor', () => {
+  it("keeps one open send-back per question and auditor (removed again by 024)", () => {
     expect(code).toMatch(/create unique index if not exists "Item_Send_Back_open" on "Item_Send_Back" \("projectId", "itemId", "userId"\) where "answeredAt" is null;/)
   })
 

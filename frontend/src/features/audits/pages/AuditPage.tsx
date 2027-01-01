@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowLeftIcon as ArrowLeft,
+  ArrowBendUpLeftIcon as ArrowBendUpLeft,
   CheckCircleIcon as CheckCircle,
   XCircleIcon as XCircle,
   MinusCircleIcon as MinusCircle,
@@ -81,6 +82,8 @@ import { useSendBacks } from '../../sendBack/useSendBacks'
 import { questionText } from '../../sendBack/format'
 import SentBackBanner from '../../sendBack/components/SentBackBanner'
 import SentBackNote from '../../sendBack/components/SentBackNote'
+import SentBackTab from '../../sendBack/components/SentBackTab'
+import { waitingQuestions } from '../../sendBack/grouping'
 
 const SEVERITY_OPTIONS: { value: Severity; label: string }[] = [
   { value: 'critical', label: 'Critical' },
@@ -188,6 +191,13 @@ function AuditPageContent() {
   )
   const assignments = useAssignments(isAuditor || isHeadAuditor ? id : undefined, auditorIds)
   const sentBacks = useSendBacks(isAuditor || isHeadAuditor ? id : undefined)
+  const hasSentBack = sentBacks.rows.length > 0
+  const sentBackWaiting = waitingQuestions(sentBacks.rows)
+  /** An auditor's own current answer to a question, as the checklist names it; null before they answer. */
+  const sentBackAnswerOf = (itemId: string, userId: string): string | null => {
+    const own = (allResponses[`${id}__${itemId}`] ?? []).find((r) => r.auditorId === userId && !r.filledByAi)
+    return own && own.status !== 'not_started' ? STATUS_LABELS[own.status] : null
+  }
   const { work } = assignments
   const headWork = isHeadAuditor && isHeadWork(work) ? work : null
   const isApproved = project?.submissionStatus === 'approved'
@@ -313,7 +323,9 @@ function AuditPageContent() {
     }
   }, [categories, selectedCategory])
 
-  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'results' | 'guidelines'>('checklist')
+  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'results' | 'sentBack' | 'guidelines'>('checklist')
+  // The Sent back tab leaves with the last send-back (a removed question takes its notes); the checklist shows instead.
+  const shownTab = activeTab === 'sentBack' && !hasSentBack ? 'checklist' : activeTab
   const [showAddItemModal, setShowAddItemModal] = useState(false)
   const [newItemText, setNewItemText] = useState('')
   const [newItemSeverity, setNewItemSeverity] = useState<Severity>('minor')
@@ -460,10 +472,6 @@ function AuditPageContent() {
     setSelectedCategory(firstCat)
   }, [activeGuidelineTab])
 
-  const flaggedItems = useMemo(
-    () => checklistItems.filter((ci) => responses[`${id}__${ci.id}`]?.status === 'needs_review' || resolutions[`${id}__${ci.id}`]?.lookAgain),
-    [checklistItems, responses, resolutions, id],
-  )
   const [aiFilter, setAiFilter] = useState<'flagged' | 'filled' | null>(null)
   // The AI's results are for the auditors, who answer with them: the head auditor's checklist leaves them out.
   const shownSuggestions = isHeadAuditor ? NO_SUGGESTIONS : aiEvidence.suggestionsByItem
@@ -484,13 +492,11 @@ function AuditPageContent() {
   const uncheckedFills = checklistItems.filter((ci) => filledOn(ci.id) !== null)
   const filteringByFill = aiFilter === 'filled'
   const fillCount = checklistItems.filter((ci) => filledOn(ci.id) !== null || aiEvidence.filledItemIds.has(ci.id)).length
-  const [showFlaggedList, setShowFlaggedList] = useState(false)
   const [flaggedNavTarget, setFlaggedNavTarget] = useState<{ itemId: string; guidelineId: string; category: string } | null>(null)
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null)
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   function goToItem(item: ChecklistItem, { keepFilter = false } = {}) {
-    setShowFlaggedList(false)
     if (!keepFilter) setAiFilter(null) // the target may not be one the filter shows
     setActiveTab('checklist')
     setFlaggedNavTarget({ itemId: item.id, guidelineId: item.guidelineId, category: item.category })
@@ -1403,57 +1409,6 @@ helpText: newItemHelp.trim() || undefined,
             })()}
           </div>}
 
-          {!isItemsOnly && flaggedItems.length > 0 && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowFlaggedList((v) => !v)}
-                aria-expanded={showFlaggedList}
-                className={[
-                  'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium ring-1 transition-colors cursor-pointer',
-                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600',
-                  showFlaggedList
-                    ? 'bg-amber-500 text-white ring-amber-500'
-                    : 'bg-amber-50 text-amber-700 ring-amber-200 hover:bg-amber-100',
-                ].join(' ')}
-              >
-                <Flag size={12} weight="fill" />
-                {flaggedItems.length} Flagged
-                <CaretRight size={11} weight="bold" className={`transition-transform duration-200 ${showFlaggedList ? 'rotate-90' : ''}`} />
-              </button>
-
-              <AnimatePresence>
-                {showFlaggedList && (
-                  <>
-                    <div className="fixed inset-0 z-10" onClick={() => setShowFlaggedList(false)} />
-                    <motion.div
-                      initial={{ opacity: 0, y: -6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.15 }}
-                      className="absolute left-0 top-full mt-1.5 w-72 max-h-72 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg z-20 py-1.5"
-                    >
-                      {flaggedItems.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => goToItem(item)}
-                          className="w-full text-left px-3 py-2 hover:bg-amber-50 transition-colors flex items-start gap-2 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-600"
-                        >
-                          <Flag size={12} weight="fill" className="text-amber-500 mt-0.5 shrink-0" />
-                          <div className="min-w-0">
-                            <p className="text-xs font-medium text-slate-700 truncate">{item.itemName || item.text}</p>
-                            <p className="text-2xs text-slate-400 truncate">{item.category}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </motion.div>
-                  </>
-                )}
-              </AnimatePresence>
-            </div>
-          )}
-
           {suggestionsEnabled && suggestedItems.length > 0 && (
             <div className="relative">
               <button
@@ -1607,9 +1562,7 @@ helpText: newItemHelp.trim() || undefined,
         </div>
       )}
       {project.submissionStatus !== 'approved' && (
-        <SentBackBanner rows={sentBacks.open} forHead={isHeadAuditor}
-          textOf={(itemId) => questionText(checklistItems, itemId)}
-          onGoTo={(itemId) => { const found = checklistItems.find((i) => i.id === itemId); if (found) goToItem(found) }} />
+        <SentBackBanner rows={sentBacks.open} forHead={isHeadAuditor} onOpenTab={() => openTab('sentBack')} />
       )}
 
       <AnimatePresence>
@@ -1704,22 +1657,23 @@ helpText: newItemHelp.trim() || undefined,
         checklistItems={checklistItems}
       />
 
-      {/* Tab bar (head auditor: Checklist / Assign work / Results / Guidelines) */}
-      {isHeadAuditor && (
+      {/* Tab bar (head auditor: Checklist / Assign work / Results / Sent back / Guidelines; auditor: Checklist / Sent back, once something was sent back) */}
+      {(isHeadAuditor || hasSentBack) && (
         <div className="flex items-center gap-0 border-b border-slate-200 bg-white px-3 md:px-8 overflow-x-auto scrollbar-none">
           {[
             { key: 'checklist', label: 'Checklist', icon: ListChecks },
-            ...(headWork || assignments.error ? [{ key: 'assign', label: 'Assign work', icon: UsersThree }] : []),
-            ...(headWork ? [{ key: 'results', label: 'Results', icon: ChartBar }] : []),
-            { key: 'guidelines', label: 'Guidelines', icon: BookOpen },
+            ...(isHeadAuditor && (headWork || assignments.error) ? [{ key: 'assign', label: 'Assign work', icon: UsersThree }] : []),
+            ...(isHeadAuditor && headWork ? [{ key: 'results', label: 'Results', icon: ChartBar }] : []),
+            ...(hasSentBack ? [{ key: 'sentBack', label: sentBackWaiting > 0 ? `Sent back (${sentBackWaiting})` : 'Sent back', icon: ArrowBendUpLeft }] : []),
+            ...(isHeadAuditor ? [{ key: 'guidelines', label: 'Guidelines', icon: BookOpen }] : []),
           ].map(({ key, label, icon: Icon }) => (
             <button key={key} type="button"
               onClick={() => openTab(key as typeof activeTab)}
-              aria-current={activeTab === key ? 'true' : undefined}
+              aria-current={shownTab === key ? 'true' : undefined}
               className={[
                 'flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0',
                 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600',
-                activeTab === key
+                shownTab === key
                   ? 'border-blue-600 text-blue-700 bg-blue-50/40'
                   : 'border-transparent text-slate-500 hover:text-slate-700 hover:bg-slate-50',
               ].join(' ')}>
@@ -1739,6 +1693,17 @@ helpText: newItemHelp.trim() || undefined,
           assignments={headWork.assignments} guidelines={projectGuidelines} onViewPicture={setLightbox}
           groupStatusOf={(itemId) => responses[`${id}__${itemId}`]?.status} decisionOf={(itemId) => aiEvidence.decisionsByItem.get(itemId)}
           isApproved={isApproved} onResolve={saveFinalAnswer} onSent={() => void sentBacks.reload()} />
+      )}
+
+      {shownTab === 'sentBack' && (
+        <div className="relative flex flex-col flex-1 min-h-0 overflow-y-auto">
+          <SentBackTab rows={sentBacks.rows} forHead={isHeadAuditor}
+            textOf={(itemId) => questionText(checklistItems, itemId)}
+            sectionOf={(itemId) => checklistItems.find((i) => i.id === itemId)?.category ?? null}
+            nameOf={(userId) => users.find((u) => u.id === userId)?.name ?? 'An auditor'}
+            answerOf={sentBackAnswerOf}
+            onGoTo={(itemId) => { const found = checklistItems.find((i) => i.id === itemId); if (found) goToItem(found) }} />
+        </div>
       )}
 
       {isHeadAuditor && activeTab === 'guidelines' && (
@@ -1856,7 +1821,7 @@ helpText: newItemHelp.trim() || undefined,
         </div>
       )}
 
-      {(!isHeadAuditor || activeTab === 'checklist') && (
+      {shownTab === 'checklist' && (
         <div className="flex flex-col flex-1 min-h-0">
           {projectGuidelines.length > 1 && (
             <div className="border-b border-slate-200 bg-white px-4 md:px-8 py-2.5 flex items-center gap-3 overflow-x-auto scrollbar-none shrink-0">
@@ -2268,7 +2233,7 @@ helpText: newItemHelp.trim() || undefined,
                                     })}
                                   </div>
                                 )}
-                                {!isHeadAuditor && <SentBackNote rows={sentBacks.open.filter((r) => r.itemId === ci.id)} />}
+                                {!isHeadAuditor && <SentBackNote rows={sentBacks.byItem.get(ci.id) ?? []} />}
                                 {resolution && (
                                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                     <p className="inline-flex items-center gap-1 text-2xs text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-md">

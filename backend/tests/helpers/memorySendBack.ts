@@ -10,11 +10,7 @@ export function memoryRows(): SendBackRepository & { all: SendBackRow[] } {
   return {
     all,
     async saveOpen(rows) {
-      for (const row of rows) {
-        const open = all.findIndex((r) => r.answeredAt === null && r.projectId === row.projectId && r.itemId === row.itemId && r.userId === row.userId)
-        if (open >= 0) all.splice(open, 1)
-        all.push({ ...row, id: `sb${next++}`, answeredAt: null })
-      }
+      for (const row of rows) all.push({ ...row, id: `sb${next++}`, answeredAt: null })
     },
     async list(projectId, userId) {
       return all.filter((r) => r.projectId === projectId && (userId === undefined || r.userId === userId))
