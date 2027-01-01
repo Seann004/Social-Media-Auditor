@@ -11,7 +11,7 @@ import { pagesOf } from './appRunSetup.js'
 import { isFullSweep, pathOf } from './appSteps.js'
 import type { AppStep, TestAccount } from './appTypes.js'
 import { estimateTokens, type AssessItem } from './assess.js'
-import { clicksFromStart, plainAddress } from './pageClicks.js'
+import { clicksFromStart } from './pageClicks.js'
 import { queryOf } from './runnerAssess.js'
 import { endIfRunGone, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { PageSummary, Passage } from './types.js'
@@ -106,17 +106,17 @@ async function clicksOf(ctx: RunCtx, memory: AuditMemory): Promise<Map<string, n
   const steps = screensOf(memory).filter((s) => !isFullSweep(s))
   try {
     const [summaries, outlines] = await Promise.all([pagesOf(ctx, steps), ctx.deps.repo.getPageOutlines(steps.flatMap((s) => s.pageId ?? []))])
-    const addressOf = ({ pageId }: AppStep): string => plainAddress(summaries.get(pageId as string)?.finalUrl ?? summaries.get(pageId as string)?.url ?? '')
     // A walk begins by opening the app afresh. A later switch takes an account up again wherever it had been left.
-    const starts = new Set(memory.screens.walks.flatMap((w) => (w.steps[0]?.action.type === 'switch_account' ? [addressOf(w.steps[0])] : [])))
+    const starts = new Set(memory.screens.walks.map((w) => w.steps[0]).filter((s) => s?.action.type === 'switch_account'))
     return clicksFromStart(
       steps.map((step) => ({
         runId: step.runId,
+        itemId: step.itemId,
         position: step.position,
         pageId: step.pageId as string,
         accountId: step.accountId,
-        address: addressOf(step),
-        isStart: step.action.type === 'switch_account' && addressOf(step) !== '' && starts.has(addressOf(step)),
+        address: summaries.get(step.pageId as string)?.finalUrl ?? summaries.get(step.pageId as string)?.url ?? '',
+        isStart: starts.has(step),
         action: step.action,
         done: step.outcome === 'done',
         outline: outlines[step.pageId as string] ?? '',

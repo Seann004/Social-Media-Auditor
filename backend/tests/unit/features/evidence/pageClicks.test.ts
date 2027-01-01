@@ -5,7 +5,7 @@ const SWITCH = { type: 'switch_account', account: 'Teen' } as const
 const click = (ref: string) => ({ type: 'click', ref }) as const
 type Made = Omit<ClickStep, 'runId' | 'position'> & Partial<Pick<ClickStep, 'runId' | 'position'>>
 /** A step whose page is called `pageId`. */
-const step = (pageId: string, action: ClickStep['action'], controls: string[] = [], over: Partial<ClickStep> = {}): Made => ({ pageId, accountId: 'a', address: `https://app.test/${pageId}`, isStart: false, action, done: true, outline: controls.join('\n'), ...over })
+const step = (pageId: string, action: ClickStep['action'], controls: string[] = [], over: Partial<ClickStep> = {}): Made => ({ pageId, accountId: 'a', address: `https://app.test/${pageId}`, isStart: false, action, done: true, itemId: null, outline: controls.join('\n'), ...over })
 const start = (pageId: string, controls: string[]): Made => step(pageId, SWITCH, controls, { isStart: true })
 /** The steps as one run records them, one after the other. */
 const count = (...steps: Made[]): Record<string, number> => Object.fromEntries(clicksFromStart(steps.map((s, i) => ({ runId: 'r', position: i + 1, ...s }))))
@@ -39,6 +39,7 @@ describe('how many clicks a page is from the start', () => {
   it.each([
     ['a step is missing', { position: 5 }],
     ['it is of another run', { runId: 'other', position: 2 }],
+    ['it is of another item', { itemId: 'i2' }],
     ['it is another account\'s', { accountId: 'b' }],
     ['the step failed', { done: false }],
   ])('gives none when %s: the screen that was clicked on is not known', (_why, over) => {
@@ -58,7 +59,7 @@ describe('how many clicks a page is from the start', () => {
       const found = count(
         start('home', ['e1 button "Menu" [collapsed]', 'e9 link "Policy" → https://app.test/legal']),
         step('menu', click('e1'), MENU),
-        step('settings', open('/setting'), ['e2 tab "Privacy"', 'e3 link "Policy" → https://app.test/legal'], at('/setting?lang=en')),
+        step('settings', open('/setting'), ['e2 tab "Privacy"', 'e3 link "Policy" → https://app.test/legal'], at('/setting?from=menu')),
         step('tab', click('e2'), ['e3 link "Policy" → https://app.test/legal'], at('/setting')),
         step('policy', click('e3'), [], at('/legal')),
       )
@@ -76,6 +77,17 @@ describe('how many clicks a page is from the start', () => {
 
     it('uses a screen that was saved later too', () => {
       expect(count(step('settings', open('/setting'), [], at('/setting')), { ...start('home', ['e5 link "Settings" → https://app.test/setting']) })).toEqual({ settings: 1, home: 0 })
+    })
+
+    it.each([
+      ['its address says another part', '/setting?section=blocking', '/setting?section=blocking'],
+      ['it was opened at a place on the page', '/setting#blocking', '/setting'],
+    ])('does not take a deeper page for the one that is linked when %s', (_why, opened, seen) => {
+      expect(count(start('home', ['e5 link "Settings" → https://app.test/setting']), step('deep', open(opened), [], at(seen)))).toEqual({ home: 0 })
+    })
+
+    it('counts nothing by links in an app whose pages all have one address', () => {
+      expect(count({ ...start('home', ['e5 link "Blocking" → https://app.test/']), ...at('/') }, step('deep', open('/'), [], at('/')))).toEqual({ home: 0 })
     })
 
     it('learns nothing from a link that was clicked without leaving the page', () => {

@@ -329,10 +329,11 @@ describe('the warning that a default was not seen', () => {
   const DEFAULT_ITEM: AssessItem = { ...PRIVATE_ITEM, text: 'Are teen accounts private by default?' }
   const UNTOUCHED: TestAccount = { ...TEEN, untouched: true }
   const STATED = 'Accounts under 16 are set to private by default.'
-  const flagsOf = async (quotes: readonly string[], ...who: TestAccount[]): Promise<string[]> => {
+  const flagsOf = async (quotes: readonly string[], who: TestAccount | readonly TestAccount[] = TEEN, at = place()): Promise<string[]> => {
+    const accounts = [who].flat()
     const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: mapAi((q) => replying({ quotes: quotes.flatMap((text) => quoteOf(q, text)) })).ask } } }
-    const memory = await auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts: who.length === 0 ? [TEEN] : who }, 'The app')
-    const judgement = await answerFromMap(ctx, { item: DEFAULT_ITEM, map: await appMapOf(ctx, memory), memory, place: place(), stoppedBy: null, meter: createMeter(0), cap: 400_000 })
+    const memory = await auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts }, 'The app')
+    const judgement = await answerFromMap(ctx, { item: DEFAULT_ITEM, map: await appMapOf(ctx, memory), memory, place: at, stoppedBy: null, meter: createMeter(0), cap: 400_000 })
     const stored = await judgement.store()
     expect(stored?.suggestedResult).toBe('yes')
     return stored!.flags.map((f) => f.type)
@@ -358,7 +359,10 @@ describe('the warning that a default was not seen', () => {
     const both = await finishedSaving(kit, { app: APP, who: [UNTOUCHED, ADULT] })
     await savePages(kit, both.id, TEEN, [PRIVACY])
     await savePages(kit, both.id, ADULT, [{ at: '/settings/alerts', title: 'Alerts', texts: ['Quiet hours are off.'] }])
-    expect(await flagsOf([PRIVATE_TEXT, 'Quiet hours are off.'], UNTOUCHED, ADULT)).toContain('default_unverified')
+    expect(await flagsOf([PRIVATE_TEXT, 'Quiet hours are off.'], [UNTOUCHED, ADULT])).toContain('default_unverified')
+  })
+  it.each([['adult', true], ['child', false]] as const)('for an item about the account of a %s, with an untouched teenager\'s screen, is given: %s', async (need, isGiven) => {
+    expect((await flagsOf([PRIVATE_TEXT], UNTOUCHED, place({ needs: [need, 'fresh'] }))).includes('default_unverified')).toBe(isGiven)
   })
   it('is left out when the screen is of an untouched account', async () => {
     expect(await flagsOf([PRIVATE_TEXT], UNTOUCHED)).not.toContain('default_unverified')
@@ -392,9 +396,17 @@ describe('an item about how easy something is to find', () => {
     expect(await needsPerson(EASY, quoting(POLICY_TEXT, { isOpinion: true, finding: 'opposite_shown' }))).toBe(true)
   })
 
-  it('leaves an item about doing something to a person: the way to the page is only part of it', async () => {
+  it.each([
+    ['Is it easy to withdraw consent?', true],
+    ['Is the privacy policy easy to find and understand?', true],
+    ['Is the privacy policy hidden or not easy to find?', true],
+    ['Is the privacy policy clear, prominent and easy to find?', true],
+    ['The privacy policy for younger users is easy to find.', false],
+    ['Is the privacy policy easily accessible?', false],
+    ['Can the privacy policy for users under 16 be easily found?', false],
+  ])('"%s" needs a person: %s, as the way to the page is all that is counted', async (text, isNeeded) => {
     await savePages(kit, saving.id, TEEN, [HOME, POLICY])
-    expect(await needsPerson({ ...EASY, text: 'Is it easy to withdraw consent?' }, quoting(POLICY_TEXT, { isOpinion: true }))).toBe(true)
+    expect(await needsPerson({ ...EASY, text }, quoting(POLICY_TEXT, { isOpinion: true }))).toBe(isNeeded)
   })
 
   it('leaves it to a person when no way to the page is known', async () => {

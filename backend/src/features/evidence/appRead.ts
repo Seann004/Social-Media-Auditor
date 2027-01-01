@@ -9,7 +9,7 @@ import { APP_ACTION_TIMEOUT_MS, APP_ELEMENT_LINE_CHARS, JPEG_QUALITY } from './c
 import { HIGHLIGHT_SOURCE } from './highlightSource.js'
 import { DECIDE_HIDDEN_SOURCE, openIsolatedWorld, type IsolatedWorld } from './pageRead.js'
 import { redactUrl } from './secrets.js'
-import { plainAddress } from './pageClicks.js'
+import { pageAddress } from './pageAddress.js'
 
 export interface AppRead {
   view: AppView
@@ -278,7 +278,7 @@ export function outlineLines(view: AppView): string {
   return view.elements.map(outlineLine).join('\n')
 }
 
-/** The same lines as they are saved, with where each link leads (pageClicks.ts). A person's page is left out: it is named after them. */
+/** The same lines as they are saved, with where each link leads (pageClicks.ts). An address with an "@" is left out: it names a person. */
 export function controlLines(view: AppView): string {
-  return view.elements.map((el) => (el.href !== null && /^https?:/i.test(el.href) && !el.href.includes('@') ? `${outlineLine(el)} → ${plainAddress(el.href)}` : outlineLine(el))).join('\n')
+  return view.elements.map((el) => (el.href !== null && /^https?:/i.test(el.href) && URL.canParse(el.href) && !el.href.includes('@') ? `${outlineLine(el)} → ${pageAddress(el.href)}` : outlineLine(el))).join('\n')
 }

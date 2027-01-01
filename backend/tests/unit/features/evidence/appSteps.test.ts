@@ -530,10 +530,10 @@ describe('detectChange: toggle buttons and custom dropdowns (ruling A27)', () =>
 
 describe('the controls that are saved with a screen', () => {
   const lines = (elements: AppElement[]): string[] => controlLines(view(elements)).split('\n')
-  it('say where each link leads, without its query, and never name a person', () => {
-    expect(lines([el('e1', 'button', 'Menu'), el('e2', 'link', 'Policy', { href: 'https://app.test/legal?from=menu#top' }), el('e3', 'link', 'Someone', { href: 'https://app.test/@someone' }), el('e4', 'link', 'Mail', { href: 'mailto:help@app.test' })])).toEqual([
+  it('say where each link leads, without trackers, and leave out what is named after a person', () => {
+    expect(lines([el('e1', 'button', 'Menu'), el('e2', 'link', 'Policy', { href: 'https://app.test/legal?part=2&from=menu#top' }), el('e3', 'link', 'Someone', { href: 'https://app.test/@someone' }), el('e4', 'link', 'Mail', { href: 'mailto:help@app.test' })])).toEqual([
       'e1 button "Menu"',
-      'e2 link "Policy" → https://app.test/legal',
+      'e2 link "Policy" → https://app.test/legal?part=2',
       'e3 link "Someone"',
       'e4 link "Mail"',
     ])

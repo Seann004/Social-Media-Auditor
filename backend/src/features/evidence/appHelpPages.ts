@@ -9,6 +9,7 @@ import { isHelpName, type HelpLink } from './appHelpLinks.js'
 import type { AppRepository } from './appRepository.js'
 import { contentWords, matchedWords, relevance } from './appRelevance.js'
 import { capturePages } from './capture.js'
+import { pageAddress } from './pageAddress.js'
 import { queryOf } from './runnerAssess.js'
 import { storePage } from './runnerCapture.js'
 import { logRunProblem, type RunCtx } from './runnerShared.js'
@@ -159,16 +160,8 @@ const HUB_WORDS = contentWords('safe safety privacy security account teen parent
 const HELP_LINKS_PER_ROUND = 8
 /** How many rounds of links, after the help pages the app linked to: two reach a page behind a hub page. */
 const HELP_ROUNDS = 2
-/** Parameters that only say where a link was clicked ("?helpref=…", "utm_…"): two links that differ only in them are one page. */
-const TRACKING_PARAM = /^(?:utm_.*|.*ref|ref_.*|entry_point|source|from|fbclid|gclid)$/i
-
-/** A help address without tracking parameters or a fragment: the key a page is read once by. */
-export function helpPageKey(url: string): string {
-  const u = new URL(url)
-  u.hash = ''
-  for (const name of [...u.searchParams.keys()]) if (TRACKING_PARAM.test(name)) u.searchParams.delete(name)
-  return u.href
-}
+/** The key a help page is read once by. */
+export const helpPageKey = pageAddress
 
 /** The saved help pages that needn't be read again yet, as they have text and aren't old, by the address that was asked for and the one it led to. */
 export async function freshHelpKeys(repo: Pick<EvidenceRepository, 'getPageSummaries' | 'listPassagesOfPages'>, help: HelpPages | undefined, now: number): Promise<Set<string>> {
@@ -328,7 +321,7 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
       const open = [...candidates.values()].filter((c) => !read.has(c.url))
       const best = roundPicks(open, itemWords.length, isLast, input.pagesLeft - visited - skipped)
       if (best.length === 0) break
-      const hubs = isLast ? [] : ownLinks(open, itemWords.length, best.length)
+      const hubs = isLast ? [] : itemWords.flatMap((_, i) => bestFor(i, open)?.url ?? [])
       const toRead = best.filter((url) => input.saved?.has(url) !== true || hubs.includes(url))
       skipped += best.length - toRead.length
       read = new Set([...read, ...best])

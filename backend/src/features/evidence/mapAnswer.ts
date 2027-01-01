@@ -7,7 +7,7 @@ import type { AuditMemory } from './appAuditItem.js'
 import { APP_NO_STEPS_REASON, confirmClaims, STEP_LINE_POSITION, unprovenRule, type Judgement } from './appJudge.js'
 import { readMapPages, withoutNames, type AppMap, type MapPage } from './appMap.js'
 import { SETTINGS_SWEEP_DONE } from './appSteps.js'
-import type { AppStep, StoppedBy } from './appTypes.js'
+import type { AgentAccount, AppStep, StoppedBy } from './appTypes.js'
 import type { AssessedItem, AssessItem } from './assess.js'
 import type { ClaimRests, QuoteAccount } from './claimCheck.js'
 import { MAP_MAX_INPUT_TOKENS, MAP_MAX_PICTURES, MAX_OUTPUT_TOKENS_PER_CALL } from './config.js'
@@ -116,8 +116,10 @@ const clicksToAll = (quoted: readonly MapPage[]): number | null => {
   return counted.length === 0 || counted.length < quoted.length ? null : Math.max(...counted)
 }
 
-/** An item about finding something. One about doing something takes more than the way to its page. */
-const ABOUT_FINDING = /\b(?:find|found|locate|located)\b/i
+/** An item that asks whether something is easy to find, and nothing more: doing something takes more than the way to its page. */
+const EASY_TO_FIND = /\beas(?:y to (?:find|locate|reach)|ily (?:found|located|reached|accessible))\s*[.?]?\s*$/i
+/** It asks for more, or for the opposite. */
+const ASKS_MORE = /\b(?:not|hard|difficult|hidden|buried|fails?|without|prominent\w*|clear\w*|plain|visible|intelligible|concise)\b/i
 
 /**
  * Whether a fixed measure settles the item. For finding something only a short way to it does: it is no proof of a "no", and
@@ -126,15 +128,23 @@ const ABOUT_FINDING = /\b(?:find|found|locate|located)\b/i
 function isMeasured(item: AssessItem, place: ItemPlace | null, quoted: readonly MapPage[], decision: Decision, finding: MapReply['finding']): boolean {
   if (place?.measure === 'plain') return quoted.length > 0 && quoted.every((p) => readingAgeOf(p) !== null)
   const isShown = finding === 'shown' && decision.basis === 'proof'
-  return place?.measure === 'steps' && isShown && ABOUT_FINDING.test(item.text) && (clicksToAll(quoted) ?? Infinity) <= LIMITS.clicks
+  return place?.measure === 'steps' && isShown && EASY_TO_FIND.test(item.text) && !ASKS_MORE.test(item.text) && (clicksToAll(quoted) ?? Infinity) <= LIMITS.clicks
+}
+
+/** Whether the account is as old as the item needs: a teenager's defaults say nothing of an adult's. */
+function isOfAge({ ageGroup }: Pick<AgentAccount, 'ageGroup'>, place: ItemPlace | null): boolean {
+  const needs = place?.needs ?? []
+  const asksMinor = needs.includes('child') || needs.includes('young')
+  const asksAdult = needs.includes('adult')
+  return asksMinor === asksAdult || (ageGroup === 'adult') === asksAdult
 }
 
 /**
  * Whether the proof shows the default itself, and not only what one account is set to now: the platform states it, or every
- * quoted screen is an untouched account's (SafetyAudit never changes one).
+ * quoted screen is an untouched account's (SafetyAudit never changes one), of the age the item is about.
  */
-function showsDefault({ map, memory }: MapAnswerInput, quoted: readonly { page: MapPage; text: string }[], isBySearch: boolean): boolean {
-  const untouched = new Set(memory.accounts.filter((a) => a.untouched === true).map((a) => a.label))
+function showsDefault({ map, memory, place }: MapAnswerInput, quoted: readonly { page: MapPage; text: string }[], isBySearch: boolean): boolean {
+  const untouched = new Set(memory.accounts.filter((a) => a.untouched === true && isOfAge(a, place)).map((a) => a.label))
   const isUntouched = (account: string | null): boolean => account !== null && untouched.has(account)
   if (isBySearch) return map.sweeps.length > 0 && map.sweeps.every((s) => isUntouched(s.account))
   const screens = quoted.filter(({ page }) => page.kind === 'screen')
