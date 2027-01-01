@@ -59,11 +59,12 @@ interface PageFacts {
 }
 
 // Sent as strings, not functions: esbuild's keepNames under tsx puts a helper into functions that the page does not have.
+/** A link in a closed section has no innerText: its textContent still has the title. */
 const READ_FACTS = String.raw`(() => ({
   title: document.title.trim(),
   text: document.body ? document.body.innerText : '',
   hasPasswordField: document.querySelector('input[type=password]') !== null,
-  links: Array.from(document.querySelectorAll('a[href]'), (a) => ({ url: a.href, text: (a.innerText || a.getAttribute('aria-label') || a.title || '').trim(), inMain: a.closest('main, [role=main], article') !== null })),
+  links: Array.from(document.querySelectorAll('a[href]'), (a) => ({ url: a.href, text: ([a.innerText, a.getAttribute('aria-label'), a.title, a.textContent].find((name) => name && name.trim()) || '').replace(/\s+/g, ' ').trim(), inMain: a.closest('main, [role=main], article') !== null })),
 }))()`
 
 /** Leaves only the document itself: menus, banners and footers would show up as changes of the rules. */

@@ -27,6 +27,7 @@ const SLOW_MS = 20_000
 const OPENING = 'Visiting the website and the pages it links to. Slow websites can take a minute.'
 const STILL_OPENING = 'Still looking at the website and the pages it links to. When a website keeps automated visits out, the app also looks for a copy in the public archive. That can take a few minutes.'
 const SAVING = 'Downloading the document. A large one from a slow website can take a few minutes.'
+const SAVING_FROM_PAGE = 'Saving the document and looking at the other PDFs on this page. A large one from a slow website can take a few minutes.'
 
 const fullAddress = (typed: string): string => {
   const address = typed.trim()
@@ -83,12 +84,15 @@ export default function TrackDialog({ onOpen, guidelineName, source, suggested, 
     })
   }
 
+  const target = found && targetOf(found.url, found.preview, choice)
+  const saving = target?.mode === 'link' ? SAVING_FROM_PAGE : SAVING
+
   function submit(e: FormEvent) {
     e.preventDefault()
     if (busy || address.trim() === '') return
-    if (!found) return openAddress()
+    if (!target) return openAddress()
     void attempt('track', async () => {
-      await onTrack({ ...targetOf(found.url, found.preview, choice), frequency })
+      await onTrack({ ...target, frequency })
       onClose()
     })
   }
@@ -104,7 +108,7 @@ export default function TrackDialog({ onOpen, guidelineName, source, suggested, 
         <>
           {busy && (
             <p role="status" className="w-full text-xs text-slate-600">
-              {busy === 'track' ? SAVING : isSlow ? STILL_OPENING : OPENING}
+              {busy === 'track' ? saving : isSlow ? STILL_OPENING : OPENING}
             </p>
           )}
           <Button variant="secondary" size="sm" onClick={onClose} disabled={busy === 'track'}>Cancel</Button>

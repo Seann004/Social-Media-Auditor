@@ -98,6 +98,16 @@ describe('open, the links of a page', () => {
       { url: `${site.origin}/news`, text: 'News of today', inMain: false },
     ]))
   })
+
+  it('reads the title of a link in a closed section, and otherwise what the page shows or describes', async () => {
+    site.set('/editions', pageReply('Editions', `
+      <a href="/v2.pdf">Version 2<span style="display:none"> hidden words</span></a>
+      <a href="/picture.pdf" aria-label="Picture summary"><img alt=""></a>
+      <div style="display:none"><a href="/v1.pdf">\n  Guidelines 3/2022\n  <b>v1</b></a></div>
+      <details><summary>Older</summary><a href="/v0.pdf">Guidelines 3/2022 draft</a></details>`))
+    const opened = await web.open(`${site.origin}/editions`)
+    expect(opened.kind === 'page' && opened.documents.map((d) => d.label)).toEqual(['Version 2', 'Picture summary', 'Guidelines 3/2022 v1', 'Guidelines 3/2022 draft'])
+  })
 })
 
 describe('isPdfLink', () => {

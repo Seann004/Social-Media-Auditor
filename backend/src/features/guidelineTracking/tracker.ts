@@ -308,7 +308,8 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
     await quietly('start the list of found PDFs', async () => {
       // Another page has other PDFs.
       if (before && before.url !== request.url) await repo.removeFound(guidelineId, 'undecided')
-      await pdfs.start(guidelineId, documents)
+      const { documentUrl, documentLabel, knownUrls } = found
+      if (documentUrl) await pdfs.start({ guidelineId, documentUrl, documentLabel, knownUrls, possible: null }, documents)
     })
     return record(guidelineId, 'manual', status, status === 'failed' ? problem : detailOf(status, found), version?.id ?? null)
   }

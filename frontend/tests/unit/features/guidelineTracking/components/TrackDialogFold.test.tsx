@@ -88,3 +88,20 @@ describe('folding away the extra PDFs from linked pages', () => {
     expect(within(dialog).getByRole('button', { name: 'Show 4 more from linked pages' })).toBeInTheDocument()
   })
 })
+
+describe('the text while the tracking is saved', () => {
+  it('says that the other PDFs of the page are looked at as well', async () => {
+    const { user, dialog, onTrack } = await openWith(page([own(1), own(2)], own(1).url))
+    onTrack.mockReturnValue(new Promise(() => {}))
+    await user.click(within(dialog).getByRole('button', { name: 'Start tracking' }))
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Saving the document and looking at the other PDFs on this page. A large one from a slow website can take a few minutes.')
+  })
+
+  it('speaks of one document when the text of the page is tracked', async () => {
+    const { user, dialog, onTrack } = await openWith(page([own(1), own(2)], own(1).url))
+    onTrack.mockReturnValue(new Promise(() => {}))
+    await user.click(within(dialog).getByRole('radio', { name: /text of this page/i }))
+    await user.click(within(dialog).getByRole('button', { name: 'Start tracking' }))
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Downloading the document. A large one from a slow website can take a few minutes.')
+  })
+})

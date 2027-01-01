@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { stableAddress, type DocumentLink } from './documentLinks.js'
+import { rankDocuments, stableAddress, type DocumentLink } from './documentLinks.js'
 import { WebsiteError } from './download.js'
 import type { FoundPdf, FoundPdfPatch, FoundPdfRepository } from './foundPdfRepository.js'
 import type { GuidelineSource, GuidelineVersion } from './repository.js'
@@ -8,10 +8,16 @@ import { TrackingError } from './trackingError.js'
 import type { Measure, ReadDocument, VersionShelf } from './versionShelf.js'
 
 /** The most PDFs one check opens, and for how long it goes on: each takes a download. The rest is read next time. */
-const MAX_READ = 10
-const READ_FOR_MS = 60_000
+const AT_A_CHECK: Limits = { most: 10, forMs: 60_000 }
+/** The admin waits for the tracking to be saved. */
+const AT_THE_START: Limits = { most: 5, forMs: 20_000 }
 /** A PDF that did not open in this many checks is left alone. */
 export const MAX_TRIES = 3
+
+interface Limits {
+  most: number
+  forMs: number
+}
 
 /** What a check found that an admin has not heard of. `best` is the most alike of them. */
 export interface News {
@@ -32,8 +38,8 @@ export interface Seen {
 
 export interface FoundPdfs {
   list(guidelineId: string): Promise<FoundPdf[]>
-  /** Lists what a page links to when its tracking starts. The admin has just chosen from that list. */
-  start(guidelineId: string, documents: readonly Link[]): Promise<void>
+  /** Lists what a page links to when its tracking starts, and reads the page's own PDFs that may be other editions. */
+  start(source: Followed & { documentUrl: string }, documents: readonly DocumentLink[]): Promise<void>
   /** Lists what a check found, and reads the likely ones. */
   note(seen: Seen): Promise<News>
   /** Keeps the changed file at the tracked address for an admin. `isNew` the first time this text is seen. */
@@ -126,17 +132,17 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
   }
 
   /** Reads what waits and is still on the page, and saves each at once, so that a restart loses little. */
-  async function readWaiting(source: Followed, documents: readonly Link[]): Promise<FoundPdf[]> {
+  async function readWaiting(source: Followed, documents: readonly Link[], { most, forMs }: Limits): Promise<FoundPdf[]> {
     let rows: readonly FoundPdf[] = await repo.listFound(source.guidelineId)
     const waiting = documents
       .flatMap(({ url }) => rowAt(rows, url) ?? [])
       .filter((row) => row.status === 'waiting' && row.readAt === null && row.tries < MAX_TRIES)
       .sort((a, b) => a.tries - b.tries)
-      .slice(0, MAX_READ)
+      .slice(0, most)
     if (waiting.length === 0) return []
     const versions = await repo.listVersions(source.guidelineId)
     const measure = await shelf.measure(versions)
-    const until = now().getTime() + READ_FOR_MS
+    const until = now().getTime() + forMs
     const read: FoundPdf[] = []
     for (const row of waiting) {
       if (now().getTime() >= until) break
@@ -160,7 +166,19 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
     get,
     list: repo.listFound,
 
-    start: (guidelineId, documents) => repo.addFound(documents.map((link) => newRow(guidelineId, link, { status: 'seen_before' }))),
+    async start(source, documents) {
+      const { guidelineId, documentUrl, documentLabel } = source
+      const { host } = new URL(documentUrl)
+      const own = documents.filter((doc) => !doc.foundOn && new URL(doc.url).host === host)
+      const likely = rankDocuments(own, { url: documentUrl, label: documentLabel ?? '' }).others.slice(0, AT_THE_START.most)
+      const before = await repo.listFound(guidelineId)
+      await repo.addFound(documents.map((doc) => newRow(guidelineId, doc, likely.includes(doc) ? {} : { status: 'seen_before' })))
+      for (const row of likely.flatMap(({ url }) => rowAt(before, url) ?? [])) {
+        if (row.status === 'seen_before' && row.readAt === null) await repo.patchFound(row.id, { status: 'waiting' })
+      }
+      // Without a version there is nothing to compare with: the next check reads them.
+      if ((await repo.listVersions(guidelineId)).length > 0) await readWaiting(source, likely, AT_THE_START)
+    },
 
     async note({ source, documents, replacement }) {
       const { guidelineId, knownUrls, possible } = source
@@ -171,7 +189,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       await repo.addFound(fresh.map((link) => newRow(guidelineId, link, known.has(stableAddress(link.url)) ? { status: 'seen_before' } : {})))
       const again = replacement && rowAt(rows, replacement.url)
       if (again?.status === 'seen_before') await repo.patchFound(again.id, { status: 'waiting' })
-      const news = mostAlikeFirst((await readWaiting(source, documents)).filter((row) => needsAdmin(row)))
+      const news = mostAlikeFirst((await readWaiting(source, documents, AT_A_CHECK)).filter((row) => needsAdmin(row)))
       const [best] = news.map(({ label, share, flag }) => ({ label, share, flag }))
       return { count: news.length, best: best ?? null }
     },

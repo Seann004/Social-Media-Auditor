@@ -191,10 +191,9 @@ describe('how much one check reads', () => {
 })
 
 describe('what was on the page before', () => {
-  it('is "seen before" and unread, without a notice, when tracking starts and at the first check after this release', async () => {
+  it('is "seen before" and unread, without a notice, at the first check after this release', async () => {
     listed(TRACKED, LETTER)
     await tracker.track(G, { url: PAGE, mode: 'link', documentUrl: TRACKED.url, frequency: 'weekly' }, 'admin-1')
-    expect(await rowOf(LETTER)).toMatchObject({ status: 'seen_before', readAt: null })
     memory.found.clear()
     opened = []
     await check()
