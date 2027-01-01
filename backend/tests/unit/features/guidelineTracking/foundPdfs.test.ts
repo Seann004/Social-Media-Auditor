@@ -526,7 +526,7 @@ describe('telling the admins', () => {
     pdfAt(LETTER, OTHER)
     const result = await check()
     // Not the different document, nor the one that may open next time.
-    expect(news).toEqual([{ guidelineId: G, count: 2, best: { label: V3.label, share: expect.any(Number), flag: 'likely' }, foundAt: now.toISOString() }])
+    expect(news).toEqual([{ guidelineId: G, count: 2, best: { label: V3.label, share: expect.any(Number), backShare: expect.any(Number), flag: 'likely' }, foundAt: now.toISOString() }])
     expect(result.detail).toContain('Found new PDFs that wait for your decision.')
     await check()
     expect(news).toHaveLength(1)

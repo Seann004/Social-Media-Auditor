@@ -119,6 +119,20 @@ export function editionParts({ url, label }: DocumentLink): { isDraft: boolean; 
   }
 }
 
+const isLater = (a: readonly [number, number], b: readonly [number, number]): boolean => (a[0] !== b[0] ? a[0] > b[0] : a[1] > b[1])
+
+/**
+ * Whether a link's name says that it is a later edition of the tracked document: by version number, else by year. The
+ * folder's month does not count: letters about a document are put online later than the document.
+ */
+export function isNewerByName(link: DocumentLink, tracked: DocumentLink): boolean {
+  const [own, other] = [editionParts(link), editionParts(tracked)]
+  if (own.isDraft || !isNamedAlike(link, tracked)) return false
+  if (own.version && other.version) return isLater(own.version, other.version)
+  if (own.version && own.version[0] >= 2) return true
+  return own.year !== null && other.year !== null && own.year > other.year
+}
+
 /** The edition as numbers to compare, the most telling part first: the final text, its version, its year, its folder. */
 function editionOf(link: DocumentLink): readonly number[] {
   const { isDraft, version, year, folder } = editionParts(link)

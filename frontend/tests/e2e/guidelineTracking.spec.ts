@@ -310,7 +310,8 @@ for (const width of [390, 1280]) {
         linked.push(request.postDataJSON())
         return json({ guidelineId: TARGET.guidelineId })
       }
-      return route.fallback()
+      // The page opens the library checklist next, which the stub only knows under the first id.
+      return route.fallback({ url: request.url().replace(TARGET.guidelineId, ID) })
     })
     await seedCoreSession(page, ADMIN)
     await page.goto(`/guidelines/${ID}/versions`)

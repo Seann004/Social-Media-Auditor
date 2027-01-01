@@ -17,6 +17,8 @@ import { logCaptureFailure } from './captureLog.js'
 import {
   BROWSER_CLOSE_TIMEOUT_MS,
   JPEG_QUALITY,
+  MAX_SCREENSHOT_HEIGHT,
+  MAX_SCREENSHOT_WIDTH,
   LINK_DEPTH,
   MAX_PAGES_PER_RUN,
   PAGE_TIMEOUT_MS,
@@ -247,7 +249,9 @@ export async function takeScreenshot(page: Page, timeoutMs: number): Promise<Buf
   try {
     // A tab behind another in a real browser window draws nothing, so the capture would wait until it times out.
     await page.bringToFront()
-    return await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, fullPage: true, timeout: timeoutMs })
+    // Of a page smaller than the clip, the picture is as large as the page.
+    const clip = { x: 0, y: 0, width: MAX_SCREENSHOT_WIDTH, height: MAX_SCREENSHOT_HEIGHT }
+    return await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, fullPage: true, clip, timeout: timeoutMs })
   } catch (err) {
     // Evidence text is still usable without a picture of it.
     logCaptureFailure('Could not take the screenshot', page.url(), err)

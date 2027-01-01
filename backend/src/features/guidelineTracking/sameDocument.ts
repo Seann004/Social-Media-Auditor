@@ -8,11 +8,20 @@ import type { PdfText } from './types.js'
  * keeps 93% of the 2022 draft's three-word phrases, a consultation letter 2%, the Romanian translation 1%.
  */
 export const NEW_VERSION_SHARE = 0.5
-/** Under this, the found PDF is another document. */
+/**
+ * With less of the saved version than this, the found PDF is another document, unless most of it comes from the saved
+ * version, as in a short older edition. Letters quote: up to 27% of a real one was the guideline's text (January 2027).
+ */
 export const DIFFERENT_BELOW = 0.15
 /** With the guideline inside, but mostly about other things. */
 const PART_BELOW = 0.25
 const PHRASE_WORDS = 3
+/**
+ * Two texts in one language share small words, whatever they say. Measured in January 2027 on the EDPB guideline: other
+ * English documents share 22 to 38 of the 50 most used words.
+ */
+const MOST_USED = 50
+const SAME_LANGUAGE_SHARE = 0.3
 
 /** What a found PDF seems to be, next to the saved version most like it. An admin decides. */
 export type Likeness = 'likely' | 'older' | 'part' | 'unsure' | 'different'
@@ -46,11 +55,30 @@ export const sharedShare = (saved: PdfText, found: PdfText): number => shareOf(w
 
 export const sharesOf = (saved: readonly string[], found: readonly string[]): Shares => ({ share: shareOf(saved, found), backShare: shareOf(found, saved) })
 
-export function judgeDocument({ share, backShare, isOlder }: Shares & { isOlder: boolean }): Likeness {
-  const most = Math.max(share, backShare)
-  if (most < DIFFERENT_BELOW) return 'different'
+function mostUsed(words: readonly string[]): Set<string> {
+  const counts = new Map<string, number>()
+  for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
+  return new Set([...counts].sort((a, b) => b[1] - a[1]).slice(0, MOST_USED).map(([word]) => word))
+}
+
+/** Tells a rewritten text from a translation: neither keeps the phrases. */
+export function isSameLanguage(saved: readonly string[], found: readonly string[]): boolean {
+  const [ofSaved, ofFound] = [mostUsed(saved), mostUsed(found)]
+  const size = Math.min(ofSaved.size, ofFound.size)
+  return size > 0 && [...ofSaved].filter((word) => ofFound.has(word)).length / size >= SAME_LANGUAGE_SHARE
+}
+
+const keepsLittle = ({ share, backShare }: Shares): boolean => share < DIFFERENT_BELOW && backShare < NEW_VERSION_SHARE
+
+/** An unsure PDF with hardly any of the text: only its name and its language say that it may be a new edition. */
+export const isRewritten = ({ flag, share, backShare }: { flag: Likeness | null; share: number | null; backShare?: number | null }): boolean =>
+  flag === 'unsure' && keepsLittle({ share: share ?? 0, backShare: backShare ?? 0 })
+
+/** `mayBeRewritten`: its name and its language fit a new edition, so hardly any shared text does not make it another document. */
+export function judgeDocument({ share, backShare, isOlder, mayBeRewritten = false }: Shares & { isOlder: boolean; mayBeRewritten?: boolean }): Likeness {
+  if (keepsLittle({ share, backShare })) return mayBeRewritten ? 'unsure' : 'different'
   if (share >= NEW_VERSION_SHARE && backShare < PART_BELOW) return 'part'
-  if (isOlder && most >= NEW_VERSION_SHARE) return 'older'
+  if (isOlder && Math.max(share, backShare) >= NEW_VERSION_SHARE) return 'older'
   return share >= NEW_VERSION_SHARE ? 'likely' : 'unsure'
 }
 

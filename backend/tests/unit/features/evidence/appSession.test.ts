@@ -457,6 +457,8 @@ describe('leaving the app', () => {
     const result = await session.execute({ type: 'open_link', url: `${world.social.url}/refused` })
 
     expect(result).toEqual({ ok: false, detail: REFUSED_ADDRESS })
+    // The browser shows its error page a moment after the load has failed.
+    await session.page.waitForTimeout(700)
     expect(session.currentUrl().startsWith(world.social.url)).toBe(true)
   })
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { isNamedAlike, rankDocuments, stableAddress, type DocumentLink } from './documentLinks.js'
+import { editionParts, isNamedAlike, isNewerByName, rankDocuments, stableAddress, type DocumentLink } from './documentLinks.js'
 import { WebsiteError } from './download.js'
 import type { FoundPdf, FoundPdfPatch, FoundPdfRepository } from './foundPdfRepository.js'
 import type { GuidelineSource, GuidelineVersion } from './repository.js'
@@ -22,7 +22,7 @@ interface Limits {
 /** What a check found that an admin has not heard of. `best` is the most alike of them. */
 export interface News {
   count: number
-  best: Pick<FoundPdf, 'label' | 'share' | 'flag'> | null
+  best: Pick<FoundPdf, 'label' | 'share' | 'backShare' | 'flag'> | null
 }
 
 type Link = Pick<DocumentLink, 'url' | 'label'>
@@ -43,7 +43,7 @@ export interface FoundPdfs {
   /** Lists what a check found, and reads the likely ones. */
   note(seen: Seen): Promise<News>
   /** Keeps the changed file at the tracked address for an admin. `isNew` the first time this text is seen. */
-  hold(source: Followed, link: Link, document: ReadDocument, shares: Shares): Promise<{ isNew: boolean; row: Pick<FoundPdf, 'label' | 'share' | 'flag'> }>
+  hold(source: Followed, link: Link, document: ReadDocument, shares: Shares): Promise<{ isNew: boolean; row: Pick<FoundPdf, 'label' | 'share' | 'backShare' | 'flag'> }>
   /** Whether an admin turned this text down, or deleted its version. */
   isTurnedDown(guidelineId: string, textHash: string): Promise<boolean>
   /** Whether an admin saved this text from this address. Another text was there since when the website went back to it. */
@@ -120,14 +120,30 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
     return twins.some((row) => row.status === 'waiting') ? 'seen_before' : 'waiting'
   }
 
-  async function readOne(row: FoundPdf, { source, versions, measure, rows }: { source: Followed; versions: readonly GuidelineVersion[]; measure: Measure; rows: readonly FoundPdf[] }): Promise<FoundPdf> {
+  interface Reading {
+    source: Followed
+    replacement: Link | null
+    versions: readonly GuidelineVersion[]
+    measure: Measure
+    rows: readonly FoundPdf[]
+  }
+
+  /** What only the link says: an earlier edition, or a later one, also when it took the place of the tracked link. */
+  function namedAs(row: Link, { documentUrl, documentLabel }: Followed, replacement: Link | null): { isOlder: boolean; isNewer: boolean } {
+    if (documentUrl === null) return { isOlder: false, isNewer: false }
+    const tracked = { url: documentUrl, label: documentLabel ?? '' }
+    const isInItsPlace = replacement !== null && stableAddress(replacement.url) === stableAddress(row.url) && !editionParts(row).isDraft
+    return { isOlder: isOlderEdition(row, tracked), isNewer: isInItsPlace || isNewerByName(row, tracked) }
+  }
+
+  async function readOne(row: FoundPdf, { source, replacement, versions, measure, rows }: Reading): Promise<FoundPdf> {
     try {
       const document = await open(row.url)
-      const shares = measure(document)
+      const { isSameLanguage, ...shares } = measure(document)
       const isCopy = shares.share === 1 && shares.backShare === 1
-      const isOlder = source.documentUrl !== null && isOlderEdition(row, { url: source.documentUrl, label: source.documentLabel ?? '' })
+      const { isOlder, isNewer } = namedAs(row, source, replacement)
       return {
-        ...row, ...shares, textHash: document.textHash, flag: judgeDocument({ ...shares, isOlder }), problem: null, readAt: stamp(),
+        ...row, ...shares, textHash: document.textHash, flag: judgeDocument({ ...shares, isOlder, mayBeRewritten: isNewer && isSameLanguage }), problem: null, readAt: stamp(),
         status: isCopy ? 'used' : statusFor(document.textHash, row.id, versions, rows),
       }
     } catch (err) {
@@ -138,7 +154,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
   }
 
   /** Reads what waits and is still on the page, and saves each at once, so that a restart loses little. */
-  async function readWaiting(source: Followed, documents: readonly Link[], { most, forMs }: Limits): Promise<FoundPdf[]> {
+  async function readWaiting(source: Followed, documents: readonly Link[], replacement: Link | null, { most, forMs }: Limits): Promise<FoundPdf[]> {
     let rows: readonly FoundPdf[] = await repo.listFound(source.guidelineId)
     const waiting = documents
       .flatMap(({ url }) => rowAt(rows, url) ?? [])
@@ -154,7 +170,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
     const read: FoundPdf[] = []
     for (const row of waiting) {
       if (now().getTime() >= until) break
-      const after = await readOne(row, { source, versions, measure, rows })
+      const after = await readOne(row, { source, replacement, versions, measure, rows })
       const { id, guidelineId: _guideline, url: _url, status, ...patch } = after
       // An admin may have decided in the meantime: the status is only written when reading changed it.
       await repo.patchFound(id, status === row.status ? patch : { ...patch, status })
@@ -165,9 +181,9 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
   }
 
   /** Reads what waits, and the page's own PDFs that were never read, as far as the limits allow. Returns what an admin should hear of. */
-  async function readAll(source: Followed, documents: readonly DocumentLink[], limits: Limits): Promise<FoundPdf[]> {
+  async function readAll(source: Followed, documents: readonly DocumentLink[], replacement: Link | null, limits: Limits): Promise<FoundPdf[]> {
     const queued = await queueUnread(source, documents, limits)
-    const read = await readWaiting(source, documents, limits)
+    const read = await readWaiting(source, documents, replacement, limits)
     const tracked = { url: source.documentUrl ?? '', label: source.documentLabel ?? '' }
     // One that was on the page before and does not open is no news, unless its name says that it may be another edition.
     const isForAdmin = (row: FoundPdf) => row.readAt !== null || (row.tries >= MAX_TRIES && isNamedAlike(row, tracked))
@@ -214,7 +230,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       const { guidelineId, documentUrl, documentLabel } = source
       const ranked = rankDocuments(documents, { url: documentUrl, label: documentLabel ?? '' }).others
       await repo.addFound(documents.map((doc) => newRow(guidelineId, doc, { status: 'seen_before' })))
-      await readAll(source, ranked, AT_THE_START)
+      await readAll(source, ranked, null, AT_THE_START)
     },
 
     async note({ source, documents, replacement }) {
@@ -228,22 +244,22 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       const isTurnedDown = again?.textHash && rows.some((row) => row.turnedDown.includes(again.textHash!))
       if (again?.status === 'seen_before' && !isTurnedDown) await repo.patchFound(again.id, { status: 'waiting' })
       await offerTwins(guidelineId, documents)
-      const news = mostAlikeFirst(await readAll(source, documents, AT_A_CHECK))
-      const [best] = news.map(({ label, share, flag }) => ({ label, share, flag }))
+      const news = mostAlikeFirst(await readAll(source, documents, replacement, AT_A_CHECK))
+      const [best] = news.map(({ label, share, backShare, flag }) => ({ label, share, backShare, flag }))
       return { count: news.length, best: best ?? null }
     },
 
-    async hold({ guidelineId }, link, { textHash }, shares) {
+    async hold({ guidelineId }, link, { textHash }, { share, backShare }) {
       const rows = await repo.listFound(guidelineId)
       const row = rowAt(rows, link.url)
-      const flag = judgeDocument({ ...shares, isOlder: false })
+      const flag = judgeDocument({ share, backShare, isOlder: false })
       const isWaiting = row?.textHash === textHash && row.status === 'waiting'
       // The same text at another link was told already. It waits once: at the address that is followed.
       const twins = rows.filter((other) => other.id !== row?.id && other.status === 'waiting' && other.textHash === textHash)
       for (const twin of twins) await repo.patchFound(twin.id, { status: 'seen_before' })
       const isNew = !isWaiting && twins.length === 0
-      if (!isWaiting) await put(guidelineId, link, { ...shares, flag, textHash, label: link.label, status: 'waiting', problem: null, readAt: stamp(), decidedAt: null })
-      return { isNew, row: { label: link.label, share: shares.share, flag } }
+      if (!isWaiting) await put(guidelineId, link, { share, backShare, flag, textHash, label: link.label, status: 'waiting', problem: null, readAt: stamp(), decidedAt: null })
+      return { isNew, row: { label: link.label, share, backShare, flag } }
     },
 
     async isTurnedDown(guidelineId, textHash) {

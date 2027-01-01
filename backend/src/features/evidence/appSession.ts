@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Browser, Page, Request } from 'playwright'
+import type { Browser, CDPSession, Page, Request } from 'playwright'
 import { isLogInPage } from './appConnection.js'
 import { inAppScope, putSignIn, takeSignIn, type SavedSignIn, type SavedSignInStore } from './appSignIn.js'
 import { createAppGuard, createWaitingGuard, isInAppScope } from './appGuard.js'
@@ -24,6 +24,7 @@ import {
   isOwnChrome,
   openRunContext,
   waitForNetworkIdle,
+  isClosedError,
   withinTimeout,
   type GuardedNavigation,
   type RunContext,
@@ -31,6 +32,8 @@ import {
 import { logCaptureFailure } from './captureLog.js'
 import {
   APP_ACTION_TIMEOUT_MS,
+  APP_EASE_MEMORY_MS,
+  APP_ERROR_PAGE_MS,
   APP_LOGIN_FAILURES_BEFORE_UNUSABLE,
   APP_NETWORK_IDLE_WAIT_MS,
   APP_SETTLE_MS,
@@ -88,7 +91,16 @@ export interface AppSession {
 
 export interface AppSessionPool {
   open(accountId: string): Promise<AppSession>
+  /** Null also while the account rests. */
   get(accountId: string): AppSession | null
+  /** The account's session, its page opened again when it rests. Null when this run never opened the account. */
+  reopened(accountId: string): Promise<AppSession | null>
+  /**
+   * Saves the sign-ins as saveSignIns does, and closes the page of every open account, since an app's page is the largest thing a
+   * run holds in memory. `open` gives it a new page at the app's address, signed in by its cookies and stored data (what an app
+   * keeps for one tab only is gone). In the auditor's own Chrome the pages stay open. Never rejects.
+   */
+  rest(): Promise<void>
   stateOf(accountId: string): AccountRunState
   noteLoginFailure(accountId: string): AccountRunState
   /** Marks the account unusable for the rest of the run at once, with this reason; an earlier reason is kept. */
@@ -129,6 +141,9 @@ const TOOK_TOO_LONG = 'The action took too long, so it was given up.'
 const FAILED = 'The action could not be carried out.'
 const UNUSABLE_REASON = 'signing in failed twice'
 
+/** Chrome's own page for an address that didn't load. */
+const isErrorPage = (url: URL | string): boolean => String(url).startsWith('chrome-error:')
+
 interface OpenSession {
   session: AppSession
   context: RunContext
@@ -138,6 +153,8 @@ interface OpenSession {
   signIn(): Promise<SavedSignIn>
   /** Takes the session back to the app address. */
   reset(): Promise<void>
+  /** What was typed to sign in: hidden in everything that leaves the session, also on a page that is opened later. */
+  typedSoFar(): readonly string[]
 }
 
 function describeFailure(err: unknown, address: string): ActionResult {
@@ -188,16 +205,33 @@ async function createSession(opts: SessionPoolOptions, guard: UrlGuard, account:
   if (context === null) throw new Error(`Could not open a browser session for ${account.label}.`)
   try {
     if (!borrowed) await loadSignIn(opts, context, account)
-    const page = await context.newPage()
+    return { ...(await openPage(opts, guard, account, context)), context, borrowed }
+  } catch (err) {
+    await context.end()
+    throw err
+  }
+}
+
+/** Opens the app's address in a new page of the account's context. A page that can't be opened is closed again. */
+async function openPage(
+  opts: SessionPoolOptions,
+  guard: UrlGuard,
+  account: TestAccount,
+  context: RunContext,
+  typedBefore: readonly string[] = [],
+): Promise<Omit<OpenSession, 'context' | 'borrowed'>> {
+  const { app } = opts
+  const page = await context.newPage()
+  try {
     page.setDefaultTimeout(APP_ACTION_TIMEOUT_MS)
     page.on('popup', (popup) => void popup.close().catch(() => undefined))
     const inFlight = trackRequests(page)
     const landed = await gotoGuarded(page, app.appUrl, guard, APP_ACTION_TIMEOUT_MS)
     if (landed.blockedReason !== null) throw new Error(`The app address could not be opened: ${landed.blockedReason}`)
     await waitForSteadyPage(page, inFlight)
-    return { ...buildSession(opts, guard, account, page, inFlight, landed.response?.status() ?? null), context, borrowed }
+    return buildSession(opts, guard, account, page, inFlight, landed.response?.status() ?? null, typedBefore)
   } catch (err) {
-    await context.end()
+    await page.close().catch(() => undefined)
     throw err
   }
 }
@@ -209,11 +243,12 @@ function buildSession(
   page: Page,
   inFlight: () => number,
   openedStatus: number | null,
+  typedBefore: readonly string[],
 ): Omit<OpenSession, 'context' | 'borrowed'> {
   const { app } = opts
   // Private to the session: the last read's world, and the credentials typed so far.
   let world: IsolatedWorld | null = null
-  let typed: readonly string[] = []
+  let typed: readonly string[] = typedBefore
 
   const inScope = (): boolean => isInAppScope(page.url(), app.appUrl, app.loginDomains)
   const shown = (): string => shownAddress(page.url(), typed)
@@ -274,6 +309,24 @@ function buildSession(
     }
   }
 
+  let memory: Promise<CDPSession> | null = null
+  /** Has the browser give back what the page no longer uses: on a small server it would wait too long with that. Never throws. */
+  async function easeMemory(): Promise<void> {
+    if (isOwnChrome()) return
+    try {
+      const ease = async (): Promise<void> => {
+        memory ??= page.context().newCDPSession(page)
+        const cdp = await memory
+        await cdp.send('Memory.simulatePressureNotification', { level: 'critical' })
+        await cdp.send('HeapProfiler.collectGarbage')
+      }
+      await withinTimeout(ease(), APP_EASE_MEMORY_MS, 'Giving memory back')
+    } catch (err) {
+      memory = null
+      if (!isClosedError(err)) logCaptureFailure('Could not give memory back', shown(), err instanceof Error ? err.name : 'error')
+    }
+  }
+
   /** Goes back, and failing that to the app address. Bounded, and never throws. */
   async function returnToApp(): Promise<void> {
     const back = async (): Promise<void> => {
@@ -298,11 +351,15 @@ function buildSession(
     } catch (err) {
       result = describeFailure(err, shown())
     }
+    // Looked at too early, the page still seems to be where it was.
+    if (action.type === 'open_link' && !result.ok) await page.waitForURL(isErrorPage, { waitUntil: 'commit', timeout: APP_ERROR_PAGE_MS }).catch(() => undefined)
     const linkStopped = stopped > stoppedBefore
     // Chrome's own error page that the guard did not cause. After an opened address, the app would not serve it, so the hint
     // is to click its link; after a click there is nothing better to try, so it only says so.
-    if (!linkStopped && page.url().startsWith('chrome-error:')) {
+    if (!linkStopped && isErrorPage(page.url())) {
       await returnToApp()
+      // An action that failed already says why.
+      if (!result.ok) return result
       return { ok: false, detail: action.type === 'open_link' ? REFUSED_ADDRESS : NOT_LOADED }
     }
     if (inScope()) return linkStopped && result.ok ? { ok: false, detail: LINK_OUTSIDE } : result
@@ -340,7 +397,11 @@ function buildSession(
         world = read.world
         return read.view
       },
-      execute,
+      async execute(action) {
+        const result = await execute(action)
+        await easeMemory()
+        return result
+      },
       async livePicture() {
         const jpeg = await inTurn(() => withWorld((current) => livePictureMasked(page, current, typed))).catch(() => null)
         const size = page.viewportSize()
@@ -359,6 +420,7 @@ function buildSession(
         const navigation = await gotoGuarded(page, url, guard, APP_ACTION_TIMEOUT_MS)
         if (!inScope()) await returnToApp()
         else await waitForSteadyPage(page, inFlight)
+        await easeMemory()
         return navigation
       },
       async photographQuote(quote) {
@@ -391,6 +453,7 @@ function buildSession(
       if (reopened.blockedReason !== null) throw new Error(`The app address could not be reopened: ${reopened.blockedReason}`)
       await waitForSteadyPage(page, inFlight)
     },
+    typedSoFar: () => typed,
   }
 }
 
@@ -411,6 +474,8 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
   let known: ReadonlyMap<string, TestAccount> = new Map(accounts.map((account) => [account.id, account]))
   let opening: ReadonlyMap<string, Promise<OpenSession>> = new Map()
   let open: ReadonlyMap<string, OpenSession> = new Map()
+  /** The open accounts whose page is closed for now, each with whether its sign-in is stored as it is. */
+  let resting: ReadonlyMap<string, boolean> = new Map()
   let states: ReadonlyMap<string, AccountRunState> = new Map()
   let signedIn: ReadonlyMap<string, boolean> = new Map()
   /** A digest of each account's sign-in as last saved. */
@@ -432,6 +497,8 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
   /** Keeps the account's sign-in for its next run, when it was last seen signed in. Returns whether it is now stored. Never rejects. */
   async function saveSignIn(opened: OpenSession): Promise<boolean> {
     const { id } = opened.session.account
+    // Nothing changes while it rests, and reading it then would open a page for it.
+    if (resting.get(id) === true) return true
     if (opts.signIns === undefined || !isSignedIn(id)) return false
     if ((await wasReplaced(id)) === true) return false
     const signIn = await readSignIn(opened)
@@ -468,6 +535,11 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
 
   async function openOne(accountId: string): Promise<OpenSession> {
     const account = accounts.find((candidate) => candidate.id === accountId)
+    const rested = resting.has(accountId) ? open.get(accountId) : undefined
+    if (rested !== undefined) {
+      const { context, borrowed } = rested
+      return withSignInWatched({ ...(await openPage(opts, guard, account ?? rested.session.account, context, rested.typedSoFar())), context, borrowed })
+    }
     if (account === undefined) throw new Error('That test account is not part of this run.')
     return withSignInWatched(await createSession({ ...opts, accounts: [...accounts] }, guard, account))
   }
@@ -483,6 +555,7 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
     open = without(open, leaves)
     opening = without(opening, leaves)
     await Promise.all(leaving.map((opened) => saveSignIn(opened).then(() => opened.context.end())))
+    resting = without(resting, leaves)
   }
 
   /** Whether a person connected the account again since the run last knew it: not when the run itself signed it in. */
@@ -493,24 +566,43 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
   }
 
   const stateOf = (accountId: string): AccountRunState => states.get(accountId) ?? NEW_STATE
+  const awake = (): OpenSession[] => [...open].filter(([id]) => !resting.has(id)).map(([, opened]) => opened)
+
+  /** Its sign-in is saved first, as the app left it. */
+  async function restOne(opened: OpenSession): Promise<void> {
+    const { account, page } = opened.session
+    const isStored = await saveSignIn(opened)
+    resting = new Map(resting).set(account.id, isStored)
+    opening = without(opening, (id) => id === account.id)
+    await withinTimeout(page.close(), APP_ACTION_TIMEOUT_MS, 'Closing the page').catch((err: unknown) =>
+      logCaptureFailure('Could not close the page of a resting account', redactUrl(opts.app.appUrl), err),
+    )
+  }
+
+  const openSession: AppSessionPool['open'] = async (accountId) => {
+    const pending = opening.get(accountId) ?? openOne(accountId)
+    if (!opening.has(accountId)) {
+      opening = new Map(opening).set(accountId, pending)
+      pending.then(
+        (opened) => {
+          open = new Map(open).set(accountId, opened)
+          resting = without(resting, (id) => id === accountId)
+        },
+        () => {
+          opening = without(opening, (id) => id === accountId)
+        },
+      )
+    }
+    return (await pending).session
+  }
 
   return {
-    async open(accountId) {
-      const pending = opening.get(accountId) ?? openOne(accountId)
-      if (!opening.has(accountId)) {
-        opening = new Map(opening).set(accountId, pending)
-        pending.then(
-          (opened) => {
-            open = new Map(open).set(accountId, opened)
-          },
-          () => {
-            opening = without(opening, (id) => id === accountId)
-          },
-        )
-      }
-      return (await pending).session
+    open: openSession,
+    get: (accountId) => (resting.has(accountId) ? null : (open.get(accountId)?.session ?? null)),
+    reopened: async (accountId) => (open.has(accountId) ? openSession(accountId) : null),
+    async rest() {
+      await Promise.all(awake().map((opened) => (isOwnChrome() ? saveSignIn(opened) : restOne(opened))))
     },
-    get: (accountId) => open.get(accountId)?.session ?? null,
     stateOf,
     noteLoginFailure(accountId) {
       const current = stateOf(accountId)
@@ -550,7 +642,7 @@ export function createSessionPool(opts: SessionPoolOptions): AppSessionPool {
     },
     async resetAll() {
       await Promise.all(
-        [...open.values()].map((opened) =>
+        awake().map((opened) =>
           opened.reset().catch((err: unknown) => logCaptureFailure('Could not reset a session', redactUrl(opts.app.appUrl), err)),
         ),
       )

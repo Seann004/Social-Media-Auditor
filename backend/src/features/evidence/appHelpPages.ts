@@ -136,6 +136,8 @@ export interface HelpReadInput {
   alreadyRead: ReadonlySet<string>
   /** How many more help pages the run may read. */
   pagesLeft: number
+  /** Called once before the first page is opened, when there is something to read: to make room in memory. */
+  before?: () => Promise<void>
 }
 
 export interface HelpReadResult {
@@ -305,6 +307,7 @@ export async function readHelpPages(ctx: RunCtx, input: HelpReadInput): Promise<
     })
   }
   try {
+    await input.before?.()
     await readRound(started.slice(0, input.pagesLeft))
     for (let round = 0; round < HELP_ROUNDS && visited < input.pagesLeft && !ctx.signal.aborted; round++) {
       const best = roundPicks([...candidates.values()].filter((c) => !read.has(c.url)), itemWords.length, round === HELP_ROUNDS - 1, input.pagesLeft - visited)

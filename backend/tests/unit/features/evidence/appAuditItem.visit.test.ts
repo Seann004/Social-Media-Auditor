@@ -146,6 +146,12 @@ describe('a visit', () => {
     expect(limited).toHaveBeenCalledWith(600_000)
   })
 
+  it('leaves no page of the app open, which would fill the memory until the next one', async () => {
+    kit.scripts.i2 = [switchTo('Teen 15'), openPath('/family'), FINISH]
+    await visit(await open())
+    expect(world.browser.contexts().flatMap((c) => c.pages())).toHaveLength(0)
+  })
+
   it('opens no settings section again that was saved', async () => {
     world.social.setMode({ settingsMenu: true })
     kit.scripts.i2 = [switchTo('Teen 15'), openPath('/settings'), FINISH]

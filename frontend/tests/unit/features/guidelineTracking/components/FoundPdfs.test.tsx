@@ -67,6 +67,21 @@ describe('FoundPdfs', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 
+  it('says when a PDF may be a rewritten version, with the same choices', async () => {
+    api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [
+      foundPdf('r', { label: 'Code, version 4', flag: 'unsure', share: 0.06, backShare: 0.05 }), foundPdf('h', { label: 'Half', flag: 'unsure', share: 0.3, backShare: 0.3 }),
+      foundPdf('q', { label: 'Code, version 5', flag: 'unsure', share: 0.05, backShare: 0.4 }), foundPdf('b', { label: 'Short code', flag: 'unsure', share: 0.1, backShare: 0.6 }),
+    ] })
+    open()
+    const rewritten = await row('Code, version 4')
+    expect(rewritten).toHaveTextContent('Maybe a rewritten version')
+    expect(rewritten).toHaveTextContent('6% shared')
+    expect(await row('Code, version 5')).toHaveTextContent('Maybe a rewritten version')
+    for (const name of ['Half', 'Short code']) expect(await row(name)).toHaveTextContent('Not sure')
+    const choices = (of: HTMLElement) => within(of).getAllByRole('button').map((b) => b.textContent)
+    expect(choices(rewritten)).toEqual(choices(await row('Half')))
+  })
+
   it('shows only what may be this guideline', async () => {
     api.fetchFoundPdfs.mockResolvedValue({ foundPdfs: [
       likely, foundPdf('x', { label: 'A letter', flag: 'different', share: 0.02 }),

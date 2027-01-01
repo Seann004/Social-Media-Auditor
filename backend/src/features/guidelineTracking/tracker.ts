@@ -86,7 +86,7 @@ export interface TrackerEvents {
 export interface FoundNews {
   guidelineId: string
   count: number
-  best: Pick<FoundPdf, 'label' | 'share' | 'flag'>
+  best: Pick<FoundPdf, 'label' | 'share' | 'flag'> & Partial<Pick<FoundPdf, 'backShare'>>
   foundAt: string
 }
 
