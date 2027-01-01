@@ -79,6 +79,15 @@ beforeEach(() => {
   vi.mocked(api.getAppSetup).mockResolvedValue({ app: null, accounts: [], secretKeyConfigured: true } as never)
 })
 
+/** At most one item is open on the auditor's page. */
+async function openItem(text: string) {
+  await screen.findByRole('button', { name: new RegExp(text) })
+  // The page opens one item itself, which can come just before the click: then the click closed it.
+  while (screen.getByRole('button', { name: new RegExp(text) }).getAttribute('aria-expanded') !== 'true') {
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(text) }))
+  }
+}
+
 /** The kinds are asked for when the drawer first opens; the cards read the same answer. */
 async function openDrawerOnce() {
   await userEvent.click(await screen.findByRole('button', { name: 'Open AI evidence' }))
@@ -92,18 +101,18 @@ describe("the audit page says when an app check can't show an item", () => {
     const note = await screen.findByText(NOTE)
     expect(screen.getAllByText(NOTE)).toHaveLength(1)
     expect(note.closest('[data-tone="hint"]')).toHaveTextContent(`${NOTE} A company policy, not a screen or code.`)
-    const cards = screen.getAllByRole('region', { name: 'AI suggestion' })
-    expect(cards).toHaveLength(2)
-    const withNote = cards.find((card) => within(card).queryByText(NOTE) !== null)!
+    const withNote = screen.getByRole('region', { name: 'AI suggestion' })
     expect(within(withNote).getByText(AI_REASON)).toBeInTheDocument()
     expect(within(withNote).getByText('Needs human review')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Flagged by AI only/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Flagged by AI 2/ })).toBeInTheDocument()
     expect(screen.getByLabelText('2 flagged by AI')).toBeInTheDocument()
+    await openItem('Accounts of users under 16')
+    expect(screen.queryByText(NOTE)).toBeNull()
   })
 
   it('says nothing before the kinds are known: the page itself asks for none', async () => {
     setup(); answer(); mount()
-    expect(await screen.findAllByRole('region', { name: 'AI suggestion' })).toHaveLength(2)
+    expect(await screen.findByRole('region', { name: 'AI suggestion' })).toBeInTheDocument()
     expect(api.getItemKinds).not.toHaveBeenCalled()
     expect(screen.queryByText(NOTE)).toBeNull()
   })
@@ -112,7 +121,7 @@ describe("the audit page says when an app check can't show an item", () => {
     setup(); answer(makeRun({ source: 'app', status: 'partial', checkedItemIds: ['i1', 'i2'], uncheckedItemIds: ['i1'] })); mount()
     await openDrawerOnce()
     await waitFor(() => expect(api.getItemKinds).toHaveBeenCalled())
-    expect(await screen.findAllByRole('region', { name: 'AI suggestion' })).toHaveLength(2)
+    expect(await screen.findByRole('region', { name: 'AI suggestion' })).toBeInTheDocument()
     expect(screen.queryByText(NOTE)).toBeNull()
   })
 })

@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { AUDITOR, answeredCount } from './stubApi'
+import { AUDITOR, answeredCount, openItem } from './stubApi'
 import { ADMIN, CORE_ITEMS, GUIDELINE, SEEDED_PROJECT, installCoreStub, seedCoreSession } from './coreStub'
 
 // Browser checks for linked items (report TC-30, TC-32 and TC-58): the Admin's review of the pairs the AI found, and
@@ -306,20 +306,27 @@ test.describe('Linked items', () => {
     await seedCoreSession(page, AUDITOR)
     await page.goto(`/projects/${SEEDED_PROJECT.id}`)
 
+    // The item that has one is found with the filter.
+    await page.getByRole('button', { name: 'From earlier audits 1' }).click()
+    await expect(page.locator('h3 > button')).toHaveCount(1)
+    await openItem(page, CORE_ITEMS[1].text)
     const card = page.locator('div.rounded-lg', { hasText: 'Related requirement answered' })
     await expect(card).toBeVisible()
     await expect(card).toContainText(`in "${SEEDED_PROJECT.title}"`)
     await expect(card).toContainText(`Earlier item: ${UKCC_ITEMS[0].text}`)
-    await expect(page.getByRole('button', { name: '1 from earlier audits' })).toBeVisible()
-    await expect(answeredCount(page)).toHaveText(`0/${CORE_ITEMS.length}`)
+    await expect(page.getByRole('button', { name: 'From earlier audits 1' })).toBeVisible()
+    await expect(answeredCount(page)).toHaveText(`0 of ${CORE_ITEMS.length} answered`)
 
     await card.getByRole('button', { name: 'Dismiss' }).click()
 
     await expect.poll(() => dismissals).toEqual([{ itemId: target, sourceItemId: offer.sourceItemId }])
     await expect(page.getByText('Related requirement answered')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /from earlier audits/ })).toHaveCount(0)
+    // The chosen filter stays, now empty, until another is chosen.
+    await expect(page.getByRole('button', { name: 'From earlier audits 0' })).toBeVisible()
+    await page.getByRole('button', { name: 'All', exact: true }).click()
+    await expect(page.getByRole('button', { name: /^From earlier audits/ })).toHaveCount(0)
     // Nothing answered: no answer was sent or reused, and the item is still open.
-    await expect(answeredCount(page)).toHaveText(`0/${CORE_ITEMS.length}`)
+    await expect(answeredCount(page)).toHaveText(`0 of ${CORE_ITEMS.length} answered`)
     expect(answerPosts).toEqual([])
     expect(accepts).toEqual([])
     expect(core.answers(SEEDED_PROJECT.id)).toEqual([])

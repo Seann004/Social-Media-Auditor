@@ -398,7 +398,10 @@ describe('the auditor: runs', () => {
     latest(appRun())
     m.getLiveState.mockResolvedValue({ waiting: { reason: 'Prove you are human.', secondsLeft: 200 } })
     await auditor()
-    expect(await screen.findByText('Waiting for you')).toBeInTheDocument()
+    expect(await within(screen.getByRole('dialog')).findByText('Waiting for you')).toBeInTheDocument()
+    // The button in the page's top row says so too, for when the drawer is closed.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Open AI evidence' })).toHaveAccessibleDescription('Waiting for you')
   })
 
   it('still sees the accounts of a locked audit, with no Run or Re-assess', async () => {

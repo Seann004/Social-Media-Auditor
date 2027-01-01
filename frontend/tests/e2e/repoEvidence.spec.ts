@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { barOf, panelOf } from './evidenceDrawer'
-import { AUDITOR, HEAD, answeredCount, ITEMS, PROJECT_ID, installStub, seedSession, switchSession, type Stub, type TestUser } from './stubApi'
+import { AUDITOR, HEAD, answeredCount, ITEMS, PROJECT_ID, installStub, openItem, seedSession, switchSession, type Stub, type TestUser } from './stubApi'
 
 async function openAudit(page: Page, user: TestUser): Promise<Stub> {
   const stub = await installStub(page, { withRun: false })
@@ -17,7 +17,15 @@ test.describe('AI evidence from a code repository', () => {
     test(`whole guidelines fold in the item list, ${width} wide`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 })
       await installStub(page, { withRun: false, twoGuidelines: true })
-      await seedSession(page, AUDITOR)
+      // The items to pick show once the head auditor has saved a repository.
+      await seedSession(page, HEAD)
+      await page.goto(`/projects/${PROJECT_ID}`)
+      const setUp = await panelOf(page)
+      await setUp.getByRole('radio', { name: 'Code repository' }).check()
+      await setUp.getByLabel('Repository address').fill('https://github.com/acme/social-app')
+      await setUp.getByRole('button', { name: 'Save repository' }).click()
+      await expect(setUp.getByText('Saved:')).toBeVisible()
+      await switchSession(page, AUDITOR)
       await page.goto(`/projects/${PROJECT_ID}`)
       const panel = await panelOf(page)
       await panel.getByRole('radio', { name: 'Code repository' }).check()
@@ -59,10 +67,10 @@ test.describe('AI evidence from a code repository', () => {
     // The drawer covers the right of the page: close it to work on the checklist.
     await panel.getByRole('button', { name: 'Close AI evidence' }).click()
     await expect(panel).toBeHidden()
-    await expect(barOf(page).getByText('Last run: 2 suggestions · 0 flagged')).toBeVisible()
+    await openItem(page, ITEMS[0].text)
 
     // Suggestions alone change nothing.
-    await expect(answeredCount(page)).toHaveText('0/3')
+    await expect(answeredCount(page)).toHaveText('0 of 3 answered')
     await expect(row(page, 0).getByRole('region', { name: 'AI suggestion' })).toContainText('No')
     await expect(row(page, 0).getByText('Based on the code at commit abc1234, not on the live app.')).toBeVisible()
     // The commit comes with the listing: the code is read only when "Code found" is opened.
@@ -79,8 +87,8 @@ test.describe('AI evidence from a code repository', () => {
 
     // Only a decision moves the answer and the score.
     await row(page, 0).getByRole('button', { name: 'No', exact: true }).click()
-    await expect(row(page, 0).getByText('Accepted', { exact: true })).toBeVisible()
-    await expect(answeredCount(page)).toHaveText('1/3')
+    await expect(row(page, 0).getByText('Matches your answer')).toBeVisible()
+    await expect(answeredCount(page)).toHaveText('1 of 3 answered')
     expect(stub.decisions).toHaveLength(1)
     expect(stub.violations).toEqual([])
   })

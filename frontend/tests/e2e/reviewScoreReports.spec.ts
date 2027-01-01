@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
-import { AUDITOR, HEAD, answeredCount } from './stubApi'
+import { AUDITOR, HEAD, answeredCount, openItem, type TestUser } from './stubApi'
 import { CORE_ITEMS, GUIDELINE, SEEDED_PROJECT, installCoreStub, seedCoreSession, switchCoreSession, type CoreSeed, type CoreStub } from './coreStub'
+import { BLANK_PAGE } from './workStub'
 
 /** One API request the page sent, as the recorder saw it. */
 interface SentRequest {
@@ -16,7 +17,7 @@ const CATEGORY = GUIDELINE.categories[0]
 
 /** One checklist row on the audit page. */
 const row = (page: Page, index: number): Locator => page.locator('div.px-6.py-5').filter({ hasText: CORE_ITEMS[index].text })
-/** An answer button in a row. Exact, so "No" never matches "Add note". */
+/** An answer button in a row. */
 const answer = (page: Page, index: number, label: string): Locator => row(page, index).getByRole('button', { name: label, exact: true })
 /** A figure in the audit header, found by the small label under it ("Compliance", "Passing", "Failing"). */
 const headerFigure = (page: Page, label: string): Locator =>
@@ -27,6 +28,14 @@ const sidebarCategory = (page: Page): Locator => page.getByRole('button', { name
 const pickerCategory = (page: Page): Locator => page.locator('#mobile-category-select option').filter({ hasText: CATEGORY })
 const reportButton = (page: Page, title: string): Locator => page.getByRole('button', { name: new RegExp(title) })
 
+/** Opens the seeded audit as someone else, from an empty page: the open one could still write its own session over the new one. */
+async function openAs(page: Page, user: TestUser): Promise<void> {
+  await page.goto(BLANK_PAGE)
+  await switchCoreSession(page, user)
+  await page.goto(`/projects/${SEEDED_PROJECT.id}`)
+  await expect(page.getByRole('heading', { level: 1, name: SEEDED_PROJECT.title })).toBeVisible()
+}
+
 /**
  * The core stub lets only http://127.0.0.1:5199 through as the app. When E2E_PORT moves the dev server,
  * the app's own files are let through here too; every other request still reaches the core stub's guard.
@@ -35,6 +44,7 @@ async function installStub(page: Page, baseURL: string | undefined, seed: CoreSe
   const stub = await installCoreStub(page, seed)
   const appOrigin = new URL(baseURL ?? 'http://127.0.0.1:5199').origin
   await page.route((url) => url.origin === appOrigin, (route) => route.continue())
+  await page.route(`**${BLANK_PAGE}`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '' }))
   return stub
 }
 
@@ -140,6 +150,7 @@ test.describe('Review, score and reports', () => {
     await openSeededAudit(page)
 
     // Pre: the item is answered.
+    await openItem(page, CORE_ITEMS[0].text)
     await answer(page, 0, 'Yes').click()
     await expect(answer(page, 0, 'Yes')).toHaveAttribute('aria-pressed', 'true')
     await expect.poll(() => stub.answers(SEEDED_PROJECT.id).map((a) => a.result)).toEqual(['compliant'])
@@ -163,7 +174,7 @@ test.describe('Review, score and reports', () => {
     expect(uploads).toHaveLength(0)
     await (await second).setFiles({ name: justFits, mimeType: 'image/png', buffer: Buffer.alloc(MAX_EVIDENCE_BYTES) })
     await expect(alert).toHaveCount(0)
-    await expect(row(page, 0).getByRole('button', { name: '1 photo' })).toBeVisible()
+    await expect(row(page, 0).getByRole('list', { name: 'Photos' }).getByRole('listitem')).toHaveCount(1)
     await expect.poll(() => uploads.length).toBe(1)
     const uploaded = uploads[0].body as { userId: string; images: { name: string; url: string }[] }
     expect(uploads[0].path).toBe(`/projects/${SEEDED_PROJECT.id}/results/${ITEM_ID(0)}/evidence`)
@@ -181,52 +192,53 @@ test.describe('Review, score and reports', () => {
     await seedCoreSession(page, AUDITOR)
     await openSeededAudit(page)
     const score = headerFigure(page, 'Compliance')
+    /** Answers one item as the auditor, then opens the page as the head auditor, who sees the score. */
+    const answerThenRead = async (index: number, label: string) => {
+      await openAs(page, AUDITOR)
+      await openItem(page, CORE_ITEMS[index].text)
+      await answer(page, index, label).click()
+      await expect.poll(() => resultPosts(sent).length).toBe(index + 1)
+      await openAs(page, HEAD)
+    }
 
     // Pre: nothing answered.
-    await expect(answeredCount(page)).toHaveText(`0/${CORE_ITEMS.length}`)
-    await expect(score).toHaveText('0%')
+    await expect(answeredCount(page)).toHaveText(`0 of ${CORE_ITEMS.length} answered`)
+    await expect(score).toHaveCount(0) // the auditor sees how far they are, not the score
     expect(resultPosts(sent)).toEqual([])
 
     // 1. Answer Yes: one applicable item, passing.
-    await answer(page, 0, 'Yes').click()
+    await answerThenRead(0, 'Yes')
     await expect(score).toHaveText('100%')
-    await expect.poll(() => resultPosts(sent)).toEqual([expect.objectContaining({ itemId: ITEM_ID(0), result: 'compliant' })])
+    expect(resultPosts(sent)[0]).toMatchObject({ itemId: ITEM_ID(0), result: 'compliant' })
 
     // 2. Answer No: one of two applicable items passing.
-    await answer(page, 1, 'No').click()
+    await answerThenRead(1, 'No')
     await expect(score).toHaveText('50%')
-    await expect.poll(() => resultPosts(sent).length).toBe(2)
     expect(resultPosts(sent)[1]).toMatchObject({ itemId: ITEM_ID(1), result: 'non_compliant' })
 
     // 3. Answer N/A: not applicable items do not count, so the score stays at 50%.
-    await answer(page, 2, 'N/A').click()
-    await expect(answeredCount(page)).toHaveText(`3/${CORE_ITEMS.length}`)
+    await answerThenRead(2, 'N/A')
+    await expect(headerFigure(page, 'Answered')).toHaveText(`3/${CORE_ITEMS.length}`)
     await expect(score).toHaveText('50%')
-    await expect.poll(() => resultPosts(sent).length).toBe(3)
     expect(resultPosts(sent)[2]).toMatchObject({ itemId: ITEM_ID(2), result: 'not_applicable' })
-
-    // The score is worked out in the browser; a fresh load from the saved answers gives the same number.
     expect(stub.answers(SEEDED_PROJECT.id).map((a) => [a.itemId, a.result])).toEqual([
       [ITEM_ID(0), 'compliant'],
       [ITEM_ID(1), 'non_compliant'],
       [ITEM_ID(2), 'not_applicable'],
     ])
-    await reloadApp(page)
-    await expect(answeredCount(page)).toHaveText(`3/${CORE_ITEMS.length}`, FIRST_RENDER)
-    await expect(score).toHaveText('50%')
     expect(stub.violations).toEqual([])
   })
 
-  test('TC-61 (FR-039): score, progress, passing and failing counts and the category score are shown', async ({ page, baseURL }) => {
+  test('TC-61 (FR-039): score, progress, passing and failing counts and the category score are shown to the head auditor', async ({ page, baseURL }) => {
     const stub = await installStub(page, baseURL, { project: 'in_progress' })
-    const sent = await recordApi(page)
     await seedCoreSession(page, AUDITOR)
     await openSeededAudit(page)
     const total = CORE_ITEMS.length
 
     const expectFigures = async (step: { score: string; answered: number; passing: number; failing: number; category: string }) => {
+      await openAs(page, HEAD)
       await expect(headerFigure(page, 'Compliance')).toHaveText(step.score)
-      await expect(answeredCount(page)).toHaveText(`${step.answered}/${total}`)
+      await expect(headerFigure(page, 'Answered')).toHaveText(`${step.answered}/${total}`)
       await expect(headerFigure(page, 'Passing')).toHaveText(String(step.passing))
       await expect(headerFigure(page, 'Failing')).toHaveText(String(step.failing))
       // Desktop sidebar: the category's progress.
@@ -234,18 +246,23 @@ test.describe('Review, score and reports', () => {
       // Category picker: the category's own score.
       await expect(pickerCategory(page)).toHaveText(`1.1 ${CATEGORY}${step.category}`)
     }
+    const answerAsAuditor = async (index: number, label: string) => {
+      await openAs(page, AUDITOR)
+      await openItem(page, CORE_ITEMS[index].text)
+      await answer(page, index, label).click()
+      await expect.poll(() => stub.answers(SEEDED_PROJECT.id).length).toBe(index + 1)
+      // The auditor sees the progress of the category, without a score.
+      await expect(sidebarCategory(page)).toContainText(`${index + 1}/${total}`)
+      await expect(pickerCategory(page)).toHaveText(`1.1 ${CATEGORY} (${index + 1}/${total})`)
+    }
 
     await expectFigures({ score: '0%', answered: 0, passing: 0, failing: 0, category: '' })
-    await answer(page, 0, 'Yes').click()
+    await answerAsAuditor(0, 'Yes')
     await expectFigures({ score: '100%', answered: 1, passing: 1, failing: 0, category: ' (100%)' })
-    await answer(page, 1, 'No').click()
+    await answerAsAuditor(1, 'No')
     await expectFigures({ score: '50%', answered: 2, passing: 1, failing: 1, category: ' (50%)' })
-    await answer(page, 2, 'N/A').click()
+    await answerAsAuditor(2, 'N/A')
     await expectFigures({ score: '50%', answered: 3, passing: 1, failing: 1, category: ' (50%)' })
-    await expect(page.getByRole('button', { name: 'Submit for Review' })).toHaveAccessibleDescription('1 item still to answer')
-
-    // Each answer was saved on the server.
-    await expect.poll(() => resultPosts(sent).length).toBe(3)
     expect(stub.answers(SEEDED_PROJECT.id).map((a) => a.result)).toEqual(['compliant', 'non_compliant', 'not_applicable'])
 
     // The category's score is only printed in the category picker, which the page shows at phone width.

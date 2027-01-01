@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { AUDITOR, answeredCount, HEAD, ITEMS, PROJECT_ID, installStub, seedSession, switchSession, type Stub, type TestUser } from './stubApi'
+import { AUDITOR, answeredCount, HEAD, ITEMS, PROJECT_ID, installStub, openItem, seedSession, switchSession, type Stub, type TestUser } from './stubApi'
 
 const SHOTS = process.env.E2E_SHOTS ?? ''
 
@@ -13,6 +13,7 @@ async function openAudit(page: Page, user: TestUser, options: { withRun: boolean
 }
 
 const row = (page: Page, index: number): Locator => page.locator('div.px-6.py-5').filter({ hasText: ITEMS[index].text })
+const photos = (page: Page, index: number): Locator => row(page, index).getByRole('list', { name: 'Photos' }).getByRole('listitem')
 const barOf = (page: Page): Locator => page.getByRole('region', { name: 'AI evidence assessment' })
 
 /** The panel lives in a drawer opened from the slim bar at the top of the audit page. */
@@ -47,10 +48,10 @@ test.describe('AI evidence assessment', () => {
     await expect(panel.getByText('Pages captured: 1 of 3')).toBeVisible()
     await expect(panel.getByRole('heading', { name: 'Last run' })).toBeVisible({ timeout: 15_000 })
     await expect(panel.getByText('3 pages · 3 suggestions · 1 flagged')).toBeVisible()
-    await expect(answeredCount(page)).toHaveText('0/3')
+    await expect(answeredCount(page)).toHaveText('0 of 3 answered')
     await snap(panel, 'panel')
     await closePanel(panel)
-    await expect(barOf(page).getByText('Last run: 3 suggestions · 1 flagged')).toBeVisible()
+    await openItem(page, ITEMS[0].text)
 
     // Nothing was answered by the suggestions alone.
     await expect(row(page, 0).getByRole('region', { name: 'AI suggestion' })).toContainText('No')
@@ -83,27 +84,28 @@ test.describe('AI evidence assessment', () => {
 
     // The AI's answer: the answer, the findings, the photo count and the score all move.
     await row(page, 0).getByRole('button', { name: 'No', exact: true }).click()
-    await expect(row(page, 0).getByText('Accepted', { exact: true })).toBeVisible()
-    await expect(row(page, 0).getByText('1 photo', { exact: true })).toBeVisible()
+    await expect(row(page, 0).getByText('Matches your answer')).toBeVisible()
+    await expect(photos(page, 0)).toHaveCount(1)
     await expect(row(page, 0).getByRole('textbox').first()).toHaveValue(/AI evidence: The sign-up page has no link/)
-    await expect(answeredCount(page)).toHaveText('1/3')
+    await expect(answeredCount(page)).toHaveText('1 of 3 answered')
     expect(stub.decisions[0]).toMatchObject({ decision: 'accepted', origin: 'answer_button' })
 
     // Another answer takes the AI's reason and picture out again; the AI's answer brings them back.
     await row(page, 0).getByRole('button', { name: 'Partially', exact: true }).click()
     await expect(row(page, 0).getByText('Overridden to Partially')).toBeVisible()
     await expect(row(page, 0).getByRole('textbox').first()).toHaveValue('')
-    await expect(row(page, 0).getByRole('button', { name: 'Add photo' })).toBeVisible()
+    await expect(photos(page, 0)).toHaveCount(0)
     await row(page, 0).getByRole('button', { name: 'No', exact: true }).click()
-    await expect(row(page, 0).getByText('1 photo', { exact: true })).toBeVisible()
+    await expect(photos(page, 0)).toHaveCount(1)
 
     // A different answer from the start: saved at once, with no reason asked and nothing filled in.
+    await openItem(page, ITEMS[1].text)
     await row(page, 1).getByRole('button', { name: 'No', exact: true }).click()
     await expect(row(page, 1).getByText('Overridden to No')).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(row(page, 1).getByRole('textbox').first()).toHaveValue('')
-    await expect(row(page, 1).getByRole('button', { name: 'Add photo' })).toBeVisible()
-    await expect(answeredCount(page)).toHaveText('2/3')
+    await expect(photos(page, 1)).toHaveCount(0)
+    await expect(answeredCount(page)).toHaveText('2 of 3 answered')
     expect(stub.decisions.at(-1)).toMatchObject({ decision: 'overridden', origin: 'answer_button', finalResult: 'non_compliant' })
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 })
@@ -130,20 +132,22 @@ test.describe('AI evidence assessment', () => {
   test('a flagged suggestion shows its reason and the flagged filter finds it', async ({ page }) => {
     const stub = await openAudit(page, AUDITOR, { withRun: true })
 
+    await openItem(page, ITEMS[2].text)
     const flagged = row(page, 2).getByRole('region', { name: 'AI suggestion' })
     await expect(flagged.getByText('Needs human review')).toBeVisible()
     await expect(flagged.getByText('The pages that mention reporting are vague.')).toBeVisible()
-    await expect(row(page, 0).getByText('Needs human review')).toHaveCount(0)
     await snap(flagged, 'flagged-card')
+    await openItem(page, ITEMS[0].text)
+    await expect(row(page, 0).getByText('Needs human review')).toHaveCount(0)
 
-    const toggle = page.getByRole('button', { name: 'Flagged by AI only' })
+    const toggle = page.getByRole('button', { name: 'Flagged by AI 1' })
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByText(ITEMS[2].text)).toBeVisible()
     await expect(page.getByText(ITEMS[0].text)).toHaveCount(0)
     await expect(page.getByText(ITEMS[1].text)).toHaveCount(0)
 
-    await toggle.click()
+    await page.getByRole('button', { name: 'All', exact: true }).click()
     await expect(page.getByText(ITEMS[0].text)).toBeVisible()
     await expect(page.getByText(ITEMS[1].text)).toBeVisible()
     expect(stub.violations).toEqual([])
@@ -156,8 +160,9 @@ test.describe('AI evidence assessment', () => {
     await expect(page.getByRole('button', { name: 'Run assessment' })).toHaveCount(0)
 
     // The ordinary audit still works: an answer button saves the old way.
-    await row(page, 0).getByRole('button', { name: 'Yes' }).click()
-    await expect(answeredCount(page)).toHaveText('1/3')
+    await openItem(page, ITEMS[0].text)
+    await row(page, 0).getByRole('button', { name: 'Yes', exact: true }).click()
+    await expect(answeredCount(page)).toHaveText('1 of 3 answered')
     expect(stub.savedAnswers).toHaveLength(1)
     expect(stub.savedAnswers[0]).toMatchObject({ itemId: 'i1', result: 'compliant' })
     await snap(page, 'unavailable')

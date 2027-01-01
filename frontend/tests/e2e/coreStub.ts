@@ -415,9 +415,9 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
         if (p.projectStatus === 'draft') update(id, { projectStatus: 'in_progress' })
         return json(route, { success: true })
       // The rest of the audit page: resolutions, answers from earlier audits, same-requirement links, photos, agreement.
-      case 'GET /resolutions':
       case 'GET /send-backs':
         return json(route, { sendBacks: [] })
+      case 'GET /resolutions':
       case 'GET /suggestions':
       case 'GET /similar-items':
         return json(route, [])

@@ -25,6 +25,8 @@ export interface BarInput {
   flaggedCount: number
   items: readonly PickItem[]
   setup: SetupState
+  /** The running check waits for a person, such as at a bot check. */
+  isWaitingForPerson?: boolean
 }
 
 /** Shown on the bar (behind an info button) and at the top of the drawer. */
@@ -65,6 +67,7 @@ export function runningText(run: RunView, items: readonly PickItem[]): string {
  */
 export function barStatus(input: BarInput): BarStatus {
   const { run, resultRun } = input
+  if (run && isRunActive(run) && input.isWaitingForPerson) return { tone: 'amber', text: 'Waiting for you', running: true }
   if (run && isRunActive(run)) return { tone: 'blue', text: runningText(run, input.items), running: true }
   const last = resultRun ? `Last run: ${plural(input.suggestionCount, 'suggestion')} · ${input.flaggedCount} flagged` : null
   if (input.locked) return { tone: 'neutral', text: last ? `Audit locked · ${last}` : 'Audit locked · no new runs', running: false }

@@ -1,6 +1,6 @@
 // A stand-in for the whole backend, driven by `page.route`. Nothing here talks to a real server.
 // Shapes follow backend/src/features/evidence/views.ts through src/features/evidence/types.ts.
-import type { Locator, Page, Route } from '@playwright/test'
+import { expect, type Locator, type Page, type Route } from '@playwright/test'
 import { createAuditStub } from './auditStub'
 import { createAppSetupStub, type AppSetupSeed, type SavedAccount } from './appSetupStub'
 
@@ -636,7 +636,16 @@ export async function switchSession(page: Page, user: TestUser): Promise<void> {
   }, sessionOf(user))
 }
 
-/** The "Answered" figure in the audit header, such as "1/3". */
+/** How far the auditor is, in the top row, such as "1 of 3 answered". */
 export function answeredCount(page: Page): Locator {
-  return page.getByText('Answered', { exact: true }).locator('xpath=preceding-sibling::p[1]')
+  return page.getByText(/^\d+ of \d+ answered$/)
+}
+
+/** Opens one of the auditor's items. At most one is open, and the page opens one itself as it loads. */
+export async function openItem(page: Page, text: string): Promise<void> {
+  const line = page.getByRole('button', { name: text }).and(page.locator('h3 > button'))
+  await expect(async () => {
+    if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click()
+    await expect(line).toHaveAttribute('aria-expanded', 'true', { timeout: 500 })
+  }).toPass({ timeout: 10_000 })
 }

@@ -67,6 +67,15 @@ const resp = (status: string, findings?: string, notes = '') => ({ id: 'r', proj
 const tree = () => <MemoryRouter initialEntries={['/audits/p1']}><Routes><Route path="/audits/:id" element={<AuditPage />} /></Routes></MemoryRouter>
 const mount = () => render(tree())
 const rowOf = (text: string) => screen.getByText(text).closest('[class*="px-6 py-5"]') as HTMLElement
+/** At most one item is open on the auditor's page. */
+async function openItem(text: string) {
+  await screen.findByRole('button', { name: new RegExp(text) })
+  // The page opens one item itself, which can come just before the click: then the click closed it.
+  while (screen.getByRole('button', { name: new RegExp(text) }).getAttribute('aria-expanded') !== 'true') {
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(text) }))
+  }
+}
+const photosIn = (text: string) => within(rowOf(text)).queryAllByRole('img').length
 const suggestionsReply = (suggestions: unknown[], decisions: unknown[] = []) => ({ run: makeRun(), suggestions, decisions }) as never
 const reply = (status: string, findings: string | null, evidenceImages: unknown[], d: 'accepted' | 'overridden' = 'accepted') =>
   ({ decision: makeDecision({ decision: d, finalResult: status as never, itemId: 'i1' }), answer: { itemId: 'i1', status, findings, evidenceImages } }) as never
@@ -89,6 +98,7 @@ describe('page wiring (should hold)', () => {
   it('W1 item without a suggestion: Yes saves through setResponse, no decision', async () => {
     setup(); sugg.mockResolvedValue(suggestionsReply([])); mount()
     await waitFor(() => expect(sugg).toHaveBeenCalled())
+    await openItem('Item two')
     await userEvent.click(within(rowOf('Item two')).getByRole('button', { name: /^Yes$/ }))
     await waitFor(() => expect(upsert).toHaveBeenCalledWith('p1', 'i2', 'u1', 'g1', 'compliant', ''))
     expect(post).not.toHaveBeenCalled()
@@ -101,7 +111,7 @@ describe('page wiring (should hold)', () => {
     expect(screen.queryByText(/its audit didn't start/)).toBeNull()
   })
   it('W2 AI result click: accepted, findings box + photo count update, refresh once more', async () => {
-    setup({ responses: { p1__i1: resp('non_compliant') } }); mount()
+    setup({ responses: { p1__i1: resp('non_compliant') } }); mount(); await openItem('Item one')
     await within(rowOf('Item one')).findByRole('region', { name: 'AI suggestion' })
     const before = sugg.mock.calls.length
     post.mockResolvedValue(reply('compliant', 'AI reason', [{ url: 'https://x/a.jpg', name: 'AI evidence a' }]))
@@ -110,7 +120,7 @@ describe('page wiring (should hold)', () => {
     await userEvent.click(within(rowOf('Item one')).getByRole('button', { name: /^Yes$/ }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('s1', { decision: 'accepted', origin: 'answer_button' }))
     await waitFor(() => expect(within(rowOf('Item one')).getByPlaceholderText(/Describe what you observed/)).toHaveValue('AI reason'))
-    expect(within(rowOf('Item one')).getByRole('button', { name: /1 photo/ })).toBeInTheDocument()
+    await waitFor(() => expect(photosIn('Item one')).toBe(1))
     await waitFor(() => expect(sugg.mock.calls.length).toBe(before + 1))
     expect(upsert).not.toHaveBeenCalled()
   })
@@ -119,19 +129,19 @@ describe('page wiring (should hold)', () => {
     evidenceMapValue = { i1: [own, { url: 'https://x/a.jpg', name: 'AI evidence a' }] }
     setup({ responses: { p1__i1: resp('compliant', 'AI reason') } })
     sugg.mockResolvedValue(suggestionsReply([S1], [makeDecision({ suggestionId: 's1', itemId: 'i1' })]))
-    mount()
-    await within(rowOf('Item one')).findByRole('button', { name: /2 photos/ })
-    await within(rowOf('Item one')).findByText('Accepted')
+    mount(); await openItem('Item one')
+    await waitFor(() => expect(photosIn('Item one')).toBe(2))
+    await within(rowOf('Item one')).findByText('Matches your answer')
     post.mockResolvedValue(reply('non_compliant', '', [own], 'overridden'))
     evidenceMapValue = { i1: [own] }
     await userEvent.click(within(rowOf('Item one')).getByRole('button', { name: /^No$/ }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('s1', { decision: 'overridden', origin: 'answer_button', finalResult: 'non_compliant' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     await waitFor(() => expect(within(rowOf('Item one')).getByPlaceholderText(/Describe what you observed/)).toHaveValue(''))
-    expect(await within(rowOf('Item one')).findByRole('button', { name: /1 photo$/ })).toBeInTheDocument()
+    await waitFor(() => expect(photosIn('Item one')).toBe(1))
   })
   it('W4 typed findings travel with the decision (real box, real blur)', async () => {
-    setup({ responses: { p1__i1: resp('non_compliant') } }); mount()
+    setup({ responses: { p1__i1: resp('non_compliant') } }); mount(); await openItem('Item one')
     const row = () => within(rowOf('Item one'))
     await row().findByRole('region', { name: 'AI suggestion' })
     post.mockResolvedValue(reply('compliant', 'typed', []))
@@ -141,7 +151,7 @@ describe('page wiring (should hold)', () => {
     await waitFor(() => expect(row().getByPlaceholderText(/Describe what you observed/)).toHaveValue('typed'))
   })
   it('W4b the decision waits for a blur save that is still in flight', async () => {
-    setup({ responses: { p1__i1: resp('non_compliant') } }); mount()
+    setup({ responses: { p1__i1: resp('non_compliant') } }); mount(); await openItem('Item one')
     const row = () => within(rowOf('Item one'))
     await row().findByRole('region', { name: 'AI suggestion' })
     let releaseSave: () => void = () => {}
@@ -156,7 +166,7 @@ describe('page wiring (should hold)', () => {
     await waitFor(() => expect(post).toHaveBeenCalled())
   })
   it('W5 blur: untouched box saves stored; clear saves empty', async () => {
-    setup({ responses: { p1__i1: resp('compliant', 'stored') } }); sugg.mockResolvedValue(suggestionsReply([])); mount()
+    setup({ responses: { p1__i1: resp('compliant', 'stored') } }); sugg.mockResolvedValue(suggestionsReply([])); mount(); await openItem('Item one')
     const box = within(rowOf('Item one')).getByPlaceholderText(/Describe what you observed/)
     fireEvent.focus(box); fireEvent.blur(box)
     await waitFor(() => expect(saveF).toHaveBeenLastCalledWith('p1', 'i1', 'u1', 'stored'))
@@ -165,14 +175,13 @@ describe('page wiring (should hold)', () => {
     await waitFor(() => expect(box).toHaveValue(''))
   })
   it('W5c blur: an untouched notes box saves the stored notes, not an empty string', async () => {
-    setup({ responses: { p1__i1: resp('compliant', undefined, 'stored note') } }); sugg.mockResolvedValue(suggestionsReply([])); mount()
-    await userEvent.click(within(rowOf('Item one')).getByRole('button', { name: /Notes/ }))
+    setup({ responses: { p1__i1: resp('compliant', undefined, 'stored note') } }); sugg.mockResolvedValue(suggestionsReply([])); mount(); await openItem('Item one')
     const box = await within(rowOf('Item one')).findByPlaceholderText(/Record evidence/)
     fireEvent.focus(box); fireEvent.blur(box)
     await waitFor(() => expect(upsert).toHaveBeenCalledWith('p1', 'i1', 'u1', 'g1', 'compliant', 'stored note'))
   })
   it('W5b blur after a decision saves the decision text, not stale typing', async () => {
-    setup({ responses: { p1__i1: resp('non_compliant') } }); mount()
+    setup({ responses: { p1__i1: resp('non_compliant') } }); mount(); await openItem('Item one')
     const row = () => within(rowOf('Item one'))
     await row().findByRole('region', { name: 'AI suggestion' })
     post.mockResolvedValue(reply('compliant', 'AI reason', []))
@@ -185,15 +194,15 @@ describe('page wiring (should hold)', () => {
   it('W6 after accept, a later evidenceMap change does not undo or duplicate', async () => {
     evidenceMapValue = { i1: [{ url: 'https://x/mine.jpg', name: 'mine' }] }
     setup({ responses: { p1__i1: resp('non_compliant') } })
-    const r = mount()
+    const r = mount(); await openItem('Item one')
     await within(rowOf('Item one')).findByRole('region', { name: 'AI suggestion' })
     post.mockResolvedValue(reply('compliant', 'AI reason', [{ url: 'https://x/mine.jpg', name: 'mine' }, { url: 'https://x/a.jpg', name: 'AI a' }]))
     evidenceMapValue = { i1: [{ url: 'https://x/mine.jpg', name: 'mine' }, { url: 'https://x/a.jpg', name: 'AI a' }] }
     await userEvent.click(within(rowOf('Item one')).getByRole('button', { name: /^Yes$/ }))
-    await within(rowOf('Item one')).findByRole('button', { name: /2 photos/ })
+    await waitFor(() => expect(photosIn('Item one')).toBe(2))
     evidenceMapValue = { i1: [{ url: 'https://x/mine.jpg', name: 'mine' }, { url: 'https://x/a.jpg', name: 'AI a' }], i2: [] }
     r.rerender(tree())
-    expect(within(rowOf('Item one')).getByRole('button', { name: /2 photos/ })).toBeInTheDocument()
+    expect(photosIn('Item one')).toBe(2)
   })
   it('W7 Head Auditor sees no AI card, no answer buttons and no decision', async () => {
     setup({ role: 'head_auditor', responses: { p1__i1: resp('non_compliant') } }); mount()
@@ -212,40 +221,30 @@ describe('page wiring (should hold)', () => {
   })
   it('W8 Flag saves through setResponse', async () => {
     setup({ responses: { p1__i1: resp('compliant') } })
-    sugg.mockResolvedValue(suggestionsReply([S1], [makeDecision({ suggestionId: 's1', itemId: 'i1' })])); mount()
-    await within(rowOf('Item one')).findByText('Accepted')
+    sugg.mockResolvedValue(suggestionsReply([S1], [makeDecision({ suggestionId: 's1', itemId: 'i1' })])); mount(); await openItem('Item one')
+    await within(rowOf('Item one')).findByText('Matches your answer')
     await userEvent.click(within(rowOf('Item one')).getByRole('button', { name: /Flag/ }))
     await waitFor(() => expect(upsert).toHaveBeenCalledWith('p1', 'i1', 'u1', 'g1', 'needs_review', ''))
     expect(post).not.toHaveBeenCalled()
-    expect(within(rowOf('Item one')).queryByText('Accepted')).toBeNull()
+    expect(within(rowOf('Item one')).queryByText('Matches your answer')).toBeNull()
   })
 })
 
 describe('suspected problems (a failure here confirms the problem)', () => {
-  it('P1 a note typed before the first answer travels with the decision', async () => {
-    setup(); mount()
+  it('P1 a changed note is saved before the decision, which leaves it alone', async () => {
+    setup({ responses: { p1__i1: resp('non_compliant', undefined, 'my') } }); mount(); await openItem('Item one')
     const row = () => within(rowOf('Item one'))
     await row().findByRole('region', { name: 'AI suggestion' })
-    await userEvent.click(row().getByRole('button', { name: /Add note/ }))
-    await userEvent.type(await row().findByPlaceholderText(/Record evidence/), 'my note')
+    await userEvent.type(await row().findByPlaceholderText(/Record evidence/), ' note')
     post.mockResolvedValue(reply('compliant', 'AI reason', []))
     await userEvent.click(row().getByRole('button', { name: /^Yes$/ }))
-    await waitFor(() => expect(post).toHaveBeenCalledWith('s1', { decision: 'accepted', origin: 'answer_button', notes: 'my note' }))
-  })
-  it('P1b control: the same note through the plain save path is saved', async () => {
-    setup(); sugg.mockResolvedValue(suggestionsReply([])); mount()
-    await waitFor(() => expect(sugg).toHaveBeenCalled()); await tick()
-    const row = () => within(rowOf('Item one'))
-    await userEvent.click(row().getByRole('button', { name: /Add note/ }))
-    await userEvent.type(await row().findByPlaceholderText(/Record evidence/), 'my note')
-    await userEvent.click(row().getByRole('button', { name: /^Yes$/ }))
-    await waitFor(() => expect(upsert.mock.calls.some((c) => c[5] === 'my note')).toBe(true))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('s1', { decision: 'accepted', origin: 'answer_button' }))
+    expect(upsert).toHaveBeenCalledWith('p1', 'i1', 'u1', 'g1', 'non_compliant', 'my note')
   })
   it('P2 the findings and notes boxes are read-only while a decision is in flight', async () => {
-    setup({ responses: { p1__i1: resp('non_compliant', 'mine', 'a note') } }); mount()
+    setup({ responses: { p1__i1: resp('non_compliant', 'mine', 'a note') } }); mount(); await openItem('Item one')
     const row = () => within(rowOf('Item one'))
     await row().findByRole('region', { name: 'AI suggestion' })
-    await userEvent.click(row().getByRole('button', { name: /Notes/ }))
     let release: (v: never) => void = () => {}
     post.mockReturnValue(new Promise((r) => { release = r as never }))
     await userEvent.click(row().getByRole('button', { name: /^Yes$/ }))
@@ -259,7 +258,7 @@ describe('suspected problems (a failure here confirms the problem)', () => {
     setup({ responses: { p1__i1: resp('non_compliant') } })
     sugg.mockResolvedValue(suggestionsReply([], [makeDecision({ suggestionId: 'old', itemId: 'i1', suggestedResult: 'yes', decision: 'overridden', finalResult: 'non_compliant' })]))
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
-    mount()
+    mount(); await openItem('Item one')
     await waitFor(() => expect(sugg).toHaveBeenCalled()); await tick()
     post.mockRejectedValue(new EvidenceApiError(409, 'The audit has been submitted, so its answers can no longer change.'))
     await userEvent.click(within(rowOf('Item one')).getByRole('button', { name: /^Yes$/ }))
@@ -270,7 +269,7 @@ describe('suspected problems (a failure here confirms the problem)', () => {
     expect(shown).toBe(true)
   })
   it('P4 answer buttons do not write while a decision is posting', async () => {
-    setup({ responses: { p1__i1: resp('non_compliant') } }); mount()
+    setup({ responses: { p1__i1: resp('non_compliant') } }); mount(); await openItem('Item one')
     const row = () => within(rowOf('Item one'))
     await row().findByRole('region', { name: 'AI suggestion' })
     post.mockReturnValue(new Promise(() => {}))
@@ -285,28 +284,30 @@ describe('suspected problems (a failure here confirms the problem)', () => {
   it('P5 a second decision finishing during the first refresh shows up on its card', async () => {
     const S2 = makeSuggestion({ id: 's2', itemId: 'i2', suggestedResult: 'yes', reason: 'AI two', quotes: [] })
     setup({ responses: { p1__i1: resp('non_compliant'), p1__i2: { ...resp('non_compliant'), checklistItemId: 'i2' } } })
-    sugg.mockResolvedValue(suggestionsReply([S1, S2])); mount()
+    sugg.mockResolvedValue(suggestionsReply([S1, S2])); mount(); await openItem('Item two')
     await within(rowOf('Item two')).findByRole('region', { name: 'AI suggestion' })
     let releaseStale: (v: never) => void = () => {}
     const stale = new Promise((r) => { releaseStale = r as never })
     post.mockResolvedValueOnce(reply('compliant', 'AI reason', []))
     sugg.mockReturnValueOnce(stale as never)
     const callsBefore = sugg.mock.calls.length
+    await openItem('Item one')
     await userEvent.click(within(rowOf('Item one')).getByRole('button', { name: /^Yes$/ }))
     await waitFor(() => expect(sugg.mock.calls.length).toBe(callsBefore + 1))
     const d2 = makeDecision({ id: 'd2', suggestionId: 's2', itemId: 'i2' })
     post.mockResolvedValueOnce({ decision: d2, answer: { itemId: 'i2', status: 'compliant', findings: 'AI two', evidenceImages: [] } } as never)
     sugg.mockResolvedValue(suggestionsReply([S1, S2], [makeDecision({ suggestionId: 's1', itemId: 'i1' }), d2]))
+    await openItem('Item two')
     await userEvent.click(within(rowOf('Item two')).getByRole('button', { name: /^Yes$/ }))
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
     await tick()
     await act(async () => { releaseStale(suggestionsReply([S1, S2], [makeDecision({ suggestionId: 's1', itemId: 'i1' })])); await new Promise((r) => setTimeout(r, 30)) })
-    expect(within(rowOf('Item two')).queryByText('Accepted')).not.toBeNull()
+    expect(within(rowOf('Item two')).queryByText('Matches your answer')).not.toBeNull()
   })
   it('P7 locked: the answer buttons are disabled and an auditor click writes nothing', async () => {
     setup({ submissionStatus: 'pending_review', responses: { p1__i1: resp('compliant') } })
-    sugg.mockResolvedValue(suggestionsReply([S1], [makeDecision({ suggestionId: 's1', itemId: 'i1' })])); mount()
-    await within(rowOf('Item one')).findByText('Accepted')
+    sugg.mockResolvedValue(suggestionsReply([S1], [makeDecision({ suggestionId: 's1', itemId: 'i1' })])); mount(); await openItem('Item one')
+    await within(rowOf('Item one')).findByText('Matches your answer')
     for (const name of [/^Yes$/, /^No$/, /^Partially$/, /^N\/A$/, /Flag/]) {
       // (an item's reference link can also be named N/A, so look for the disabled answer button)
       expect(within(rowOf('Item one')).getAllByRole('button', { name }).some((b) => (b as HTMLButtonElement).disabled)).toBe(true)
@@ -317,10 +318,10 @@ describe('suspected problems (a failure here confirms the problem)', () => {
     expect(upsert).not.toHaveBeenCalled()
   })
   it('P7b approved is locked too, rejected is not', async () => {
-    setup({ submissionStatus: 'approved', responses: { p1__i1: resp('compliant') } }); sugg.mockResolvedValue(suggestionsReply([])); const r = mount()
+    setup({ submissionStatus: 'approved', responses: { p1__i1: resp('compliant') } }); sugg.mockResolvedValue(suggestionsReply([])); const r = mount(); await openItem('Item one')
     expect(within(rowOf('Item one')).getByRole('button', { name: /^No$/ })).toBeDisabled()
     r.unmount()
-    setup({ submissionStatus: 'rejected', responses: { p1__i1: resp('compliant') } }); sugg.mockResolvedValue(suggestionsReply([])); mount()
+    setup({ submissionStatus: 'rejected', responses: { p1__i1: resp('compliant') } }); sugg.mockResolvedValue(suggestionsReply([])); mount(); await openItem('Item one')
     expect(within(rowOf('Item one')).getByRole('button', { name: /^No$/ })).toBeEnabled()
   })
 })

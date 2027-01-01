@@ -69,6 +69,14 @@ function open({ as = 'ali', submissionStatus = 'not_submitted', rows = [] as Ret
   return render(<MemoryRouter initialEntries={['/audits/p1']}><Routes><Route path="/audits/:id" element={<AuditPage />} /></Routes></MemoryRouter>)
 }
 const rowOf = (text: string) => within(screen.getByText(text).closest('[class*="px-6 py-5"]') as HTMLElement)
+/** At most one item is open on the auditor's page. */
+async function openItem(text: string) {
+  await screen.findByRole('button', { name: new RegExp(text) })
+  // The page opens one item itself, which can come just before the click: then the click closed it.
+  while (screen.getByRole('button', { name: new RegExp(text) }).getAttribute('aria-expanded') !== 'true') {
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(text) }))
+  }
+}
 const yes = (text: string) => rowOf(text).getByRole('button', { name: /^Yes$/ })
 
 beforeEach(() => {
@@ -90,6 +98,7 @@ describe('questions the head auditor sent back', () => {
     fetchSendBacks.mockResolvedValue([sent('i1', 'Check the sign-up page')])
     open({ submissionStatus: 'rejected', rows: [answer('i1', 'ali', 'needs_review')] })
     expect(await screen.findByText('The head auditor sent back 1 question')).toBeInTheDocument()
+    await openItem('Item one')
     expect(screen.getByText('Head auditor, 2 Jan 2027:')).toBeInTheDocument()
     expect(screen.getAllByText('Check the sign-up page')).toHaveLength(1)
   })
@@ -100,6 +109,7 @@ describe('questions the head auditor sent back', () => {
       { ...sent('i1', 'Second look'), id: 'n2', sentAt: '2027-01-03T10:00:00.000Z' },
     ])
     open({ submissionStatus: 'rejected', rows: [answer('i1', 'ali', 'needs_review')] })
+    await openItem('Item one')
     expect(await screen.findByText('Second look')).toBeInTheDocument()
     expect(screen.getByText('First look')).toBeInTheDocument()
     expect(screen.getByText('Answered on 1 Jan 2027')).toBeInTheDocument()
@@ -129,7 +139,7 @@ describe('questions the head auditor sent back', () => {
 
   it('gives an auditor no tab bar when nothing was sent back', async () => {
     open({})
-    await screen.findByText('Your head auditor can see your answers as you save them.')
+    await screen.findByRole('button', { name: 'Submit my part' })
     expect(screen.queryByRole('button', { name: /^Sent back/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Checklist' })).toBeNull()
   })
@@ -169,7 +179,7 @@ describe('questions the head auditor sent back', () => {
 
   it('has no Flagged shortcut in the header, for the auditor or the head auditor', async () => {
     const { unmount } = open({ rows: [answer('i1', 'ali', 'needs_review')] })
-    await screen.findByText('Your head auditor can see your answers as you save them.')
+    await screen.findByRole('button', { name: 'Submit my part' })
     expect(screen.queryByRole('button', { name: /\d+ Flagged/ })).toBeNull()
     unmount()
     fetchWork.mockResolvedValue(headWork({}))
@@ -200,12 +210,8 @@ describe('questions the head auditor sent back', () => {
 
   it('shows the auditor the final answer of a question they flagged', async () => {
     open({ rows: [answer('i1', 'ali', 'needs_review')], resolutions: { p1__i1: { status: 'partially', resolvedBy: 'h', resolvedAt: '2027-01-02', notes: 'Only the sign-up page checks age' } } })
+    await openItem('Item one')
     expect(await screen.findByText(/Resolved by Hana: Partially: Only the sign-up page checks age/)).toBeInTheDocument()
-  })
-
-  it('tells an auditor the head auditor can see their answers as they save them', async () => {
-    open({})
-    expect(await screen.findByText('Your head auditor can see your answers as you save them.')).toBeInTheDocument()
   })
 
   it('does not show that line to the head auditor', async () => {
