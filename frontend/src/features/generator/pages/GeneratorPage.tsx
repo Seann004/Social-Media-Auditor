@@ -162,6 +162,8 @@ export default function GeneratorPage() {
   const [generatedItems, setGeneratedItems] = useState<ChecklistItem[]>([])
 
   const [pdfStep, setPdfStep] = useState(0)
+  /** While the browser reads a PDF's text: the page it is on and how many there are (null before the page count is known). */
+  const [readingPages, setReadingPages] = useState<{ page: number; total: number } | null>(null)
   const [totalChunks, setTotalChunks] = useState(0)
   const [currentChunkIdx, setCurrentChunkIdx] = useState(0)
   const [selectedItemForModal, setSelectedItemForModal] = useState<ChecklistItem | null>(null)
@@ -780,6 +782,7 @@ export default function GeneratorPage() {
     setExcelError('')
     setGenerating(true)
     setPdfStep(1)
+    setReadingPages(null)
     setGeneratedGuideline(null)
     setGeneratedItems([])
     setFallbackNote(null)
@@ -793,6 +796,7 @@ export default function GeneratorPage() {
       // Each page as lines; running headers, page numbers and split words are then cleaned up.
       const pages: PdfLine[][] = []
       for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        setReadingPages({ page: pageNum, total: pdf.numPages })
         const page = await pdf.getPage(pageNum)
         const textContent = await page.getTextContent()
         pages.push(sizedPageLines(textContent.items))
@@ -1053,7 +1057,28 @@ export default function GeneratorPage() {
         <div className="lg:col-span-3">
           <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 min-h-[460px] flex flex-col justify-between">
             <AnimatePresence mode="wait">
-              {generating ? (
+              {generating && activeTab === 'pdf' && pdfStep === 1 ? (
+                <motion.div
+                  key="reading-pdf"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="flex-1 flex flex-col items-center justify-center py-8 space-y-4 text-center"
+                >
+                  <div className="relative w-16 h-16 flex items-center justify-center">
+                    <motion.div
+                      animate={{ rotate: 360 }}
+                      transition={{ repeat: Infinity, duration: 1.5, ease: 'linear' }}
+                      className="absolute inset-0 border-4 border-blue-100 border-t-blue-600 rounded-full"
+                    />
+                    <FilePdf size={24} className="text-red-500" />
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-800">Reading the PDF…</h3>
+                  <p className="text-slate-400 text-xs">
+                    {readingPages ? `Getting the text from page ${readingPages.page} of ${readingPages.total}` : 'Opening the file…'}
+                  </p>
+                </motion.div>
+              ) : generating ? (
                 <motion.div
                   key="generating"
                   initial={{ opacity: 0 }}

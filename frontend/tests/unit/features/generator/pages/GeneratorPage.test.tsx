@@ -769,6 +769,27 @@ describe('GeneratorPage Full document (Claude)', () => {
     return container
   }
 
+  it('says "Reading the PDF…" with the page it is on while the text is read, and never names Llama', async () => {
+    let finishPageTwo: () => void = () => {}
+    const pageTwoRead = new Promise<void>((resolve) => { finishPageTwo = resolve })
+    getDocument.mockReturnValue({
+      promise: Promise.resolve({
+        numPages: 2,
+        getPage: async (n: number) => {
+          if (n === 2) await pageTwoRead
+          return { getTextContent: async () => ({ items: PAGES[n - 1].map((str) => ({ str })) }) }
+        },
+      }),
+    })
+    const { container } = mount()
+    await uploadPdf(container, 'EDPB 2.0.pdf')
+    expect(await screen.findByText('Reading the PDF…')).toBeInTheDocument()
+    expect(await screen.findByText('Getting the text from page 2 of 2')).toBeInTheDocument()
+    expect(screen.queryByText(/Llama/)).toBeNull()
+    await act(async () => { finishPageTwo() })
+    expect(await screen.findByText(/Estimated cost: about \$/)).toBeInTheDocument()
+  })
+
   it('waits for Start, then sends the whole text in one request without cutting it', async () => {
     await chooseFullAndUpload()
     expect(await screen.findByText(/Estimated cost: about \$/)).toBeInTheDocument()
