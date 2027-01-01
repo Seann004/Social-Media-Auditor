@@ -202,7 +202,9 @@ export default function GuidelinesPage() {
             </>
           )}
         </div>
-        <Link to={WEBSITES_PATH} className={buttonClasses('secondary', 'md', 'shrink-0')}><Globe size={16} aria-hidden />Websites</Link>
+        {isAdmin && (
+          <Link to={WEBSITES_PATH} className={buttonClasses('secondary', 'md', 'shrink-0')}><Globe size={16} aria-hidden />Websites</Link>
+        )}
       </motion.div>
 
       {notice && <div className="mb-5"><ErrorNote>{notice}</ErrorNote></div>}
