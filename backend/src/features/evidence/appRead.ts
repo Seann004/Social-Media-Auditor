@@ -127,9 +127,25 @@ export async function cardHoverPoint(world: IsolatedWorld, ref: string): Promise
   return pointSchema.parse(await world.evaluate(call('cardPoint', ref)))
 }
 
-/** Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section. False otherwise. */
-export async function focusMenuOpener(world: IsolatedWorld, ref: string): Promise<boolean> {
-  return z.boolean().parse(await world.evaluate(call('focusMenuOpener', ref)))
+/**
+ * Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section. False otherwise.
+ * The next key then reaches this element or nothing, until pressLanded.
+ */
+export async function focusOpener(world: IsolatedWorld, ref: string): Promise<boolean> {
+  return z.boolean().parse(await world.evaluate(call('focusOpener', ref)))
+}
+
+/**
+ * Where to click a tab that a notice covers, with the mouse passing through the notice until pressLanded. Null for any other
+ * control, and under a modal pop-up, a mask over the page or a frame. The next click then reaches this tab or nothing.
+ */
+export async function setAside(world: IsolatedWorld, ref: string): Promise<Point | null> {
+  return pointSchema.parse(await world.evaluate(call('setAside', ref)))
+}
+
+/** Whether the press that focusOpener or setAside waited for landed on its element. Always call it after one: it puts the page back. */
+export async function pressLanded(world: IsolatedWorld): Promise<boolean> {
+  return z.boolean().parse(await world.evaluate(call('pressLanded')))
 }
 
 /** False when the ref is stale or the element would not take the focus. */

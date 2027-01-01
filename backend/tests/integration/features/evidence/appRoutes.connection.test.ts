@@ -321,6 +321,24 @@ describe('checking an account again', () => {
     expect(tellReconnect).not.toHaveBeenCalled()
   })
 
+  it("on a good sign-in: saves the app's screens again, so nobody signs in for that", async () => {
+    await connected()
+    await checkAgain()
+    const runs = await savings()
+    expect(runs).toMatchObject([{ kind: 'collect', status: 'queued', startedBy: USERS.auditor.userId }])
+    expect(world.enqueued).toEqual([runs[0].id])
+  })
+
+  it.each([
+    ['an expired sign-in', async () => app.social.setMode({ expireSessions: true })],
+    ["an app that can't tell", () => setAppPage('/members')],
+  ])('on %s: saves nothing, so the screens that are there stay in use', async (_why, arrange) => {
+    await connected()
+    await arrange()
+    await checkAgain()
+    expect(await savings()).toEqual([])
+  })
+
   it("when SafetyAudit can't tell: the state stays, and the sign-in is kept as the app renewed it", async () => {
     await connected()
     await setAppPage('/members')
@@ -455,8 +473,8 @@ describe('two at the same moment', () => {
     expect((await edit({ password: 'New-Pass-222' })).body).toEqual({ error: PROJECT_BUSY })
     expect((await request(world.app).delete(`${accounts()}/${accountId}`).set(as('head'))).body).toEqual({ error: PROJECT_BUSY })
     expect((await checking).body.account.connection).toBe('connected')
-    // The project is free again afterwards.
-    expect((await connect()).status).toBe(201)
+    // The project is free again afterwards; the account is in use for saving its screens again.
+    expect((await connect()).body).toEqual({ error: SAVING })
   })
 })
 

@@ -143,6 +143,9 @@ export function addConnectRoutes(router: Router, ctx: ConnectRouteCtx): void {
         const signIn = await free.signIns.load(free.account.id)
         if (signIn === null) return fail(res, 409, NEVER_CONNECTED)
         const { account, note } = await settleCheck(deps, free, await confirm(free, signIn))
+        const isSignedIn = account.connection === 'connected' && note === null
+        // Started before the answer, which makes the page look for it. Left out when unsure: a failed walk would only replace good screens.
+        if (isSignedIn) await collectAfterConnect(deps, req.params.id, sessionOf(res).userId)
         res.json({ account: toTestAccountView(account), note })
       })
     }),

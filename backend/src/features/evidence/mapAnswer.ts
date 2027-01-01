@@ -15,7 +15,7 @@ import { isAboutDefault } from './flags.js'
 import type { ItemPlace } from './itemPlaceTypes.js'
 import { noteSent, OverBudgetError, questionCost } from './mapCost.js'
 import { LIMITS } from './fixedMeasures.js'
-import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture } from './mapPrompt.js'
+import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture, withTitles } from './mapPrompt.js'
 import { decideResult, placeIsComplete, type Decision } from './resultRule.js'
 import { draftQuotes, hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, storeRound, storeSuggestion, takeCloseUps, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { abortable, logRunProblem, type RunCtx } from './runnerShared.js'
@@ -139,17 +139,24 @@ function isOfAge({ ageGroup }: Pick<AgentAccount, 'ageGroup'>, place: ItemPlace 
   return asksMinor === asksAdult || (ageGroup === 'adult') === asksAdult
 }
 
+interface ProofPiece {
+  page: MapPage
+  text: string
+  /** The AI says that this quote settles what holds from the start (holdsFromStart). */
+  settlesStart: boolean
+}
+
 /**
  * Whether the proof shows the default itself, and not only what one account is set to now: the platform states it, or every
  * quoted screen is an untouched account's (SafetyAudit never changes one), of the age the item is about.
  */
-function showsDefault({ map, memory, place }: MapAnswerInput, quoted: readonly { page: MapPage; text: string }[], isBySearch: boolean): boolean {
+function showsDefault({ map, memory, place }: MapAnswerInput, quoted: readonly ProofPiece[], isBySearch: boolean): boolean {
   const untouched = new Set(memory.accounts.filter((a) => a.untouched === true && isOfAge(a, place)).map((a) => a.label))
   const isUntouched = (account: string | null): boolean => account !== null && untouched.has(account)
   if (isBySearch) return map.sweeps.length > 0 && map.sweeps.every((s) => isUntouched(s.account))
   const screens = quoted.filter(({ page }) => page.kind === 'screen')
   if (screens.length > 0 && screens.every(({ page }) => isUntouched(page.account))) return true
-  return quoted.some(({ page, text }) => page.kind !== 'screen' && isAboutDefault(text))
+  return quoted.some(({ page, text, settlesStart }) => page.kind !== 'screen' && (settlesStart || isAboutDefault(text)))
 }
 
 /** Whether the item asks for an opinion: as it was sorted, or as the AI says of one that isn't sorted yet. */
@@ -213,9 +220,10 @@ function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply,
   const isByPicture = shown.length > 0 && !isBySearch
   const quotedPages = map.pages.filter((page) => verified.some((d) => d.passage?.pageId === page.pageId))
   const isOpinion = asksOpinion(place, reply) && !isMeasured(input.item, place, quotedPages, decision, finding)
-  const proof = [
-    ...verified.flatMap(({ passage, text }) => map.pages.filter((page) => page.pageId === passage?.pageId).map((page) => ({ page, text }))),
-    ...(isByPicture ? shown.map(({ page }) => ({ page, text: '' })) : []),
+  const startPassage = reply.holdsFromStart === null ? undefined : book.passageOf.get(reply.holdsFromStart)
+  const proof: ProofPiece[] = [
+    ...verified.flatMap(({ passage, text }) => map.pages.filter((page) => page.pageId === passage?.pageId).map((page) => ({ page, text, settlesStart: passage !== undefined && passage.id === startPassage?.id }))),
+    ...(isByPicture ? shown.map(({ page }) => ({ page, text: '', settlesStart: false })) : []),
   ]
   const clicks = place?.measure === 'steps' ? clicksToAll(quotedPages) : null
   const readingAges = place?.measure === 'plain' ? quotedPages.flatMap((p) => readingAgeOf(p) ?? []) : []
@@ -256,11 +264,13 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
   if (reading.passages.length === 0) return unanswered(ctx, item, batch, APP_NO_STEPS_REASON)
 
   const book = bookOf(map, reading.passages, memory)
-  const answer = await askOfPages(ctx, input, book)
-  if (answer === null) {
+  const given = await askOfPages(ctx, input, book)
+  if (given === null) {
     logRunProblem(ctx, "The AI's reply about an item could not be read", item.id)
     return unanswered(ctx, item, batch, UNREADABLE)
   }
+
+  const answer: Reply = { ...given, reply: { ...given.reply, reason: withTitles(given.reply.reason, book, memory.names) } }
 
   const selected: Passage[] = [...book.passageOf.values()]
   const walked = memory.screens.walks.flatMap((w) => w.steps)

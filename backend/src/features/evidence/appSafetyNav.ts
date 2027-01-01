@@ -40,8 +40,16 @@ export function isSectionTitle(element: AppElement): boolean {
   return mentionsOf(`${element.name} ${element.contextText}`).length === 0
 }
 
+/**
+ * The app's inbox, a button or link that its settings pages show too. It is no section: opening it marks the account's messages as
+ * read. "Inbox settings" is a section.
+ */
+export function isInbox(element: AppElement): boolean {
+  return /\binbox\b|\d\+?\s+unread\b/i.test(element.name) && !SECTION_TITLE_END.test(plain(element.name))
+}
+
 export function isSectionOpener(element: AppElement, view: AppView): boolean {
-  if (element.groupId !== null || !isSettingsPage(view) || !isSectionTitle(element)) return false
+  if (element.groupId !== null || !isSettingsPage(view) || !isSectionTitle(element) || isInbox(element)) return false
   if (element.role === 'tab') return true
   return element.role === 'button' && (element.state.expanded === false || element.state.opensPopup === true)
 }
