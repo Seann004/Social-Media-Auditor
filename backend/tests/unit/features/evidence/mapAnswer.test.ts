@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { auditMemoryOf } from '../../../../src/features/evidence/appAuditItem.js'
 import type { Judgement } from '../../../../src/features/evidence/appJudge.js'
-import { appMapOf } from '../../../../src/features/evidence/appMap.js'
+import { appMapOf, type MapPage } from '../../../../src/features/evidence/appMap.js'
 import type { AppSource, TestAccount } from '../../../../src/features/evidence/appTypes.js'
 import type { AssessItem } from '../../../../src/features/evidence/assess.js'
 import type { ItemPlace } from '../../../../src/features/evidence/itemPlaceTypes.js'
 import { answerFromMap } from '../../../../src/features/evidence/mapAnswer.js'
 import { OverBudgetError } from '../../../../src/features/evidence/mapCost.js'
 import { createMeter } from '../../../../src/features/evidence/runnerShared.js'
-import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
+import { withTitles } from '../../../../src/features/evidence/mapPrompt.js'
+import type { EvidenceRun, Passage } from '../../../../src/features/evidence/types.js'
 import { PROJECT_ID } from '../../../fixtures/appWorld.js'
 import { createJudgeKit, PRIVATE_ITEM, PRIVATE_TEXT, type JudgeKit } from '../../../fixtures/judgeKit.js'
 import { mapAi, quoteOf, replying, type MapAi, type MapQuestion, type MapReply } from '../../../fixtures/mapAi.js'
@@ -324,14 +325,39 @@ describe('the second check', () => {
   })
 })
 
+describe('what the auditor reads', () => {
+  it("names the pages, not SafetyAudit's own labels for them", async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY, { at: '/alerts', title: 'Alerts', texts: ['Quiet hours are on.'] }])
+    const judgement = await answer(mapAi((q) => {
+      const [privacy, alerts] = ['Privacy', 'Alerts'].map((title) => q.pages.find((p) => p.title === title)!)
+      const { passageId } = quoteOf(q, PRIVATE_TEXT)[0]
+      return replying({ quotes: quoteOf(q, PRIVATE_TEXT), reason: `Page ${privacy.page} shows it (${passageId}), ${alerts.page}/${privacy.page} do too. S99 is a phone.` })
+    }))
+    expect((await judgement.store())?.reason).toBe('Page "Privacy" shows it ("Privacy"), "Alerts"/"Privacy" do too. S99 is a phone.')
+  })
+})
+
+describe("what stands for a page's label", () => {
+  const passage = (id: string, pageId: string): Passage => ({ id, pageId, position: 0, text: 'x' }) as Passage
+  const book = {
+    text: '',
+    passageOf: new Map([['P1', passage('a', 'page-1')], ['P2', passage('b', 'page-of-the-record')]]),
+    pageOf: new Map([['S1', { pageId: 'page-1', title: '', url: 'https://app.test/settings/alerts' } as MapPage]]),
+  }
+  it('is its address when it has no title, and the record of opened settings for a passage of that', () => {
+    expect(withTitles('See S1, P1 and P2.', book, [])).toBe('See "/settings/alerts", "/settings/alerts" and the record of opened settings.')
+  })
+})
+
 describe('the warning that a default was not seen', () => {
   const ADULT: TestAccount = { ...TEEN, id: 'acc-adult', label: 'Adult 30', age: 30 }
   const DEFAULT_ITEM: AssessItem = { ...PRIVATE_ITEM, text: 'Are teen accounts private by default?' }
   const UNTOUCHED: TestAccount = { ...TEEN, untouched: true }
   const STATED = 'Accounts under 16 are set to private by default.'
-  const flagsOf = async (quotes: readonly string[], who: TestAccount | readonly TestAccount[] = TEEN, at = place()): Promise<string[]> => {
+  const NOT_OFFERED = "Accounts for teens under 16 don't have public profiles."
+  const flagsOf = async (quotes: readonly string[], who: TestAccount | readonly TestAccount[] = TEEN, at = place(), start: string | null = null): Promise<string[]> => {
     const accounts = [who].flat()
-    const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: mapAi((q) => replying({ quotes: quotes.flatMap((text) => quoteOf(q, text)) })).ask } } }
+    const ctx = { ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: mapAi((q) => replying({ quotes: quotes.flatMap((text) => quoteOf(q, text)), holdsFromStart: start === null ? null : quoteOf(q, start)[0].passageId })).ask } } }
     const memory = await auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts }, 'The app')
     const judgement = await answerFromMap(ctx, { item: DEFAULT_ITEM, map: await appMapOf(ctx, memory), memory, place: at, stoppedBy: null, meter: createMeter(0), cap: 400_000 })
     const stored = await judgement.store()
@@ -340,7 +366,18 @@ describe('the warning that a default was not seen', () => {
   }
   beforeEach(async () => {
     await savePages(kit, saving.id, TEEN, [PRIVACY])
-    await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/teens', title: 'Teens', texts: [STATED, 'You can change who sees your posts.'] })
+    await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/teens', title: 'Teens', texts: [STATED, 'You can change who sees your posts.', NOT_OFFERED] })
+  })
+
+  it('is left out when an official page says that this age group does not have the feature at all', async () => {
+    expect(await flagsOf([NOT_OFFERED], TEEN, place(), NOT_OFFERED)).not.toContain('default_unverified')
+  })
+  it('stays when the page that is said to settle it is not among the quotes', async () => {
+    await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/posts', title: 'Posts', texts: ['Posts can have a title.'] })
+    expect(await flagsOf([PRIVATE_TEXT, 'Posts can have a title.'], TEEN, place(), NOT_OFFERED)).toContain('default_unverified')
+  })
+  it('stays when only a screen of a changed account is quoted, whatever the AI says of it', async () => {
+    expect(await flagsOf([PRIVATE_TEXT], TEEN, place(), PRIVATE_TEXT)).toContain('default_unverified')
   })
 
   it('stays when only the screen of an account whose settings may have been changed shows it', async () => {

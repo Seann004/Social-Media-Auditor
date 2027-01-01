@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkAction } from '../../../../src/features/evidence/appSafety.js'
+import { isSectionOpener } from '../../../../src/features/evidence/appSafetyNav.js'
 import { allowed, CLICK, CTX, el, one, refused, view } from '../../../../src/features/evidence/appSafetyTestKit.js'
 
 const SETTINGS = { url: 'https://app.test/settings' }
@@ -13,6 +14,16 @@ describe('a control that only opens a section in place on a settings page', () =
 
   it.each(['Messaging', 'Sharing'])('allows opening the pop-up section "%s"', (name) => {
     allowed(CLICK, one(name, popup, SETTINGS))
+  })
+
+  // Opening it marks the account's messages as read.
+  it.each(['Inbox', 'Inbox 3 unread notifications', 'Messages, 2 unread'])('does not count the inbox button "%s" as a section', (name) => {
+    const inbox = one(name, popup, SETTINGS)
+    expect(isSectionOpener(inbox.elements[0], inbox)).toBe(false)
+  })
+
+  it.each(['Inbox settings', 'Unread message notifications'])('still counts the setting "%s" as a section', (name) => {
+    allowed(CLICK, one(name, { role: 'tab' }, SETTINGS))
   })
 
   it.each(['Post privacy', 'Comment settings', 'Message requests', 'Tag and mention settings', 'Live controls'])(

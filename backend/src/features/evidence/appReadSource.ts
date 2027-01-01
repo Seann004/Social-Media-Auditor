@@ -125,6 +125,8 @@ export const APP_READ_SOURCE = String.raw`(() => {
     focus: method(HTMLElement.prototype, 'focus'),
     style: getter(HTMLElement.prototype, 'style'),
     setProperty: method(CSSStyleDeclaration.prototype, 'setProperty'),
+    getPropertyValue: method(CSSStyleDeclaration.prototype, 'getPropertyValue'),
+    getPropertyPriority: method(CSSStyleDeclaration.prototype, 'getPropertyPriority'),
     inputType: getter(HTMLInputElement.prototype, 'type'),
     buttonType: getter(HTMLButtonElement.prototype, 'type'),
     buttonForm: getter(HTMLButtonElement.prototype, 'form'),
@@ -642,9 +644,37 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? { x, y } : null
   }
 
-  // Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section: such a press shows
-  // more choices and changes nothing. Any other covered control stays unpressed.
-  const focusMenuOpener = (ref) => {
+  // Lets the events of a person's press reach the judged element or nothing: what took its place may agree to something. Clicks
+  // that the page's own scripts make are left alone. Returns what ends the watch and says whether the press landed.
+  const watchPress = (types, el, isOn) => {
+    const landed = new Set()
+    const onPress = (event) => {
+      if (!event.isTrusted) return
+      if (isOn(event)) return landed.add(event.type)
+      landed.add('missed ' + event.type)
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    for (const type of types) addEventListener(type, onPress, true)
+    return () => {
+      for (const type of types) removeEventListener(type, onPress, true)
+      // A tab may open as the mouse goes down and be drawn again, so that the click finds it gone.
+      // An opener that passed the focus on at keydown opened only if it says so.
+      const byKey = landed.has('keydown') && (!landed.has('missed keypress') || dom.getAttribute(el, 'aria-expanded') === 'true')
+      return landed.has('click') || byKey || (landed.has('mousedown') && !dom.isConnected(el))
+    }
+  }
+  let endPress = null
+  // Whether the press that setAside or focusOpener waited for landed on its element. Puts the page back as it was.
+  const pressLanded = () => {
+    const end = endPress
+    endPress = null
+    return end !== null && end()
+  }
+
+  // Focuses the element for a keyboard press, only when the page marks it as opening a menu or a section: such a press shows more
+  // and changes nothing. Any other covered control stays unpressed.
+  const focusOpener = (ref) => {
     const entry = live(ref)
     if (!entry) return false
     const popup = clean(dom.getAttribute(entry.el, 'aria-haspopup')).toLowerCase()
@@ -654,7 +684,57 @@ export const APP_READ_SOURCE = String.raw`(() => {
       ['textbox', 'combobox', 'searchbox'].includes(clean(dom.getAttribute(entry.el, 'role')).toLowerCase())
     if (!opensMore || editable) return false
     dom.focus(entry.el)
-    return dom.activeElement(document) === entry.el
+    if (dom.activeElement(document) !== entry.el) return false
+    pressLanded()
+    // A button is pressed at keypress: one that took the focus at keydown would get it.
+    endPress = watchPress(['keydown', 'keypress'], entry.el, (event) => event.composedPath()[0] === entry.el)
+    return true
+  }
+
+  // Where to click a tab that a notice covers: the mouse passes through the notice until pressLanded, and the notice itself is
+  // neither pressed nor closed. Null for any other control (a tab only shows more), and under a modal pop-up or a mask over the
+  // page, which want an answer first. Null under a frame too: what is pressed inside one cannot be watched.
+  const MAX_LAYERS = 12
+  const wantsAnswer = (layer, x, y) => {
+    const r = dom.rect(layer)
+    // Something inside it is drawn outside its box, where its size cannot be told.
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return true
+    const shown = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0))
+    return shown > (innerWidth * innerHeight) / 2 || dom.closest(layer, '[aria-modal="true"], dialog:modal') !== null
+  }
+  const setAside = (ref) => {
+    const entry = live(ref)
+    if (!entry || clean(dom.getAttribute(entry.el, 'role')).toLowerCase() !== 'tab' || dom.closest(entry.el, 'form') || !hasBox(entry.el)) return null
+    pressLanded()
+    if (!isInView(dom.rect(entry.el))) dom.scrollIntoView(entry.el, { block: 'center', inline: 'center', behavior: 'instant' })
+    const r = dom.rect(entry.el)
+    const x = (r.left + r.right) / 2
+    const y = (r.top + r.bottom) / 2
+    const layers = []
+    const putBack = () => {
+      for (const { style, value, priority } of layers.splice(0)) {
+        // One that the page changed meanwhile (a notice fading out) stays as the page wants it.
+        if (dom.getPropertyPriority(style, 'pointer-events') === 'important') dom.setProperty(style, 'pointer-events', value, priority)
+      }
+    }
+    for (let at = pointOf(entry.el); layers.length < MAX_LAYERS; at = pointOf(entry.el)) {
+      if (at) {
+        const stop = watchPress(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'], entry.el, (event) => event.composedPath().includes(entry.el))
+        endPress = () => {
+          putBack()
+          return stop()
+        }
+        return at
+      }
+      const top = dom.elementFromPoint(document, x, y)
+      if (!(top instanceof HTMLElement) || dom.contains(top, entry.el) || layers.some((layer) => layer.el === top)) break
+      if (wantsAnswer(top, x, y) || dom.matches(top, 'iframe, frame, object, embed')) break
+      const style = dom.style(top)
+      layers.push({ el: top, style, value: dom.getPropertyValue(style, 'pointer-events'), priority: dom.getPropertyPriority(style, 'pointer-events') })
+      dom.setProperty(style, 'pointer-events', 'none', 'important')
+    }
+    putBack()
+    return null
   }
 
   const focus = (ref) => {
@@ -761,5 +841,5 @@ export const APP_READ_SOURCE = String.raw`(() => {
     return painted.length
   }
 
-  globalThis.__evidenceApp = { read, point, hoverPoint, cardPoint, focus, focusMenuOpener, choose, follow, opensNewTab, markSecret, mask, unmask }
+  globalThis.__evidenceApp = { read, point, hoverPoint, cardPoint, focus, focusOpener, setAside, pressLanded, choose, follow, opensNewTab, markSecret, mask, unmask }
 })()`

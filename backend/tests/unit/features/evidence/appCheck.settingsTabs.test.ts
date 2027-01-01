@@ -116,6 +116,9 @@ describe('runCheck: settings sections behind collapsed sections and pop-ups', ()
     expect(sweep).toHaveLength(1)
     expect(sweep[0].line).toMatch(/Opened:[^.]*Messaging/)
     expect(sweep[0].line).toMatch(/Opened:[^.]*Sharing/)
+    // Opening the inbox would mark the account's messages as read: it is named as skipped.
+    expect(all).not.toMatch(/clicked button "Inbox/)
+    expect(sweep[0].line).toMatch(/skipped[^.]*Inbox 3 unread/i)
   })
 
   it('opens the section after a pop-up even though the pop-up covered the page', async () => {
