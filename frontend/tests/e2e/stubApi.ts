@@ -525,8 +525,6 @@ export async function installStub(page: Page, options: StubOptions): Promise<Stu
       })
     }
     if (method === 'GET' && path === `/projects/${PROJECT_ID}/checklist`) return json(route, items)
-    // Dividing the work is off here; workStub.ts has it.
-    if (method === 'GET' && path === `/projects/${PROJECT_ID}/work`) return json(route, { available: false })
     if (method === 'GET' && path === `/projects/${PROJECT_ID}/results`) return json(route, resultRows())
     // The rest of the audit page: Head Auditor resolutions, answers from earlier audits, photos per auditor, agreement.
     if (method === 'GET' && path === `/projects/${PROJECT_ID}/work`) return json(route, { available: false })
