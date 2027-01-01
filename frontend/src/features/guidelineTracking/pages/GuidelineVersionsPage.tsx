@@ -8,6 +8,7 @@ import ChecklistUpdateAction from '../components/ChecklistUpdateAction'
 import ChecklistUpdateDialog from '../components/ChecklistUpdateDialog'
 import ChecklistVersionDialog from '../components/ChecklistVersionDialog'
 import ChecklistVersionGroup from '../components/ChecklistVersionGroup'
+import LinkChecklistDialog from '../components/LinkChecklistDialog'
 import CheckLog from '../components/CheckLog'
 import { ErrorNote } from '../components/Dialog'
 import FoundPdfs from '../components/FoundPdfs'
@@ -17,7 +18,7 @@ import SourceCard from '../components/SourceCard'
 import { CARD } from '../components/styles'
 import VersionDialogs, { type OpenDialog } from '../components/VersionDialogs'
 import VersionList, { type ChecklistUnderPdfs } from '../components/VersionList'
-import { checklistPath, UPLOAD_PARAM } from '../paths'
+import { checklistPath, UPLOAD_PARAM, versionsPath } from '../paths'
 import type { ChecklistVersionList, ChecklistVersionSummary, GuidelineCheck, GuidelineVersion, TrackingState, UpdateKind } from '../types'
 import { exportChecklistVersion } from '../versionExcel'
 import { useChecklistUpdate } from '../useChecklistUpdate'
@@ -51,6 +52,7 @@ function VersionsOf({ id }: { id: string }) {
   const [asking, setAsking] = useState<UpdateKind | null>(null)
   const [viewing, setViewing] = useState<ChecklistVersionSummary | null>(null)
   const [checklistBusy, setChecklistBusy] = useState<string | null>(null)
+  const [linking, setLinking] = useState(false)
   const navigate = useNavigate()
 
   const pdfIds = state?.versions.map((v) => v.id).join() ?? null
@@ -147,7 +149,8 @@ function VersionsOf({ id }: { id: string }) {
             onReviewed={(v) => run('review', async () => (await editVersion(id, v.id, { reviewed: true })).state)} />
           <SourceCard source={state.source} publisher={suggested?.publisher} isAdmin={isAdmin} checking={busy === 'check'} disabled={isBusy} onCheck={check}
             onFrequency={async (frequency) => setState((await setFrequency(id, frequency)).state)}
-            onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })}>
+            onSetUp={() => setDialog({ kind: 'track' })} onStop={() => setDialog({ kind: 'stop' })}
+            onLink={isAdmin && guideline?.itemCount === 0 ? () => setLinking(true) : undefined}>
             <FoundPdfs guidelineId={id} isAdmin={isAdmin} disabled={busy !== null} checkId={state.checks[0]?.id ?? null} onWorking={setIsFoundBusy}
               onSaved={(after, text) => { setState(after); setOutcome({ failed: false, text }) }} />
           </SourceCard>
@@ -189,6 +192,15 @@ function VersionsOf({ id }: { id: string }) {
         <ChecklistVersionDialog guidelineId={id} versionId={viewing.id} number={viewing.number}
           previousId={checklist.versions[checklist.versions.findIndex((v) => v.id === viewing.id) + 1]?.id ?? null}
           downloading={checklistBusy !== null} onDownload={() => downloadChecklist(viewing)} onClose={() => setViewing(null)} />
+      )}
+
+      {linking && (
+        <LinkChecklistDialog guidelineId={id} guidelineName={guideline?.name ?? 'This guideline'} onClose={() => setLinking(false)}
+          onLinked={(into) => {
+            // The server deleted this guideline: the library on screen drops it too.
+            useStore.setState((s) => ({ guidelines: s.guidelines.filter((g) => g.id !== id) }))
+            navigate(versionsPath(into))
+          }} />
       )}
 
       {state && (
