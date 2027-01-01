@@ -15,6 +15,7 @@ import { requireProjectAccess, requireProjectOwner, requireChecklistItemProjectA
 import { createEvidenceModule } from './features/evidence/index.js'
 import { createGuidelineTracking } from './features/guidelineTracking/index.js'
 import { createGeneratorRouter } from './features/generator/routes.js'
+import { createAssignmentsRouter, WorkError } from './features/assignments/index.js'
 
 if (!process.env.JWT_SECRET) {
   console.error('FATAL: JWT_SECRET is not set. Refusing to start because every request would silently fail auth.')
@@ -80,6 +81,9 @@ const guidelineTracking = createGuidelineTracking(process.env, supabase, {
 })
 app.use('/api', guidelineTracking.router)
 
+// Who does which checklist item of a project.
+app.use('/api', createAssignmentsRouter())
+
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
@@ -100,6 +104,9 @@ function sendError(res: express.Response, error: unknown) {
   }
   if (error instanceof db.GuidelineHasAnswersError) {
     return res.status(409).json({ error: error.message })
+  }
+  if (error instanceof WorkError) {
+    return res.status(error.status).json({ error: error.message })
   }
   if (error instanceof db.ResultNotFoundError) {
     return res.status(404).json({ error: error.message })

@@ -13,6 +13,8 @@ function escapeHtml(value: string): string {
 import { supabase } from '../config/supabase.js'
 import { newestChecklistVersionId, projectRows, saveFirstVersion, templateItems, type Clone } from './checklistTemplate.js'
 
+import { afterAuditorsRemoved, afterItemsSwitched, giveNewItem } from '../features/assignments/followUp.js'
+import { WORK_ERRORS } from '../features/assignments/repository.js'
 import { filledAnswersOf, heldAnswerFor, isFilledByAi, takeOverFilledAnswer } from './filledAnswers.js'
 import type { AuditStatus, ChecklistItemStatus, Platform, Severity, SubmissionStatus, UserRole } from '../types/index.js'
 
@@ -577,22 +579,15 @@ export async function addProjectMember(projectId: string, userId: string): Promi
 
 
 export async function removeProjectMember(projectId: string, userId: string): Promise<void> {
-
+  if (await isLocked(projectId)) throw WORK_ERRORS.membersLocked()
   const { error } = await supabase
-
     .from('Project_Member')
-
     .delete()
-
     .eq('projectId', projectId)
-
     .eq('userId', userId)
-
   if (error) throw error
-
+  await afterAuditorsRemoved(projectId, [userId])
 }
-
-
 
 export async function syncProjectMembers(projectId: string, userIds: string[]): Promise<void> {
   await assertProjectEditable(projectId)
@@ -628,6 +623,7 @@ export async function syncProjectMembers(projectId: string, userIds: string[]): 
       .eq('projectId', projectId)
       .in('userId', toRemove)
     if (error) throw error
+    await afterAuditorsRemoved(projectId, toRemove)
   }
   if (toAdd.length > 0) {
     const { error } = await supabase
@@ -1118,6 +1114,13 @@ export async function addProjectChecklistItem(projectId: string, guidelineId: st
 
   if (itemError) throw itemError
 
+  try {
+    await giveNewItem(projectId, { itemId: newItemId, guidelineId, category: item.category })
+  } catch (error) {
+    // The item is saved. The Assign work tab shows that nobody has it.
+    console.error('Could not give the new item to its auditors:', error)
+  }
+
   return newItemId
 
 }
@@ -1130,7 +1133,7 @@ export class EditLockedError extends Error {
   }
 }
 
-export async function assertProjectEditable(projectId: string): Promise<void> {
+async function isLocked(projectId: string): Promise<boolean> {
   const { data, error } = await supabase
     .from('Audit_Project')
     .select('submissionStatus')
@@ -1138,9 +1141,11 @@ export async function assertProjectEditable(projectId: string): Promise<void> {
     .single()
   if (error) throw error
   const status = (data as any)?.submissionStatus
-  if (status === 'pending_review' || status === 'approved') {
-    throw new EditLockedError()
-  }
+  return status === 'pending_review' || status === 'approved'
+}
+
+export async function assertProjectEditable(projectId: string): Promise<void> {
+  if (await isLocked(projectId)) throw new EditLockedError()
 }
 
 async function resolveProjectIdForItem(itemId: string): Promise<string | null> {
@@ -1227,6 +1232,11 @@ export async function saveEvidenceImages(projectId: string, itemId: string, user
 
 export async function toggleProjectChecklistCategory(projectId: string, guidelineId: string, category: string, enabled: boolean): Promise<void> {
   await assertProjectEditable(projectId)
+  await switchCategory(projectId, guidelineId, category, enabled)
+  await afterItemsSwitched(projectId)
+}
+
+async function switchCategory(projectId: string, guidelineId: string, category: string, enabled: boolean): Promise<void> {
   const { data: checklist, error: clError } = await supabase
     .from('Checklist')
     .select('checklistId')
