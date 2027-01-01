@@ -59,12 +59,21 @@ interface PageFacts {
 }
 
 // Sent as strings, not functions: esbuild's keepNames under tsx puts a helper into functions that the page does not have.
-const READ_FACTS = String.raw`(() => ({
-  title: document.title.trim(),
-  text: document.body ? document.body.innerText : '',
-  hasPasswordField: document.querySelector('input[type=password]') !== null,
-  links: Array.from(document.querySelectorAll('a[href]'), (a) => ({ url: a.href, text: (a.innerText || a.getAttribute('aria-label') || a.title || '').trim(), inMain: a.closest('main, [role=main], article') !== null })),
-}))()`
+/** A link in a closed section has no innerText: its textContent still has the title, besides the words inside icons. */
+const READ_FACTS = String.raw`(() => {
+  const hiddenTitle = (a) => {
+    const copy = a.cloneNode(true)
+    copy.querySelectorAll('style, script, svg').forEach((el) => el.remove())
+    return copy.textContent
+  }
+  const nameOf = (a) => ([a.innerText, a.getAttribute('aria-label'), a.title].find((name) => name && name.trim()) || hiddenTitle(a)).replace(/\s+/g, ' ').trim()
+  return {
+    title: document.title.trim(),
+    text: document.body ? document.body.innerText : '',
+    hasPasswordField: document.querySelector('input[type=password]') !== null,
+    links: Array.from(document.querySelectorAll('a[href]'), (a) => ({ url: a.href, text: nameOf(a), inMain: a.closest('main, [role=main], article') !== null })),
+  }
+})()`
 
 /** Leaves only the document itself: menus, banners and footers would show up as changes of the rules. */
 const KEEP_MAIN_TEXT = String.raw`(() => {

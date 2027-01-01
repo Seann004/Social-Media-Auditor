@@ -12,21 +12,26 @@ interface FoundPdfsProps {
   isAdmin: boolean
   /** While something else on the page is at work. */
   disabled: boolean
-  /** The newest check: another one may have found more. */
-  checkId: string | null
+  /** Changes with each check and each saved or deleted version: the list may be another one then. */
+  stamp: string
   /** A PDF became a version. */
   onSaved: (state: TrackingState, text: string) => void
   onWorking: (isWorking: boolean) => void
 }
 
+/** As on the server: a PDF that did not open in this many checks is left to an admin. */
+const MAX_TRIES = 3
+
 const FLAG_ORDER: readonly FoundPdf['flag'][] = ['likely', 'older', 'part', 'unsure', 'different', null]
 const mostLikelyFirst = (a: FoundPdf, b: FoundPdf): number =>
   FLAG_ORDER.indexOf(a.flag) - FLAG_ORDER.indexOf(b.flag) || Number(a.problem !== null) - Number(b.problem !== null) || (b.share ?? 0) - (a.share ?? 0)
 
-/** The PDFs that checks found on the website, with what each seems to be. An admin decides on each. */
-export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onSaved, onWorking }: FoundPdfsProps) {
+/** The PDFs on the website that may be this guideline, until an admin has decided on each. */
+export default function FoundPdfs({ guidelineId, isAdmin, disabled, stamp, onSaved, onWorking }: FoundPdfsProps) {
   const [pdfs, setPdfs] = useState<readonly FoundPdf[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
+  /** Turned down before the page was opened. The others can still be brought back. */
+  const [dismissedBefore, setDismissedBefore] = useState<readonly string[] | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'save' | 'move' | null>(null)
@@ -37,11 +42,12 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
       .then(({ foundPdfs }) => {
         if (controller.signal.aborted) return
         setPdfs(foundPdfs)
+        setDismissedBefore((ids) => ids ?? foundPdfs.filter((p) => p.status === 'dismissed').map((p) => p.id))
         setLoadError(null)
       })
       .catch((err: unknown) => !controller.signal.aborted && !isNotThere(err) && setLoadError(messageOf(err)))
     return () => controller.abort()
-  }, [guidelineId, checkId, attempt])
+  }, [guidelineId, stamp, attempt])
 
   const decide = useCallback(async (what: 'save' | 'move', work: () => Promise<{ foundPdfs: FoundPdf[] }>) => {
     setBusy(what)
@@ -69,10 +75,8 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
   } : null
 
   const sorted = [...pdfs].sort(mostLikelyFirst)
-  const waiting = sorted.filter((p) => p.status === 'waiting' && p.flag !== 'different')
-  const different = sorted.filter((p) => p.status === 'waiting' && p.flag === 'different')
-  const seen = sorted.filter((p) => p.status === 'seen_before')
-  const dismissed = sorted.filter((p) => p.status === 'dismissed')
+  const waiting = sorted.filter((p) => p.status === 'waiting' && (p.readAt !== null || p.tries >= MAX_TRIES) && (p.flag !== 'different' || p.isFollowed))
+  const dismissed = sorted.filter((p) => p.status === 'dismissed' && (p.isFollowed || !dismissedBefore?.includes(p.id)))
 
   if (loadError && pdfs.length === 0) {
     return (
@@ -82,7 +86,7 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
       </div>
     )
   }
-  if (waiting.length + different.length + seen.length + dismissed.length === 0) return null
+  if (waiting.length + dismissed.length === 0) return null
 
   const rows = (list: readonly FoundPdf[]) => list.map((pdf) => <FoundPdfRow key={pdf.id} pdf={pdf} actions={actions} />)
   return (
@@ -91,8 +95,6 @@ export default function FoundPdfs({ guidelineId, isAdmin, disabled, checkId, onS
       {error && <ErrorNote>{error}</ErrorNote>}
       {busy === 'save' && <p role="status" className="text-xs text-slate-600">Downloading the document. A large one from a slow website can take a few minutes.</p>}
       {waiting.length > 0 && <ul className="border border-slate-200 rounded-lg divide-y divide-slate-100">{rows(waiting)}</ul>}
-      <Fold count={different.length} text={`${different.length} different ${different.length === 1 ? 'document' : 'documents'}`}>{rows(different)}</Fold>
-      <Fold count={seen.length} text={`${seen.length} seen before`}>{rows(seen)}</Fold>
       <Fold count={dismissed.length} text={`${dismissed.length} not this document`}>{rows(dismissed)}</Fold>
     </div>
   )

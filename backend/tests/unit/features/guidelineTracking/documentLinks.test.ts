@@ -22,6 +22,15 @@ describe('findDocuments', () => {
       { url: 'https://regulator.test/getfile/123', label: 'Privacy code (PDF, 2 MB)' },
     ])
   })
+
+  it.each([
+    ['a later title when the first link has none', ['', 'Guidelines 3/2022 v1'], 'Guidelines 3/2022 v1'],
+    ['a later title when the first is only spaces', [' \n ', 'Guidelines 3/2022 v1'], 'Guidelines 3/2022 v1'],
+    ['the first title of two', ['Guidelines 3/2022 v1', 'Download'], 'Guidelines 3/2022 v1'],
+    ['the file name when no link has a title', ['', ''], 'guidelines_on_dark_patterns_in_social_media_en.pdf'],
+  ])('names a PDF by %s', (_name, texts, label) => {
+    expect(findDocuments(texts.map((text) => link(V1, text)), PAGE)).toEqual([{ url: V1, label }])
+  })
 })
 
 describe('rankDocuments', () => {

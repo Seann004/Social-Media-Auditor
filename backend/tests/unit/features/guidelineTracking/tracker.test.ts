@@ -43,6 +43,8 @@ beforeEach(() => {
   listing(FILE_1)
 })
 
+/** The admin uses the one PDF that waits. */
+const accept = async () => tracker.useFound(G, (await tracker.foundPdfs(G)).find((row) => row.status === 'waiting')!.id, 'newest', 'admin-1')
 const track = (over = {}) => tracker.track(G, { url: PAGE, mode: 'link', documentUrl: FILE_1, frequency: 'weekly', ...over }, 'admin-1')
 
 describe('track', () => {
@@ -92,12 +94,13 @@ describe('check', () => {
     expect((await tracker.state(G)).checks.map((c) => c.status)).toEqual(['unchanged', 'first_version'])
   })
 
-  it('saves a new version when the file changed, and counts the changes', async () => {
-    await track()
+  it('saves nothing when the file changed, until an admin uses it, and counts the changes then', async () => {
+    const first = (await track()).versionId
     pdfAt(FILE_1, V2)
-    const check = await tracker.check(G, 'manual')
-    expect(check).toMatchObject({ status: 'new_version', trigger: 'manual' })
-    expect((await tracker.state(G)).versions[0]).toMatchObject({ versionNo: 2, reviewedAt: null, changeCounts: { added: 0, removed: 0, modified: 1, moved: 0 } })
+    expect(await tracker.check(G, 'manual')).toMatchObject({ status: 'unchanged', trigger: 'manual', versionId: first, detail: 'A changed file waits for your decision.' })
+    expect((await tracker.state(G)).versions).toHaveLength(1)
+    await accept()
+    expect((await tracker.state(G)).versions[0]).toMatchObject({ versionNo: 2, changeCounts: { added: 0, removed: 0, modified: 1, moved: 0 } })
   })
 
   it('keeps version numbers out of the log, because they change when an earlier edition is added', async () => {
@@ -190,7 +193,8 @@ describe('runDue', () => {
     pdfAt(FILE_1, V2)
     expect(await tracker.runDue()).toBe(1)
     const state = await tracker.state(G)
-    expect(state.checks[0]).toMatchObject({ trigger: 'schedule', status: 'new_version' })
+    expect(state.checks[0]).toMatchObject({ trigger: 'schedule', status: 'unchanged', detail: expect.stringContaining('waits for your decision') })
+    expect(state.versions).toHaveLength(1)
     expect(state.source?.nextCheckAt).toBe('2026-12-28T08:00:01.000Z')
     expect(await tracker.runDue()).toBe(0)
   })
@@ -339,8 +343,8 @@ describe('versions', () => {
     pdfAt(FILE_1, V2)
     await tracker.check(G, 'manual')
     expect(await tracker.overview()).toEqual([{
-      guidelineId: G, versionCount: 2, latestVersionNo: 2, latestLabel: 'Edition 1.0', tracked: true, url: (await tracker.state(G)).source!.url, frequency: 'weekly', nextCheckAt: (await tracker.state(G)).source!.nextCheckAt,
-      lastStatus: 'new_version', lastDetail: expect.stringContaining('A new version was saved'), lastCheckedAt: now.toISOString(), unreviewed: true, waitingPdfs: 0,
+      guidelineId: G, versionCount: 1, latestVersionNo: 1, latestLabel: 'Edition 1.0', tracked: true, url: (await tracker.state(G)).source!.url, frequency: 'weekly', nextCheckAt: (await tracker.state(G)).source!.nextCheckAt,
+      lastStatus: 'unchanged', lastDetail: expect.stringContaining('waits for your decision'), lastCheckedAt: now.toISOString(), unreviewed: false, waitingPdfs: 1,
     }])
   })
 })

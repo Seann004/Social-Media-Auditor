@@ -93,6 +93,8 @@ export interface FoundPdf {
   foundAt: string
   readAt: string | null
   decidedAt: string | null
+  /** At the address that is tracked. Older servers do not say. */
+  isFollowed?: boolean
 }
 
 /** Where a regulator publishes a guideline this app knows. */

@@ -93,6 +93,16 @@ describe('WebsitesPage', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(2)
   })
 
+  it('says that a PDF waits instead of "Up to date", next to a failed check as well', async () => {
+    api.fetchOverview.mockResolvedValue([overview('G1', { waitingPdfs: 1 }), overview('G2', { waitingPdfs: 2, lastStatus: 'failed', lastDetail: REFUSED }), overview('G3')])
+    open()
+    const waits = await row('Children Code')
+    expect(await within(waits).findByRole('link', { name: '1 PDF to look at' })).toHaveAttribute('href', '/guidelines/G1/versions')
+    expect(waits).not.toHaveTextContent('Up to date')
+    expect(await row('Privacy Code')).toHaveTextContent(/Could not check.*2 PDFs to look at/)
+    expect(await row('Risk Mitigation Code')).toHaveTextContent('Up to date')
+  })
+
   it('says when no website is added yet, and offers to add one to an admin only', async () => {
     api.fetchOverview.mockResolvedValue([])
     open()
@@ -136,6 +146,28 @@ describe('WebsitesPage', () => {
     first({ check: check({ status: 'new_version' }), state: state() })
     expect(await screen.findByRole('status')).toHaveTextContent('2 websites checked: 1 new version, 1 could not be checked.')
     expect(api.checkNow.mock.calls.map(([id]) => id)).toEqual(['G1', 'G2'])
+  })
+
+  it.each([
+    ['one has a PDF that waits', [1, 0], '2 websites checked: 1 has PDFs to look at.'],
+    ['both have', [1, 3], '2 websites checked: 2 have PDFs to look at.'],
+    ['nothing waits', [0, 0], '2 websites checked: nothing new.'],
+  ])('sums up a check of all websites when %s', async (_, [first, second], text) => {
+    api.checkNow.mockResolvedValue({ check: check({ status: 'unchanged' }), state: state() })
+    api.fetchOverview.mockResolvedValueOnce([overview('G1'), overview('G2')]).mockResolvedValue([overview('G1', { waitingPdfs: first }), overview('G2', { waitingPdfs: second })])
+    const user = open()
+    await within(await row('Children Code')).findByText('Up to date')
+    await user.click(screen.getByRole('button', { name: 'Check all websites' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(text))
+  })
+
+  it('names the PDFs that wait and the check that failed in one sentence', async () => {
+    api.checkNow.mockResolvedValueOnce({ check: check({ status: 'unchanged' }), state: state() }).mockResolvedValueOnce({ check: check({ status: 'failed' }), state: state() })
+    api.fetchOverview.mockResolvedValue([overview('G1', { waitingPdfs: 1 }), overview('G2')])
+    const user = open()
+    await within(await row('Children Code')).findByText('1 PDF to look at')
+    await user.click(screen.getByRole('button', { name: 'Check all websites' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('2 websites checked: 1 has PDFs to look at, 1 could not be checked.'))
   })
 
   describe('adding a website', () => {

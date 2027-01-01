@@ -53,6 +53,33 @@ describe('the weekly news watch', () => {
     expect(bodyOf('g')).toMatch(/also change the tracked address/)
     expect(bodyOf('h')).not.toMatch(/also change the tracked address/)
   })
+  it('does not take an older edition that waits for the new one', async () => {
+    const w = watch({ g: 'My own list' })
+    await tracking.repo.saveSource(source({ mode: 'file' }))
+    await tracking.repo.insertVersion(version({ origin: 'website' }))
+    await tracking.repo.addFound([{
+      id: 'f1', guidelineId: 'g', url: 'https://other.test/v1', label: 'Rules, version 1', share: 0.9, backShare: 0.9, flag: 'older', textHash: 'h', turnedDown: [], problem: null, tries: 0,
+      status: 'waiting', foundAt: now.toISOString(), readAt: now.toISOString(), decidedAt: null,
+    }])
+    search.mockResolvedValue(FIND)
+    await w.runDue()
+    expect(told()[0].body).not.toMatch(/waits for your decision/)
+    expect(told()[0].link).toMatch(/\?upload=1$/)
+  })
+  it('points to the PDF that waits, instead of asking for an upload or another address', async () => {
+    const w = watch({ g: 'My own list' })
+    await tracking.repo.saveSource(source({ mode: 'file' }))
+    await tracking.repo.insertVersion(version({ origin: 'website' }))
+    await tracking.repo.addFound([{
+      id: 'f1', guidelineId: 'g', url: 'https://other.test/rules', label: 'Rules', share: 0.9, backShare: 0.9, flag: 'likely', textHash: 'h', turnedDown: [], problem: null, tries: 0,
+      status: 'waiting', foundAt: now.toISOString(), readAt: now.toISOString(), decidedAt: null,
+    }])
+    search.mockResolvedValue(FIND)
+    await w.runDue()
+    expect(told()[0].body).toMatch(/A PDF that a check found waits for your decision/)
+    expect(told()[0].body).not.toMatch(/did not see it|upload it here/)
+    expect(told()[0].link).toBe('/guidelines/g/versions')
+  })
   it.each([
     ['a guideline without a website', null],
     ['a web page that can be read', source({ mode: 'page' })],

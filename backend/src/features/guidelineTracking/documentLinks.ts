@@ -54,16 +54,15 @@ function fileNameOf(url: string): string {
 
 const isPdfLink = (url: string, text: string): boolean => /\.pdf(?![a-z0-9])/i.test(url) || /\bpdf\b/i.test(text)
 
-/** The PDFs a page links to, each once, in page order. */
+/** The PDFs a page links to, each once, in page order, with the first title that a link to it has. */
 export function findDocuments(links: readonly PageLink[], pageUrl: string): DocumentLink[] {
-  const found = new Map<string, DocumentLink>()
+  const titles = new Map<string, string>()
   for (const link of links) {
     const url = absolute(link.url, pageUrl)
-    if (url === null || found.has(url) || !isPdfLink(url, link.text)) continue
-    const text = link.text.replace(/\s+/g, ' ').trim()
-    found.set(url, { url, label: (text || fileNameOf(url) || url).slice(0, MAX_LABEL_CHARS) })
+    if (url === null || titles.get(url) || !isPdfLink(url, link.text)) continue
+    titles.set(url, link.text.replace(/\s+/g, ' ').trim())
   }
-  return [...found.values()].slice(0, MAX_DOCUMENTS)
+  return [...titles].slice(0, MAX_DOCUMENTS).map(([url, title]) => ({ url, label: (title || fileNameOf(url) || url).slice(0, MAX_LABEL_CHARS) }))
 }
 
 /** Words that say which edition or file it is, or say nothing, rather than what the document is about. */
@@ -102,6 +101,9 @@ function nameLikeness(a: DocumentLink, b: DocumentLink): number {
 }
 
 const SAME_DOCUMENT = 0.5
+
+/** Whether a link's name is like the tracked document's, so that it may be another edition of it. */
+export const isNamedAlike = (link: DocumentLink, tracked: DocumentLink): boolean => !areNumberedApart(link, tracked) && nameLikeness(link, tracked) >= SAME_DOCUMENT
 
 /** What a link says about its edition: the version, the latest year, and the month of the folder it was put in. Null for what it does not say. */
 export function editionParts({ url, label }: DocumentLink): { isDraft: boolean; version: readonly [number, number] | null; year: number | null; folder: number | null } {

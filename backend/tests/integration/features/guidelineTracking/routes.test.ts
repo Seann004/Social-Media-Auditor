@@ -63,8 +63,13 @@ describe('tracking over HTTP', () => {
     expect(started.body.check.status).toBe('first_version')
     online = V2
     const checked = await request(app).post(`${base}/tracking/check`).set('Authorization', bearer('admin'))
-    expect(checked.body.check.status).toBe('new_version')
-    const [newer, older] = checked.body.state.versions
+    expect(checked.body.check).toMatchObject({ status: 'unchanged', detail: 'A changed file waits for your decision.' })
+    expect(checked.body.state.versions).toHaveLength(1)
+    const { body: { foundPdfs: [waiting] } } = await request(app).get(`${base}/found-pdfs`).set('Authorization', bearer('admin'))
+    expect(waiting).toMatchObject({ url: FILE, status: 'waiting' })
+    const use = (role: 'admin' | 'head_auditor') => request(app).post(`${base}/found-pdfs/${waiting.id}/use`).set('Authorization', bearer(role)).send({ as: 'newest' })
+    expect((await use('head_auditor')).status).toBe(403)
+    const [newer, older] = (await use('admin')).body.state.versions
     expect(newer.storagePath).toBeUndefined()
     expect(newer).not.toHaveProperty('preparing')
     expect(newer).not.toHaveProperty('followedUpAt')

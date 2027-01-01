@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Notifier } from '../notifications/notifier.js'
 import type { NotificationRepository } from '../notifications/repository.js'
+import { needsAdmin } from './foundPdfs.js'
 import { knownSourceFor } from './knownSources.js'
 import { isAfter, type NewsFind, type NewsQuestion, type NewsSearch } from './newsSearch.js'
 import type { CheckStatus, GuidelineInfo, GuidelineSource, GuidelineVersion, TrackingRepository } from './repository.js'
@@ -89,6 +90,11 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
   }
 
   async function tell({ guideline: { guidelineId, guidelineName }, question, isReadable: wasMissed }: Watched, find: NewsFind): Promise<void> {
+    const source = await repo.getSource(guidelineId)
+    const isWaiting = source !== null && (await repo.listFound(guidelineId)).some((row) => row.readAt !== null && row.flag !== 'older' && needsAdmin(row, source))
+    const howToUpload = question.webPages
+      ? 'If it is right, open the pages in your browser, save them as a PDF (Print, then Save as PDF) and upload it here.'
+      : 'If it is right, download the PDF in your browser and upload it here.'
     await notifier.notify(await people.listAdmins(), {
       guidelineId,
       kind: 'new_version',
@@ -97,12 +103,10 @@ export function createNewsWatch({ repo, people, notifier, search, now = () => ne
         `${find.edition} (${find.publishedOn}): ${find.summary}`,
         `Found by an AI web search, so please check it. Source: ${find.sourceUrl}`,
         ...(question.address ? [`Official address: ${question.address}`] : []),
-        question.webPages
-          ? 'If it is right, open the pages in your browser, save them as a PDF (Print, then Save as PDF) and upload it here.'
-          : 'If it is right, download the PDF in your browser and upload it here.',
-        ...(wasMissed ? ['The last check of the website did not see it. If the PDF has moved, also change the tracked address.'] : []),
+        isWaiting ? 'A PDF that a check found waits for your decision. It may be this edition, so look at it first.' : howToUpload,
+        ...(wasMissed && !isWaiting ? ['The last check of the website did not see it. If the PDF has moved, also change the tracked address.'] : []),
       ].join('\n'),
-      link: `/guidelines/${encodeURIComponent(guidelineId)}/versions?upload=1`,
+      link: `/guidelines/${encodeURIComponent(guidelineId)}/versions${isWaiting ? '' : '?upload=1'}`,
       // Next week's search finds the same edition, perhaps with another source or without the day.
       eventKey: `news:${guidelineId}:${find.publishedOn.slice(0, 7)}`,
     })
