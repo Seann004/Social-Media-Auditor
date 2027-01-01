@@ -224,7 +224,7 @@ async function openApp({ ctx, app }: Turn, usable: readonly TestAccount[]): Prom
 async function lookFor(turn: Turn, setup: CheckSetup, progress: Progress, item: AssessItem, usable: readonly TestAccount[]): Promise<Visit | null> {
   const { ctx } = turn
   try {
-    return await visitForMissingEvidence(ctx, setup, item, progress.memory, { usable: new Set(usable.map((a) => a.id)), leftChanged: progress.leftChanged })
+    return await visitForMissingEvidence(ctx, setup, item, progress.memory, { usable: new Set(usable.map((a) => a.id)), leftChanged: progress.leftChanged, isClaimed: progress.judged.get(item.id)?.lacksAppProof })
   } catch (err) {
     if (err instanceof RunGoneError) throw err
     await endIfRunGone(ctx)

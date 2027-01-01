@@ -25,6 +25,7 @@ export type FlagType =
   | 'not_found_after_search'
   | 'second_check_unconfirmed'
   | 'needs_person'
+  | 'not_seen_in_app'
 
 export interface ReviewFlag {
   type: FlagType

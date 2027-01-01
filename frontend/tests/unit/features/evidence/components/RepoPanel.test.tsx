@@ -171,6 +171,7 @@ describe('Code repository source in the evidence panel', () => {
 
   it('caps the picker at 10 with the same style of message as the app', async () => {
     const user = userEvent.setup()
+    m.getRepoSource.mockResolvedValue({ repo })
     await renderOpen(<Harness />)
     await openRepo(user)
     for (let n = 1; n <= 10; n += 1) await user.click(screen.getByRole('checkbox', { name: `Item ${n}` }))
@@ -232,12 +233,13 @@ describe('Code repository source in the evidence panel', () => {
 
   it('App and Public pages still show their own panels', async () => {
     const user = userEvent.setup()
+    m.getRepoSource.mockResolvedValue({ repo })
     await renderOpen(<Harness />)
     await openRepo(user)
     await user.click(screen.getByRole('radio', { name: /public pages/i }))
     expect(await screen.findByLabelText(/website links/i)).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: /app \(test accounts\)/i }))
-    expect(await screen.findByText('No app address yet.')).toBeInTheDocument()
-    expect(screen.queryByText('No repository saved yet.')).not.toBeInTheDocument()
+    expect(await screen.findByText("The head auditor hasn't set up the app yet. Ask them to add it, then come back here.")).toBeInTheDocument()
+    expect(screen.queryByText('Check the code')).not.toBeInTheDocument()
   })
 })

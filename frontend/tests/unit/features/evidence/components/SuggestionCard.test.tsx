@@ -313,6 +313,15 @@ describe('SuggestionCard for an app suggestion about a default', () => {
   })
 })
 
+describe('SuggestionCard for an answer that only the platform states', () => {
+  it('says that the app did not confirm it', () => {
+    const reason = 'Stated by the platform, not confirmed in the app.'
+    renderCard({ suggestion: makeSuggestion({ source: 'app', flags: [{ type: 'not_seen_in_app', reason }] }) })
+    expect(screen.getByText('Not confirmed in the app')).toBeInTheDocument()
+    expect(screen.getByText(reason)).toBeInTheDocument()
+  })
+})
+
 describe('SuggestionCard for a "no" that rests on a search', () => {
   it('shows the Not found after search label with the places searched', () => {
     const reason = 'Opened every Settings section and searched "parental"; none offers it.'

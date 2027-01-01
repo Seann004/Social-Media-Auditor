@@ -23,6 +23,11 @@ describe('computeFlags', () => {
     expect(computeFlags(input())).toEqual([])
   })
 
+  it('not_seen_in_app when only the platform states a claim, and never without an answer', () => {
+    expect(computeFlags(input({ source: 'app', notSeenInApp: true }))).toEqual([{ type: 'not_seen_in_app', reason: 'Stated by the platform, not confirmed in the app.' }])
+    expect(types(input({ source: 'app', notSeenInApp: true, suggestedResult: null }))).not.toContain('not_seen_in_app')
+  })
+
   it('missing_evidence when no passages were found', () => {
     const flags = computeFlags(input({ passagesFound: 0, quotes: [] }))
     expect(flags.map((f) => f.type)).toContain('missing_evidence')

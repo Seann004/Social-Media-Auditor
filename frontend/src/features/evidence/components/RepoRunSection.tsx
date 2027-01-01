@@ -8,6 +8,7 @@ import AppItemPicker from './AppItemPicker'
 import DrawerStep, { SetupStep } from './DrawerStep'
 import RepoSetup, { REPO_ITEM_LIMIT } from './RepoSetup'
 import RunFooter from './RunFooter'
+import NotSetUpNote from './NotSetUpNote'
 import SetupOnlyNote from './SetupOnlyNote'
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -58,7 +59,8 @@ export default function RepoRunSection(props: Props) {
       </DrawerStep>
     )
   }
-  return mode === 'setup' ? <RepoSetUp {...props} /> : <RepoRun {...props} />
+  if (mode === 'setup') return <RepoSetUp {...props} />
+  return setup.repo === null ? <NotSetUpNote source="repo" /> : <RepoRun {...props} />
 }
 
 /** For the head auditor: ② the repository, and what happens next. */

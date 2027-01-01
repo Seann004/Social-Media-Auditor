@@ -150,8 +150,11 @@ export async function answerAfterCheck(ctx: RunCtx, appRepo: AppRepository, memo
   return answerFromMap(ctx, { ...check, item, map: await appMapOf(ctx, known), memory: known, place: item.place ?? null })
 }
 
-/** Whether the item needs no visit: a yes or no with a quote that was found, or a question that doesn't apply. */
-export const isSettled = (judgement: Judgement): boolean => judgement.verifiedAnswer || judgement.result === 'not_applicable'
+/**
+ * Whether the item needs no visit: a yes or no with a quote that was found, or a question that doesn't apply. What only the
+ * platform's own pages state of its app still has to be seen there.
+ */
+export const isSettled = (judgement: Judgement): boolean => judgement.result === 'not_applicable' || (judgement.verifiedAnswer && judgement.lacksAppProof !== true)
 
 /** An account that a visit found it can't go on with. */
 export interface SetAside {
@@ -166,6 +169,8 @@ export interface VisitInput {
   usable: ReadonlySet<string>
   /** What earlier visits changed in the app and could not put back. */
   leftChanged: AppChange[]
+  /** Whether the platform's own pages answer the item already. */
+  isClaimed?: boolean
   /** Cuts the visit off. By default after AUDIT_VISIT_TIMEOUT_MS. */
   timeUp?: AbortSignal
 }
@@ -190,6 +195,7 @@ async function lookInApp(ctx: RunCtx, setup: CheckSetup, item: AssessItem, memor
     help: null,
     seenScreens: seenScreenLines(seen, await pagesOf(ctx, seen)),
     seenAreJudged: true,
+    isClaimed: input.isClaimed,
     sweptSettings: memory.swept,
     tour: false,
     mustBeSignedIn: true,

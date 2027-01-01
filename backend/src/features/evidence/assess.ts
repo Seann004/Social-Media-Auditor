@@ -40,6 +40,8 @@ export interface AssessedItem {
   secondCheckUnconfirmed?: boolean
   /** App checks only: why a person must decide this one, whatever the answer rests on. */
   needsPerson?: string
+  /** App checks only: the platform's own pages state the answer, and no screen of the app shows it although one would. */
+  notSeenInApp?: boolean
   /** App checks only: a second check ran and agreed with the answer. */
   secondCheckAgreed?: boolean
 }

@@ -15,7 +15,7 @@ import type { AssessedItem, AssessItem } from './assess.js'
 import type { ClaimRests, QuoteAccount } from './claimCheck.js'
 import { MAP_MAX_INPUT_TOKENS, MAP_MAX_PICTURES, MAX_OUTPUT_TOKENS_PER_CALL } from './config.js'
 import { isAboutDefault } from './flags.js'
-import type { ItemPlace } from './itemPlaceTypes.js'
+import { showsInApp, type ItemPlace } from './itemPlaceTypes.js'
 import { noteSent, OverBudgetError, questionCost } from './mapCost.js'
 import { LIMITS } from './fixedMeasures.js'
 import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture, withTitles } from './mapPrompt.js'
@@ -175,6 +175,8 @@ interface Found {
   rests: ClaimRests
   /** Whether the proof shows a default itself (showsDefault). */
   isDefaultShown: boolean
+  /** Whether only the platform's own pages state the answer, while the app itself would show it. */
+  lacksAppProof: boolean
 }
 
 const notHigh = (confidence: AssessedItem['confidence']): AssessedItem['confidence'] => (confidence === 'high' ? 'medium' : confidence)
@@ -203,7 +205,7 @@ function onNewestPages(quotes: AssessedItem['quotes'], map: AppMap, sent: readon
 const shownEarlier = ({ savedAt }: MapPage): string => `The app showed this on an earlier visit (${dayOf(savedAt)}), and not on the newest saved one.`
 
 /** The answer as every judge gives it, with its quotes still to be stored. */
-function assessedOf({ item, map }: MapAnswerInput, reply: MapReply, quotes: AssessedItem['quotes'], { decision, needsPerson, pictures }: Pick<Found, 'decision' | 'needsPerson' | 'pictures'>): AssessedItem {
+function assessedOf({ item, map }: MapAnswerInput, reply: MapReply, quotes: AssessedItem['quotes'], { decision, needsPerson, pictures, lacksAppProof }: Pick<Found, 'decision' | 'needsPerson' | 'pictures' | 'lacksAppProof'>): AssessedItem {
   const { result, basis, reason } = decision
   const isByAbsence = basis === 'absence'
   const quoted = new Set(quotes.map((q) => q.passageId))
@@ -218,9 +220,10 @@ function assessedOf({ item, map }: MapAnswerInput, reply: MapReply, quotes: Asse
     evidenceSufficient: result !== null,
     conflicting: reply.conflicting,
     webAssessable: true,
-    confidence: result === null ? 'low' : isByAbsence || needsPerson !== null ? notHigh(reply.confidence) : reply.confidence,
+    confidence: result === null ? 'low' : isByAbsence || needsPerson !== null || lacksAppProof ? notHigh(reply.confidence) : reply.confidence,
     notFoundAfterSearch: isByAbsence,
     ...(needsPerson === null ? {} : { needsPerson }),
+    ...(lacksAppProof ? { notSeenInApp: true } : {}),
   }
 }
 
@@ -242,12 +245,13 @@ function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply,
     isPlatformWord: place?.group === 'word',
   })
   const { finding } = reply
-  if (decision.result === null) return { decision, needsPerson: null, pictures: [], jpegs: [], rests: { on: 'quote', finding }, isDefaultShown: false }
+  if (decision.result === null) return { decision, needsPerson: null, pictures: [], jpegs: [], rests: { on: 'quote', finding }, isDefaultShown: false, lacksAppProof: false }
   const isBySearch = decision.basis === 'absence'
   // A quote beside a picture may be about something else: the picture still needs a person's eyes.
   const isByPicture = shown.length > 0 && !isBySearch
   const quotedPages = map.pages.filter((page) => verified.some((d) => d.passage?.pageId === page.pageId))
-  const isOpinion = asksOpinion(place, reply) && !isMeasured(input.item, place, quotedPages, decision, finding)
+  const isSettledByMeasure = isMeasured(input.item, place, quotedPages, decision, finding)
+  const isOpinion = asksOpinion(place, reply) && !isSettledByMeasure
   const startPassage = reply.holdsFromStart === null ? undefined : book.passageOf.get(reply.holdsFromStart)
   const proof: ProofPiece[] = [
     ...verified.flatMap(({ passage, text }) => map.pages.filter((page) => page.pageId === passage?.pageId).map((page) => ({ page, text, settlesStart: passage !== undefined && passage.id === startPassage?.id }))),
@@ -264,6 +268,8 @@ function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply,
       ? { on: 'search', finding, searched: map.pages.map((p) => `${p.kind}: ${withoutNames(p.title, memory.names)}`) }
       : { on: isByPicture ? 'picture' : 'quote', finding, ...(readingAges.length === 0 ? {} : { readingAge: Math.max(...readingAges) }), ...(clicks === null ? {} : { clicksFromStart: clicks }) },
     isDefaultShown: showsDefault(input, proof, isBySearch),
+    lacksAppProof:
+      decision.basis === 'proof' && decision.result !== 'not_applicable' && !isSettledByMeasure && (place === null ? reply.showsInApp : showsInApp(place)) && proof.every(({ page }) => page.kind !== 'screen'),
   }
 }
 
@@ -330,6 +336,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     proven: !isFromEarlier && isProvenAnswer(round, batch, item.id),
     proof,
     isByAbsence: found.rests.on === 'search',
+    lacksAppProof: found.lacksAppProof && result !== null,
     store: async (addition) => (await storeRound(ctx, round, batch, highlighter, addition))[0] ?? null,
     hold: async () => {
       const paths = await takeCloseUps(ctx, round, highlighter)

@@ -2,7 +2,8 @@
  * The items of an app run, in three passes, so that a server that stops partway loses little:
  * 1. every item is answered from the saved pages, with nothing opened, and each answer is stored at once;
  * 2. the pages these answers rest on are opened again, and an answer whose page has changed is replaced;
- * 3. only the items still open are looked for in the app, and what each look finds is stored before the next.
+ * 3. only the items still open are looked for in the app, and what each look finds is stored before the next. Those that the
+ *    platform's own pages answer come last: they keep that answer, marked, when the run can't look for them any more.
  */
 import { answerAfterCheck, betterOf, helpOf, isSettled, rememberVisit, screensFor, type AuditMemory } from './appAuditItem.js'
 import { itemTokenLimit } from './appBudget.js'
@@ -54,6 +55,7 @@ interface Entry {
 }
 
 const isDone = ({ kept }: Entry): boolean => kept !== null && isSettled(kept.judgement)
+const isClaimed = ({ kept }: Entry): boolean => kept?.judgement.lacksAppProof === true
 const mayImprove = (j: Judgement): boolean => j.result === null || j.result === 'partially'
 const knownPages = ({ visited, help }: AuditMemory): number => visited.length + (help?.sources ?? []).reduce((n, s) => n + s.pageIds.size, 0)
 
@@ -206,6 +208,7 @@ async function lookInApp(ctx: RunCtx, setup: CheckSetup, entry: Entry, known: Ca
     help: known.help,
     seenScreens: seenScreenLines(seen, await pagesOf(ctx, seen)),
     seenAreJudged: true,
+    isClaimed: isClaimed(entry),
     sweptSettings: memory.swept,
     tour,
     // Its proof page may have been opened again before.
@@ -278,7 +281,8 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
   }
   await restApp(ctx, setup)
 
-  const open = entries.filter((e) => !isDone(e))
+  const unsettled = entries.filter((e) => !isDone(e))
+  const open = [...unsettled.filter((e) => !isClaimed(e)), ...unsettled.filter(isClaimed)]
   let done = entries.length - open.length
   for (const [at, entry] of open.entries()) {
     if (stop !== null) break
