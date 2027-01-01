@@ -219,6 +219,71 @@ describe('the open item', () => {
   })
 })
 
+describe('typed text is never lost', () => {
+  const filled = (over = {}) => ({ itemId: 'i1', result: 'compliant', notes: '', findings: 'Old words', timeSubmitted: '2027-01-02T00:00:00Z', ...over }) as never
+
+  it('keeps and saves typed Findings when the item is filled in from elsewhere', async () => {
+    let fill: (v: never) => void = () => {}
+    vi.mocked(db.fillInSameRequirementItems).mockReturnValueOnce(new Promise((r) => { fill = r as never }))
+    open()
+    await opened('Is there an age limit?')
+    await userEvent.type(findings(), 'My own words')
+    await act(async () => { fill([filled()] as never); await new Promise((r) => setTimeout(r, 30)) })
+    expect(findings()).toHaveValue('My own words')
+    await waitFor(() => expect(db.saveAuditFindings).toHaveBeenCalledWith('p1', 'i1', 'ali', 'My own words'))
+  })
+
+  it('shows the findings that came with a filled-in answer when nothing was typed', async () => {
+    vi.mocked(db.fillInSameRequirementItems).mockResolvedValueOnce([filled()] as never)
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: /age limit/ }))
+    if (!isOpen('Is there an age limit?')) await userEvent.click(line('Is there an age limit?'))
+    await waitFor(() => expect(findings()).toHaveValue('Old words'))
+    expect(db.saveAuditFindings).not.toHaveBeenCalled()
+  })
+
+  it('saves the newest Findings when more is typed while the answer is being saved', async () => {
+    let saved: () => void = () => {}
+    vi.mocked(db.upsertAuditResult).mockReturnValueOnce(new Promise((r) => { saved = () => r(undefined as never) }))
+    open()
+    await opened('Is there an age limit?')
+    await userEvent.type(findings(), 'First')
+    await click('Yes')
+    await userEvent.type(findings(), ' and second')
+    await act(async () => { saved(); await new Promise((r) => setTimeout(r, 30)) })
+    await waitFor(() => expect(db.saveAuditFindings).toHaveBeenCalled())
+    for (const call of vi.mocked(db.saveAuditFindings).mock.calls) expect(call[3]).toBe('First and second')
+  })
+
+  it('marks a closed item whose typed Findings still wait for an answer', async () => {
+    open()
+    await opened('Is there an age limit?')
+    await userEvent.type(findings(), 'Seen at sign-up')
+    expect(line('Is there an age limit?')).not.toHaveTextContent('Not saved')
+    await userEvent.click(line('Is the birthday asked?'))
+    await waitFor(() => expect(line('Is there an age limit?')).toHaveTextContent('Not saved'))
+  })
+
+  it("does not ask for an answer to save another auditor's Findings", async () => {
+    vi.mocked(work.fetchWork).mockResolvedValue(part({ divided: false }))
+    open({ rows: [answer('i1', 'compliant', { auditorId: 'bea', findings: 'Seen by Bea' })] })
+    await userEvent.click(line('Is there an age limit?'))
+    await waitFor(() => expect(findings()).toHaveValue('Seen by Bea'))
+    expect(screen.queryByText('Choose an answer to save this.')).toBeNull()
+  })
+})
+
+describe('the keyboard', () => {
+  it('goes along to the next item, but is left alone when the page opens', async () => {
+    open()
+    await opened('Is there an age limit?')
+    await act(async () => { await new Promise((r) => setTimeout(r, 120)) })
+    expect(document.body).toHaveFocus()
+    await click('Next')
+    await waitFor(() => expect(line('Is the birthday asked?')).toHaveFocus())
+  })
+})
+
 describe('the AI suggestion', () => {
   it('folds once the answer matches it', async () => {
     suggestYes()

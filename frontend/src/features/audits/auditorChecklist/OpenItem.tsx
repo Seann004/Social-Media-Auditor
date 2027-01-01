@@ -35,6 +35,8 @@ export interface OpenItemProps {
   aiSuggestion: ReactNode
   earlierAnswer: ReactNode
   findings: SavedText
+  /** The findings are this auditor's own typing, not another auditor's shown to them. */
+  hasTypedFindings: boolean
   /** Set once everybody's findings are shown by name, in place of the box. */
   namedFindings: { answers: readonly AuditResponse[]; nameOf: (auditorId: string) => string } | null
   /** Only an item that already has a note has one. */
@@ -122,7 +124,7 @@ export default function OpenItem(props: OpenItemProps) {
           text={findings}
           isLocked={isLocked}
           isBusy={isBusy}
-          hint={!isAnswered && !isLocked && findings.value.trim() ? 'Choose an answer to save this.' : undefined}
+          hint={!isAnswered && !isLocked && props.hasTypedFindings ? 'Choose an answer to save this.' : undefined}
         />
       )}
       {note && <SavedTextBox id={`notes-${item.id}`} label="Notes" placeholder="Record evidence references or remediation notes…" text={note} isLocked={isLocked} isBusy={isBusy} />}

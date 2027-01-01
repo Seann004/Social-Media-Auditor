@@ -285,6 +285,9 @@ function AuditPageContent() {
 
   const [noteValues, setNoteValues] = useState<Record<string, string>>({})
   const [findingsValues, setFindingsValues] = useState<Record<string, string>>({})
+  /** What is in the boxes now: a save that finishes later must not go by what was in them when it began. */
+  const typedNow = useRef({ findings: findingsValues, notes: noteValues })
+  typedNow.current = { findings: findingsValues, notes: noteValues }
 
   const [fieldSaveState, setFieldSaveState] = useState<Record<string, SaveState>>({})
   const [fieldSaveError, setFieldSaveError] = useState<Record<string, string>>({})
@@ -483,6 +486,8 @@ function AuditPageContent() {
           setTimeout(() => setHighlightedItemId(null), 2200)
         }
       }
+      // The button that led here may be gone, so the keyboard goes along to the item.
+      if (!target.isFirst && !el?.contains(document.activeElement)) el?.querySelector<HTMLElement>('h3 > button')?.focus({ preventScroll: true })
       setFlaggedNavTarget(null)
     }, 80)
     return () => clearTimeout(t)
@@ -611,9 +616,24 @@ function AuditPageContent() {
     if (first && !auditLocked) goToItem(first.item, { isQuiet: true, isFirst: true })
   }, [isListReady])
 
+  /** What the auditor typed in the item's box and has not saved, or null. */
+  function unsavedText(itemId: string, field: 'findings' | 'notes'): string | null {
+    const typed = typedNow.current[field][itemId]
+    const saved = answerFor(useStore.getState().allResponses[`${id}__${itemId}`] ?? [], currentUserId)?.[field]
+    return typed?.trim() && typed.trim() !== (saved ?? '').trim() ? typed : null
+  }
+
+  /** Findings typed before there was an answer, or while it was being saved, are saved now that there is one. */
+  async function saveWaitingFindings(itemId: string) {
+    const findings = unsavedText(itemId, 'findings')
+    if (findings !== null) await saveTypedFindings(itemId, findings)
+  }
+
   function applyAcceptedAnswers(accepted: AcceptedAnswer[]) {
     if (!id || accepted.length === 0) return
     const itemIds = accepted.map((a) => a.itemId)
+    const typedFindings = new Set(itemIds.filter((itemId) => unsavedText(itemId, 'findings') !== null))
+    const typedNotes = new Set(itemIds.filter((itemId) => unsavedText(itemId, 'notes') !== null))
     useStore.setState((state) => {
       const nextAll = { ...state.allResponses }
       const nextResponses = { ...state.responses }
@@ -639,13 +659,12 @@ function AuditPageContent() {
       return { allResponses: nextAll, responses: nextResponses }
     })
 
-    const clear = (prev: Record<string, string>) => {
-      const next = { ...prev }
-      for (const itemId of itemIds) delete next[itemId]
-      return next
-    }
-    setFindingsValues(clear)
-    setNoteValues(clear)
+    // The boxes show what came with the answer, except where the auditor's own words are still waiting to be saved.
+    const clearExcept = (kept: Set<string>) => (prev: Record<string, string>) =>
+      Object.fromEntries(Object.entries(prev).filter(([itemId]) => kept.has(itemId) || !itemIds.includes(itemId)))
+    setFindingsValues(clearExcept(typedFindings))
+    setNoteValues(clearExcept(typedNotes))
+    for (const itemId of typedFindings) void saveWaitingFindings(itemId)
     fetchEvidenceForItems(id, itemIds).then((rows) => {
       setEvidence((prev) => {
         const next = { ...prev }
@@ -968,8 +987,7 @@ function AuditPageContent() {
       if (filledIn && filledIn.length > 0) showFilledIn(filledIn)
       // A partly-overlapping item is never filled in, but it now has an answer to show the auditor, so its card is loaded.
       else if ((linkedItems[itemId] ?? []).length > 0) loadSuggestions()
-      // Findings typed before the first answer could not be saved until now.
-      if (!hasOwnAnswer(current) && (findingsValues[itemId] ?? '').trim()) await saveTypedFindings(itemId, findingsValues[itemId])
+      await saveWaitingFindings(itemId)
     } catch (err) {
       settle([])
       setResponseError(reasonOr(err, 'Failed to save your response. Check your connection and try again.'))
@@ -1315,6 +1333,13 @@ helpText: newItemHelp.trim() || undefined,
 
   const isMine = (photo: { auditorId: string }) => photo.auditorId === currentUserId
 
+  /** Text that could not be saved, or that was left in a closed item before it had an answer. */
+  function hasUnsavedText(itemId: string): boolean {
+    const states = [fieldSaveState[`${itemId}__findings`], fieldSaveState[`${itemId}__notes`]]
+    if (states.includes('error')) return true
+    return itemId !== openItemId && !states.includes('saving') && unsavedText(itemId, 'findings') !== null
+  }
+
   function renderOpenItem({ item: ci, isAnswered: isDone }: ListEntry) {
     const group = getResponse(ci.id)
     const mine = getMyResponse(ci.id)
@@ -1367,6 +1392,7 @@ helpText: newItemHelp.trim() || undefined,
           onChange: (value) => setFindingsValues((prev) => ({ ...prev, [ci.id]: value })),
           onBlur: () => void handleFindingsBlur(ci.id),
         }}
+        hasTypedFindings={Boolean(findingsValues[ci.id]?.trim())}
         namedFindings={raters.length > 1 && isApproved ? { answers: raters, nameOf } : null}
         note={note || noteValues[ci.id] !== undefined ? {
           value: note,
@@ -2163,7 +2189,7 @@ helpText: newItemHelp.trim() || undefined,
                     positionOf={(itemId) => positions.get(itemId) ?? 1}
                     openItemId={openItemId}
                     highlightedItemId={highlightedItemId}
-                    hasUnsavedText={(itemId) => fieldSaveState[`${itemId}__findings`] === 'error' || fieldSaveState[`${itemId}__notes`] === 'error'}
+                    hasUnsavedText={hasUnsavedText}
                     onToggle={({ item }) => (item.id === openItemId ? setOpenItemId(null) : goToItem(item, { isQuiet: true }))}
                     rowRef={(itemId, el) => { itemRefs.current[itemId] = el }}
                     renderOpenItem={renderOpenItem}
