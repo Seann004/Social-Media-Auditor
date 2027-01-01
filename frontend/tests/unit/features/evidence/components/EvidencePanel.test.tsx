@@ -334,7 +334,7 @@ describe('EvidencePanel', () => {
     const result = makeRun()
     m.getLatestRun.mockResolvedValue(latest(result))
     m.getSuggestions.mockResolvedValue(results({ run: result }))
-    await renderOpen(<Harness role="head_auditor" locked />)
+    await renderOpen(<Harness locked />)
     expect(await screen.findByRole('region', { name: /last run/i })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^run/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /re-assess/i })).toBeNull()

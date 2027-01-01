@@ -125,9 +125,22 @@ describe('the head auditor: sets up', () => {
   it('has no picker, no Run and no Re-assess, even over a finished check', async () => {
     finished(makeRun({ source: 'app', checkedItemIds: ['i1', 'i2'] }))
     await head()
-    expect(screen.getByRole('region', { name: /last run/i })).toBeInTheDocument()
     expect(screen.queryAllByRole('checkbox')).toEqual([])
     expect(buttonNames().filter((name) => /run app check|re-assess|pick items|check only|audit this/i.test(name))).toEqual([])
+  })
+
+  it('shows neither the last result nor how many screens are saved', async () => {
+    finished(makeRun({ source: 'app', checkedItemIds: ['i1', 'i2'] }))
+    await head()
+    expect(screen.getByText(READY)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /last run/i })).toBeNull()
+    expect(screen.queryByText(/screens? saved/)).toBeNull()
+  })
+
+  it('still says why the screens could not be saved', async () => {
+    m.getAppSetup.mockResolvedValue(makeAppSetup({ savingProblem: 'The screens could not be saved.' }))
+    await head()
+    expect(screen.getByText('The screens could not be saved.')).toBeInTheDocument()
   })
 
   it('can change each account and add one', async () => {
@@ -370,6 +383,7 @@ describe('the auditor: runs', () => {
     finished(makeRun({ source: 'app', checkedItemIds: ['i1', 'i2'] }))
     await auditor({ locked: true })
     expect(screen.getByText('Teen 15')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: /last run/i })).toBeInTheDocument()
     expect(buttonNames().filter((name) => /run app check|re-assess/i.test(name))).toEqual([])
   })
 })

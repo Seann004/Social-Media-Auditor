@@ -30,13 +30,14 @@ interface Props {
   onStopped(): void | Promise<void>
 }
 
-/** The top of the drawer: the run in progress, a failure, and the last result, which an auditor can re-assess. */
+/** The top of the drawer: the run in progress, a failure, and for an auditor the last result, which they can re-assess. */
 export default function RunResults({ mode, run, pages, resultRun, suggestionCount, flaggedCount, items, locked, canReassess, onReassess, onStopped }: Props) {
   const running = run !== null && isRunActive(run)
   const failure = run && run.status === 'failed' && run.error ? run.error : null
-  if (!running && !failure && !resultRun) return null
+  const shownResult = mode === 'run' ? resultRun : null
+  if (!running && !failure && !shownResult) return null
   // Re-assess acts on the result run, so its labels follow that run's source: app runs work by item.
-  const labels = REASSESS_LABELS[resultRun?.source ?? 'pages']
+  const labels = REASSESS_LABELS[shownResult?.source ?? 'pages']
 
   return (
     <div className="space-y-3">
@@ -46,18 +47,18 @@ export default function RunResults({ mode, run, pages, resultRun, suggestionCoun
         <RunProgress run={run} pages={pages} items={items} />
       )}
       {failure ? <p role="alert" className="text-xs text-rose-600">{failure}</p> : null}
-      {resultRun ? (
+      {shownResult ? (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
           <RunSummary
-            resultRun={resultRun}
+            resultRun={shownResult}
             suggestionCount={suggestionCount}
             flaggedCount={flaggedCount}
             pages={pages}
-            pagesBelongToResult={run?.id === resultRun.id}
+            pagesBelongToResult={run?.id === shownResult.id}
             items={items}
           />
           {/* What an audit left is audited from the App section. */}
-          {mode === 'run' && !locked && !isAudit(resultRun) ? (
+          {!locked && !isAudit(shownResult) ? (
             // The pair wraps at drawer width: the plain button has no side padding so both start on one edge.
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <button

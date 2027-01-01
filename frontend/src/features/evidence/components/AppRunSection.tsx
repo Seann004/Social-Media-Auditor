@@ -75,7 +75,8 @@ function AppSetUp({ mode, hasAuditor, projectId, setup, evidence, locked, onSetu
           savingScreens={setup.saving}
         />
       </SetupStep>
-      <ScreensLine setup={setup} />
+      {/* Only saving and its problems: how many screens are saved is for the auditor. */}
+      <ScreensLine setup={{ ...setup, screens: null }} />
       <SetupOnlyNote ready={complete && !locked && !running} hasAuditor={hasAuditor} />
       <AppLive mode={mode} projectId={projectId} evidence={evidence} />
     </>
