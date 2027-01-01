@@ -152,6 +152,15 @@ describe('checking a job', () => {
     expect(res.body).toEqual(RUNNING)
   })
 
+  it("includes the run's current step while it is running", async () => {
+    const progress = { step: 'reading' as const, stepStartedAt: '2026-12-21T10:00:05.000Z', partsDone: 2, partsTotal: 4, inParts: true }
+    const jobs = fakeJobs()
+    jobs.get.mockReturnValue({ ...RUNNING, progress })
+    const res = await request(appWith(KEY_ENV, jobs).app).get('/api/generator/whole-document/job-1').set('Authorization', as.admin)
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ ...RUNNING, progress })
+  })
+
   it('answers 404 for an unknown or lost id', async () => {
     const res = await request(appWith(KEY_ENV).app).get('/api/generator/whole-document/job-gone').set('Authorization', as.admin)
     expect(res.status).toBe(404)

@@ -79,8 +79,19 @@ export type ReviewSummary =
 
 export type FailureReason = 'credit' | 'rate' | 'declined' | 'cut_short' | 'unreadable' | 'failed'
 
+export type RunStep = 'sections' | 'reading' | 'merging' | 'writing' | 'reviewing'
+
+/** Where a running job is, as the server reports it. "sections" and "merging" happen only when inParts. */
+export interface RunProgress {
+  step: RunStep
+  stepStartedAt: string
+  partsDone: number
+  partsTotal: number
+  inParts: boolean
+}
+
 export type JobView =
-  | { jobId: string; status: 'running'; startedAt: string }
+  | { jobId: string; status: 'running'; startedAt: string; progress?: RunProgress }
   | { jobId: string; status: 'done'; startedAt: string; finishedAt: string; result: WholeDocumentResult }
   | { jobId: string; status: 'failed'; startedAt: string; finishedAt: string; reason: FailureReason; message: string }
 

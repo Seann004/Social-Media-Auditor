@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGeneratorJobs } from '../../../../src/features/generator/jobs.js'
+import type { OnProgress, RunProgress } from '../../../../src/features/generator/progress.js'
 import { WholeDocumentError, type WholeDocumentResult } from '../../../../src/features/generator/wholeDocument.js'
 
 /** The in-memory job store, with a pretend Claude run the test settles and a pretend clock. */
@@ -28,14 +29,15 @@ const INPUT = { text: 'Article 5. Providers must verify the age of every user.',
 interface Pending {
   resolve: (r: WholeDocumentResult) => void
   reject: (e: unknown) => void
+  onProgress: OnProgress
 }
 
 function setup() {
   const pending: Pending[] = []
   const run = vi.fn(
-    () =>
+    (_input: unknown, onProgress: OnProgress) =>
       new Promise<WholeDocumentResult>((resolve, reject) => {
-        pending.push({ resolve, reject })
+        pending.push({ resolve, reject, onProgress })
       }),
   )
   let clock = new Date('2026-12-21T10:00:00Z')
@@ -141,6 +143,57 @@ describe('createGeneratorJobs', () => {
     advance(60 * 60_000)
     expect(jobs.get('admin-1', jobId)).not.toBeNull()
     advance(1)
+    expect(jobs.get('admin-1', jobId)).toBeNull()
+  })
+
+  const reading = (partsDone: number): RunProgress => ({
+    step: 'reading',
+    stepStartedAt: '2026-12-21T10:00:05.000Z',
+    partsDone,
+    partsTotal: 4,
+    inParts: true,
+  })
+
+  it('shows the latest progress on the running view', () => {
+    const { jobs, pending } = setup()
+    const { jobId } = jobs.start('admin-1', INPUT)
+    pending[0].onProgress(reading(1))
+    pending[0].onProgress(reading(2))
+    expect(jobs.get('admin-1', jobId)).toEqual({ jobId, status: 'running', startedAt: '2026-12-21T10:00:00.000Z', progress: reading(2) })
+  })
+
+  it('has no progress on a finished or failed view', async () => {
+    const { jobs, pending } = setup()
+    const done = jobs.start('admin-1', INPUT).jobId
+    pending[0].onProgress(reading(1))
+    pending[0].resolve(RESULT)
+    await settle()
+    expect(jobs.get('admin-1', done)).not.toHaveProperty('progress')
+    const failed = jobs.start('admin-1', INPUT).jobId
+    pending[1].onProgress(reading(1))
+    pending[1].reject(new WholeDocumentError('credit'))
+    await settle()
+    expect(jobs.get('admin-1', failed)).not.toHaveProperty('progress')
+  })
+
+  it('ignores a progress report that arrives after the job finished', async () => {
+    const { jobs, pending } = setup()
+    const { jobId } = jobs.start('admin-1', INPUT)
+    pending[0].resolve(RESULT)
+    await settle()
+    const before = jobs.get('admin-1', jobId)
+    pending[0].onProgress(reading(3))
+    expect(jobs.get('admin-1', jobId)).toEqual(before)
+  })
+
+  it('ignores a progress report for a job already forgotten', async () => {
+    const { jobs, pending, advance } = setup()
+    const { jobId } = jobs.start('admin-1', INPUT)
+    pending[0].resolve(RESULT)
+    await settle()
+    advance(60 * 60_000 + 1)
+    expect(jobs.get('admin-1', jobId)).toBeNull()
+    expect(() => pending[0].onProgress(reading(3))).not.toThrow()
     expect(jobs.get('admin-1', jobId)).toBeNull()
   })
 

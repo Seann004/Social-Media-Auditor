@@ -8,6 +8,7 @@ import {
   readSections,
 } from '../../../../src/features/generator/requirements.js'
 import { WholeDocumentError } from '../../../../src/features/generator/failure.js'
+import type { RunProgress } from '../../../../src/features/generator/progress.js'
 import { FACT_DEFINITIONS } from '../../../../src/features/generator/definition.js'
 import { errorReply, startFakeClaude, streamReply, type FakeAnswer, type FakeClaude } from '../../../helpers/fakeClaudeStream.js'
 
@@ -185,6 +186,16 @@ describe('a short document', () => {
     expect(JSON.stringify(fake.bodies[0].messages)).not.toContain('This is part')
     expect(JSON.stringify(fake.bodies[0].system)).not.toContain('top-level headings')
   })
+
+  it('reports reading 0 of 1 then 1 of 1, with no sections or merging, not in parts', async () => {
+    fake.answer(streamReply(JSON.stringify({ requirements: [req()] })))
+    const reports: RunProgress[] = []
+    await listRequirements({ apiKey: KEY, text: DOC, model: 'claude-sonnet-5-5', onProgress: (p) => reports.push(p) }, { baseURL: fake.baseURL, maxRetries: 0 })
+    expect(reports.map((r) => [r.step, r.partsDone, r.partsTotal, r.inParts])).toEqual([
+      ['reading', 0, 1, false],
+      ['reading', 1, 1, false],
+    ])
+  })
 })
 
 describe('the sections request', () => {
@@ -290,6 +301,29 @@ describe('a long document, in parts', () => {
     expect(result.outputTokens).toBe(50 + 20 + 20 + 20)
     const extraction = getAiUsage().filter((row) => row.feature === 'extraction')
     expect(extraction.reduce((sum, row) => sum + row.calls, 0)).toBe(4)
+  })
+
+  it('reports sections, reading 0 of N, each finished part, then merging, all in parts', async () => {
+    answerParts()
+    const reports: RunProgress[] = []
+    await listRequirements({ apiKey: KEY, text: LONG, model: 'claude-sonnet-5-5', onProgress: (p) => reports.push(p) }, { baseURL: fake.baseURL, maxRetries: 0 })
+    expect(reports.map((r) => [r.step, r.partsDone, r.partsTotal, r.inParts])).toEqual([
+      ['sections', 0, 0, true],
+      ['reading', 0, 2, true],
+      ['reading', 1, 2, true],
+      ['reading', 2, 2, true],
+      ['merging', 2, 2, true],
+    ])
+  })
+
+  it('gives each new step its start time and keeps it while the part count rises', async () => {
+    answerParts()
+    const reports: RunProgress[] = []
+    await listRequirements({ apiKey: KEY, text: LONG, model: 'claude-sonnet-5-5', onProgress: (p) => reports.push(p) }, { baseURL: fake.baseURL, maxRetries: 0 })
+    for (const r of reports) expect(Number.isNaN(Date.parse(r.stepStartedAt))).toBe(false)
+    const reading = reports.filter((r) => r.step === 'reading')
+    expect(new Set(reading.map((r) => r.stepStartedAt)).size).toBe(1)
+    expect(Date.parse(reports[reports.length - 1].stepStartedAt)).toBeGreaterThanOrEqual(Date.parse(reading[0].stepStartedAt))
   })
 
   it('runs no more than three part requests at the same time', async () => {

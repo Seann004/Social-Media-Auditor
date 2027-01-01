@@ -23,7 +23,7 @@ export function createGeneratorRouter(deps: GeneratorRouterDeps): Router {
   const { env } = deps
   const jobs =
     deps.jobs ??
-    createGeneratorJobs({ run: (input) => extractWholeDocument({ apiKey: claudeKey(env), ...input }) })
+    createGeneratorJobs({ run: (input, onProgress) => extractWholeDocument({ apiKey: claudeKey(env), ...input, onProgress }) })
   const router = Router()
   const adminOnly = [requireAuth, requireRole('admin')]
 
