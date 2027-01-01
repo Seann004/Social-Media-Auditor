@@ -89,7 +89,8 @@ async function nextWeek(): Promise<void> {
   expect(await tracker.runDue()).toBe(1)
   await Promise.all(followUps)
 }
-const waiting = async () => (await tracker.foundPdfs(G)).filter((row) => row.status === 'waiting')
+/** What is offered to the admin: the other document of the page was read when the tracking started. */
+const waiting = async () => (await tracker.foundPdfs(G)).filter((row) => row.status === 'waiting' && row.flag !== 'different')
 const versions = () => tracking.repo.listVersions(G)
 
 describe('a new edition under a new file name', () => {
