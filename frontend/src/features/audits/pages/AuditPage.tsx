@@ -1344,7 +1344,6 @@ helpText: newItemHelp.trim() || undefined,
             <WarningCircle size={13} weight="fill" className="shrink-0" /> {submitError}
           </p>
         )}
-        {isOpen && parts && <WaitingFor names={namesOf(parts.waitingFor)} unassigned={parts.unassigned} />}
         {isOpen && ownPart && ownPart.mySubmittedAt !== null && <WaitingFor names={namesOf(ownPart.waitingFor)} unassigned={ownPart.unassigned} />}
         {project.notes && <p className="text-xs text-slate-400 mt-2 mb-2 max-w-xl leading-relaxed">{project.notes}</p>}
 
