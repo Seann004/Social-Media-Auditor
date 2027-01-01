@@ -148,22 +148,34 @@ describe('the Results tab', () => {
     expect(row('Ali')).toBeInTheDocument()
   })
 
-  it('keeps the answers and the score of an auditor back until they submit', async () => {
-    fetchResults.mockResolvedValue({ auditors: [{ ...ALI, status: 'in_progress' }, MEI], filledByAi: 0 })
+  it('shows an auditor who is still working live, greyed, with no score or agreement yet', async () => {
+    // The server gives no score or agreement until they submit.
+    fetchResults.mockResolvedValue({ auditors: [{ ...ALI, status: 'in_progress', score: null, kappa: null, sharedItems: 0 }, MEI], filledByAi: 0 })
     await open()
     expect(row('Ali')).toHaveTextContent('6/6')
     expect(row('Ali')).toHaveTextContent('In progress')
-    expect(row('Ali')).not.toHaveTextContent('70%')
+    const counted = within(row('Ali')).getAllByTitle('Counted once they submit')
+    expect(counted).toHaveLength(2)
+    counted.forEach((cell) => expect(cell).toHaveTextContent('–'))
+    expect(within(row('Ali')).getByText('3')).toHaveClass('text-slate-400')
     await openAuditor('Ali')
-    expect(screen.getByText('6 of 6 done')).toBeInTheDocument()
-    expect(screen.getByText('Ali has not submitted for review yet. Their answers show here once they do.')).toBeInTheDocument()
-    expect(screen.queryByRole('article')).toBeNull()
+    expect(screen.getByText("In progress: Ali hasn't submitted yet. These answers can still change.")).toBeInTheDocument()
+    expect(card('A1').getByText('In progress')).toBeInTheDocument()
+    expect(card('A1').getByText('Found it in settings')).toBeInTheDocument()
   })
 
-  it("leaves another auditor's answer out of a shared item until that auditor submits", async () => {
+  it('shows a submitted auditor as before, without the in-progress line', async () => {
+    bothIn()
     await open()
     await openAuditor('Ali')
-    expect(card('A1').queryByText(/Mei/)).toBeNull()
+    expect(screen.queryByText(/In progress:/)).toBeNull()
+    expect(card('A1').queryByText('In progress')).toBeNull()
+  })
+
+  it("marks another auditor's answer on a shared item as in progress until that auditor submits", async () => {
+    await open()
+    await openAuditor('Ali')
+    expect(card('A1').getByText('Mei: Non-Compliant (in progress)')).toBeInTheDocument()
   })
 
   it('says that the AI suggested an answer, only for the auditor who decided on it', async () => {

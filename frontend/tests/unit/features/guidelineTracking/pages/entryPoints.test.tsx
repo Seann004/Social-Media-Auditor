@@ -62,11 +62,18 @@ describe('version history from the Guidelines page', () => {
     expect(screen.queryByText(/updates/)).not.toBeInTheDocument()
   })
 
-  it.each(['admin', 'head_auditor'] as const)('opens the list of all websites (%s)', async (role) => {
+  it('opens the list of all websites (admin)', async () => {
     overview.mockResolvedValue([])
-    const user = open(role)
+    const user = open('admin')
     await user.click(screen.getByRole('link', { name: 'Websites' }))
     expect(screen.getByTestId('address')).toHaveTextContent('/guidelines/websites')
+  })
+
+  it('shows no Websites button to a head auditor', async () => {
+    overview.mockResolvedValue([])
+    open('head_auditor')
+    expect(await screen.findByRole('heading', { name: 'Guidelines' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Websites' })).toBeNull()
   })
 
   it('still lists the guidelines when tracking does not answer', async () => {

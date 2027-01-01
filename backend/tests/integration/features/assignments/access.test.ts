@@ -94,13 +94,15 @@ describe('what a person is sent', () => {
     expect((await get(as.aud, 'resolutions')).body).toHaveLength(1)
   })
 
-  it.each(['not_submitted', 'pending_review', 'rejected'])('keeps the answers, findings, notes and pictures of others, and the final answers, away while %s', async (submissionStatus) => {
+  it.each(['not_submitted', 'pending_review', 'rejected'])('keeps the answers, findings, notes and pictures of others, and the final answers of their questions, away while %s', async (submissionStatus) => {
     project().submissionStatus = submissionStatus
+    tables.Checklist_Resolution.push({ projectId: P, itemId: PI3, resolvedBy: U.head, resolvedStatus: 'non_compliant', notes: 'secret final', resolvedAt: '2027-01-02' })
     const results = await get(as.aud, 'results')
     expect(results.body.map((r: any) => r.userId)).toEqual([U.aud])
     expect(JSON.stringify(results.body)).not.toContain('secret')
     expect((await get(as.aud, `evidence?itemIds=${PI1},${PI3}`)).body).toEqual([{ itemId: PI1, userId: U.aud, images: [{ url: 'u1', name: 'mine' }] }])
-    expect((await get(as.aud, 'resolutions')).body).toEqual([])
+    // The final answer of their own question reaches them, so that a flag they raised gets its answer.
+    expect((await get(as.aud, 'resolutions')).body.map((r: any) => [r.itemId, r.notes])).toEqual([[PI1, 'final']])
   })
 
   it('gives them after approval', async () => {

@@ -70,7 +70,7 @@ describe('GET /api/projects/:id/auditor-results', () => {
   const more = [60, 61, 62].map(id)
   const addItems = () => void tables.Checklist_Item.push(...more.map((itemId) => ({ itemId, checklistId: 'pcl', category: 'Age', itemDescription: itemId, severity: 'major', reference: null })))
 
-  it('gives the figures of the example: 70% for Ali and 50% for Mei', async () => {
+  it('gives the figures of the example: 70% for Ali, and 50% for Mei once she submits', async () => {
     addItems()
     const all = [PI1, PI2, PI3, ...more]
     divide({ [U.aud]: all, [U.aud2]: [PI1, PI2, PI3] }, [U.aud])
@@ -82,11 +82,19 @@ describe('GET /api/projects/:id/auditor-results', () => {
     gave(U.aud2, 'non_compliant', PI2)
     const { auditors, filledByAi } = await results(as.head)
     expect(filledByAi).toBe(0)
+    // Bea is still working: her answers show live, and count in no score or agreement yet.
     expect(auditors).toMatchObject([
-      { userId: U.aud, name: 'Ali Auditor', onProject: true, assigned: 6, done: 6, compliant: 3, partially: 1, nonCompliant: 1, notApplicable: 1, flagged: 0, score: 70, sharedItems: 2, status: 'submitted' },
-      { userId: U.aud2, name: 'Bea Auditor', onProject: true, assigned: 3, done: 2, compliant: 1, nonCompliant: 1, score: 50, sharedItems: 2, status: 'in_progress' },
+      { userId: U.aud, name: 'Ali Auditor', onProject: true, assigned: 6, done: 6, compliant: 3, partially: 1, nonCompliant: 1, notApplicable: 1, flagged: 0, score: 70, kappa: null, sharedItems: 0, status: 'submitted' },
+      { userId: U.aud2, name: 'Bea Auditor', onProject: true, assigned: 3, done: 2, compliant: 1, nonCompliant: 1, score: null, kappa: null, sharedItems: 0, status: 'in_progress' },
     ])
-    expect(auditors[0].kappa).toBe(auditors[1].kappa)
+
+    tables.Auditor_Submission.push({ projectId: P, userId: U.aud2, submittedAt: '2027-01-03T00:00:00Z' })
+    const after = (await results(as.head)).auditors
+    expect(after).toMatchObject([
+      { userId: U.aud, score: 70, sharedItems: 2, status: 'submitted' },
+      { userId: U.aud2, score: 50, sharedItems: 2, status: 'submitted' },
+    ])
+    expect(after[0].kappa).toBe(after[1].kappa)
   })
 
   it('leaves out the head auditor, who is a member of their own project', async () => {

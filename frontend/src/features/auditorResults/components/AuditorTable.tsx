@@ -1,13 +1,17 @@
 import { CaretRightIcon as CaretRight } from '@phosphor-icons/react'
 import { formatPercent, scoreColor } from '../../../lib/scoreColor'
 import { reliabilityLabel } from '../../../lib/statusColors'
-import { hasResults } from '../auditorItems'
+import { inProgress } from '../auditorItems'
 import type { AuditorSummary } from '../types'
 
 interface Props {
   auditors: readonly AuditorSummary[]
   onOpen: (userId: string) => void
+  /** How many questions sent back to each auditor wait for their new answer. */
+  sentBackOf?: (userId: string) => number
 }
+
+const SENT_BACK = 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
 
 const STATUS: Record<AuditorSummary['status'], { label: string; badge: string }> = {
   not_started: { label: 'Not started', badge: 'bg-slate-100 text-slate-600' },
@@ -17,14 +21,15 @@ const STATUS: Record<AuditorSummary['status'], { label: string; badge: string }>
 
 const HEAD = 'px-3 py-2.5 text-right text-xs font-semibold text-slate-500 whitespace-nowrap'
 const CELL = 'px-3 py-3 text-right text-sm text-slate-700 tabular-nums whitespace-nowrap'
-const LATER = <span className="text-slate-400" title="Shown after they submit for review">–</span>
+const LATER = <span className="text-slate-400" title="Counted once they submit">–</span>
 /** Kept for wider screens: a phone shows these after opening the auditor. */
 const WIDE = 'hidden lg:table-cell'
 const NOTHING = <span className="text-slate-400">n/a</span>
 
-function Row({ auditor: a, onOpen }: { auditor: AuditorSummary; onOpen: () => void }) {
-  const isIn = hasResults(a)
-  const count = (n: number) => (isIn ? n : LATER)
+function Row({ auditor: a, onOpen, sentBack }: { auditor: AuditorSummary; onOpen: () => void; sentBack: number }) {
+  const isIn = !inProgress(a)
+  const waiting = sentBack > 0 && a.status !== 'submitted'
+  const count = (n: number) => (isIn ? n : <span className="text-slate-400">{n}</span>)
   return (
     <tr className="hover:bg-slate-50 transition-colors cursor-pointer" onClick={onOpen}>
       <th scope="row" className="px-4 md:px-6 py-3 text-left font-normal">
@@ -44,13 +49,15 @@ function Row({ auditor: a, onOpen }: { auditor: AuditorSummary; onOpen: () => vo
         {!isIn ? LATER : a.kappa === null ? NOTHING : a.kappa.toFixed(2)}
       </td>
       <td className="pl-3 pr-4 md:pr-6 py-3 text-right whitespace-nowrap">
-        {a.onProject && <span className={`inline-block px-2 py-0.5 rounded-md text-2xs font-medium ${STATUS[a.status].badge}`}>{STATUS[a.status].label}</span>}
+        {a.onProject && (waiting
+          ? <span className={`inline-block px-2 py-0.5 rounded-md text-2xs font-medium ${SENT_BACK}`}>Sent back: {sentBack} {sentBack === 1 ? 'question' : 'questions'}</span>
+          : <span className={`inline-block px-2 py-0.5 rounded-md text-2xs font-medium ${STATUS[a.status].badge}`}>{STATUS[a.status].label}</span>)}
       </td>
     </tr>
   )
 }
 
-export default function AuditorTable({ auditors, onOpen }: Props) {
+export default function AuditorTable({ auditors, onOpen, sentBackOf = () => 0 }: Props) {
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
       <table className="w-full">
@@ -69,7 +76,7 @@ export default function AuditorTable({ auditors, onOpen }: Props) {
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {auditors.map((a) => <Row key={a.userId} auditor={a} onOpen={() => onOpen(a.userId)} />)}
+          {auditors.map((a) => <Row key={a.userId} auditor={a} onOpen={() => onOpen(a.userId)} sentBack={sentBackOf(a.userId)} />)}
         </tbody>
       </table>
     </div>

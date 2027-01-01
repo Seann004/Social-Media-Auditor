@@ -4,6 +4,14 @@ import { CHECKLIST_STATUS_COLOR } from '../../../lib/statusColors'
 import type { ChecklistItemStatus } from '../../../types'
 import type { ItemToSettle } from '../finalAnswers'
 import FinalAnswerForm from './FinalAnswerForm'
+import SendBackForm from '../../sendBack/components/SendBackForm'
+
+/** Marking questions to send back to the auditors who answered them. */
+export interface SendBackMarks {
+  noteOf: (itemId: string) => string | undefined
+  onMark: (itemId: string, note: string) => void
+  onUnmark: (itemId: string) => void
+}
 
 interface Props {
   open: readonly ItemToSettle[]
@@ -12,6 +20,8 @@ interface Props {
   isApproved: boolean
   nameOf: (userId: string) => string
   onResolve: (itemId: string, status: ChecklistItemStatus, note: string) => Promise<void>
+  /** Left out: questions can't be sent back from here. */
+  sendBack?: SendBackMarks
 }
 
 const labelOf = (status: ChecklistItemStatus): string => CHECKLIST_STATUS_COLOR[status].label
@@ -41,7 +51,7 @@ const LIST = 'bg-white border border-slate-200 rounded-xl overflow-hidden divide
 const HEADING = 'mb-2 text-sm font-semibold text-slate-700'
 
 /** Where the head auditor settles what auditors answered differently or flagged. */
-export default function FinalAnswers({ open, settled, isApproved, nameOf, onResolve }: Props) {
+export default function FinalAnswers({ open, settled, isApproved, nameOf, onResolve, sendBack }: Props) {
   const id = useId()
   const [changing, setChanging] = useState<string | null>(null)
   return (
@@ -56,6 +66,9 @@ export default function FinalAnswers({ open, settled, isApproved, nameOf, onReso
                 {earlier && <p className="mt-1 text-sm text-amber-700">An answer changed. Your earlier final answer was {labelOf(earlier.status)}.</p>}
                 <Answers answers={answers} nameOf={nameOf} />
                 {!isApproved && <FinalAnswerForm earlierNote={earlier?.notes ?? ''} onResolve={(status, note) => onResolve(item.id, status, note)} />}
+                {!isApproved && sendBack && (
+                  <SendBackForm marked={sendBack.noteOf(item.id)} onMark={(note) => sendBack.onMark(item.id, note)} onUnmark={() => sendBack.onUnmark(item.id)} />
+                )}
               </li>
             ))}
           </ul>

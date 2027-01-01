@@ -1,4 +1,5 @@
 // Pure rules for the "check inside the app" panel. No store access, no mutation.
+import { versionParts } from '../guidelines/versionParts'
 import type { ChecklistItem, Severity } from '../../types'
 import { categoryKey } from './state'
 import type { AppSetupResponse, AppStepOutcome, ItemPlaceView, RunView, TestAccountView } from './types'
@@ -137,7 +138,8 @@ export interface GuidelineLabel {
 
 /** "Name · SHORT vX", leaving out what the guideline does not have. */
 export function guidelineTitle(guideline: GuidelineLabel): string {
-  const tag = [guideline.shortName, guideline.version ? `v${guideline.version}` : ''].filter(Boolean).join(' ')
+  const { number } = versionParts(guideline.version)
+  const tag = [guideline.shortName, number ? `v${number}` : ''].filter(Boolean).join(' ')
   return tag ? `${guideline.name} · ${tag}` : guideline.name
 }
 

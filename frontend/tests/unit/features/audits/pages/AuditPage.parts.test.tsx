@@ -324,6 +324,16 @@ describe('turning single items on and off in the Checklist tab', () => {
   })
 })
 
+it('the Guidelines tab gives the version number, without how the checklist was made', async () => {
+  fetchWork.mockResolvedValue(headWork())
+  open({ as: 'h' })
+  useStore.setState({ guidelines: [{ ...useStore.getState().guidelines[0], version: '1.1 (Excel Import)' }] })
+  await userEvent.click(screen.getByRole('button', { name: 'Guidelines' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Manage Guidelines' }))
+  expect(await screen.findAllByText('v1.1')).toHaveLength(2)
+  expect(screen.queryByText(/Excel Import/)).toBeNull()
+})
+
 it('an auditor has no Results tab', async () => {
   open()
   await screen.findByRole('button', { name: 'Submit my part' })
