@@ -16,6 +16,7 @@ import { createEvidenceModule } from './features/evidence/index.js'
 import { createGuidelineTracking } from './features/guidelineTracking/index.js'
 import { createGeneratorRouter } from './features/generator/routes.js'
 import { createAssignmentsRouter, readView, submitPart, WorkError } from './features/assignments/index.js'
+import { createSendBackModule } from './features/sendBack/index.js'
 
 if (!process.env.JWT_SECRET) {
   console.error('FATAL: JWT_SECRET is not set. Refusing to start because every request would silently fail auth.')
@@ -83,6 +84,10 @@ app.use('/api', guidelineTracking.router)
 
 // Who does which checklist item of a project.
 app.use('/api', createAssignmentsRouter())
+
+// Questions the head auditor sends back to the auditors who answered them.
+const sendBack = createSendBackModule(process.env)
+app.use('/api', sendBack.router)
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -539,7 +544,8 @@ app.get('/api/projects/:id/reliability', requireAuth, requireProjectAccess('id')
 app.get('/api/projects/:id/resolutions', requireAuth, requireProjectAccess('id'), async (req, res) => {
   try {
     const view = await readView(req.params.id, req.user!.userId)
-    res.json(view.seesWhole ? await db.fetchResolutions(req.params.id) : [])
+    // An auditor of a split audit reads the final answers of their own questions only.
+    res.json(view.items(await db.fetchResolutions(req.params.id)))
   } catch (error) {
     sendError(res, error)
   }
@@ -554,6 +560,7 @@ app.post('/api/projects/:id/results/:itemId/resolve', requireAuth, requireRole('
       return res.status(400).json({ error: `status must be one of ${VALID_RESOLUTION_STATUSES.join(', ')}.` })
     }
     await db.resolveDisagreement(req.params.id, req.params.itemId, req.user!.userId, status, notes ?? '')
+    await sendBack.tellFlaggers(req.params.id, req.params.itemId, status, notes ?? '')
     res.json({ success: true })
   } catch (error) {
     sendError(res, error)
@@ -589,6 +596,7 @@ app.post('/api/projects/:id/submit', requireAuth, requireRole('auditor'), requir
   try {
     const part = await submitPart(req.params.id, req.user!.userId)
     if (part === null) await db.submitForReview(req.params.id)
+    await sendBack.answered(req.params.id, req.user!.userId)
     res.json({ success: true, ...part })
   } catch (error) {
     sendError(res, error)
