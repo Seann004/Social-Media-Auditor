@@ -168,8 +168,12 @@ export const MAP_MAX_INPUT_TOKENS = 150_000
 export const MAP_MAX_LATER_TOKENS = 40_000
 /** How many pages' pictures the AI may ask for, for one item. */
 export const MAP_MAX_PICTURES = 4
-/** What a run of picked items may cost, in US dollars: this per item, and this in all. */
-export const APP_RUN_ITEM_USD = 0.4
+/**
+ * What a run of picked items may cost, in US dollars: this for reading the saved pages the first time, which costs the same for
+ * one item as for five, this per item, and this in all.
+ */
+export const APP_RUN_READ_USD = 0.7
+export const APP_RUN_ITEM_USD = 0.26
 export const APP_RUN_MAX_USD = 2
 /** About what 1,000 tokens cost, reading and writing together (Claude, December 2026). */
 export const USD_PER_1000_TOKENS = 0.0036

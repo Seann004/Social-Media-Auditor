@@ -6,6 +6,7 @@ import {
   APP_JUDGE_TOKENS,
   APP_RUN_ITEM_USD,
   APP_RUN_MAX_USD,
+  APP_RUN_READ_USD,
   APP_STEP_INPUT_TOKENS,
   APP_STEP_OUTPUT_TOKENS,
   AUDIT_ITEMS_PER_VISIT,
@@ -21,7 +22,7 @@ export const ONE_STEP_TOKENS = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
 
 /** The most an app run checking this many items may cost, in US dollars. */
 export function runCostCap(itemCount: number): number {
-  return Math.min(APP_RUN_MAX_USD, Math.max(1, itemCount) * APP_RUN_ITEM_USD)
+  return Math.min(APP_RUN_MAX_USD, APP_RUN_READ_USD + Math.max(1, itemCount) * APP_RUN_ITEM_USD)
 }
 
 const tokensFor = (usd: number): number => Math.floor((usd * 1_000) / USD_PER_1000_TOKENS)

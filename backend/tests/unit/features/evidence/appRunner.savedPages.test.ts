@@ -80,7 +80,7 @@ describe('a run of picked items', () => {
     kit.judgeTokens.current = runTokenCap(2)
     kit.judge.current = replying((input) => answerOf(input, FILTERS))
     const run = await kit.run({ checkedItemIds: ['i1', 'i2'] })
-    expect(runCostCap(2)).toBeCloseTo(0.8, 10)
+    expect(runCostCap(2)).toBeCloseTo(1.22, 10)
     expect(run.status).toBe('partial')
     expect(run.uncheckedItemIds).toEqual(['i2'])
     expect((await kit.suggestions(run.id)).map((s) => [s.itemId, s.suggestedResult])).toEqual([['i1', 'yes']])

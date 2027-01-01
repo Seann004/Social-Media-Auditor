@@ -224,8 +224,8 @@ describe('executeAppRun, a capture run', () => {
   })
 
   it('never spends more than one AI call past the cap, counting step and judge calls on the meter', async () => {
-    kit.stepTokens.current = runTokenCap(1)
-    kit.judgeTokens.current = runTokenCap(1)
+    kit.stepTokens.current = runTokenCap(3) / 3
+    kit.judgeTokens.current = runTokenCap(3) / 3
     kit.scripts.i1 = [OPEN_TEEN]
     kit.scripts.i2 = [OPEN_TEEN]
     kit.scripts.i3 = [OPEN_ADULT]

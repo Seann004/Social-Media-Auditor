@@ -1,16 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { auditEstimate, auditMaxUsd, auditTokenCap, itemTokenLimit, ONE_STEP_TOKENS, runCostCap, runTokenCap, visitTokenLimit } from '../../../../src/features/evidence/appBudget.js'
-import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, AUDIT_VISIT_TOKENS } from '../../../../src/features/evidence/config.js'
+import { APP_JUDGE_TOKENS, APP_MAX_TOKENS_PER_RUN, APP_TOKENS_PER_ITEM, AUDIT_VISIT_TOKENS } from '../../../../src/features/evidence/config.js'
 
 describe('what a run of picked items may cost', () => {
-  it.each([[0, 0.4], [1, 0.4], [3, 1.2], [5, 2], [1000, 2]])('for %i items it is $%d', (items, usd) => {
+  it.each([[0, 0.96], [1, 0.96], [2, 1.22], [5, 2], [1000, 2]])('for %i items it is $%d', (items, usd) => {
     expect(runCostCap(items)).toBeCloseTo(usd, 10)
   })
 
   it('is turned into tokens', () => {
-    expect(runTokenCap(1)).toBe(111_111)
+    expect(runTokenCap(1)).toBe(266_666)
     expect(runTokenCap(5)).toBe(APP_MAX_TOKENS_PER_RUN)
     expect(APP_MAX_TOKENS_PER_RUN).toBe(555_555)
+  })
+})
+
+describe('a run of one item', () => {
+  it('has room to read every saved page for the first time and still to look in the app', () => {
+    const readingOnce = 2 * 100_000
+    expect(runTokenCap(1) - readingOnce).toBeGreaterThan(APP_TOKENS_PER_ITEM)
   })
 })
 
