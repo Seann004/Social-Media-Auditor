@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { auditMemoryOf, type AuditMemory } from '../../../../src/features/evidence/appAuditItem.js'
+import { LOOKED_ONLY } from '../../../../src/features/evidence/appLookOnly.js'
 import { appMapOf, readMapPages, type AppMap } from '../../../../src/features/evidence/appMap.js'
 import type { AppSource, TestAccount } from '../../../../src/features/evidence/appTypes.js'
 import type { EvidenceRun } from '../../../../src/features/evidence/types.js'
@@ -84,6 +85,22 @@ describe('the map of an app', () => {
       { at: '/safety', texts: ['Block someone here.'], controls: ['e1 link "2 new messages"'] },
     ])
     expect((await mapOf()).pages.map((p) => [p.url.replace(SAVED_APP, ''), p.clicks])).toEqual([['/', 0], ['/safety', 1]])
+  })
+
+  it('counts the clicks to a public page that a screen links to, also when the link is sent on to another address', async () => {
+    await savePages(kit, saving.id, TEEN, [
+      { at: '/', texts: ['Welcome.'], controls: [`e1 link "Privacy Policy" → ${SAVED_APP}/legal/privacy`], action: { type: 'switch_account', account: 'Teen 15' } },
+    ])
+    await saveHelpPage(kit, saving.id, { at: '/legal/privacy', movedTo: `${SAVED_APP}/legal/page/privacy/en`, title: 'Privacy policy', texts: ['We keep your data.'] })
+    await saveHelpPage(kit, saving.id, { at: '/legal/cookies', title: 'Cookies', texts: ['We use cookies.'] })
+    expect((await mapOf()).pages.map((p) => [p.title, p.clicks])).toEqual([[expect.anything(), 0], ['Privacy policy', 1], ['Cookies', undefined]])
+  })
+
+  it('says of a deletion screen that it was only looked at', async () => {
+    await savePages(kit, saving.id, TEEN, [{ at: '/settings', texts: ['Delete your account?'], note: `${LOOKED_ONLY}.` }, { at: '/alerts', texts: ['Quiet hours.'] }])
+    const map = await mapOf()
+    expect(map.pages.map((p) => p.lookedOnly === true)).toEqual([true, false])
+    expect(bookOf(map, map.pages.flatMap((p) => p.passages), { platform: 'The app', accounts: [], names: [] }).text.match(/"lookedOnly":true/g)).toHaveLength(1)
   })
 
   it("leaves SafetyAudit's own step lines out, and what the AI typed in them", async () => {

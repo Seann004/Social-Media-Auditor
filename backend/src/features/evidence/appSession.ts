@@ -23,6 +23,7 @@ import {
   isTimeoutError,
   isOwnChrome,
   openRunContext,
+  setLookOnly,
   waitForNetworkIdle,
   isClosedError,
   withinTimeout,
@@ -83,6 +84,8 @@ export interface AppSession {
   screenshot(): Promise<Buffer | null>
   gotoInApp(url: string): Promise<GuardedNavigation>
   photographQuote(quote: string): Promise<Buffer | null>
+  /** Runs `use` while nothing the page tries to send leaves the browser (see appLookOnly.ts). The page is left empty, whatever happens. */
+  lookOnly(use: () => Promise<void>): Promise<void>
   /** The live address with typed credentials and secret parameters hidden: the only form of the live address that leaves the session. */
   currentUrl(): string
   /** A masked picture of the page for the live view, never stored. */
@@ -401,6 +404,17 @@ function buildSession(
         const result = await execute(action)
         await easeMemory()
         return result
+      },
+      async lookOnly(use) {
+        const context = page.context()
+        setLookOnly(context, true)
+        try {
+          await use()
+        } finally {
+          // The document that may still want to send something is gone before anything may be sent again.
+          await page.goto('about:blank', { timeout: APP_ACTION_TIMEOUT_MS }).catch(() => page.close())
+          setLookOnly(context, false)
+        }
       },
       async livePicture() {
         const jpeg = await inTurn(() => withWorld((current) => livePictureMasked(page, current, typed))).catch(() => null)

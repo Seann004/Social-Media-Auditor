@@ -173,7 +173,7 @@ export async function closeCheckSetup(ctx: RunCtx, setup: CheckSetup): Promise<v
   }
 }
 
-export interface InAppInput extends Pick<CheckInput, 'firstPosition' | 'onView' | 'mustBeSignedIn' | 'pagesAfterWalk' | 'seenAreJudged'> {
+export interface InAppInput extends Pick<CheckInput, 'firstPosition' | 'onView' | 'mustBeSignedIn' | 'pagesAfterWalk' | 'looksAtDataRights' | 'seenAreJudged'> {
   /** Null: the settings walk alone, which belongs to no checklist item. No help page is read after it. */
   item: AssessItem | null
   /** Changes earlier checks could not put back. */
@@ -225,6 +225,7 @@ export async function checkInApp(ctx: RunCtx, setup: CheckSetup, input: InAppInp
       onView: input.onView,
       mustBeSignedIn: input.mustBeSignedIn,
       pagesAfterWalk: input.pagesAfterWalk,
+      looksAtDataRights: input.looksAtDataRights,
     },
     { ...setup.checkDeps, tokenCap: setup.runCap, itemTokenLimit: input.itemTokenLimit },
   )

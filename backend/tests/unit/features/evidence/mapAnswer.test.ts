@@ -53,6 +53,25 @@ describe('an item answered from every saved page', () => {
     expect((await judgement.store())?.quotes).toEqual([expect.objectContaining({ quoteText: PRIVATE_TEXT, verified: true })])
   })
 
+  it('rests on the newest saved page when that says the same as the older one the AI quotes', async () => {
+    const TIME = 'Daily screen time is 1 hour.'
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 60_000 })
+    const before = await finishedSaving(kit, { app: APP, who: [TEEN] })
+    await savePages(kit, before.id, TEEN, [{ at: '/settings', texts: [TIME, 'Private account. Only approved people follow you.'] }])
+    await saveSweep(kit, before.id, TEEN, ['Time'])
+    vi.useRealTimers()
+    const last = await finishedSaving(kit, { app: APP, who: [TEEN] })
+    const [step] = await savePages(kit, last.id, TEEN, [{ at: '/settings', texts: [TIME, 'Direct messages. Who can message you.'] }])
+    await saveSweep(kit, last.id, TEEN, ['Time'])
+    const fromOlder = (q: MapQuestion): MapReply => {
+      const passage = q.pages.find((p) => 'otherVisit' in p)?.passages.find((p) => p.text === TIME)
+      return replying({ quotes: [{ passageId: passage!.passageId, text: TIME }] })
+    }
+    const judgement = await answer(mapAi(fromOlder))
+    expect(judgement.proof).toEqual([{ pageId: step!.pageId, text: TIME }])
+    expect((await judgement.store())?.reason).not.toMatch(/earlier visit/)
+  })
+
   it('sends the same pages, word for word, for every item, marked for reuse', async () => {
     await savePages(kit, saving.id, TEEN, [PRIVACY, { at: '/alerts', texts: ['Quiet hours are on.'] }])
     const ai = mapAi(quoting(PRIVATE_TEXT))

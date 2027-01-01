@@ -128,7 +128,7 @@ export const MAX_URL_LENGTH = 2_048
 export const MAX_PERMISSION_NOTE_CHARS = 500
 
 // App evidence: the AI checks items by using the platform's web app
-export const APP_PROMPT_VERSION = 'app-evidence-v16'
+export const APP_PROMPT_VERSION = 'app-evidence-v17'
 /** Steps of looking around that one check may take. Steps that sign an account in are not counted: see APP_MAX_SIGN_IN_STEPS. */
 export const APP_MAX_STEPS_PER_CHECK = 15
 /** Steps for an item whose answer is spread over several places: an action on a post, comment or account, or one between two people. */
@@ -256,6 +256,8 @@ export const COLLECT_TIMEOUT_MS = 3_600_000
 export const COLLECT_MAX_SECTIONS = 100
 /** How many pages outside the settings are saved per test account: those the app's own menu leads to. */
 export const COLLECT_MAX_MAIN_PAGES = 15
+/** How often Continue is pressed on the way through the deletion or download screens of an account. */
+export const LOOK_MAX_READ_ON = 5
 /** How many help pages are read while screens are saved, for all accounts together. */
 export const COLLECT_MAX_HELP_PAGES = 60
 /** The browser window's height while screens are saved. A picture shows what the window shows, and settings pages are long. */

@@ -10,6 +10,7 @@ import {
   type Response,
   type Route,
 } from 'playwright'
+import { isActingRequest } from './actingRequest.js'
 import { logCaptureFailure } from './captureLog.js'
 import {
   APP_REDIRECT_ARRIVAL_MS,
@@ -230,7 +231,7 @@ async function carryOutRequest(route: Route, setup: RouteSetup): Promise<void> {
     return
   }
   const maxHops = mainFrame ? 0 : MAX_REDIRECT_HOPS
-  const walk = await walkRedirects(request.url(), guardFor(setup, request), maxHops, (url, hop) =>
+  const walk = await walkRedirects(request.url(), guardForHops(setup, request), maxHops, (url, hop) =>
     hop === 0
       ? route.fetch({ maxRedirects: 0, timeout: PAGE_TIMEOUT_MS })
       : context.request.get(url, { maxRedirects: 0, timeout: PAGE_TIMEOUT_MS }),
@@ -348,7 +349,7 @@ async function followNavigation(route: Route, setup: RouteSetup): Promise<void> 
     return
   }
   const navigationGuard = (page && gates.get(page)?.guard) || setup.guard
-  const walk = await walkRedirects(request.url(), bothGuards(navigationGuard, guardFor(setup, request)), MAX_REDIRECT_HOPS, (hopUrl, hop) =>
+  const walk = await walkRedirects(request.url(), bothGuards(navigationGuard, guardForHops(setup, request)), MAX_REDIRECT_HOPS, (hopUrl, hop) =>
     hop === 0
       ? route.fetch({ maxRedirects: 0, timeout: PAGE_TIMEOUT_MS })
       : setup.context.request.get(hopUrl, { maxRedirects: 0, timeout: PAGE_TIMEOUT_MS, headers: NAVIGATION_HEADERS }),
@@ -397,12 +398,39 @@ async function letBrowserLoad(route: Route, setup: RouteSetup): Promise<void> {
   await route.continue()
 }
 
+/** Whether a page can be only looked at: a browser started by someone else has ways out that SafetyAudit can't stop. */
+export const canOnlyLook = (): boolean => !process.env.BROWSER_WS_ENDPOINT
+
+/** The contexts whose pages are only looked at for now (see appLookOnly.ts). The whole context, so that a pop-up has no way out. */
+const lookedAt = new WeakSet<BrowserContext>()
+
+/** While on, every request of the context that could do something is stopped. Only holds in a browser with LOCKED_DOWN_BROWSER_ARGS. */
+export function setLookOnly(context: BrowserContext, on: boolean): void {
+  if (on) lookedAt.add(context)
+  else lookedAt.delete(context)
+}
+
+const isStoppedInLook = ({ context }: RouteSetup, request: Request): boolean =>
+  lookedAt.has(context) && isActingRequest({ method: request.method(), url: request.url(), type: request.resourceType() })
+
+/** The guard for each address a request is sent on to, which may act though the first one didn't. */
+function guardForHops(setup: RouteSetup, request: Request): UrlGuard {
+  const guard = guardFor(setup, request)
+  if (!lookedAt.has(setup.context)) return guard
+  const type = request.resourceType()
+  const lookGuard: UrlGuard = {
+    check: async (url) => (isActingRequest({ method: 'GET', url, type }) ? { allowed: false, reason: 'The page is only looked at.' } : { allowed: true }),
+  }
+  return bothGuards(lookGuard, guard)
+}
+
 function guardRoute(setup: RouteSetup) {
   return async (route: Route): Promise<void> => {
     const request = route.request()
     try {
       if (request.resourceType() === 'media') await route.abort('aborted')
       else if (isLocalScheme(request.url())) await route.continue()
+      else if (isStoppedInLook(setup, request)) await route.abort('failed')
       else if (setup.ownBrowser) await letBrowserLoad(route, setup)
       else await carryOutRequest(route, setup)
     } catch (err) {
