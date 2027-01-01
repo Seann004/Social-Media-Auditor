@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { FilePdfIcon as FilePdf, PlayIcon as Play } from '@phosphor-icons/react'
+import { CheckIcon as Check, FilePdfIcon as FilePdf, PlayIcon as Play } from '@phosphor-icons/react'
+import { estimateRunProgress, type StepState } from '../runProgress'
+import type { RunProgress } from '../wholeDocumentApi'
 
 interface WholeDocumentStartProps {
   fileName: string
@@ -50,23 +52,67 @@ export default function WholeDocumentStart({ fileName, pages, chars, estimateUsd
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
-/** "Reading the whole document… m:ss", counting up from when the run started. */
-export function WholeDocumentProgress({ startedAt }: { startedAt: number }) {
+const STEP_STYLE: Record<StepState, string> = {
+  done: 'text-slate-500',
+  current: 'font-semibold text-blue-700',
+  waiting: 'text-slate-400',
+}
+
+function StepMark({ state }: { state: StepState }) {
+  if (state === 'done') return <Check size={12} weight="bold" className="text-blue-600" aria-hidden="true" />
+  if (state === 'current') return <span className="h-2 w-2 animate-pulse rounded-full bg-blue-600" aria-hidden="true" />
+  return <span className="h-2 w-2 rounded-full border border-slate-300" aria-hidden="true" />
+}
+
+/**
+ * The waiting screen of a Claude run: the real step the server reports, a bar that fills by step, the time so far
+ * and an estimate of the time left. The clock counts from when the run started on the server.
+ */
+export function WholeDocumentProgress({ startedAt, progress, chars }: { startedAt: number; progress?: RunProgress; chars: number }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(id)
   }, [])
-  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000))
+  const elapsedMs = Math.max(0, now - startedAt)
+  const seconds = Math.floor(elapsedMs / 1000)
+  const estimate = estimateRunProgress({ progress, elapsedMs, chars, nowMs: now })
+  const percent = Math.round(estimate.percent)
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-4 py-8 text-center">
-      <div className="h-12 w-12 animate-spin rounded-full border-4 border-blue-100 border-t-blue-600" />
-      <p className="text-lg font-bold text-slate-800">
-        Reading the whole document… {Math.floor(seconds / 60)}:{pad(seconds % 60)}
-      </p>
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-2 py-8 text-center">
+      <p className="text-lg font-bold text-slate-800">Reading the whole document…</p>
+      <div className="w-full max-w-md space-y-2">
+        <p className="text-sm font-semibold text-slate-700">{estimate.label}</p>
+        <div
+          role="progressbar"
+          aria-label={estimate.label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          className="h-2 w-full overflow-hidden rounded-full bg-blue-100"
+        >
+          <div className="h-full rounded-full bg-blue-600 transition-[width] duration-700" style={{ width: `${percent}%` }} />
+        </div>
+        <p className="text-xs text-slate-500">
+          {`${Math.floor(seconds / 60)}:${pad(seconds % 60)} so far · ${estimate.timeLeft}`}
+        </p>
+      </div>
+      <ol className="flex max-w-xl flex-wrap justify-center gap-x-4 gap-y-1.5">
+        {estimate.steps.map((step) => (
+          <li
+            key={step.key}
+            data-state={step.state}
+            aria-current={step.state === 'current' ? 'step' : undefined}
+            className={`flex items-center gap-1.5 text-xs ${STEP_STYLE[step.state]}`}
+          >
+            <StepMark state={step.state} />
+            {step.label}
+          </li>
+        ))}
+      </ol>
       <p className="max-w-sm text-xs text-slate-400">
-        Claude Sonnet 5.5 is reading every page. If you leave this page, choose the same PDF and press Start again: the run
-        still going on the server is picked up, not paid for twice.
+        If you leave this page, choose the same PDF and press Start again: the run still going on the server is picked
+        up, not paid for twice.
       </p>
     </div>
   )

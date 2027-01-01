@@ -30,9 +30,7 @@ import { FALLBACK_REASONS, useWholeDocumentJob, type JobFailureReason } from '..
 
 const QUICK_DRAFT_NOTE = 'the free Quick draft (Groq) was used. It reads about 100,000 characters and gives up to 12 items.'
 const FALLBACK_LABELS: Partial<Record<JobFailureReason, string>> = { credit: 'credit used up', rate: 'too many requests', failed: 'no answer' }
-import { estimateWholeDocumentCost, getWholeDocumentInfo, type QualityReport as QualityReportData, type ReviewSummary, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
-import QualityReport from '../components/QualityReport'
-import { qualityFlags, type FlagItem } from '../qualityFlags'
+import { estimateWholeDocumentCost, getWholeDocumentInfo, type WholeDocumentInfo, type WholeDocumentResult } from '../wholeDocumentApi'
 import { formatAnswerOptions } from '../../audits/answerOptions'
 import { evidenceLabel } from '../../guidelines/evidenceSource'
 import { cleanPdfText, sizedPageLines, type PdfLine } from '../pdfText'
@@ -179,14 +177,6 @@ export default function GeneratorPage() {
     unfoundIds: ReadonlySet<string>
     /** The model that wrote the reply, or null when the server doesn't say. */
     answeredBy: string | null
-    /** The run's quality report, or null when the server sends none. */
-    quality: QualityReportData | null
-    /** What the review pass did, or null when the server sends none. */
-    review: ReviewSummary | null
-    /** The result's items as the report names them (result ids, with their numbers and categories). */
-    resultItems: readonly FlagItem[]
-    /** The chips for each flagged item, keyed by the page's item ids. */
-    flags: ReadonlyMap<string, readonly string[]>
   } | null>(null)
   const wholeJob = useWholeDocumentJob()
 
@@ -233,21 +223,11 @@ export default function GeneratorPage() {
       lastUpdated: new Date().toISOString().split('T')[0],
     })
     setGeneratedItems(items)
-    const resultItems: FlagItem[] = result.items.map(({ id, itemCode, category }) => ({ id, itemCode, category }))
-    const chipsByResultId = result.quality ? qualityFlags(result.quality, resultItems) : new Map<string, string[]>()
     setWholeSummary({
       quotesNotFound: result.quotesNotFound,
       costUsd: result.costUsd,
       unfoundIds: new Set(items.filter((_, idx) => !result.items[idx].quoteFound).map((item) => item.id)),
       answeredBy: result.answeredBy || null,
-      quality: result.quality ?? null,
-      review: result.review ?? null,
-      resultItems,
-      // The page gives each item a new id, so the chips move across by position.
-      flags: new Map(items.flatMap((item, idx) => {
-        const chips = chipsByResultId.get(result.items[idx].id)
-        return chips ? [[item.id, chips] as const] : []
-      })),
     })
   }
 
@@ -1179,7 +1159,11 @@ export default function GeneratorPage() {
                 </motion.div>
               ) : wholeJob.state.kind === 'running' || claudeUnreachable ? (
                 <motion.div key="whole-running" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col">
-                  <WholeDocumentProgress startedAt={wholeJob.state.kind === 'running' ? wholeJob.state.startedAt : Date.now()} />
+                  <WholeDocumentProgress
+                    startedAt={wholeJob.state.kind === 'running' ? wholeJob.state.startedAt : Date.now()}
+                    {...(wholeJob.state.kind === 'running' && wholeJob.state.progress ? { progress: wholeJob.state.progress } : {})}
+                    chars={pendingFull?.text.length ?? 0}
+                  />
                 </motion.div>
               ) : wholeJob.state.kind === 'failed' ? (
                 <motion.div key="whole-failed" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col items-center justify-center gap-4 py-8 text-center">
@@ -1246,10 +1230,6 @@ export default function GeneratorPage() {
                       </div>
                     </div>
 
-                    {wholeSummary?.quality && (
-                      <QualityReport report={wholeSummary.quality} items={wholeSummary.resultItems} review={wholeSummary.review ?? undefined} />
-                    )}
-
                     <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
                       {generatedItems.map((item, idx) => (
                         <div key={item.id} className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/50 hover:bg-slate-50 transition-colors">
@@ -1293,7 +1273,7 @@ export default function GeneratorPage() {
                           <p className="text-sm text-slate-700 leading-relaxed font-semibold">
                             {idx + 1}. {item.text}
                           </p>
-                          {(evidenceLabel(item.evidenceSource) || formatAnswerOptions(item.answerOptions) || wholeSummary?.flags.has(item.id)) && (
+                          {(evidenceLabel(item.evidenceSource) || formatAnswerOptions(item.answerOptions)) && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                               {evidenceLabel(item.evidenceSource) && (
                                 <span className="text-[10px] text-slate-500 bg-slate-100 border border-slate-200/60 px-2 py-0.5 rounded">
@@ -1303,11 +1283,6 @@ export default function GeneratorPage() {
                               {formatAnswerOptions(item.answerOptions) && (
                                 <span className="text-xs text-slate-500 break-words">{`Answers: ${formatAnswerOptions(item.answerOptions)}`}</span>
                               )}
-                              {wholeSummary?.flags.get(item.id)?.map((chip) => (
-                                <span key={chip} className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
-                                  {chip}
-                                </span>
-                              ))}
                             </div>
                           )}
                           {wholeSummary?.unfoundIds.has(item.id) && (

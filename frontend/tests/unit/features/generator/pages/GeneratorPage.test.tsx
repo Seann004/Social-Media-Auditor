@@ -819,38 +819,15 @@ describe('GeneratorPage Full document (Claude)', () => {
     expect(within(untagged).queryByText('Needs company documents')).toBeNull()
   })
 
-  it('shows the model that answered under the cost line, then the quality checks', async () => {
+  it('shows the model that answered under the cost line, and no quality checks panel or item chips', async () => {
     vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
     await chooseFullAndUpload()
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
     const cost = await screen.findByText('3 items · 1 quote not found · cost $0.32', {}, { timeout: 5000 })
     expect(cost.nextElementSibling?.textContent).toBe('Answered by claude-sonnet-5')
-    const panel = screen.getByRole('region', { name: 'Quality checks' })
-    expect(cost.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(panel.compareDocumentPosition(screen.getByText('1. Does the service verify the age of every user?')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(panel).getByText('1 pair (1.1/2.1)')).toBeInTheDocument()
-  })
-
-  it("shows the review's row at the top of the quality checks", async () => {
-    const review = { status: 'reviewed' as const, answeredBy: 'claude-sonnet-5-5', checked: 2, split: 1, splitInto: 2, severitiesChanged: 0, ignored: 0 }
-    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: { ...RESULT, review } })
-    await chooseFullAndUpload()
-    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    const panel = await screen.findByRole('region', { name: 'Quality checks' }, { timeout: 5000 })
-    const rows = within(panel).getAllByRole('listitem')
-    expect(rows[0]).toHaveTextContent('Review')
-    expect(rows[0]).toHaveTextContent('1 check split into 2')
-  })
-
-  it('puts a chip on each flagged item, and none on the others', async () => {
-    vi.mocked(wholeDocumentApi.getWholeDocumentJob).mockResolvedValue({ jobId: 'job-1', status: 'done', startedAt: STARTED, finishedAt: STARTED, result: RESULT })
-    await chooseFullAndUpload()
-    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    await screen.findByText('2. Is profiling of children off by default?', {}, { timeout: 5000 })
-    const card = (text: string) => screen.getByText(text).parentElement as HTMLElement
-    expect(within(card('2. Is profiling of children off by default?')).getByText('May repeat 1.1')).toBeInTheDocument()
-    expect(within(card('1. Does the service verify the age of every user?')).getByText('May repeat 2.1')).toBeInTheDocument()
-    expect(within(card('3. Are ads off for children by default?')).queryByText(/^(May |One of |Only check)/)).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Quality checks' })).toBeNull()
+    expect(screen.queryByText(/^(May repeat|May ask several|One of |Only check)/)).toBeNull()
+    expect(screen.getByText('2. Is profiling of children off by default?')).toBeInTheDocument()
   })
 
   it('still shows the items when the server sends no quality report or answering model', async () => {

@@ -63,6 +63,25 @@ describe('useWholeDocumentJob', () => {
     expect(result.current.state).toEqual({ kind: 'done', result: RESULT })
   })
 
+  it("takes the clock from the server's start time and keeps the run's progress", async () => {
+    const progress = { step: 'reading' as const, stepStartedAt: '2026-12-21T10:00:05.000Z', partsDone: 1, partsTotal: 4, inParts: true }
+    getWholeDocumentJob.mockResolvedValueOnce({ ...running, progress })
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.') })
+    await tick(3000)
+    expect(result.current.state).toEqual({ kind: 'running', startedAt: Date.parse(STARTED), progress })
+  })
+
+  it('updates the progress with each later answer', async () => {
+    const at = (partsDone: number) => ({ step: 'reading' as const, stepStartedAt: '2026-12-21T10:00:05.000Z', partsDone, partsTotal: 4, inParts: true })
+    getWholeDocumentJob.mockResolvedValueOnce({ ...running, progress: at(1) }).mockResolvedValueOnce({ ...running, progress: at(3) })
+    const { result } = renderHook(() => useWholeDocumentJob(3000))
+    await act(async () => { await result.current.start('Article 5.') })
+    await tick(3000)
+    await tick(3000)
+    expect(result.current.state).toMatchObject({ kind: 'running', progress: at(3) })
+  })
+
   it('goes failed with the reason message', async () => {
     getWholeDocumentJob.mockResolvedValue({ jobId: 'job-1', status: 'failed', startedAt: STARTED, finishedAt: STARTED, reason: 'cut_short', message: 'The reply was cut short.' })
     const { result } = renderHook(() => useWholeDocumentJob(3000))

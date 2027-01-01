@@ -17,6 +17,7 @@ import { numberSections } from './numbering.js'
 import { buildQualityReport, type QualityReport } from './quality.js'
 import { markUnfoundQuotes } from './quoteCheck.js'
 import { listRequirements, type Requirement } from './requirements.js'
+import { progressReporter, type OnProgress } from './progress.js'
 import { reviewDrafts, type DraftCheck, type ReviewSummary } from './review.js'
 import { sendStep } from './send.js'
 import { readHarm, readLevel, severityFor, type Level, type Severity } from './severity.js'
@@ -225,18 +226,23 @@ export async function writeChecks(
 }
 
 export async function extractWholeDocument(
-  input: { apiKey: string; text: string; platform?: string; model?: string; signal?: AbortSignal },
+  input: { apiKey: string; text: string; platform?: string; model?: string; signal?: AbortSignal; onProgress?: OnProgress },
   deps: ClaudeCallDeps = {},
 ): Promise<WholeDocumentResult> {
   const model = input.model ?? DEFAULT_CLAUDE_MODEL
   const signal = input.signal === undefined ? {} : { signal: input.signal }
 
-  const listed = await listRequirements({ apiKey: input.apiKey, text: input.text, model, ...signal }, deps)
+  const onProgress = input.onProgress === undefined ? {} : { onProgress: input.onProgress }
+  const listed = await listRequirements({ apiKey: input.apiKey, text: input.text, model, ...signal, ...onProgress }, deps)
   if (listed.requirements.length === 0) throw new WholeDocumentError('unreadable')
+  const report = progressReporter(input.onProgress)
+  const counts = { partsDone: listed.parts, partsTotal: listed.parts, inParts: listed.parts > 1 }
+  report('writing', counts)
 
   const written = await writeChecks({ apiKey: input.apiKey, model, requirements: listed.requirements, ...(input.platform ? { platform: input.platform } : {}), ...signal }, deps)
   const { drafts, dropped } = written
 
+  report('reviewing', counts)
   const review = await reviewDrafts({ apiKey: input.apiKey, model, drafts, ...signal }, deps)
   const inputTokens = listed.inputTokens + written.inputTokens + review.inputTokens
   const outputTokens = listed.outputTokens + written.outputTokens + review.outputTokens

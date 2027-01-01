@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getWholeDocumentJob, startWholeDocument, type FailureReason, type WholeDocumentResult } from './wholeDocumentApi'
+import { getWholeDocumentJob, startWholeDocument, type FailureReason, type RunProgress, type WholeDocumentResult } from './wholeDocumentApi'
 
 /** Why a run failed: the server's reason for a job, or 'rejected' when the server refused to start it (400, 413). */
 export type JobFailureReason = FailureReason | 'rejected'
@@ -9,7 +9,7 @@ export const FALLBACK_REASONS: ReadonlySet<JobFailureReason> = new Set<JobFailur
 
 export type WholeDocumentState =
   | { kind: 'idle' }
-  | { kind: 'running'; startedAt: number }
+  | { kind: 'running'; startedAt: number; progress?: RunProgress }
   | { kind: 'done'; result: WholeDocumentResult }
   | { kind: 'failed'; message: string; reason: JobFailureReason }
 
@@ -45,7 +45,16 @@ export function useWholeDocumentJob(pollMs = 3000) {
           if (gen !== generation.current) return
           if (view.status === 'done') setState({ kind: 'done', result: view.result })
           else if (view.status === 'failed') setState({ kind: 'failed', message: view.message, reason: view.reason })
-          else poll(jobId, gen)
+          else {
+            // The server's own start time, so a run picked up after leaving the page keeps its clock.
+            const startedAt = Date.parse(view.startedAt)
+            setState({
+              kind: 'running',
+              startedAt: Number.isNaN(startedAt) ? Date.now() : startedAt,
+              ...(view.progress ? { progress: view.progress } : {}),
+            })
+            poll(jobId, gen)
+          }
         } catch (err) {
           if (gen === generation.current) setState(failedFrom(err))
         }
