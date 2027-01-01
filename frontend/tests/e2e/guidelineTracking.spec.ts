@@ -289,3 +289,39 @@ test('a link from an email opens after the sign-in', async ({ page }) => {
   await page.getByRole('button', { name: /sign in/i }).click()
   await expect(page.getByRole('dialog', { name: 'Upload new version' })).toBeVisible()
 })
+
+for (const width of [390, 1280]) {
+  test(`an admin links a guideline without questions to a library checklist, ${width} wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await installCoreStub(page)
+    await installTrackingStub(page)
+    const TARGET = { ...GUIDELINE, guidelineId: '99999999-9999-4999-8999-999999999999', guidelineName: 'Dark patterns checklist', shortName: 'DP' }
+    const linked: unknown[] = []
+    // Registered last, so these answers come first.
+    await page.route('**/api/**', async (route) => {
+      const request = route.request()
+      const at = `${request.method()} ${new URL(request.url()).pathname.replace(/^\/api/, '')}`
+      const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+      if (at === 'GET /guidelines') return json(linked.length ? [{ ...TARGET, itemCount: 158 }] : [{ ...GUIDELINE, itemCount: 0 }, { ...TARGET, itemCount: 158 }])
+      if (at === `GET /guidelines/${ID}/tracking/link-candidates`) {
+        return json({ blocked: null, candidates: [{ guidelineId: TARGET.guidelineId, guidelineName: TARGET.guidelineName, questionCount: 158, samePdfs: [1] }] })
+      }
+      if (at === `POST /guidelines/${ID}/tracking/link`) {
+        linked.push(request.postDataJSON())
+        return json({ guidelineId: TARGET.guidelineId })
+      }
+      return route.fallback()
+    })
+    await seedCoreSession(page, ADMIN)
+    await page.goto(`/guidelines/${ID}/versions`)
+    await page.getByRole('button', { name: 'Link to a library checklist' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Link to a library checklist' })
+    await dialog.getByLabel('Library checklist').selectOption(TARGET.guidelineId)
+    const box = (await dialog.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(width)
+    await dialog.getByRole('button', { name: 'Link' }).click()
+    await expect(page).toHaveURL(new RegExp(`/guidelines/${TARGET.guidelineId}/versions$`))
+    expect(linked).toEqual([{ into: TARGET.guidelineId }])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  })
+}
