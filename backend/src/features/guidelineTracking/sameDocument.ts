@@ -8,7 +8,10 @@ import type { PdfText } from './types.js'
  * keeps 93% of the 2022 draft's three-word phrases, a consultation letter 2%, the Romanian translation 1%.
  */
 export const NEW_VERSION_SHARE = 0.5
-/** Under this, the found PDF is another document. */
+/**
+ * With less of the saved version than this, the found PDF is another document, unless most of it comes from the saved
+ * version, as in a short older edition. Letters quote: up to 27% of a real one was the guideline's text (January 2027).
+ */
 export const DIFFERENT_BELOW = 0.15
 /** With the guideline inside, but mostly about other things. */
 const PART_BELOW = 0.25
@@ -65,16 +68,17 @@ export function isSameLanguage(saved: readonly string[], found: readonly string[
   return size > 0 && [...ofSaved].filter((word) => ofFound.has(word)).length / size >= SAME_LANGUAGE_SHARE
 }
 
+const keepsLittle = ({ share, backShare }: Shares): boolean => share < DIFFERENT_BELOW && backShare < NEW_VERSION_SHARE
+
 /** An unsure PDF with hardly any of the text: only its name and its language say that it may be a new edition. */
 export const isRewritten = ({ flag, share, backShare }: { flag: Likeness | null; share: number | null; backShare?: number | null }): boolean =>
-  flag === 'unsure' && Math.max(share ?? 0, backShare ?? 0) < DIFFERENT_BELOW
+  flag === 'unsure' && keepsLittle({ share: share ?? 0, backShare: backShare ?? 0 })
 
 /** `mayBeRewritten`: its name and its language fit a new edition, so hardly any shared text does not make it another document. */
 export function judgeDocument({ share, backShare, isOlder, mayBeRewritten = false }: Shares & { isOlder: boolean; mayBeRewritten?: boolean }): Likeness {
-  const most = Math.max(share, backShare)
-  if (most < DIFFERENT_BELOW) return mayBeRewritten ? 'unsure' : 'different'
+  if (keepsLittle({ share, backShare })) return mayBeRewritten ? 'unsure' : 'different'
   if (share >= NEW_VERSION_SHARE && backShare < PART_BELOW) return 'part'
-  if (isOlder && most >= NEW_VERSION_SHARE) return 'older'
+  if (isOlder && Math.max(share, backShare) >= NEW_VERSION_SHARE) return 'older'
   return share >= NEW_VERSION_SHARE ? 'likely' : 'unsure'
 }
 

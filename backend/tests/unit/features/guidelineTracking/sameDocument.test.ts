@@ -68,7 +68,13 @@ describe('judgeDocument: the limits', () => {
     ['part', 0.9, 0.24, false],
     ['unsure', 0.49, 0.9, false],
     ['unsure', 0.15, 0, false],
-    ['unsure', 0, 0.15, false],
+    ['unsure', 0.15, 0.3, false],
+    ['unsure', 0.1, 0.5, false],
+    ['different', 0.14, 0.49, false],
+    ['different', 0.012, 0.265, false],
+    ['different', 0.122, 0.159, false],
+    ['older', 0.1, 0.5, true],
+    ['different', 0.1, 0.3, true],
     ['different', 0.14, 0.14, false],
     ['older', 0.5, 0.5, true],
     ['older', 0.3, 0.8, true],
@@ -116,6 +122,7 @@ describe('a PDF that may be a rewritten edition', () => {
   it('is not called another document when its name fits', () => {
     expect(judge(0.05, 0.05, true)).toBe('unsure')
     expect(judge(0.05, 0.05, false)).toBe('different')
+    expect(judge(0.05, 0.3, true)).toBe('unsure')
   })
   it('changes nothing from 15% on', () => {
     expect([judge(0.15, 0, true), judge(0.3, 0.3, true), judge(0.9, 0.9, true), judge(0.9, 0.1, true)]).toEqual(['unsure', 'unsure', 'likely', 'part'])
@@ -123,7 +130,8 @@ describe('a PDF that may be a rewritten edition', () => {
   it('is told apart from a PDF that is only unsure', () => {
     expect(isRewritten({ flag: 'unsure', share: 0.14, backShare: 0.14 })).toBe(true)
     expect(isRewritten({ flag: 'unsure', share: 0.15, backShare: 0 })).toBe(false)
-    expect(isRewritten({ flag: 'unsure', share: 0, backShare: 0.15 })).toBe(false)
+    expect(isRewritten({ flag: 'unsure', share: 0.05, backShare: 0.49 })).toBe(true)
+    expect(isRewritten({ flag: 'unsure', share: 0.05, backShare: 0.5 })).toBe(false)
     expect(isRewritten({ flag: 'different', share: 0.05, backShare: 0.05 })).toBe(false)
     expect(isRewritten({ flag: null, share: null, backShare: null })).toBe(false)
   })

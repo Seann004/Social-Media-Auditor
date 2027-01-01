@@ -127,6 +127,15 @@ describe('a PDF with a newer edition in its name and hardly the same text', () =
     await hidden(letter)
   })
 
+  it('stays hidden when it is a letter that quotes the guideline', async () => {
+    const long = Array.from({ length: 5 }, (_, i) => RULES.map((rule) => `${rule} Part ${i} adds rule ${i} about topic ${i} for case ${i}.`)).flat()
+    pdfAt(V2, buildPdf([textPage(long.slice(0, 20)), textPage(long.slice(20))]))
+    await appears(LETTER, pdfOf('Response to the consultation', long[1], 'We ask the authority to go further on enforcement and on fines.', 'Our members would welcome more time, and clearer examples for small companies.', 'We remain available for any further exchange.'))
+    const row = await rowOf(LETTER)
+    expect(row.backShare).toBeGreaterThan(0.15)
+    await hidden(LETTER)
+  })
+
   it('stays hidden when it is a draft', async () => {
     const draft = doc('deceptive_design_guidelines_v3_draft', 'Guidelines on deceptive design, version 3.0, draft')
     await appears(draft, REWRITTEN)
