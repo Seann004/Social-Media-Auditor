@@ -291,7 +291,7 @@ test.describe('Core audit workflow', () => {
     // Submitting is refused while items are unanswered.
     const submit = page.getByRole('button', { name: 'Submit for Review' })
     await expect(submit).toBeDisabled()
-    await expect(page.getByText('4 items remaining')).toBeVisible()
+    await expect(submit).toHaveAccessibleDescription('4 items still to answer')
     await expect(answeredCount(page)).toHaveText('0/4')
 
     await answer(page, 0, 'Yes').click()
@@ -304,7 +304,7 @@ test.describe('Core audit workflow', () => {
     // A flagged item still counts as unanswered.
     await answer(page, 3, 'Flag').click()
     await expect(answer(page, 3, 'Flag')).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByText('1 item remaining')).toBeVisible()
+    await expect(submit).toHaveAccessibleDescription('1 item still to answer')
     await expect(submit).toBeDisabled()
 
     // A finding for the failing item is saved when the box loses focus.
@@ -316,7 +316,7 @@ test.describe('Core audit workflow', () => {
 
     await answer(page, 3, 'N/A').click()
     await expect(answeredCount(page)).toHaveText('4/4')
-    await expect(page.getByText(/items? remaining/)).toHaveCount(0)
+    await expect(submit).toHaveAccessibleDescription('')
     expect(stub.submits).toHaveLength(0)
     await expect(submit).toBeEnabled()
     await submit.click()

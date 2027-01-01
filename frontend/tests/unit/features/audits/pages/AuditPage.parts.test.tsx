@@ -96,8 +96,10 @@ describe("an auditor's own part", () => {
 
   it('counts a flagged item as answered, and not an answer that only the AI gave', async () => {
     open({ rows: [answer('i1', 'ali', 'needs_review'), answer('i2', 'h', 'compliant', { filledByAi: true, notCounted: true })] })
-    expect(await screen.findByRole('button', { name: 'Submit my part' })).toBeDisabled()
-    expect(screen.getByText('1 item remaining')).toBeInTheDocument()
+    const submit = await screen.findByRole('button', { name: 'Submit my part' })
+    expect(submit).toBeDisabled()
+    expect(submit).toHaveAccessibleDescription('1 item still to answer')
+    expect(screen.queryByText(/remaining|go to first/i)).toBeNull()
   })
 
   it('says that someone else does an item too, without their answer', async () => {

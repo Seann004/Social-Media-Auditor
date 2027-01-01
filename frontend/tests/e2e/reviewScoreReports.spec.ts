@@ -242,7 +242,7 @@ test.describe('Review, score and reports', () => {
     await expectFigures({ score: '50%', answered: 2, passing: 1, failing: 1, category: ' (50%)' })
     await answer(page, 2, 'N/A').click()
     await expectFigures({ score: '50%', answered: 3, passing: 1, failing: 1, category: ' (50%)' })
-    await expect(page.getByText('1 item remaining')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Submit for Review' })).toHaveAccessibleDescription('1 item still to answer')
 
     // Each answer was saved on the server.
     await expect.poll(() => resultPosts(sent).length).toBe(3)
