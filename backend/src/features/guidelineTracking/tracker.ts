@@ -306,8 +306,10 @@ export function createTracker({ repo, files, web, now = () => new Date(), events
       createdBy: userId,
     })
     await quietly('start the list of found PDFs', async () => {
-      // Another page has other PDFs.
-      if (before && before.url !== request.url) await repo.removeFound(guidelineId, 'undecided')
+      // Another page has other PDFs, and a single file or a page's text has none.
+      if (before && (before.url !== request.url || before.mode !== request.mode)) await repo.removeFound(guidelineId, 'undecided')
+      // The chosen PDF is tracked now: it waits no more.
+      if (version) await pdfs.settle(guidelineId, found.url)
       const { documentUrl, documentLabel, knownUrls } = found
       if (documentUrl) await pdfs.start({ guidelineId, documentUrl, documentLabel, knownUrls, possible: null }, documents)
     })

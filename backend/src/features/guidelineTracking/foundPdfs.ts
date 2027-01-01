@@ -141,6 +141,8 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       .slice(0, most)
     if (waiting.length === 0) return []
     const versions = await repo.listVersions(source.guidelineId)
+    // With nothing to compare with, each would look like a different document.
+    if (versions.length === 0) return []
     const measure = await shelf.measure(versions)
     const until = now().getTime() + forMs
     const read: FoundPdf[] = []
@@ -176,8 +178,7 @@ export function createFoundPdfs({ repo, shelf, open, now }: FoundPdfsDeps): Foun
       for (const row of likely.flatMap(({ url }) => rowAt(before, url) ?? [])) {
         if (row.status === 'seen_before' && row.readAt === null) await repo.patchFound(row.id, { status: 'waiting' })
       }
-      // Without a version there is nothing to compare with: the next check reads them.
-      if ((await repo.listVersions(guidelineId)).length > 0) await readWaiting(source, likely, AT_THE_START)
+      await readWaiting(source, likely, AT_THE_START)
     },
 
     async note({ source, documents, replacement }) {

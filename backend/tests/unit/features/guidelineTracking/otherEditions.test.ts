@@ -182,6 +182,8 @@ describe('when something goes wrong at the start', () => {
     expect((await track()).status).toBe('failed')
     expect(openedOthers()).toEqual([])
     expect(await rowOf(V1)).toMatchObject({ status: 'waiting', readAt: null, tries: 0 })
+    await tracker.check(G, 'manual')
+    expect(await rowOf(V1)).toMatchObject({ status: 'waiting', readAt: null, tries: 0 })
     memory.repo.insertVersion = insertVersion
     await tracker.check(G, 'manual')
     expect(await rowOf(V1)).toMatchObject({ flag: 'older' })
@@ -196,6 +198,23 @@ describe('choosing the same page again', () => {
     await memory.repo.patchFound((await rowOf(V1)).id, { status: 'seen_before', readAt: null, flag: null, share: null, backShare: null, textHash: null })
     await track()
     expect(await rowOf(V1)).toMatchObject({ status: 'waiting', flag: 'older' })
+  })
+
+  it('does not list the PDF that is chosen now, although it did not open before', async () => {
+    pages.delete(V1.url)
+    page(PAGE, [V2, V1])
+    await track()
+    expect(await rowOf(V1)).toMatchObject({ status: 'waiting', readAt: null })
+    pdfAt(V1, FIRST)
+    await tracker.track(G, { ...REQUEST, documentUrl: V1.url }, 'admin-1')
+    expect((await found()).filter((r) => r.status === 'waiting')).toEqual([])
+  })
+
+  it('forgets the undecided PDFs when the text of the page is tracked instead', async () => {
+    page(PAGE, [V2, V1])
+    await track()
+    await tracker.track(G, { url: PAGE, mode: 'page', frequency: 'weekly' }, 'admin-1')
+    expect(await found()).toEqual([])
   })
 
   it('leaves alone what was turned down or saved', async () => {
