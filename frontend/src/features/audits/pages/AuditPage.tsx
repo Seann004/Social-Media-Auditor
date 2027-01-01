@@ -54,6 +54,7 @@ import FlaggedFilterToggle from '../../evidence/components/FlaggedFilterToggle'
 import AiFilledToggle from '../../evidence/components/AiFilledToggle'
 import ProvenanceBadge from '../../evidence/components/ProvenanceBadge'
 import { categoryKey, flaggedCountsByCategory, isFilledByAi, isFlagged } from '../../evidence/state'
+import type { SuggestionView } from '../../evidence/types'
 import { pageUpdateAfterDecision } from '../../evidence/decidedAnswer'
 import type { AppliedAnswer } from '../../evidence/types'
 import { useResponseFlow } from '../../evidence/useResponseFlow'
@@ -99,6 +100,8 @@ const AUDITOR_RESPONSE_OPTIONS: {
     active: 'bg-slate-500 text-white ring-slate-500',
     inactive: 'bg-white text-slate-500 ring-slate-200 hover:ring-slate-400 hover:text-slate-600' },
 ]
+
+const NO_SUGGESTIONS: ReadonlyMap<string, SuggestionView> = new Map()
 
 const STATUS_LABELS: Record<ChecklistItemStatus, string> = {
   not_started: 'Not started',
@@ -440,12 +443,14 @@ function AuditPageContent() {
     [checklistItems, responses, resolutions, id],
   )
   const [aiFilter, setAiFilter] = useState<'flagged' | 'filled' | null>(null)
+  // The AI's results are for the auditors, who answer with them: the head auditor's checklist leaves them out.
+  const shownSuggestions = isHeadAuditor ? NO_SUGGESTIONS : aiEvidence.suggestionsByItem
   const flaggedByAiCounts = useMemo(
-    () => flaggedCountsByCategory(aiEvidence.suggestionsByItem.values(), checklistItems),
-    [aiEvidence.suggestionsByItem, checklistItems],
+    () => flaggedCountsByCategory(shownSuggestions.values(), checklistItems),
+    [shownSuggestions, checklistItems],
   )
   const flaggedByAiIn = (guidelineId: string, category: string) => flaggedByAiCounts.get(categoryKey(guidelineId, category)) ?? 0
-  const hasSuggestions = aiEvidence.suggestionsByItem.size > 0
+  const hasSuggestions = shownSuggestions.size > 0
   // The AI-review filter only narrows what is listed; scores, progress and Submit do not use it
   const filteringByAi = aiFilter === 'flagged' && hasSuggestions
   /** The day the AI filled the item's answer in; null once somebody kept, changed or resolved it. */
@@ -856,7 +861,7 @@ function AuditPageContent() {
   const itemsInCategory = guidelineItems.filter((ci) => ci.category === selectedCategory)
   const categoryItems = filteringByAi
     ? itemsInCategory.filter((ci) => {
-        const suggestion = aiEvidence.suggestionsByItem.get(ci.id)
+        const suggestion = shownSuggestions.get(ci.id)
         return suggestion !== undefined && isFlagged(suggestion)
       })
     : filteringByFill
@@ -1690,7 +1695,7 @@ helpText: newItemHelp.trim() || undefined,
       )}
 
       {isHeadAuditor && activeTab === 'guidelines' && (
-        <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+        <div className="relative flex flex-col flex-1 min-h-0 overflow-y-auto">
           <div className="px-8 py-8 w-full max-w-5xl">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
@@ -1764,7 +1769,7 @@ helpText: newItemHelp.trim() || undefined,
                         .map((g) => {
                           const checked = selectedGuidelineIds.includes(g.id)
                           return (
-                            <label key={g.id} className="flex items-center gap-4 px-6 py-4 cursor-pointer hover:bg-slate-50 transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-blue-600">
+                            <label key={g.id} className="relative flex items-center gap-4 px-6 py-4 cursor-pointer hover:bg-slate-50 transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-blue-600">
                               <input
                                 type="checkbox"
                                 className="sr-only"
@@ -1972,7 +1977,7 @@ helpText: newItemHelp.trim() || undefined,
             )}
           </nav>
 
-          <div className="flex-1 overflow-y-auto">
+          <div className="relative flex-1 overflow-y-auto">
             <AnimatePresence mode="wait">
               <motion.div key={selectedCategory} variants={container} initial="hidden" animate="show" className="px-8 py-8 max-w-4xl">
                 <div className="mb-5">
@@ -2346,7 +2351,7 @@ helpText: newItemHelp.trim() || undefined,
                             <ItemSuggestion
                               itemId={ci.id}
                               flow={responseFlow}
-                              suggestion={aiEvidence.suggestionsByItem.get(ci.id)}
+                              suggestion={shownSuggestions.get(ci.id)}
                               decision={aiEvidence.decisionsByItem.get(ci.id) ?? null}
                               currentStatus={resp?.status}
                               kind={itemKinds.kinds.get(ci.id)}

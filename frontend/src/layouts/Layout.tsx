@@ -84,7 +84,8 @@ export default function Layout() {
 
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden print:block print:overflow-visible">
         <Topbar onOpenMenu={() => setDrawerOpen(true)} />
-        <main ref={mainRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-none print:overflow-visible print:h-auto print:block">
+        {/* relative: hidden inputs (sr-only) belong to this scroll area. Otherwise a long list makes the window itself scroll. */}
+        <main ref={mainRef} className="relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-none print:overflow-visible print:h-auto print:block">
           <Outlet />
         </main>
       </div>

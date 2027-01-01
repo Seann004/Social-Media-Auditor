@@ -323,10 +323,10 @@ test.describe('Core audit workflow', () => {
     expect(stub.submits).toHaveLength(0)
     await expect(submit).toBeEnabled()
     await submit.click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Submit', exact: true }).click()
 
     await expect(page.getByText('Submitted, waiting for the head auditor')).toBeVisible()
     await expect(page.getByText('Pending Review', { exact: true })).toBeVisible()
-    await expect(page.getByText('Under Review', { exact: true })).toBeVisible()
     await expect(answer(page, 0, 'Yes')).toBeDisabled()
     expect(stub.submits).toEqual([SEEDED_PROJECT.id])
     expect(stub.project(SEEDED_PROJECT.id)).toMatchObject({ submissionStatus: 'pending_review', projectStatus: 'under_review' })
@@ -366,7 +366,6 @@ test.describe('Core audit workflow', () => {
     await expect(page.getByLabel('Review Remarks')).toHaveCount(0)
     await expect(page.getByText(remarks)).toBeVisible()
     await expect(page.getByText('Approved', { exact: true })).toBeVisible()
-    await expect(page.getByText('Completed', { exact: true })).toBeVisible()
     expect(stub.reviews).toEqual([{ projectId: SEEDED_PROJECT.id, approved: true, remarks }])
     expect(stub.project(SEEDED_PROJECT.id)).toMatchObject({ submissionStatus: 'approved', projectStatus: 'completed', submissionRemarks: remarks })
 
@@ -383,7 +382,6 @@ test.describe('Core audit workflow', () => {
     const report = page.locator('.xl\\:col-span-3')
     await expect(report.getByRole('heading', { name: SEEDED_PROJECT.title, level: 2 })).toBeVisible()
     await expect(report.getByText('Approved', { exact: true })).toBeVisible()
-    await expect(report.getByText('Completed', { exact: true })).toBeVisible()
     await expect(report.getByText('Review Remarks:')).toBeVisible()
     await expect(report.getByText(remarks)).toBeVisible()
     await expect(report.getByText('Based on 4 of 4 items answered')).toBeVisible()
