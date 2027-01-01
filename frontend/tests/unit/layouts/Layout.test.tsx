@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { useRealtimeGuidelines } = vi.hoisted(() => ({ useRealtimeGuidelines: vi.fn() }))
 vi.mock('../../../src/hooks/useRealtimeGuidelines', () => ({ useRealtimeGuidelines }))
+const { useTeamPresence } = vi.hoisted(() => ({ useTeamPresence: vi.fn() }))
+vi.mock('../../../src/hooks/useTeamPresence', () => ({ useTeamPresence }))
 
 import { useStore } from '../../../src/store/useStore'
 import Layout from '../../../src/layouts/Layout'
@@ -68,6 +70,7 @@ describe('Layout', () => {
     expect(screen.getByRole('banner')).toBeInTheDocument()
     expect(initFromDb).toHaveBeenCalledTimes(1)
     expect(useRealtimeGuidelines).toHaveBeenCalled()
+    expect(useTeamPresence).toHaveBeenCalled()
   })
 
   it('on desktop, collapses the sidebar from its button and with Ctrl+B', async () => {

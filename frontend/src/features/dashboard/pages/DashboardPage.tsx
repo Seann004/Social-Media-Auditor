@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { ArrowRightIcon as ArrowRight } from '@phosphor-icons/react'
@@ -6,6 +6,7 @@ import GuidelinesPage from '../../guidelines/pages/GuidelinesPage'
 import { useStore } from '../../../store/useStore'
 import StatusBadge from '../../audits/components/StatusBadge'
 import AuditorAvatar from '../../../components/ui/AuditorAvatar'
+import { teamCardRows } from '../teamCard'
 import { platformColor, platformInitial } from '../../../lib/platformColors'
 import { scoreColor, formatPercent } from '../../../lib/scoreColor'
 import { AUDIT_STATUS_COLOR } from '../../../lib/statusColors'
@@ -105,7 +106,8 @@ function ScoreBar({ pct, color }: { pct: number; color: string }) {
 }
 
 export default function DashboardPage() {
-  const { projects, users, currentUserId, guidelines, complianceMap, ownPartScores, initFromDb, loading, dbError } = useStore()
+  const { projects, users, currentUserId, guidelines, complianceMap, ownPartScores, initFromDb, loading, dbError, onlineUserIds } = useStore()
+  const [teamOpen, setTeamOpen] = useState(false)
   const currentUser = users.find((u) => u.id === currentUserId)
   const location = useLocation()
 
@@ -133,6 +135,8 @@ export default function DashboardPage() {
     .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))
     .slice(0, 3)
   const auditTeam = users.filter((u) => u.role !== 'admin')
+  const teamCard = teamCardRows(auditTeam, onlineUserIds, teamOpen)
+  const othersOnline = onlineUserIds.some((id) => id !== currentUserId && auditTeam.some((u) => u.id === id))
 
   // Compare due dates against the user's local calendar day (not UTC).
   const now = new Date()
@@ -368,17 +372,32 @@ export default function DashboardPage() {
         <motion.div variants={item} className="space-y-5">
           {isHeadAuditor && (
             <div>
-              <h2 className="text-base font-semibold text-slate-800 tracking-tight mb-3">Team</h2>
+              <div className="flex items-baseline justify-between mb-3">
+                <h2 className="text-base font-semibold text-slate-800 tracking-tight">Team</h2>
+                <span className="text-xs text-slate-400">{teamCard.onlineCount} online</span>
+              </div>
               <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 overflow-hidden shadow-none">
-                {auditTeam.map((u) => {
+                {!othersOnline && (
+                  <p className="px-4 py-2 text-2xs text-slate-400">No one else online</p>
+                )}
+                {teamCard.rows.map(({ user: u, online }) => {
                   const projectCount = projects.filter(
                     (p) => p.auditorIds.includes(u.id) && p.status === 'in_progress',
                   ).length
                   return (
-                    <div key={u.id} className="flex items-center gap-3 px-4 py-3">
-                      <AuditorAvatar user={u} size="sm" />
+                    <div key={u.id} data-testid="team-member" className="flex items-center gap-3 px-4 py-3">
+                      <div className="relative shrink-0">
+                        <AuditorAvatar user={u} size="sm" />
+                        {online && (
+                          <span
+                            role="img"
+                            aria-label="Online"
+                            className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
+                          />
+                        )}
+                      </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm text-slate-700 font-medium truncate">{u.name}</p>
+                        <p data-testid="team-name" className="text-sm text-slate-700 font-medium truncate">{u.name}</p>
                         <p className="text-2xs text-slate-400 capitalize">
                           {u.role.replace('_', ' ')}
                         </p>
@@ -391,6 +410,15 @@ export default function DashboardPage() {
                     </div>
                   )
                 })}
+                {teamCard.hasMore && (
+                  <button
+                    type="button"
+                    onClick={() => setTeamOpen((open) => !open)}
+                    className="w-full px-4 py-2.5 text-xs text-blue-600 hover:text-blue-700 font-medium flex items-center justify-center gap-1 transition-colors"
+                  >
+                    {teamOpen ? 'Show less' : `View all (${auditTeam.length})`}
+                  </button>
+                )}
               </div>
             </div>
           )}

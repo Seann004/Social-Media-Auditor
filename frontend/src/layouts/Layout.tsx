@@ -5,6 +5,7 @@ import Sidebar from './Sidebar'
 import Topbar from './Topbar'
 import { useStore } from '../store/useStore'
 import { useRealtimeGuidelines } from '../hooks/useRealtimeGuidelines'
+import { useTeamPresence } from '../hooks/useTeamPresence'
 
 const DESKTOP_QUERY = '(min-width: 1024px)'
 
@@ -31,6 +32,7 @@ export default function Layout() {
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0 }, [pathname])
 
   useRealtimeGuidelines()
+  useTeamPresence()
 
   useEffect(() => {
     initFromDb()

@@ -189,6 +189,9 @@ interface StoreState {
   sessionEnded: boolean
   users: User[]
   currentUserId: string
+  /** Ids of the people who have the app open right now (live presence; not saved). */
+  onlineUserIds: string[]
+  setOnlineUserIds: (ids: string[]) => void
   guidelines: Guideline[]
   checklistItems: ChecklistItem[]
   projects: AuditProject[]
@@ -283,6 +286,8 @@ export const useStore = create<StoreState>()(
   sessionEnded: false,
   users: [],
   currentUserId: '',
+  onlineUserIds: [],
+  setOnlineUserIds: (ids) => set({ onlineUserIds: [...ids] }),
   guidelines: [],
   checklistItems: [],
   projects: [],
@@ -316,7 +321,7 @@ export const useStore = create<StoreState>()(
     get().logout()
   },
 
-  logout: () => set({ isAuthenticated: false, authToken: null, currentUserId: '', projects: [], responses: {}, allResponses: {}, resolutions: {}, checklistItems: [], complianceMap: {}, ownPartScores: {}, projectItemCounts: {}, dbError: null }),
+  logout: () => set({ isAuthenticated: false, authToken: null, currentUserId: '', onlineUserIds: [], projects: [], responses: {}, allResponses: {}, resolutions: {}, checklistItems: [], complianceMap: {}, ownPartScores: {}, projectItemCounts: {}, dbError: null }),
 
   reloadAnswers: async (projectId) => {
     const myGen = (answersRequestGen[projectId] ?? 0) + 1

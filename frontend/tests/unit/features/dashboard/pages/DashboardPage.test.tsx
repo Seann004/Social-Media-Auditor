@@ -45,6 +45,7 @@ function setup(role: User['role'], over: Record<string, unknown> = {}) {
     loading: false,
     dbError: null,
     initFromDb,
+    onlineUserIds: [],
     ...over,
   } as never)
 }
@@ -63,6 +64,12 @@ function mount() {
 }
 
 const section = (title: string) => screen.getByRole('heading', { name: title }).parentElement as HTMLElement
+// The Team heading shares a row with the online count, so its card is one level further up.
+const teamCard = () => screen.getByRole('heading', { name: 'Team' }).parentElement!.parentElement as HTMLElement
+const teamNames = () => within(teamCard()).getAllByTestId('team-member').map((row) => within(row).getByTestId('team-name').textContent)
+
+const member = (n: number): User => ({ id: `t${n}`, name: `Member ${n}`, role: 'auditor', initials: `M${n}`, color: 'bg-emerald-500' })
+const BIG_TEAM: User[] = [USERS[0], ...[1, 2, 3, 4, 5, 6].map(member), USERS[2]]
 
 beforeEach(() => {
   localStorage.clear()
@@ -130,7 +137,7 @@ describe('DashboardPage', () => {
   it('shows the team with active audit counts to a head auditor only', () => {
     setup('head_auditor')
     const { unmount } = mount()
-    const team = within(section('Team'))
+    const team = within(teamCard())
     expect(team.getByText('Andy Auditor')).toBeInTheDocument()
     expect(team.queryByText('Ada Admin')).toBeNull()
     const andy = team.getByText('Andy Auditor').closest('div.flex') as HTMLElement
@@ -198,5 +205,60 @@ describe('DashboardPage', () => {
     vi.useRealTimers()
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(initFromDb).toHaveBeenCalledTimes(2)
+  })
+
+  describe('Team card: online first, five rows, View all', () => {
+    it('shows the online count, marks online people and lists them first', () => {
+      setup('head_auditor', { onlineUserIds: ['a1', 'h1', 'ad'] })
+      mount()
+      const card = within(teamCard())
+      expect(card.getByText('2 online')).toBeInTheDocument()
+      expect(teamNames()).toEqual(['Hana Head', 'Andy Auditor'])
+      expect(card.getAllByRole('img', { name: 'Online' })).toHaveLength(2)
+    })
+
+    it('puts online people above offline people, and offline people get no dot', () => {
+      setup('head_auditor', { onlineUserIds: ['a1'] })
+      mount()
+      expect(teamNames()).toEqual(['Andy Auditor', 'Hana Head'])
+      const rows = within(teamCard()).getAllByTestId('team-member')
+      expect(within(rows[0]).getByRole('img', { name: 'Online' })).toBeInTheDocument()
+      expect(within(rows[1]).queryByRole('img', { name: 'Online' })).toBeNull()
+    })
+
+    it('shows five of seven, opens all with View all, and folds back with Show less', async () => {
+      setup('head_auditor', { users: BIG_TEAM, onlineUserIds: ['h1', 't6'] })
+      mount()
+      expect(teamNames()).toEqual(['Hana Head', 'Member 6', 'Member 1', 'Member 2', 'Member 3'])
+      await userEvent.click(within(teamCard()).getByRole('button', { name: 'View all (7)' }))
+      expect(teamNames()).toHaveLength(7)
+      await userEvent.click(within(teamCard()).getByRole('button', { name: 'Show less' }))
+      expect(teamNames()).toHaveLength(5)
+    })
+
+    it('has no button when the team has five or fewer people', () => {
+      setup('head_auditor', { users: [USERS[0], ...[1, 2, 3, 4].map(member)] })
+      mount()
+      expect(teamNames()).toHaveLength(5)
+      expect(within(teamCard()).queryByRole('button')).toBeNull()
+    })
+
+    it('says no one else is online only when you are the only one', () => {
+      setup('head_auditor', { onlineUserIds: ['h1'] })
+      const { unmount } = mount()
+      expect(within(teamCard()).getByText('No one else online')).toBeInTheDocument()
+      unmount()
+      setup('head_auditor', { onlineUserIds: ['h1', 'a1'] })
+      mount()
+      expect(within(teamCard()).queryByText('No one else online')).toBeNull()
+    })
+
+    it('keeps the active audit badges next to the right people', () => {
+      setup('head_auditor', { onlineUserIds: ['a1'] })
+      mount()
+      const rows = within(teamCard()).getAllByTestId('team-member')
+      expect(within(rows[0]).getByText('4 active')).toBeInTheDocument()
+      expect(within(rows[0]).getByText('Andy Auditor')).toBeInTheDocument()
+    })
   })
 })
