@@ -33,8 +33,7 @@ function world({ project = {}, work = {}, tellFails = false }: World = {}) {
     if (tellFails) throw new Error('mail down')
     told.push({ userId, title, count, sentAt })
   })
-  const names = async (ids: readonly string[]) => new Map(ids.map((id) => [id, id === ALI ? 'Ali' : id === BEN ? 'Ben' : id]))
-  const sendBack = createSendBack({ rows, work: store, project: gate, names, tell, now: () => new Date(NOW) })
+  const sendBack = createSendBack({ rows, work: store, project: gate, tell, now: () => new Date(NOW) })
   return { rows, gate, store, told, sendBack }
 }
 
@@ -168,21 +167,31 @@ describe('what is refused', () => {
     await refused(sendBack.send(P, HEAD, [{ itemId: Q2, note: 'a' }]), 400, /Nobody has answered/)
   })
 
-  it('refuses, in a split audit, a question whose auditor has not submitted their part, and names them', async () => {
-    const { sendBack, rows } = world({ project: { submissionStatus: 'not_submitted' }, work: { submittedBy: [ALI] } })
-    await refused(sendBack.send(P, HEAD, [{ itemId: Q3, note: 'a' }]), 409, /Ben hasn't submitted their part yet/)
-    expect(rows.all).toHaveLength(0)
-  })
+})
 
-  it('takes a submitted part of a split audit that is not in review yet', async () => {
-    const { sendBack, gate } = world({ project: { submissionStatus: 'not_submitted' }, work: { submittedBy: [ALI] } })
-    await expect(sendBack.send(P, HEAD, [{ itemId: Q1, note: 'a' }])).resolves.toMatchObject({ sentTo: [ALI] })
+describe('a note before the auditor submits', () => {
+  it('saves and tells an auditor who has not submitted yet, without opening anything', async () => {
+    const { sendBack, rows, store, gate, told } = world({ project: { submissionStatus: 'not_submitted' }, work: { submittedBy: [ALI] } })
+    await expect(sendBack.send(P, HEAD, [{ itemId: Q3, note: 'Look at the settings page' }])).resolves.toEqual({ sentTo: [BEN], count: 1 })
+    expect(rows.all.map((r) => [r.userId, r.note])).toEqual([[BEN, 'Look at the settings page']])
+    expect(store.reopenedParts).toEqual([])
     expect(gate.state!.submissionStatus).toBe('not_submitted')
+    expect(told.map((t) => t.userId)).toEqual([BEN])
   })
 
-  it('refuses an audit where everyone answers everything that is not in review', async () => {
-    const { sendBack } = world({ project: { submissionStatus: 'not_submitted' }, work: { divided: false, assignments: [], submittedBy: [] } })
-    await refused(sendBack.send(P, HEAD, [{ itemId: Q1, note: 'a' }]), 409, /only while it is in review/)
+  it('opens only the part of the auditor who submitted, when one has and one is still working', async () => {
+    const { sendBack, store, told } = world({ project: { submissionStatus: 'not_submitted' }, work: { submittedBy: [ALI] } })
+    await sendBack.send(P, HEAD, [{ itemId: Q1, note: 'for Ali' }, { itemId: Q3, note: 'for Ben' }])
+    expect(store.reopenedParts).toEqual([ALI])
+    expect(told.map((t) => t.userId)).toEqual([ALI, BEN])
+  })
+
+  it('saves and tells in an audit where everyone answers everything that is not in review, leaving its status alone', async () => {
+    const { sendBack, rows, gate } = world({ project: { submissionStatus: 'not_submitted' }, work: { divided: false, assignments: [], submittedBy: [] } })
+    await expect(sendBack.send(P, HEAD, [{ itemId: Q1, note: 'a' }])).resolves.toMatchObject({ sentTo: [ALI] })
+    expect(rows.all).toHaveLength(1)
+    expect(gate.state!.submissionStatus).toBe('not_submitted')
+    expect(gate.reopened).toBe(0)
   })
 })
 

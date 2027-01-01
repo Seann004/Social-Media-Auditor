@@ -5,6 +5,7 @@ import { CORE_ITEMS, GUIDELINE, SECOND_AUDITOR, SEEDED_PROJECT, installCoreStub,
 import { AUDITOR, HEAD } from './stubApi'
 
 interface Assignment { itemId: string; userId: string }
+interface SendBack { id: string; projectId: string; itemId: string; userId: string; sentBy: string; note: string; sentAt: string; answeredAt: string | null }
 interface WorkState { divided: boolean; revision: number; assignments: Assignment[]; off: string[]; submittedBy: string[] }
 
 const PROJECT = SEEDED_PROJECT.id
@@ -21,6 +22,7 @@ const NO_EFFECTS = { stopCounting: [], countAgain: [], reopen: [], lookAgain: []
 
 export interface WorkStub extends CoreStub {
   work(): WorkState
+  sendBacks(): SendBack[]
 }
 
 /** One project, in progress, with two auditors. Undivided until the head auditor saves. */
@@ -30,6 +32,7 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
   project().memberIds.push(SECOND_AUDITOR.userId)
   let work: WorkState = { divided: false, revision: 0, assignments: [], off: [], submittedBy: [] }
 
+  let sendBacks: SendBack[] = []
   let finalAnswers: { itemId: string; resolvedBy: string; resolvedStatus: string; notes: string; resolvedAt: string; lookAgain: boolean }[] = []
 
   const isOn = (id: string) => !work.off.includes(id)
@@ -64,6 +67,7 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
   const submit = (route: Route, userId: string) => {
     if (answersOf(userId).length < itemsOf(userId).length) return json(route, { error: 'Answer every item of your part first.' }, 409)
     work = { ...work, submittedBy: [...work.submittedBy, userId] }
+    sendBacks = sendBacks.map((r) => (r.userId === userId && r.answeredAt === null ? { ...r, answeredAt: '2027-01-02T12:00:00.000Z' } : r))
     const movedToReview = waitingFor().length === 0 && unassigned().length === 0
     if (movedToReview) Object.assign(project(), { submissionStatus: 'pending_review', projectStatus: 'under_review' })
     return json(route, { success: true, movedToReview, waitingFor: waitingFor(), unassigned: unassigned().length })
@@ -79,6 +83,20 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
     const { status, notes } = route.request().postDataJSON() as { status: string; notes: string }
     finalAnswers = [...finalAnswers.filter((f) => f.itemId !== id), { itemId: id, resolvedBy: HEAD.userId, resolvedStatus: status, notes, resolvedAt: '2027-01-02T10:00:00.000Z', lookAgain: false }]
     return json(route, { success: true })
+  }
+  // Mirrors backend/src/features/sendBack/sendBack.ts: to whoever holds or answered it; only a submitted part opens again.
+  const sendBack = (route: Route) => {
+    const { items } = route.request().postDataJSON() as { items: { itemId: string; note: string }[] }
+    const answered = core.answers(PROJECT)
+    const people = (id: string) => (work.divided ? work.assignments.filter((a) => a.itemId === id).map((a) => a.userId) : [...new Set(answered.filter((a) => a.itemId === id).map((a) => a.userId))])
+    const rows = items.flatMap(({ itemId: id, note }) => people(id).map((userId) => ({
+      id: `sb-${sendBacks.length}-${id}-${userId}`, projectId: PROJECT, itemId: id, userId, sentBy: HEAD.userId, note, sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null,
+    })))
+    const sentTo = [...new Set(rows.map((r) => r.userId))]
+    sendBacks = [...sendBacks.filter((r) => r.answeredAt !== null || !rows.some((n) => n.itemId === r.itemId && n.userId === r.userId)), ...rows]
+    work = { ...work, submittedBy: work.submittedBy.filter((u) => !sentTo.includes(u)) }
+    if (project().submissionStatus === 'pending_review') Object.assign(project(), { submissionStatus: 'rejected', projectStatus: 'in_progress', submissionRemarks: '' })
+    return json(route, { success: true, sentTo, count: items.length })
   }
   const saveWork = (route: Route) => {
     const change = route.request().postDataJSON() as { revision: number; assignments: Assignment[]; off: string[]; on: string[] }
@@ -108,6 +126,8 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
     if (switched && request.method() === 'PUT' && isHead) return switchItem(route, switched[1])
     switch (`${request.method()} ${rest}`) {
       case 'GET /resolutions': return json(route, finalAnswers)
+      case 'GET /send-backs': return json(route, { sendBacks: sendBacks.filter((r) => isHead || r.userId === userId) })
+      case 'POST /send-back': return isHead ? sendBack(route) : json(route, { error: 'Only the head auditor can send questions back.' }, 403)
       case 'GET /work': return json(route, isHead ? headView() : auditorView(userId))
       case 'POST /work/preview': return json(route, NO_EFFECTS)
       case 'PUT /work': return saveWork(route)
@@ -127,5 +147,5 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
       default: return route.fallback()
     }
   })
-  return Object.assign(core, { work: () => work })
+  return Object.assign(core, { work: () => work, sendBacks: () => sendBacks })
 }

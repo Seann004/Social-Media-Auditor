@@ -13,8 +13,6 @@ export interface SendBackDeps {
   rows: SendBackRepository
   work: Pick<WorkRepository, 'load' | 'items' | 'answers' | 'reopenParts'>
   project: ProjectGate
-  /** Display names by user, for the messages that name an auditor. */
-  names: (userIds: readonly string[]) => Promise<ReadonlyMap<string, string>>
   /** Tells one auditor how many questions came back to them. May throw: the send-back stands anyway. */
   tell: (projectId: string, userId: string, projectTitle: string, count: number, sentAt: string) => Promise<void>
   now?: () => Date
@@ -65,18 +63,6 @@ async function recipientsOf(deps: SendBackDeps, projectId: string, work: StoredW
   return out
 }
 
-async function checkOpenToSendBack(deps: SendBackDeps, work: StoredWork | null, status: string, people: readonly string[]): Promise<void> {
-  if (work?.divided !== true) {
-    if (status !== IN_REVIEW) throw new SendBackError("This audit isn't in review yet. Questions can be sent back only while it is in review.", 409)
-    return
-  }
-  const notIn = people.filter((userId) => !work.submittedBy.includes(userId))
-  if (notIn.length === 0) return
-  const names = await deps.names(notIn)
-  const who = notIn.map((userId) => names.get(userId) ?? 'An auditor').join(', ')
-  throw new SendBackError(`${who} hasn't submitted their part yet, so they can still change it themselves.`, 409)
-}
-
 export function createSendBack(deps: SendBackDeps): SendBack {
   const now = deps.now ?? (() => new Date())
 
@@ -94,12 +80,13 @@ export function createSendBack(deps: SendBackDeps): SendBack {
       const work = await deps.work.load(projectId)
       const recipients = await recipientsOf(deps, projectId, work, clean.map((r) => r.itemId))
       const people = [...new Set([...recipients.values()].flat())]
-      await checkOpenToSendBack(deps, work, info.submissionStatus, people)
 
       const sentAt = now().toISOString()
       const rows: NewSendBack[] = clean.flatMap(({ itemId, note }) => recipients.get(itemId)!.map((userId) => ({ projectId, itemId, userId, sentBy, note, sentAt })))
       await deps.rows.saveOpen(rows)
-      if (work?.divided === true) await deps.work.reopenParts(projectId, people)
+      // An auditor still working keeps their part open: only a submitted part opens again.
+      const submitted = work?.divided === true ? people.filter((userId) => work.submittedBy.includes(userId)) : []
+      if (submitted.length > 0) await deps.work.reopenParts(projectId, submitted)
       if (info.submissionStatus === IN_REVIEW) await deps.project.reopen(projectId)
 
       for (const userId of people) {

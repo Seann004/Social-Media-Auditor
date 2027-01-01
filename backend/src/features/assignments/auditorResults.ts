@@ -16,7 +16,7 @@ export interface AuditorSummary {
   nonCompliant: number
   notApplicable: number
   flagged: number
-  /** Null without an answer to score. */
+  /** Null without an answer to score, and until they submit. */
   score: number | null
   /** How far they agree with the others on the items they share. Null without such items. */
   kappa: number | null
@@ -70,11 +70,14 @@ export function auditorSummaries({ work, submissionStatus, items, rows, members,
   const assignedTo = (userId: string): number => (isDivided ? work.assignments.filter((a) => a.userId === userId && on.has(a.itemId)).length : on.size)
   const isIn = (userId: string): boolean => SUBMITTED.includes(submissionStatus) || (isDivided && work.submittedBy.includes(userId))
 
+  // The head auditor sees answers as they are saved; only submitted ones count in a score or an agreement.
+  const submitted = counted.filter((r) => isIn(r.userId))
   const current = members.map((userId): AuditorSummary => {
     const figures = figuresOf(counted.filter((r) => r.userId === userId))
     const assigned = assignedTo(userId)
     const status = assigned > 0 && isIn(userId) ? 'submitted' : figures.done > 0 ? 'in_progress' : 'not_started'
-    return { userId, name: nameOf(userId), onProject: true, assigned, ...figures, ...agreementOf(userId, counted), status }
+    if (status !== 'submitted') return { userId, name: nameOf(userId), onProject: true, assigned, ...figures, score: null, kappa: null, sharedItems: 0, status }
+    return { userId, name: nameOf(userId), onProject: true, assigned, ...figures, ...agreementOf(userId, submitted), status }
   })
   const here = new Set(members)
   const gone = [...new Set(people.map((r) => r.userId))].filter((userId) => !here.has(userId))

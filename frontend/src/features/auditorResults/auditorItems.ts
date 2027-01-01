@@ -3,8 +3,8 @@ import type { AuditResponse, ChecklistItem, ChecklistItemStatus } from '../../ty
 import type { Assignment } from '../assignments/types'
 import type { AuditorSummary } from './types'
 
-/** An auditor's results show once they submitted. Someone who was removed submits nothing any more. */
-export const hasResults = (auditor: AuditorSummary): boolean => auditor.status === 'submitted' || !auditor.onProject
+/** Their answers show as they save them, marked in progress until they submit. Someone who was removed submits nothing any more. */
+export const inProgress = (auditor: AuditorSummary): boolean => auditor.onProject && auditor.status !== 'submitted'
 
 export interface AuditorItem {
   item: ChecklistItem

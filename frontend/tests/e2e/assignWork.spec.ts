@@ -74,7 +74,7 @@ for (const width of [390, 768, 1280]) {
     await expect(page.getByRole('article')).toHaveCount(2)
     await page.getByRole('button', { name: 'All auditors' }).click()
     await page.getByRole('button', { name: SECOND_AUDITOR.userName }).click()
-    await expect(page.getByText(`${SECOND_AUDITOR.userName} has not submitted for review yet.`)).toBeVisible()
+    await expect(page.getByText(`In progress: ${SECOND_AUDITOR.userName} hasn't submitted yet. These answers can still change.`)).toBeVisible()
     await expectNoSidewaysScroll(page)
 
     await openAs(page, SECOND_AUDITOR)

@@ -77,6 +77,10 @@ import PartStatus from '../../assignments/components/PartStatus'
 import WaitingFor from '../../assignments/components/WaitingFor'
 import SendBackChoice from '../../assignments/components/SendBackChoice'
 import ResultsTab from '../../auditorResults/components/ResultsTab'
+import { useSendBacks } from '../../sendBack/useSendBacks'
+import { questionText } from '../../sendBack/format'
+import SentBackBanner from '../../sendBack/components/SentBackBanner'
+import SentBackNote from '../../sendBack/components/SentBackNote'
 
 const SEVERITY_OPTIONS: { value: Severity; label: string }[] = [
   { value: 'critical', label: 'Critical' },
@@ -183,6 +187,7 @@ function AuditPageContent() {
     [project?.auditorIds, users],
   )
   const assignments = useAssignments(isAuditor || isHeadAuditor ? id : undefined, auditorIds)
+  const sentBacks = useSendBacks(isAuditor || isHeadAuditor ? id : undefined)
   const { work } = assignments
   const headWork = isHeadAuditor && isHeadWork(work) ? work : null
   const isApproved = project?.submissionStatus === 'approved'
@@ -1148,6 +1153,7 @@ helpText: newItemHelp.trim() || undefined,
     setSubmitError(null)
     try {
       await submitForReview(id!)
+      void sentBacks.reload()
       await assignments.refresh()
     } catch (err) {
       setSubmitError(unwrapApiError(err))
@@ -1339,6 +1345,7 @@ helpText: newItemHelp.trim() || undefined,
             </div>
           </div>
         </div>
+        {isAuditor && isOpen && <p className="mt-2 text-xs text-slate-500">Your head auditor can see your answers as you save them.</p>}
 
         {submitError && (
           <p role="alert" className="flex items-center gap-1.5 text-xs text-rose-600 mt-2">
@@ -1592,12 +1599,17 @@ helpText: newItemHelp.trim() || undefined,
             {project.submissionRemarks && <p className="text-xs text-emerald-700 mt-0.5">{project.submissionRemarks}</p>}</div>
         </div>
       )}
-      {project.submissionStatus === 'rejected' && (
+      {project.submissionStatus === 'rejected' && (project.submissionRemarks || sentBacks.open.length === 0) && (
         <div className="bg-rose-50 border-b border-rose-200 px-6 md:px-8 py-3 flex items-center gap-3">
           <XCircle size={16} className="text-rose-600 shrink-0" weight="fill" />
           <div><span className="text-sm font-semibold text-rose-800">Submission Rejected</span>
             {project.submissionRemarks && <p className="text-xs text-rose-700 mt-0.5">{project.submissionRemarks}</p>}</div>
         </div>
+      )}
+      {project.submissionStatus !== 'approved' && (
+        <SentBackBanner rows={sentBacks.open} forHead={isHeadAuditor}
+          textOf={(itemId) => questionText(checklistItems, itemId)}
+          onGoTo={(itemId) => { const found = checklistItems.find((i) => i.id === itemId); if (found) goToItem(found) }} />
       )}
 
       <AnimatePresence>
@@ -1726,7 +1738,7 @@ helpText: newItemHelp.trim() || undefined,
         <ResultsTab projectId={project.id} items={checklistItems} answers={allResponses} finalAnswers={resolutions} divided={headWork.divided}
           assignments={headWork.assignments} guidelines={projectGuidelines} onViewPicture={setLightbox}
           groupStatusOf={(itemId) => responses[`${id}__${itemId}`]?.status} decisionOf={(itemId) => aiEvidence.decisionsByItem.get(itemId)}
-          isApproved={isApproved} onResolve={saveFinalAnswer} />
+          isApproved={isApproved} onResolve={saveFinalAnswer} onSent={() => void sentBacks.reload()} />
       )}
 
       {isHeadAuditor && activeTab === 'guidelines' && (
@@ -2256,6 +2268,7 @@ helpText: newItemHelp.trim() || undefined,
                                     })}
                                   </div>
                                 )}
+                                {!isHeadAuditor && <SentBackNote rows={sentBacks.open.filter((r) => r.itemId === ci.id)} />}
                                 {resolution && (
                                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                     <p className="inline-flex items-center gap-1 text-2xs text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-md">

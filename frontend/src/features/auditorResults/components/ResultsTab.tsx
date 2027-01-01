@@ -11,6 +11,11 @@ import { useAuditorResults } from '../useAuditorResults'
 import AuditorDetail from './AuditorDetail'
 import AuditorTable from './AuditorTable'
 import FinalAnswers from './FinalAnswers'
+import SendBackBar from '../../sendBack/components/SendBackBar'
+import { questionText } from '../../sendBack/format'
+import SentBackList from '../../sendBack/components/SentBackList'
+import { useSendBackMarks } from '../../sendBack/useSendBackMarks'
+import { useSendBacks } from '../../sendBack/useSendBacks'
 
 interface Props {
   projectId: string
@@ -29,10 +34,12 @@ interface Props {
   isApproved: boolean
   onResolve: (itemId: string, status: ChecklistItemStatus, note: string) => Promise<void>
   onViewPicture: (picture: Picture) => void
+  /** After questions were sent back, so the rest of the page can show them. */
+  onSent?: () => void
 }
 
 /** What each auditor did, once they submitted it, and the final answers. For the head auditor. */
-export default function ResultsTab({ projectId, items, answers, finalAnswers, divided, assignments, guidelines, groupStatusOf, decisionOf, isApproved, onResolve, onViewPicture }: Props) {
+export default function ResultsTab({ projectId, items, answers, finalAnswers, divided, assignments, guidelines, groupStatusOf, decisionOf, isApproved, onResolve, onViewPicture, onSent }: Props) {
   const { results, error, reload } = useAuditorResults(projectId)
   const [openId, setOpenId] = useState<string | null>(null)
   const project = useMemo(() => ({ projectId, items, answers, divided, assignments }), [projectId, items, answers, divided, assignments])
@@ -44,17 +51,22 @@ export default function ResultsTab({ projectId, items, answers, finalAnswers, di
   const isSubmitted = (userId: string): boolean => auditors.some((a) => a.userId === userId && a.status === 'submitted')
   const nameOf = (userId: string): string => auditors.find((a) => a.userId === userId)?.name ?? 'Another auditor'
   const settle = itemsToSettle({ projectId, items, answers, finalAnswers, groupStatusOf, isSubmitted, divided })
+  const sentBacks = useSendBacks(projectId)
+  const marks = useSendBackMarks(projectId, () => { onSent?.(); return Promise.all([sentBacks.reload(), reload()]) })
+  const sentBackOf = (userId: string): number => sentBacks.open.filter((r) => r.userId === userId).length
+  const textOf = (itemId: string): string => questionText(items, itemId)
 
   return (
     <div>
       <div className="px-4 md:px-8 py-6 md:py-8 w-full max-w-6xl">
         {opened ? (
           <AuditorDetail key={opened.userId} project={project} auditor={opened} guidelines={guidelines} finalAnswerOf={(itemId) => finalAnswers[`${projectId}__${itemId}`]}
-            decisionOf={decisionOf} isSubmitted={isSubmitted} nameOf={nameOf} onBack={() => setOpenId(null)} onViewPicture={onViewPicture} />
+            decisionOf={decisionOf} isSubmitted={isSubmitted} nameOf={nameOf} onBack={() => setOpenId(null)} onViewPicture={onViewPicture}
+            sendBack={isApproved ? undefined : marks.forForm} />
         ) : (
           <>
             <h2 className="text-base font-semibold text-slate-800 mb-1">Results</h2>
-            <p className="text-sm text-slate-500 mb-5 max-w-2xl">What each auditor submitted for review. Open an auditor to read their answers, findings and pictures.</p>
+            <p className="text-sm text-slate-500 mb-5 max-w-2xl">Each auditor's answers, as they save them. Open an auditor to read their answers, findings and pictures.</p>
             {error && (
               <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-rose-600">
                 <WarningCircle size={16} weight="fill" className="shrink-0" /> {error}
@@ -65,8 +77,9 @@ export default function ResultsTab({ projectId, items, answers, finalAnswers, di
             {results && current.length === 0 && (
               <p className="py-10 px-6 text-center text-sm text-slate-500 bg-white border border-dashed border-slate-200 rounded-xl">No auditors on this project yet</p>
             )}
-            {current.length > 0 && <div className="mb-8"><AuditorTable auditors={current} onOpen={setOpenId} /></div>}
-            {results && <FinalAnswers open={settle.open} settled={settle.settled} isApproved={isApproved} nameOf={nameOf} onResolve={onResolve} />}
+            {current.length > 0 && <div className="mb-8"><AuditorTable auditors={current} onOpen={setOpenId} sentBackOf={sentBackOf} /></div>}
+            {results && <FinalAnswers open={settle.open} settled={settle.settled} isApproved={isApproved} nameOf={nameOf} onResolve={onResolve} sendBack={marks.forForm} />}
+            {results && <SentBackList rows={sentBacks.rows} textOf={textOf} nameOf={nameOf} />}
             {filled > 0 && (
               <p className="mt-3 text-sm text-slate-500">{filled} {filled === 1 ? 'answer was' : 'answers were'} filled in by the AI earlier, and {filled === 1 ? 'is' : 'are'} not counted as any auditor's.</p>
             )}
@@ -78,6 +91,7 @@ export default function ResultsTab({ projectId, items, answers, finalAnswers, di
             )}
           </>
         )}
+        {!isApproved && <SendBackBar count={marks.marks.size} sending={marks.sending} error={marks.error} onSend={() => void marks.send()} onClear={marks.clear} />}
       </div>
     </div>
   )

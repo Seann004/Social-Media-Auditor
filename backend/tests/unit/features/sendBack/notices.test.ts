@@ -9,7 +9,7 @@ describe('the notice that questions came back', () => {
       guidelineId: null,
       kind: 'questions_sent_back',
       title: 'The head auditor sent back 1 question in TEST audit',
-      body: 'Open the audit to read the note on each one, change your answers if needed, and submit again.',
+      body: "Open the audit to read the note on each one, change your answer if needed, and submit when you're done.",
       link: `/projects/${P}`,
       eventKey: `questions_sent_back:${P}:ali:2027-01-02T10:00:00.000Z`,
     })

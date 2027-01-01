@@ -1,7 +1,6 @@
 /** Sending questions back to auditors, and telling an auditor the final answer of a question they flagged. */
 import type { Router } from 'express'
 import { supabase } from '../../config/supabase.js'
-import { fetchUserNames } from '../../services/dbService.js'
 import { workRepository } from '../assignments/supabaseRepository.js'
 import { appUrlOf } from '../notifications/appUrl.js'
 import { createBrevoMailer } from '../notifications/email.js'
@@ -37,7 +36,6 @@ export function createSendBackModule(env: Record<string, string | undefined>): S
     rows: sendBackRepository,
     work: workRepository,
     project: projectGate,
-    names: fetchUserNames,
     tell: async (projectId, userId, title, count, sentAt) => {
       const found = await people.listPeople([userId])
       if (found.length === 0) throw new Error('the auditor was not found')
