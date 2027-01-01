@@ -65,11 +65,10 @@ async function installExtraRoutes(page: Page, core: CoreStub, options: ExtraOpti
   const listRow = (): Json[] => {
     const state = core.project(projectId)
     if (!state || deletedProjects.has(projectId)) return []
-    const { scope: _scope, ...rest } = state
     return [{
-      ...rest,
-      projectNotes: options.notes ?? rest.projectNotes,
-      guidelineIds: rest.guidelineIds.map((g) => `${projectId}-${g}`),
+      ...state,
+      projectNotes: options.notes ?? state.projectNotes,
+      guidelineIds: state.guidelineIds.map((g) => `${projectId}-${g}`),
     }]
   }
 

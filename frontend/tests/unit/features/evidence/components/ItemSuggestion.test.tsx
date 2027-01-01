@@ -8,11 +8,8 @@ import ItemSuggestion from '../../../../../src/features/evidence/components/Item
 const flow: ResponseFlow = {
   canDecide: true,
   handleClick: vi.fn(),
-  accept: vi.fn(),
-  openOverride: vi.fn(),
   isBusy: () => false,
   errorFor: () => null,
-  dialogProps: null,
 }
 
 const POLICY: ItemKindView = { kind: 'neither', reason: 'A company policy, not a screen or code.' }

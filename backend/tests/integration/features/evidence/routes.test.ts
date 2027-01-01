@@ -353,7 +353,7 @@ describe('FR-024: the answer and score stay the same until the Auditor decides',
   it('writes the Auditor\'s own result, not the AI one, when the Auditor overrides it', async () => {
     const { world, seeded } = await setup()
     const res = await request(world.app).post(`/api/suggestions/${seeded.suggestionId}/decision`).set(world.auth(USERS.auditor))
-      .send({ decision: 'overridden', origin: 'card', finalResult: 'non_compliant', overrideReason: 'The setting is off for teens.' })
+      .send({ decision: 'overridden', origin: 'answer_button', finalResult: 'non_compliant' })
     expect(res.status).toBe(200)
     expect(world.audit.applied).toEqual([expect.objectContaining({ itemId: 'item-1', result: 'non_compliant' })])
   })

@@ -1,7 +1,6 @@
 import type { ChecklistItemStatus } from '../../../types'
-import { filledText, hasAnswer, provenance, toAnswerStatus } from '../state'
+import { filledText, hasAnswer, provenance, RESULT_LABEL, toAnswerStatus } from '../state'
 import type { DecisionView, SuggestedResult } from '../types'
-import { RESULT_LABEL } from './OverrideDialog'
 
 interface Props {
   decision: DecisionView | null

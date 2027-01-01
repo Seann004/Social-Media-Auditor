@@ -333,19 +333,6 @@ app.post('/api/projects/:id/guidelines', requireAuth, requireRole('head_auditor'
   }
 })
 
-app.post('/api/projects/:id/scope', requireAuth, requireRole('head_auditor'), requireProjectAccess('id'), async (req, res) => {
-  try {
-    const { features } = req.body
-    if (!Array.isArray(features) || !features.every((f) => typeof f === 'string')) {
-      return res.status(400).json({ error: 'features must be an array of strings.' })
-    }
-    await db.syncProjectScope(req.params.id, features)
-    res.json({ success: true })
-  } catch (error) {
-    sendError(res, error)
-  }
-})
-
 const EVIDENCE_SOURCES = new Set(['product', 'documents'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 

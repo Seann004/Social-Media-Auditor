@@ -166,7 +166,6 @@ export async function fetchProjectDetails(projectId: string) {
     project: DbProject
     members: { userId: string; userName: string; role: string }[] | null
     guidelines: { guidelineId: string; guidelineName: string; shortName: string; version: string }[] | null
-    scope: string[] | null
   }>(`/projects/${projectId}`)
 }
 
@@ -287,13 +286,6 @@ export async function syncProjectGuidelines(projectId: string, guidelineIds: str
   await request(`/projects/${projectId}/guidelines`, {
     method: 'POST',
     body: JSON.stringify({ guidelineIds }),
-  })
-}
-
-export async function syncProjectScope(projectId: string, features: string[]): Promise<void> {
-  await request(`/projects/${projectId}/scope`, {
-    method: 'POST',
-    body: JSON.stringify({ features }),
   })
 }
 

@@ -13,7 +13,6 @@ vi.mock('../../../src/lib/db', async (orig) => ({
   syncProjectGuidelines: vi.fn(),
   updateProject: vi.fn(),
   deleteProject: vi.fn(),
-  syncProjectScope: vi.fn(),
   addProjectMember: vi.fn(),
   removeProjectMember: vi.fn(),
   updateChecklistItem: vi.fn(),
@@ -41,7 +40,7 @@ const m = <T extends (...args: never[]) => unknown>(fn: T) => vi.mocked(fn)
 
 const project = (over: Partial<AuditProject> = {}): AuditProject => ({
   id: 'p1', name: 'P', platform: 'TikTok', guidelineIds: ['g1'], status: 'in_progress', submissionStatus: 'not_submitted',
-  headAuditorId: 'u1', auditorIds: ['u1', 'u2'], createdAt: '2026-01-01', updatedAt: '2026-01-01', scope: [], ...over,
+  headAuditorId: 'u1', auditorIds: ['u1', 'u2'], createdAt: '2026-01-01', updatedAt: '2026-01-01', ...over,
 })
 const item = (id: string, over: Partial<ChecklistItem> = {}): ChecklistItem => ({ id, guidelineId: 'g1', category: 'Cat', text: id, severity: 'major', ...over })
 const resp = (itemId: string, status: AuditResponse['status'], over: Partial<AuditResponse> = {}): AuditResponse => ({
@@ -249,14 +248,12 @@ describe('project actions', () => {
     expect(useStore.getState().projects).toEqual([])
   })
 
-  it('syncProjectGuidelines and syncProjectScope update that project only', async () => {
+  it('syncProjectGuidelines updates that project only', async () => {
     useStore.setState({ projects: [project(), project({ id: 'p2' })] })
     await useStore.getState().syncProjectGuidelines('p1', ['g2'])
-    await useStore.getState().syncProjectScope('p1', ['Chat'])
     expect(db.syncProjectGuidelines).toHaveBeenCalledWith('p1', ['g2'])
-    expect(db.syncProjectScope).toHaveBeenCalledWith('p1', ['Chat'])
-    expect(useStore.getState().projects[0]).toMatchObject({ guidelineIds: ['g2'], scope: ['Chat'] })
-    expect(useStore.getState().projects[1]).toMatchObject({ guidelineIds: ['g1'], scope: [] })
+    expect(useStore.getState().projects[0]).toMatchObject({ guidelineIds: ['g2'] })
+    expect(useStore.getState().projects[1]).toMatchObject({ guidelineIds: ['g1'] })
   })
 
   it('addAuditorToProject adds a member once', async () => {

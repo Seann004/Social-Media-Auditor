@@ -49,11 +49,11 @@ import ItemSuggestion from '../../evidence/components/ItemSuggestion'
 import { useItemKinds } from '../../evidence/useItemKinds'
 import { useItemPlaces } from '../../evidence/useItemPlaces'
 import SimilarItemsNotice from '../components/SimilarItemsNotice'
-import OverrideDialog from '../../evidence/components/OverrideDialog'
 import FlaggedFilterToggle from '../../evidence/components/FlaggedFilterToggle'
 import AiFilledToggle from '../../evidence/components/AiFilledToggle'
 import ProvenanceBadge from '../../evidence/components/ProvenanceBadge'
 import { categoryKey, flaggedCountsByCategory, isFilledByAi, isFlagged } from '../../evidence/state'
+import type { SuggestionView } from '../../evidence/types'
 import { pageUpdateAfterDecision } from '../../evidence/decidedAnswer'
 import type { AppliedAnswer } from '../../evidence/types'
 import { useResponseFlow } from '../../evidence/useResponseFlow'
@@ -99,6 +99,8 @@ const AUDITOR_RESPONSE_OPTIONS: {
     active: 'bg-slate-500 text-white ring-slate-500',
     inactive: 'bg-white text-slate-500 ring-slate-200 hover:ring-slate-400 hover:text-slate-600' },
 ]
+
+const NO_SUGGESTIONS: ReadonlyMap<string, SuggestionView> = new Map()
 
 const STATUS_LABELS: Record<ChecklistItemStatus, string> = {
   not_started: 'Not started',
@@ -149,13 +151,13 @@ function AuditPageContent() {
     submitForReview, reviewSubmission,
     addAuditorToProject, removeAuditorFromProject,
     updateChecklistItem, deleteChecklistItem,
-    syncProjectGuidelines, syncProjectScope,
+    syncProjectGuidelines,
     updateProject, deleteProject,
     addChecklistItem, toggleProjectChecklistCategory,
   } = useStore()
   const navigate = useNavigate()
 
-  const { checklistItems, scope: loadedScope, loading, error: loadError, reload: reloadData } = useProjectData(id)
+  const { checklistItems, loading, error: loadError, reload: reloadData } = useProjectData(id)
   const storeLoading = useStore((s) => s.loading)
   const responses = useStore((s) => s.responses)
   const allResponses = useStore((s) => s.allResponses)
@@ -298,7 +300,7 @@ function AuditPageContent() {
     }
   }, [categories, selectedCategory])
 
-  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'results' | 'guidelines' | 'scope'>('checklist')
+  const [activeTab, setActiveTab] = useState<'checklist' | 'assign' | 'results' | 'guidelines'>('checklist')
   const [showAddItemModal, setShowAddItemModal] = useState(false)
   const [newItemText, setNewItemText] = useState('')
   const [newItemSeverity, setNewItemSeverity] = useState<Severity>('minor')
@@ -310,7 +312,6 @@ function AuditPageContent() {
   const [itemActionError, setItemActionError] = useState<string | null>(null)
   const [itemActionPending, setItemActionPending] = useState(false)
   const [manageAuditorsError, setManageAuditorsError] = useState<string | null>(null)
-  const [scopeError, setScopeError] = useState<string | null>(null)
 
   function unwrapApiError(err: unknown): string {
     const msg = err instanceof Error ? err.message : String(err)
@@ -424,21 +425,6 @@ function AuditPageContent() {
   const [saveGuidelinesError, setSaveGuidelinesError] = useState<string | null>(null)
   const [showManageGuidelines, setShowManageGuidelines] = useState(false)
 
-  const [scopeInput, setScopeInput] = useState('')
-  const [scopeFeatures, setScopeFeatures] = useState<string[]>(loadedScope ?? [])
-
-  // Seed from the project details the page loaded itself, not from the project list:
-  // when the page is opened by its address the list arrives later and carries no scope.
-  useEffect(() => {
-    if (loadedScope) {
-      setScopeFeatures(loadedScope)
-    }
-  }, [loadedScope])
-  const [savingScope, setSavingScope] = useState(false)
-
-
-
-
   const guidelineItems = useMemo(
     () => activeGuidelineTab
       ? checklistItems.filter((ci) => ci.guidelineId === activeGuidelineTab)
@@ -456,12 +442,14 @@ function AuditPageContent() {
     [checklistItems, responses, resolutions, id],
   )
   const [aiFilter, setAiFilter] = useState<'flagged' | 'filled' | null>(null)
+  // The AI's results are for the auditors, who answer with them: the head auditor's checklist leaves them out.
+  const shownSuggestions = isHeadAuditor ? NO_SUGGESTIONS : aiEvidence.suggestionsByItem
   const flaggedByAiCounts = useMemo(
-    () => flaggedCountsByCategory(aiEvidence.suggestionsByItem.values(), checklistItems),
-    [aiEvidence.suggestionsByItem, checklistItems],
+    () => flaggedCountsByCategory(shownSuggestions.values(), checklistItems),
+    [shownSuggestions, checklistItems],
   )
   const flaggedByAiIn = (guidelineId: string, category: string) => flaggedByAiCounts.get(categoryKey(guidelineId, category)) ?? 0
-  const hasSuggestions = aiEvidence.suggestionsByItem.size > 0
+  const hasSuggestions = shownSuggestions.size > 0
   // The AI-review filter only narrows what is listed; scores, progress and Submit do not use it
   const filteringByAi = aiFilter === 'flagged' && hasSuggestions
   /** The day the AI filled the item's answer in; null once somebody kept, changed or resolved it. */
@@ -701,7 +689,7 @@ function AuditPageContent() {
     }
   }
 
-  // Accept / override of AI suggestions (card and answer buttons). Only an auditor decides, and not on a locked audit.
+  // The answer buttons decide on an AI suggestion: its own answer brings its reason and pictures, any other takes them out. Only an auditor decides, and not on a locked audit.
   const auditLocked = project?.submissionStatus === 'pending_review' || project?.submissionStatus === 'approved' || (ownPart !== null && ownPart.mySubmittedAt !== null)
   // Blur saves still running: a decision waits for them, so none lands after it and brings the old answer back.
   const pendingSaves = useRef(new Set<Promise<unknown>>())
@@ -736,14 +724,11 @@ function AuditPageContent() {
     return auditLocked || responseFlow.isBusy(itemId)
   }
 
-  function handleDecided(itemId: string, answer: AppliedAnswer, decision: 'accepted' | 'overridden') {
-    const update = pageUpdateAfterDecision(answer, decision)
-    const { findings, images } = update
+  function handleDecided(itemId: string, answer: AppliedAnswer) {
+    const { findings } = pageUpdateAfterDecision(answer)
     if (findings !== undefined) setFindingsValues((prev) => ({ ...prev, [itemId]: findings }))
     // Photos are shown per auditor, so read the item's rows back instead of using the merged list the server returned.
-    // The AI's own pictures leave with its answer.
-    const hadTheAis = (evidence[itemId] ?? []).some((img) => img.auditorId === project?.headAuditorId)
-    if (images !== undefined || hadTheAis) reloadEvidence([itemId])
+    reloadEvidence([itemId])
   }
 
   function reloadEvidence(itemIds: string[]) {
@@ -872,7 +857,7 @@ function AuditPageContent() {
   const itemsInCategory = guidelineItems.filter((ci) => ci.category === selectedCategory)
   const categoryItems = filteringByAi
     ? itemsInCategory.filter((ci) => {
-        const suggestion = aiEvidence.suggestionsByItem.get(ci.id)
+        const suggestion = shownSuggestions.get(ci.id)
         return suggestion !== undefined && isFlagged(suggestion)
       })
     : filteringByFill
@@ -1205,18 +1190,6 @@ helpText: newItemHelp.trim() || undefined,
     } catch (err) {
       setSaveGuidelinesError(unwrapApiError(err))
     } finally { setSavingGuidelines(false) }
-  }
-
-  async function handleSaveScope() {
-    setSavingScope(true)
-    setScopeError(null)
-    try {
-      await syncProjectScope(id!, scopeFeatures)
-    } catch (err) {
-      setScopeError(unwrapApiError(err))
-    } finally {
-      setSavingScope(false)
-    }
   }
 
   async function handleDeleteProject() {
@@ -1667,7 +1640,6 @@ helpText: newItemHelp.trim() || undefined,
         )}
       </AnimatePresence>
 
-      {responseFlow.dialogProps && <OverrideDialog {...responseFlow.dialogProps} />}
 
       <EvidencePanel
         hasAuditor={project.auditorIds.some((uid) => users.find((u) => u.id === uid)?.role === 'auditor')}
@@ -1678,7 +1650,7 @@ helpText: newItemHelp.trim() || undefined,
         checklistItems={checklistItems}
       />
 
-      {/* Tab bar (head auditor: Checklist / Guidelines / Scope) */}
+      {/* Tab bar (head auditor: Checklist / Assign work / Results / Guidelines) */}
       {isHeadAuditor && (
         <div className="flex items-center gap-0 border-b border-slate-200 bg-white px-3 md:px-8 overflow-x-auto scrollbar-none">
           {[
@@ -1686,7 +1658,6 @@ helpText: newItemHelp.trim() || undefined,
             ...(headWork || assignments.error ? [{ key: 'assign', label: 'Assign work', icon: UsersThree }] : []),
             ...(headWork ? [{ key: 'results', label: 'Results', icon: ChartBar }] : []),
             { key: 'guidelines', label: 'Guidelines', icon: BookOpen },
-            { key: 'scope', label: 'Scope / Features', icon: ListChecks },
           ].map(({ key, label, icon: Icon }) => (
             <button key={key} type="button"
               onClick={() => {
@@ -1719,7 +1690,7 @@ helpText: newItemHelp.trim() || undefined,
       )}
 
       {isHeadAuditor && activeTab === 'guidelines' && (
-        <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+        <div className="relative flex flex-col flex-1 min-h-0 overflow-y-auto">
           <div className="px-8 py-8 w-full max-w-5xl">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
@@ -1793,7 +1764,7 @@ helpText: newItemHelp.trim() || undefined,
                         .map((g) => {
                           const checked = selectedGuidelineIds.includes(g.id)
                           return (
-                            <label key={g.id} className="flex items-center gap-4 px-6 py-4 cursor-pointer hover:bg-slate-50 transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-blue-600">
+                            <label key={g.id} className="relative flex items-center gap-4 px-6 py-4 cursor-pointer hover:bg-slate-50 transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-blue-600">
                               <input
                                 type="checkbox"
                                 className="sr-only"
@@ -1825,46 +1796,6 @@ helpText: newItemHelp.trim() || undefined,
             </AnimatePresence>
 
           </div>
-        </div>
-      )}
-
-      {isHeadAuditor && activeTab === 'scope' && (
-        <div className="px-8 py-8 max-w-2xl">
-          <h2 className="text-base font-semibold text-slate-800 mb-1">Manage Audit Features / Scope</h2>
-          <p className="text-sm text-slate-500 mb-5">Define which features or functions of the social media app are in scope for this audit.</p>
-          {scopeError && (
-            <p role="alert" className="flex items-center gap-1.5 text-xs text-rose-600 mb-4">
-              <WarningCircle size={13} weight="fill" className="shrink-0" /> {scopeError}
-            </p>
-          )}
-          <div className="flex gap-2 mb-4">
-            <label htmlFor="scope-input" className="sr-only">Add a feature to the audit scope</label>
-            <input id="scope-input" value={scopeInput} onChange={(e) => setScopeInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && scopeInput.trim()) { const v = scopeInput.trim(); setScopeFeatures((p) => p.includes(v) ? p : [...p, v]); setScopeInput('') } }}
-              placeholder="e.g. Login, Data Sharing, Privacy Settings…"
-              className="flex-1 text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
-            <Button variant="neutral" size="md"
-              onClick={() => { if (scopeInput.trim()) { const v = scopeInput.trim(); setScopeFeatures((p) => p.includes(v) ? p : [...p, v]); setScopeInput('') } }}>
-              Add
-            </Button>
-          </div>
-          {scopeFeatures.length > 0 && (
-            <div className="flex flex-wrap gap-2 mb-5">
-              {scopeFeatures.map((f) => (
-                <span key={f} className="flex items-center gap-1.5 pl-3 pr-2 py-1.5 bg-slate-100 text-slate-700 text-xs font-medium rounded-md">
-                  {f}
-                  <button type="button" onClick={() => setScopeFeatures((p) => p.filter((x) => x !== f))}
-                    aria-label={`Remove ${f} from scope`}
-                    className="text-slate-400 hover:text-rose-500 transition-colors rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"><XIcon size={11} weight="bold" /></button>
-                </span>
-              ))}
-            </div>
-          )}
-          {scopeFeatures.length === 0 && <p className="text-sm text-slate-400 mb-5">No features defined yet. Add features above.</p>}
-          <Button variant="primary" size="md" onClick={handleSaveScope} disabled={savingScope}>
-            {savingScope ? <Spinner size={14} className="animate-spin" /> : <CheckIcon size={14} weight="bold" />}
-            Save Scope
-          </Button>
         </div>
       )}
 
@@ -2041,7 +1972,7 @@ helpText: newItemHelp.trim() || undefined,
             )}
           </nav>
 
-          <div className="flex-1 overflow-y-auto">
+          <div className="relative flex-1 overflow-y-auto">
             <AnimatePresence mode="wait">
               <motion.div key={selectedCategory} variants={container} initial="hidden" animate="show" className="px-8 py-8 max-w-4xl">
                 <div className="mb-5">
@@ -2415,7 +2346,7 @@ helpText: newItemHelp.trim() || undefined,
                             <ItemSuggestion
                               itemId={ci.id}
                               flow={responseFlow}
-                              suggestion={aiEvidence.suggestionsByItem.get(ci.id)}
+                              suggestion={shownSuggestions.get(ci.id)}
                               decision={aiEvidence.decisionsByItem.get(ci.id) ?? null}
                               currentStatus={resp?.status}
                               kind={itemKinds.kinds.get(ci.id)}

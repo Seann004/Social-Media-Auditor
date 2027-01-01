@@ -10,7 +10,7 @@ const ITEMS = [
 let loadedItems: typeof ITEMS = ITEMS
 const reloadPage = vi.fn()
 vi.mock('../../../../../src/hooks/useProjectData', () => ({
-  useProjectData: () => ({ checklistItems: loadedItems, loading: false, error: null, reload: reloadPage, responses: {}, scope: null }),
+  useProjectData: () => ({ checklistItems: loadedItems, loading: false, error: null, reload: reloadPage, responses: {} }),
 }))
 vi.mock('../../../../../src/lib/db', async (orig) => ({
   ...(await orig<typeof import('../../../../../src/lib/db')>()),
@@ -57,7 +57,7 @@ function open({ as = 'ali', submissionStatus = 'not_submitted', rows = [] as Ret
   for (const r of rows) byItem[`p1__${r.checklistItemId}`] = [...(byItem[`p1__${r.checklistItemId}`] ?? []), r]
   useStore.setState({
     currentUserId: as, authToken: 't', isAuthenticated: true, loading: false, users: USERS,
-    projects: [{ id: 'p1', name: 'P', platform: 'X', status: 'in_progress', submissionStatus, headAuditorId: 'h', guidelineIds: ['g1'], auditorIds: ['h', 'ali', 'mei'], scope: [], createdAt: '', updatedAt: '' }],
+    projects: [{ id: 'p1', name: 'P', platform: 'X', status: 'in_progress', submissionStatus, headAuditorId: 'h', guidelineIds: ['g1'], auditorIds: ['h', 'ali', 'mei'], createdAt: '', updatedAt: '' }],
     guidelines: [{ id: 'g1', name: 'G', shortName: 'G', version: '1', description: '', source: '', categories: ['Cat'], itemCount: 2, lastUpdated: '' }],
     checklistItems: loadedItems, allResponses: byItem, resolutions, projectItemCounts: {}, complianceMap: {},
     responses: Object.fromEntries(Object.entries(byItem).flatMap(([k, v]) => { const counted = (v as { notCounted?: boolean }[]).filter((r) => !r.notCounted); return counted.length > 0 ? [[k, counted[0]]] : [] })),

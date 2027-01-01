@@ -46,6 +46,8 @@ export interface ApplyAnswerInput {
   findingsIfEmpty?: string
   /** Accept only: added after the auditor's own photos, unless they have them already. */
   addImages?: EvidenceImage[]
+  /** Override only: what an earlier accept put on the answer, taken out of it. Findings the auditor changed are their own. */
+  withoutAi?: { findings: string[]; imageNamePrefix: string }
 }
 
 export type { OwnPart }
@@ -295,21 +297,26 @@ export function createAuditData(opts: AuditDataOptions = {}): AuditData {
 
       // Read after the upsert, which may have made an earlier answer of the AI the auditor's own.
       const own = await readOwn('resultId,findings,evidenceImages', 'findings and photos')
-      const ownFindings = own?.findings ?? null
-      const ownImages = own?.evidenceImages ?? []
-      const firstWritten = [input.typedFindings, ownFindings, input.findingsIfEmpty].find((text) => text?.trim())
-      const findings = firstWritten ?? ownFindings
+      const storedFindings = own?.findings ?? null
+      const storedImages = own?.evidenceImages ?? []
+      const { withoutAi } = input
+      const isTheAis = (text: string | null | undefined) => !!text && !!withoutAi?.findings.some((reason) => reason.trim() === text.trim())
+      const typed = isTheAis(input.typedFindings) ? undefined : input.typedFindings
+      const ownFindings = isTheAis(storedFindings) ? null : storedFindings
+      const ownImages = withoutAi ? storedImages.filter((image) => !image.name.startsWith(withoutAi.imageNamePrefix)) : storedImages
+      const findings = [typed, ownFindings, input.findingsIfEmpty].find((text) => text?.trim()) ?? ownFindings
       const evidenceImages = imagesWith(ownImages, input.addImages ?? [])
 
       const patch = {
-        ...(findings !== ownFindings ? { findings } : {}),
-        ...(evidenceImages.length > ownImages.length ? { evidenceImages } : {}),
+        ...(findings !== storedFindings ? { findings } : {}),
+        ...(evidenceImages.length !== storedImages.length ? { evidenceImages } : {}),
       }
       if (Object.keys(patch).length > 0) {
         const { error } = await client.from('Audit_Result').update(patch).eq('projectId', projectId).eq('itemId', itemId).eq('userId', userId)
         if (error) throw new Error(`Could not save the answer for the item: ${error.message}`)
       }
-      return { itemId, status: result, findings, evidenceImages }
+      // Findings taken out come back as an empty text: null would leave the page's box as it is.
+      return { itemId, status: result, findings: findings ?? (storedFindings !== null ? '' : null), evidenceImages }
     },
   }
 }

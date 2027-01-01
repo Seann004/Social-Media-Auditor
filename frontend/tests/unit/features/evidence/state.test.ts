@@ -102,25 +102,32 @@ describe('responseAction', () => {
     expect(responseAction({ suggestion: s, decision: decision(), currentStatus: 'compliant', clicked: 'compliant' })).toEqual({ action: 'save' })
   })
 
+  it('decides also when the answer already chosen was given before the suggestion', () => {
+    expect(responseAction({ suggestion: s, decision: null, currentStatus: 'compliant', clicked: 'compliant' })).toEqual({ action: 'accept', suggestionId: 's1' })
+    expect(responseAction({ suggestion: s, decision: null, currentStatus: 'non_compliant', clicked: 'non_compliant' })).toEqual({ action: 'override', suggestionId: 's1' })
+    const onAnOlderOne = decision({ suggestionId: 's0' })
+    expect(responseAction({ suggestion: s, decision: onAnOlderOne, currentStatus: 'compliant', clicked: 'compliant' })).toEqual({ action: 'accept', suggestionId: 's1' })
+  })
+
   it('accepts when clicking the AI result', () => {
     expect(responseAction({ suggestion: s, decision: null, currentStatus: undefined, clicked: 'compliant' })).toEqual({ action: 'accept', suggestionId: 's1' })
     expect(responseAction({ suggestion: s, decision: null, currentStatus: 'non_compliant', clicked: 'compliant' })).toEqual({ action: 'accept', suggestionId: 's1' })
   })
 
-  it('accepts, never asks, when going back to the AI result after an override', () => {
+  it('accepts when going back to the AI result after an override', () => {
     const earlier = decision({ decision: 'overridden', finalResult: 'partially', overrideReason: 'r' })
     expect(responseAction({ suggestion: s, decision: earlier, currentStatus: 'partially', clicked: 'compliant' })).toEqual({ action: 'accept', suggestionId: 's1' })
   })
 
-  it('asks for a reason when clicking something else, with or without an earlier decision', () => {
-    expect(responseAction({ suggestion: s, decision: null, currentStatus: undefined, clicked: 'partially' })).toEqual({ action: 'ask_reason', suggestionId: 's1' })
-    expect(responseAction({ suggestion: s, decision: decision(), currentStatus: 'compliant', clicked: 'non_compliant' })).toEqual({ action: 'ask_reason', suggestionId: 's1' })
+  it('overrides when clicking something else, with or without an earlier decision', () => {
+    expect(responseAction({ suggestion: s, decision: null, currentStatus: undefined, clicked: 'partially' })).toEqual({ action: 'override', suggestionId: 's1' })
+    expect(responseAction({ suggestion: s, decision: decision(), currentStatus: 'compliant', clicked: 'non_compliant' })).toEqual({ action: 'override', suggestionId: 's1' })
   })
 
-  it('a null suggestion with an older decision still asks, against the older suggestion', () => {
+  it('a null suggestion with an older decision still overrides, against the older suggestion', () => {
     const older = decision({ suggestionId: 's0' })
-    expect(responseAction({ suggestion: null, decision: older, currentStatus: 'compliant', clicked: 'non_compliant' })).toEqual({ action: 'ask_reason', suggestionId: 's0' })
-    expect(responseAction({ suggestion: suggestion('s1', null), decision: older, currentStatus: 'compliant', clicked: 'non_compliant' })).toEqual({ action: 'ask_reason', suggestionId: 's0' })
+    expect(responseAction({ suggestion: null, decision: older, currentStatus: 'compliant', clicked: 'non_compliant' })).toEqual({ action: 'override', suggestionId: 's0' })
+    expect(responseAction({ suggestion: suggestion('s1', null), decision: older, currentStatus: 'compliant', clicked: 'non_compliant' })).toEqual({ action: 'override', suggestionId: 's0' })
   })
 
   it('a null suggestion with an older decision accepts the older suggestion own result, never an override to it', () => {
@@ -159,9 +166,9 @@ describe('an answer the AI filled in', () => {
     expect(provenance(base)).toEqual({ kind: 'manual' })
   })
 
-  it('is kept by clicking the same answer, and asks for a reason for another', () => {
+  it('is kept by clicking the same answer, and changed by clicking another', () => {
     expect(responseAction({ ...base, isFilled: true, clicked: 'compliant' })).toEqual({ action: 'accept', suggestionId: 's1' })
-    expect(responseAction({ ...base, isFilled: true, clicked: 'partially' })).toEqual({ action: 'ask_reason', suggestionId: 's1' })
+    expect(responseAction({ ...base, isFilled: true, clicked: 'partially' })).toEqual({ action: 'override', suggestionId: 's1' })
     expect(responseAction({ ...base, isFilled: true, clicked: 'needs_review' })).toEqual({ action: 'save' })
   })
 

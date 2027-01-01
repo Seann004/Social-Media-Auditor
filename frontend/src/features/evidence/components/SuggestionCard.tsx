@@ -3,10 +3,9 @@ import { InfoIcon as Info, RobotIcon as Robot } from '@phosphor-icons/react'
 import type { ChecklistItemStatus } from '../../../types'
 import { CANNOT_SHOW_NOTE, cannotShowReason } from '../cannotShow'
 import { isHttpUrl } from '../safeUrl'
-import { decisionTarget, suggestionState, toAnswerStatus, type CardState } from '../state'
+import { RESULT_LABEL, suggestionState, toAnswerStatus, type CardState } from '../state'
 import { FLAG_LABEL, type DecisionView, type ItemKindView, type QuoteView, type FlagType, type SuggestionView } from '../types'
 import CodeFound from './CodeFound'
-import { RESULT_LABEL } from './OverrideDialog'
 import ProvenanceBadge from './ProvenanceBadge'
 import QuoteThumbnail from './QuoteThumbnail'
 import ReplaySteps from './ReplaySteps'
@@ -15,19 +14,13 @@ export interface SuggestionCardProps {
   suggestion: SuggestionView
   decision: DecisionView | null
   currentStatus: ChecklistItemStatus | undefined
-  /** False for a Head Auditor and for a locked audit: the card is read-only. */
-  canDecide: boolean
-  busy?: boolean
   /** A failed decision, in the server's words. */
   error?: string | null
-  onAccept: () => void
-  onOverride: () => void
-  onKeepMine: () => void
   /** The AI's high-confidence kind of the item, to say when the suggestion's source can't show it. */
   kind?: ItemKindView
   /** The result run left the item unchecked: the card then says nothing about the source. */
   unchecked?: boolean
-  /** The day the AI filled the answer in, while nobody has kept or changed it: the card then offers Keep and Change. */
+  /** The day the AI filled the answer in, while nobody has kept or changed it. */
   filledOn?: string | null
   /** Only the platform's own word can answer the item: an answer from the app then says so. */
   onlyWord?: boolean
@@ -121,16 +114,12 @@ function DecisionNote({ decision }: { decision: DecisionView }) {
   )
 }
 
+/** What the AI says about an item, to read. The item's own answer buttons decide on it. */
 export default function SuggestionCard({
   suggestion,
   decision,
   currentStatus,
-  canDecide,
-  busy = false,
   error,
-  onAccept,
-  onOverride,
-  onKeepMine,
   kind,
   unchecked = false,
   filledOn = null,
@@ -145,11 +134,8 @@ export default function SuggestionCard({
   const suggested = suggestion.suggestedResult
   const decided = state === 'accepted' || state === 'overridden'
   const isFilled = state === 'filled'
-  const canBeDecided = isFilled ? decisionTarget(suggestion, decision) !== null : suggested !== null && !decided
-  const showActions = canDecide && canBeDecided
   const isPlatformsWord = onlyWord && suggestion.source === 'app' && suggested !== null && suggestion.quotes.some((q) => q.source === 'help' || q.source === 'policy')
   const note = STATE_NOTE[state]
-  const btn = 'rounded-lg px-3 py-1.5 text-sm font-medium ring-1 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500'
 
   return (
     <section aria-label="AI suggestion" className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
@@ -227,23 +213,6 @@ export default function SuggestionCard({
       )}
       {isRepo && suggestion.hasCode && showCode && <CodeFound suggestionId={suggestion.id} />}
       {replaying && <ReplaySteps suggestionId={suggestion.id} onClose={() => setReplaying(false)} />}
-
-      {showActions && (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy} onClick={onAccept} className={`${btn} bg-blue-600 text-white ring-blue-600 hover:bg-blue-700`}>
-            {isFilled ? 'Keep' : state === 'disagrees' ? 'Accept suggestion' : 'Accept'}
-          </button>
-          {state === 'disagrees' ? (
-            <button type="button" disabled={busy} onClick={onKeepMine} className={`${btn} bg-white text-slate-600 ring-slate-200 hover:bg-slate-50`}>
-              Keep my answer
-            </button>
-          ) : (
-            <button type="button" disabled={busy} onClick={onOverride} className={`${btn} bg-white text-slate-600 ring-slate-200 hover:bg-slate-50`}>
-              {isFilled ? 'Change' : 'Override'}
-            </button>
-          )}
-        </div>
-      )}
     </section>
   )
 }

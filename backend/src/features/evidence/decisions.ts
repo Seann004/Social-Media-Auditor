@@ -11,10 +11,9 @@ import type { EvidenceRepository, ScreenshotStore } from './repository.js'
 import { toAnswerStatus, type AnswerStatus, type Decision, type Suggestion } from './types.js'
 
 const ANSWER_STATUSES: readonly AnswerStatus[] = ['compliant', 'non_compliant', 'partially', 'not_applicable']
-const MIN_REASON_LENGTH = 3
 const DECISIONS: readonly string[] = ['accepted', 'overridden']
 const ORIGINS: readonly string[] = ['card', 'answer_button']
-const IMAGE_NAME_PREFIX = 'AI evidence'
+const IMAGE_NAME_PREFIX = 'AI evidence '
 
 export class DecisionError extends Error {
   constructor(
@@ -31,6 +30,7 @@ export interface DecisionInput {
   userId: string
   decision: 'accepted' | 'overridden'
   finalResult?: AnswerStatus
+  /** Only a page opened before the reason was dropped still sends one. */
   overrideReason?: string
   origin: 'card' | 'answer_button'
   /** Findings the auditor typed and had not saved. */
@@ -57,7 +57,7 @@ export function latestDecisionPerItem(decisions: Decision[]): Map<string, Decisi
 
 /** A stable name, so signing the same picture again does not add it a second time. */
 function imageName(path: string): string {
-  return `${IMAGE_NAME_PREFIX} ${path.split('/').pop() ?? path}`
+  return `${IMAGE_NAME_PREFIX}${path.split('/').pop() ?? path}`
 }
 
 /** Storage paths of the pictures to attach: close-ups of verified quotes, else the page, once per page. */
@@ -123,22 +123,26 @@ function plan(input: DecisionInput, suggestion: Suggestion): Plan {
     if (!suggestion.suggestedResult) throw new DecisionError('The AI did not suggest a result, so there is nothing to accept.', 422)
     return { result: toAnswerStatus(suggestion.suggestedResult), overrideReason: null }
   }
-  const reason = input.overrideReason?.trim() ?? ''
   if (!input.finalResult || !ANSWER_STATUSES.includes(input.finalResult)) {
     throw new DecisionError('Choose the result to override with.', 422)
-  }
-  if (reason.length < MIN_REASON_LENGTH) {
-    throw new DecisionError(`Give a reason of at least ${MIN_REASON_LENGTH} characters.`, 422)
   }
   if (suggestion.suggestedResult && toAnswerStatus(suggestion.suggestedResult) === input.finalResult) {
     throw new DecisionError('That is the suggested result. Accept the suggestion instead.', 422)
   }
-  return { result: input.finalResult, overrideReason: reason }
+  return { result: input.finalResult, overrideReason: input.overrideReason?.trim() || null }
+}
+
+/** The AI's reasons that may stand as the item's findings: of this suggestion, and of every one accepted on the item before. */
+async function reasonsOnItem(suggestion: Suggestion, repo: EvidenceRepository): Promise<string[]> {
+  const accepted = (await repo.listDecisions(suggestion.projectId)).filter((d) => d.itemId === suggestion.itemId && d.decision === 'accepted')
+  const otherIds = [...new Set(accepted.map((d) => d.suggestionId))].filter((id) => id !== suggestion.id)
+  const others = await Promise.all(otherIds.map((id) => repo.getSuggestion(id)))
+  return [...new Set([suggestion, ...others].flatMap((s) => (s ? [s.reason] : [])))]
 }
 
 /**
  * Applies the auditor's decision to the shared answer, then records it. Nothing is written until
- * every check has passed. If recording fails the error reaches the auditor; retrying is safe.
+ * every check has passed. Only the AI's own result brings its reason and pictures; any other takes them out. If recording fails the error reaches the auditor; retrying is safe.
  */
 export async function recordDecision(
   input: DecisionInput,
@@ -169,7 +173,9 @@ export async function recordDecision(
     result,
     ...(input.findings !== undefined ? { typedFindings: input.findings } : {}),
     ...(input.notes !== undefined ? { notes: input.notes } : {}),
-    ...(accepting ? { findingsIfEmpty: suggestion.reason, addImages: await signEvidence(suggestion, deps) } : {}),
+    ...(accepting
+      ? { findingsIfEmpty: suggestion.reason, addImages: await signEvidence(suggestion, deps) }
+      : { withoutAi: { findings: await reasonsOnItem(suggestion, deps.repo), imageNamePrefix: IMAGE_NAME_PREFIX } }),
   })
 
   const decision = await deps.repo.addDecision({

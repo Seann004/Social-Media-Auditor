@@ -47,7 +47,7 @@ function setup(opts: { role?: string; responses?: Record<string, unknown> } = {}
   useStore.setState({
     currentUserId: 'u1', authToken: 't', isAuthenticated: true, loading: false,
     users: [{ id: 'u1', name: 'A', email: 'a@x', role: opts.role ?? 'auditor' }],
-    projects: [{ id: 'p1', name: 'P', platform: 'X', description: '', status: 'in_progress', submissionStatus: 'not_submitted', guidelineIds: ['g1'], auditorIds: ['u1'], scope: [], createdAt: '2026-01-01', dueDate: '2026-12-01', createdBy: 'u1' }],
+    projects: [{ id: 'p1', name: 'P', platform: 'X', description: '', status: 'in_progress', submissionStatus: 'not_submitted', guidelineIds: ['g1'], auditorIds: ['u1'], createdAt: '2026-01-01', dueDate: '2026-12-01', createdBy: 'u1' }],
     guidelines: [{ id: 'g1', name: 'G', shortName: 'G', version: '1', description: '', source: '', categories: ['Alpha', 'Beta'], itemCount: 3, lastUpdated: '' }],
     checklistItems: ITEMS,
     responses: opts.responses ?? {},
@@ -91,8 +91,17 @@ describe('flagged filter, counts and provenance on the audit page', () => {
     expect(screen.queryByRole('button', { name: /Flagged by AI only/ })).toBeNull()
   })
 
-  it('shows the flagged count per category, only when above zero', async () => {
+  it('has no AI filter and no flagged counts for the Head Auditor, who sees no AI results in the checklist', async () => {
     setup({ role: 'head_auditor' }); mount()
+    // The set-up bar names the suggestions once they have loaded.
+    await screen.findAllByText(/suggestions? ·/)
+    expect(screen.queryByRole('button', { name: /Flagged by AI only/ })).toBeNull()
+    expect(screen.queryByLabelText(/flagged by AI/)).toBeNull()
+    expect(screen.queryByRole('option', { name: /flagged by AI/ })).toBeNull()
+  })
+
+  it('shows the flagged count per category, only when above zero', async () => {
+    setup(); mount()
     await toggle()
     expect(screen.getByRole('option', { name: /Alpha.*1 flagged by AI/ })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Beta.*1 flagged by AI/ })).toBeInTheDocument()

@@ -14,7 +14,7 @@ const USERS: User[] = [
 ]
 const project = (over: Partial<AuditProject>): AuditProject => ({
   id: 'p1', name: 'TikTok audit', platform: 'TikTok', guidelineIds: [], status: 'in_progress', submissionStatus: 'not_submitted',
-  headAuditorId: 'h1', auditorIds: [], createdAt: '', updatedAt: '', scope: [], ...over,
+  headAuditorId: 'h1', auditorIds: [], createdAt: '', updatedAt: '', ...over,
 })
 const PROJECTS = [
   project({ id: 'p1', name: 'Later audit', dueDate: '2026-09-30' }),

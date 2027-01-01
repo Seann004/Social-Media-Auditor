@@ -12,7 +12,7 @@ export type CardState =
   | 'new_differs'
   | 'filled'
 
-export type ResponseAction = { action: 'save' | 'accept' | 'ask_reason'; suggestionId?: string }
+export type ResponseAction = { action: 'save' | 'accept' | 'override'; suggestionId?: string }
 
 export type Provenance =
   | { kind: 'manual' }
@@ -34,6 +34,13 @@ const ANSWER_STATUS: Readonly<Record<SuggestedResult, AnswerStatus>> = {
   no: 'non_compliant',
   partially: 'partially',
   not_applicable: 'not_applicable',
+}
+
+export const RESULT_LABEL: Readonly<Record<AnswerStatus, string>> = {
+  compliant: 'Yes',
+  non_compliant: 'No',
+  partially: 'Partially',
+  not_applicable: 'N/A',
 }
 
 export function toAnswerStatus(result: SuggestedResult): AnswerStatus {
@@ -100,10 +107,13 @@ export function responseAction(input: {
   const target = decisionTarget(suggestion, decision)
   if (!target) return { action: 'save' }
 
-  if (clicked === answerOf(input.currentStatus) && !input.isFilled) return { action: 'save' }
+  // Clicking the chosen answer again changes nothing once it was decided on this suggestion. Before that, it decides.
+  const decided = byAPerson(decision)
+  const isDecided = decided?.suggestionId === target.id && decided.finalResult === clicked
+  if (clicked === answerOf(input.currentStatus) && isDecided && !input.isFilled) return { action: 'save' }
   // The backend refuses an override to the suggestion's own result (422), so that click is an accept.
   if (target.suggestedResult !== null && clicked === toAnswerStatus(target.suggestedResult)) return { action: 'accept', suggestionId: target.id }
-  return { action: 'ask_reason', suggestionId: target.id }
+  return { action: 'override', suggestionId: target.id }
 }
 
 export function provenance(input: {

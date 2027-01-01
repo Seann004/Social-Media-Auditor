@@ -67,8 +67,6 @@ interface ProjectState {
   memberIds: string[]
   /** Global guideline ids; the project works on its own copy of each, as the backend clones them. */
   guidelineIds: string[]
-  /** Saved scope features. Only the project details answer carries them, as in the backend. */
-  scope?: string[]
 }
 
 export interface StoredAnswer {
@@ -230,8 +228,7 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
     if (current) projects.set(projectId, { ...current, ...changes, updatedAt: new Date().toISOString() })
   }
   const canSee = (p: ProjectState, user: Account) => p.headAuditorId === user.userId || p.memberIds.includes(user.userId)
-  // The project list carries no scope, as the backend list does not; only the details answer has it.
-  const projectOut = ({ scope: _scope, ...p }: ProjectState) => ({ ...p, guidelineIds: p.guidelineIds.map((g) => cloneId(p.projectId, g)) })
+  const projectOut = (p: ProjectState) => ({ ...p, guidelineIds: p.guidelineIds.map((g) => cloneId(p.projectId, g)) })
   const summaryOf = (projectId: string) => tally(projectItems(projectId), stub.answers(projectId))
 
   // Registered first, so it has the lowest priority: anything the stubs below do not claim lands here.
@@ -331,15 +328,10 @@ export async function installCoreStub(page: Page, seed: CoreSeed = { project: 'i
           members: p.memberIds.flatMap((uid) => accounts.filter((u) => u.userId === uid))
             .map(({ userId, userName, role }) => ({ userId, userName, role })),
           guidelines: p.guidelineIds.map((gid) => ({ ...GUIDELINE, guidelineId: cloneId(id, gid), originalGuidelineId: gid, itemCount: CORE_ITEMS.length })),
-          scope: p.scope ?? [],
         })
-      case 'POST /scope': {
-        if (!isOwner) return json(route, { error: 'Only the head auditor of this project can do this.' }, 403)
-        if (locked) return json(route, { error: 'This audit is locked while it is under review or approved.' }, 403)
-        const { features } = route.request().postDataJSON() as { features: string[] }
-        update(id, { scope: [...features] })
-        return json(route, { success: true })
-      }
+      // Dividing the work is off here; workStub.ts adds it.
+      case 'GET /work':
+        return json(route, { available: false })
       case 'POST /members': {
         if (!isOwner) return json(route, { error: 'Only the head auditor of this project can do this.' }, 403)
         const { userIds } = route.request().postDataJSON() as { userIds: string[] }

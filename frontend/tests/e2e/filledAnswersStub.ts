@@ -49,7 +49,7 @@ export function createFilledAnswersStub(projectId: string, filled: readonly Fill
       posted.push(body)
       const result = String(body.finalResult ?? item.result)
       const findings = body.decision === 'accepted' ? item.reason : null
-      const decision = { ...decisions.get(item.itemId), userId, decision: body.decision, finalResult: result, overrideReason: body.overrideReason ?? null, origin: body.origin }
+      const decision = { ...decisions.get(item.itemId), userId, decision: body.decision, finalResult: result, overrideReason: null, origin: body.origin }
       decisions.set(item.itemId, decision)
       onDecided({ itemId: item.itemId, result, findings })
       return json(route, { decision, answer: { itemId: item.itemId, status: result, findings, evidenceImages: [] } })

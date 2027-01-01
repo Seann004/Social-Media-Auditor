@@ -68,12 +68,11 @@ const itemsOf = (g: (typeof LIBRARY)[number]) =>
 /**
  * Fills the gaps in the core stub for this page, and is registered after it so it wins:
  * - the library holds two guidelines, not one;
- * - the project details name each guideline the project uses (the core stub labels every one as the first)
- *   and can start with saved scope features;
+ * - the project details name each guideline the project uses (the core stub labels every one as the first);
  * - the single-member routes the Manage Auditors panel calls (add one, remove one), which the core stub lacks.
  *   They change the core stub's own member list, so the project list and details read the change back.
  */
-async function installManageOverlay(page: Page, stub: CoreStub, seed: { scope?: string[] } = {}): Promise<Overlay> {
+async function installManageOverlay(page: Page, stub: CoreStub): Promise<Overlay> {
   // The core stub lets only port 5199 through; when E2E_PORT moves the dev server, the app's own files must still load.
   // Only the page's own origin is passed on; every API request still meets a stub.
   const appOrigin = new URL(test.info().project.use.baseURL ?? 'http://127.0.0.1:5199').origin
@@ -118,7 +117,7 @@ async function installManageOverlay(page: Page, stub: CoreStub, seed: { scope?: 
       const p = stub.project(PROJECT)
       if (!p) return route.fallback()
       return json(route, {
-        project: { ...p, scope: undefined, guidelineIds: p.guidelineIds.map((gid) => `${PROJECT}-${gid}`) },
+        project: { ...p, guidelineIds: p.guidelineIds.map((gid) => `${PROJECT}-${gid}`) },
         members: p.memberIds.flatMap((uid) => PEOPLE.filter((u) => u.userId === uid))
           .map(({ userId, userName, role }) => ({ userId, userName, role })),
         guidelines: p.guidelineIds.flatMap((gid) => LIBRARY.filter((g) => g.guidelineId === gid)).map((g) => ({
@@ -127,7 +126,6 @@ async function installManageOverlay(page: Page, stub: CoreStub, seed: { scope?: 
           originalGuidelineId: g.guidelineId,
           itemCount: itemsOf(g).length,
         })),
-        scope: p.scope ?? seed.scope ?? [],
       })
     }
     if (method === 'POST' && path === `/projects/${PROJECT}/members/add`) {
@@ -162,7 +160,6 @@ const teamPanel = (page: Page): Locator =>
   page.locator('div.bg-slate-50.border-b').filter({ has: page.getByLabel('Search auditors to add') })
 const teamRows = (page: Page): Locator => teamPanel(page).locator('div.space-y-2 > div')
 const teamRow = (page: Page, name: string): Locator => teamRows(page).filter({ hasText: name })
-const scopeChip = (page: Page, feature: string): Locator => page.getByRole('button', { name: `Remove ${feature} from scope` })
 /** The "Guidelines in Use" list: each row has a remove button named after the guideline. */
 const inUse = (page: Page, name: string): Locator => page.getByRole('button', { name: `Remove ${name}`, exact: true })
 
@@ -209,7 +206,7 @@ for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
 }
 
 test.describe('Managing an existing project', () => {
-  test('TC-08 (FR-004): guidelines, scope and team changes to an existing project are sent and shown', async ({ page }) => {
+  test('TC-08 (FR-004): guidelines and team changes to an existing project are sent and shown', async ({ page }) => {
     const stub = await installCoreStub(page, { project: 'in_progress' })
     const overlay = await installManageOverlay(page, stub)
     await seedCoreSession(page, HEAD)
@@ -226,19 +223,7 @@ test.describe('Managing an existing project', () => {
     await expect(inUse(page, GUIDELINE.guidelineName)).toBeVisible()
     await expect(inUse(page, SECOND_GUIDELINE.guidelineName)).toBeVisible()
 
-    // 2. Add scope features and save.
-    await tab(page, 'Scope / Features').click()
-    const input = page.getByLabel('Add a feature to the audit scope')
-    for (const feature of ['Login', 'Direct Messages']) {
-      await input.fill(feature)
-      await input.press('Enter')
-    }
-    await page.getByRole('button', { name: 'Save Scope' }).click()
-    await expect.poll(() => overlay.bodiesTo('POST', `/projects/${PROJECT}/scope`)).toEqual([{ features: ['Login', 'Direct Messages'] }])
-    await expect(scopeChip(page, 'Login')).toBeVisible()
-    await expect(scopeChip(page, 'Direct Messages')).toBeVisible()
-
-    // 3. Add one Auditor and remove another.
+    // 2. Add one Auditor and remove another.
     await page.getByRole('button', { name: 'Manage Auditors' }).click()
     await addAuditorBySearch(page, SECOND_AUDITOR)
     await teamPanel(page).getByRole('button', { name: `Remove ${AUDITOR.userName} from this project` }).click()
@@ -252,9 +237,6 @@ test.describe('Managing an existing project', () => {
     await expect(page.getByRole('button', { name: 'Manage Auditors' })).toBeVisible()
     await expect(page.getByRole('button', { name: GUIDELINE.shortName, exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: SECOND_GUIDELINE.shortName, exact: true })).toBeVisible()
-    await tab(page, 'Scope / Features').click()
-    await expect(scopeChip(page, 'Login')).toBeVisible()
-    await expect(scopeChip(page, 'Direct Messages')).toBeVisible()
     await page.getByRole('button', { name: 'Manage Auditors' }).click()
     await expect(teamRow(page, SECOND_AUDITOR.userName)).toBeVisible()
     await expect(teamRow(page, AUDITOR.userName)).toHaveCount(0)
@@ -278,37 +260,6 @@ test.describe('Managing an existing project', () => {
     await tab(page, 'Checklist').click()
     await expect(page.getByRole('button', { name: GUIDELINE.shortName, exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: SECOND_GUIDELINE.shortName, exact: true })).toBeVisible()
-    expect(stub.violations).toEqual([])
-  })
-
-  test('TC-17 (FR-011): the scope can be changed later, after reopening the project from the list', async ({ page }) => {
-    const stub = await installCoreStub(page, { project: 'in_progress' })
-    const overlay = await installManageOverlay(page, stub, { scope: ['Login', 'Privacy Settings'] })
-    await seedCoreSession(page, HEAD)
-
-    // 1. Reopen the project from the list.
-    await openProject(page)
-    await tab(page, 'Scope / Features').click()
-    await expect(scopeChip(page, 'Login')).toBeVisible()
-    await expect(scopeChip(page, 'Privacy Settings')).toBeVisible()
-
-    // 2. Remove Login, add Direct Messages. 3. Save Scope.
-    await scopeChip(page, 'Login').click()
-    await page.getByLabel('Add a feature to the audit scope').fill('Direct Messages')
-    await page.getByRole('button', { name: 'Add', exact: true }).click()
-    await page.getByRole('button', { name: 'Save Scope' }).click()
-
-    await expect.poll(() => overlay.bodiesTo('POST', `/projects/${PROJECT}/scope`)).toEqual([{ features: ['Privacy Settings', 'Direct Messages'] }])
-    await expect(scopeChip(page, 'Login')).toHaveCount(0)
-    await expect(scopeChip(page, 'Privacy Settings')).toBeVisible()
-    await expect(scopeChip(page, 'Direct Messages')).toBeVisible()
-
-    // Reopened again, the page shows the saved scope.
-    await openProject(page)
-    await tab(page, 'Scope / Features').click()
-    await expect(scopeChip(page, 'Privacy Settings')).toBeVisible()
-    await expect(scopeChip(page, 'Direct Messages')).toBeVisible()
-    await expect(scopeChip(page, 'Login')).toHaveCount(0)
     expect(stub.violations).toEqual([])
   })
 

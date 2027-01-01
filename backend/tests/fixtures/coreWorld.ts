@@ -73,7 +73,6 @@ export function coreWorld(): Record<string, Row[]> {
     ],
     Audit_Result: [],
     Checklist_Resolution: [],
-    Project_Scope: [],
     Audit_Report: [],
     Item_Mapping: [],
     Suggestion_Decision: [],

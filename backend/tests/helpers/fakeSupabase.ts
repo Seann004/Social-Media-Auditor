@@ -15,7 +15,6 @@ const ID_COLUMN: Record<string, string> = {
   Audit_Project: 'projectId',
   Audit_Report: 'reportId',
   Checklist_Resolution: 'resolutionId',
-  Project_Scope: 'id',
 }
 
 /** Unique keys checked on insert, as the database would: a duplicate answers Postgres error 23505. */

@@ -192,7 +192,6 @@ export interface DecisionRequest {
   decision: 'accepted' | 'overridden'
   origin: 'card' | 'answer_button'
   finalResult?: AnswerStatus
-  overrideReason?: string
   /** Findings typed and not yet saved. The server writes them with the decision. */
   findings?: string
   /** Notes typed and not yet saved. */

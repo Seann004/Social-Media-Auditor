@@ -78,7 +78,7 @@ test.describe('AI evidence from a code repository', () => {
     expect(stub.decisions).toHaveLength(0)
 
     // Only a decision moves the answer and the score.
-    await row(page, 0).getByRole('button', { name: 'Accept', exact: true }).click()
+    await row(page, 0).getByRole('button', { name: 'No', exact: true }).click()
     await expect(row(page, 0).getByText('Accepted', { exact: true })).toBeVisible()
     await expect(answeredCount(page)).toHaveText('1/3')
     expect(stub.decisions).toHaveLength(1)

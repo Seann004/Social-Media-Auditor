@@ -22,7 +22,6 @@ import type { ChecklistItemStatus, Project } from '../../../../src/types'
 import * as api from '../../../../src/features/evidence/api'
 import { EvidenceApiError } from '../../../../src/features/evidence/api'
 import ItemSuggestion from '../../../../src/features/evidence/components/ItemSuggestion'
-import OverrideDialog from '../../../../src/features/evidence/components/OverrideDialog'
 import { makeDecision, makeSuggestion } from '../../../../src/features/evidence/testFixtures'
 import type { AppliedAnswer, DecisionView, SuggestionView } from '../../../../src/features/evidence/types'
 import { useResponseFlow } from '../../../../src/features/evidence/useResponseFlow'
@@ -39,7 +38,7 @@ interface HarnessProps {
   unsaved?: string
   unsavedNotes?: string
   settleSaves?: () => Promise<void>
-  onDecided?: (itemId: string, answer: AppliedAnswer, decision: 'accepted' | 'overridden') => void
+  onDecided?: (itemId: string, answer: AppliedAnswer) => void
   refresh?: () => Promise<void>
   onSave?: (status: ChecklistItemStatus) => void
 }
@@ -83,7 +82,6 @@ function Harness({ canDecide = true, suggestion, decision = null, filledOn, unsa
       ))}
       <output data-testid="status">{status ?? 'none'}</output>
       <ItemSuggestion itemId={ITEM} flow={flow} suggestion={suggestion} decision={decision} currentStatus={status} filledOn={filledOn} />
-      {flow.dialogProps && <OverrideDialog {...flow.dialogProps} />}
     </>
   )
 }
@@ -133,18 +131,15 @@ describe('an answer the AI filled in', () => {
     expect(db.upsertAuditResult).not.toHaveBeenCalled()
   })
 
-  it('Keep and Change work on the suggestion it came from when the newest one has no result', async () => {
-    postDecision.mockResolvedValue(overridden('partially'))
+  it('is kept and changed through the suggestion it came from when the newest one has no result', async () => {
+    postDecision.mockResolvedValue(accepted())
     render(<Harness suggestion={makeSuggestion({ id: 's-2', suggestedResult: null })} {...filled} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Keep' }))
-    await waitFor(() => expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'card' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('Yes')
-    await userEvent.click(screen.getByRole('radio', { name: 'Partially' }))
-    await userEvent.type(screen.getByLabelText(/reason/i), 'Only for teens')
-    await userEvent.click(screen.getByRole('button', { name: /confirm/i }))
-    await waitFor(() => expect(postDecision).toHaveBeenLastCalledWith('s-1', { decision: 'overridden', origin: 'card', finalResult: 'partially', overrideReason: 'Only for teens' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
+    await waitFor(() => expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'answer_button' }))
+    postDecision.mockResolvedValue(overridden('partially'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Partially' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: 'Partially' }))
+    await waitFor(() => expect(postDecision).toHaveBeenLastCalledWith('s-1', { decision: 'overridden', origin: 'answer_button', finalResult: 'partially' }))
   })
 
   it('is marked also when its suggestion cannot be shown', () => {
@@ -154,35 +149,17 @@ describe('an answer the AI filled in', () => {
 })
 
 describe('answer buttons with a suggestion', () => {
-  it('clicking a different answer on an accepted item opens the dialog and saves only after a reason', async () => {
+  it('clicking a different answer on an accepted item saves it at once, without asking for a reason', async () => {
     setStatus('compliant')
-    postDecision.mockResolvedValue(overridden('non_compliant'))
+    postDecision.mockResolvedValue(overridden('non_compliant', { findings: '' }))
     render(<Harness suggestion={makeSuggestion()} decision={makeDecision()} />)
     await userEvent.click(screen.getByRole('button', { name: 'No' }))
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    expect(postDecision).not.toHaveBeenCalled()
-    expect(status()).toBe('compliant')
-    await userEvent.type(screen.getByLabelText(/reason/i), 'Policy missing')
-    await userEvent.click(screen.getByRole('button', { name: /confirm/i }))
     await waitFor(() => expect(status()).toBe('non_compliant'))
-    expect(postDecision).toHaveBeenCalledWith('s-1', {
-      decision: 'overridden',
-      origin: 'answer_button',
-      finalResult: 'non_compliant',
-      overrideReason: 'Policy missing',
-    })
+    expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'overridden', origin: 'answer_button', finalResult: 'non_compliant' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(db.upsertAuditResult).not.toHaveBeenCalled()
-  })
-
-  it('cancelling the dialog leaves the answer unchanged', async () => {
-    setStatus('compliant')
-    render(<Harness suggestion={makeSuggestion()} decision={makeDecision()} />)
-    await userEvent.click(screen.getByRole('button', { name: 'No' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(status()).toBe('compliant')
-    expect(postDecision).not.toHaveBeenCalled()
+    // The AI's reason an accept had filled in is gone.
+    expect(useStore.getState().responses[KEY].findings).toBe('')
   })
 
   it('clicking the AI result posts accepted with origin answer_button', async () => {
@@ -194,51 +171,25 @@ describe('answer buttons with a suggestion', () => {
     expect(db.upsertAuditResult).not.toHaveBeenCalled()
   })
 
-  it('the card Accept posts accepted with origin card, then refreshes the evidence once', async () => {
+  it('after an accept the evidence refreshes the evidence once', async () => {
     postDecision.mockResolvedValue(accepted())
     const refresh = vi.fn().mockResolvedValue(undefined)
     const onDecided = vi.fn()
     render(<Harness suggestion={makeSuggestion()} refresh={refresh} onDecided={onDecided} />)
-    await userEvent.click(screen.getByRole('button', { name: /^accept/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
     await waitFor(() => expect(status()).toBe('compliant'))
-    expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'card' })
+    expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'answer_button' })
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(onDecided).toHaveBeenCalledWith(ITEM, answer(), 'accepted')
+    expect(onDecided).toHaveBeenCalledWith(ITEM, answer())
     expect(useStore.getState().responses[KEY].findings).toBe('From the page.')
   })
 
-  it('Keep my answer posts overridden with the current answer, origin card', async () => {
-    setStatus('non_compliant')
-    postDecision.mockResolvedValue(overridden('non_compliant'))
+  it('clicking the answer given before the suggestion decides on the suggestion', async () => {
+    setStatus('compliant')
+    postDecision.mockResolvedValue(accepted())
     render(<Harness suggestion={makeSuggestion()} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Keep my answer' }))
-    expect(screen.getByRole('radio', { name: 'No' })).toBeChecked()
-    expect(screen.queryByRole('radio', { name: 'Yes' })).not.toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText(/reason/i), 'My own checks')
-    await userEvent.click(screen.getByRole('button', { name: /confirm/i }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(postDecision).toHaveBeenCalledWith('s-1', {
-      decision: 'overridden',
-      origin: 'card',
-      finalResult: 'non_compliant',
-      overrideReason: 'My own checks',
-    })
-  })
-
-  it('the card Override posts overridden with the chosen result, origin card', async () => {
-    postDecision.mockResolvedValue(overridden('partially'))
-    render(<Harness suggestion={makeSuggestion()} />)
-    await userEvent.click(screen.getByRole('button', { name: /^override/i }))
-    await userEvent.click(screen.getByRole('radio', { name: 'Partially' }))
-    await userEvent.type(screen.getByLabelText(/reason/i), 'Only some pages')
-    await userEvent.click(screen.getByRole('button', { name: /confirm/i }))
-    await waitFor(() => expect(status()).toBe('partially'))
-    expect(postDecision).toHaveBeenCalledWith('s-1', {
-      decision: 'overridden',
-      origin: 'card',
-      finalResult: 'partially',
-      overrideReason: 'Only some pages',
-    })
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
+    await waitFor(() => expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'answer_button' }))
   })
 
   it('Flag still saves normally', async () => {
@@ -294,7 +245,7 @@ describe('after a decision', () => {
     useStore.setState({ projects: [{ id: 'p1', status: 'draft' } as unknown as Project] })
     postDecision.mockResolvedValue(accepted())
     render(<Harness suggestion={makeSuggestion()} />)
-    await userEvent.click(screen.getByRole('button', { name: /^accept/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
     await waitFor(() => expect(useStore.getState().projects[0].status).toBe('in_progress'))
     expect(db.activateProject).toHaveBeenCalledWith('p1')
     expect(useStore.getState().complianceMap['p1']).toBe(100)
@@ -307,7 +258,7 @@ describe('after a decision', () => {
     postDecision.mockResolvedValue(accepted())
     const onDecided = vi.fn()
     render(<Harness suggestion={makeSuggestion()} onDecided={onDecided} />)
-    await userEvent.click(screen.getByRole('button', { name: /^accept/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
     await waitFor(() => expect(onDecided).toHaveBeenCalled())
     expect(status()).toBe('compliant')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -319,9 +270,9 @@ describe('after a decision', () => {
     postDecision.mockResolvedValue(accepted({ findings: 'typed words' }))
     setStatus('non_compliant')
     render(<Harness suggestion={makeSuggestion()} unsaved="typed words" unsavedNotes="a note" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Accept suggestion' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
     await waitFor(() => expect(status()).toBe('compliant'))
-    expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'card', findings: 'typed words', notes: 'a note' })
+    expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'answer_button', findings: 'typed words', notes: 'a note' })
     expect(db.saveAuditFindings).not.toHaveBeenCalled()
     expect(useStore.getState().responses[KEY].findings).toBe('typed words')
   })
@@ -329,10 +280,7 @@ describe('after a decision', () => {
   it('an override carries them too', async () => {
     postDecision.mockResolvedValue(overridden('partially'))
     render(<Harness suggestion={makeSuggestion()} unsaved="typed" />)
-    await userEvent.click(screen.getByRole('button', { name: /^override/i }))
-    await userEvent.click(screen.getByRole('radio', { name: 'Partially' }))
-    await userEvent.type(screen.getByLabelText(/reason/i), 'because')
-    await userEvent.click(screen.getByRole('button', { name: /confirm/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Partially' }))
     await waitFor(() => expect(status()).toBe('partially'))
     expect(postDecision).toHaveBeenCalledWith('s-1', expect.objectContaining({ decision: 'overridden', findings: 'typed' }))
     expect(postDecision.mock.calls[0][1]).not.toHaveProperty('notes')
@@ -341,9 +289,9 @@ describe('after a decision', () => {
   it('sends neither field when nothing is unsaved', async () => {
     postDecision.mockResolvedValue(accepted())
     render(<Harness suggestion={makeSuggestion()} />)
-    await userEvent.click(screen.getByRole('button', { name: /^accept/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
     await waitFor(() => expect(status()).toBe('compliant'))
-    expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'card' })
+    expect(postDecision).toHaveBeenCalledWith('s-1', { decision: 'accepted', origin: 'answer_button' })
   })
 
   it('waits for saves still in flight before posting', async () => {
@@ -351,7 +299,7 @@ describe('after a decision', () => {
     const settleSaves = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
     postDecision.mockResolvedValue(accepted())
     render(<Harness suggestion={makeSuggestion()} settleSaves={settleSaves} />)
-    await userEvent.click(screen.getByRole('button', { name: /^accept/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
     await waitFor(() => expect(settleSaves).toHaveBeenCalled())
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     expect(postDecision).not.toHaveBeenCalled()
@@ -366,11 +314,11 @@ describe('failures and double clicks', () => {
     postDecision.mockRejectedValue(new EvidenceApiError(409, 'This audit is locked.'))
     const onDecided = vi.fn()
     render(<Harness suggestion={makeSuggestion()} onDecided={onDecided} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Accept suggestion' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('This audit is locked.')
     expect(status()).toBe('non_compliant')
     expect(onDecided).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Accept suggestion' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeEnabled()
   })
 
   it('a failed button-accept also shows on the card', async () => {
@@ -381,21 +329,16 @@ describe('failures and double clicks', () => {
     expect(status()).toBe('none')
   })
 
-  it('a failed dialog submit keeps the dialog and the reason, and a retry works', async () => {
+  it('a failed different answer shows on the card, and a retry works', async () => {
     postDecision.mockRejectedValueOnce(new EvidenceApiError(409, 'This audit is locked.'))
     postDecision.mockResolvedValueOnce(overridden('partially'))
     render(<Harness suggestion={makeSuggestion()} />)
-    await userEvent.click(screen.getByRole('button', { name: /^override/i }))
-    await userEvent.click(screen.getByRole('radio', { name: 'Partially' }))
-    await userEvent.type(screen.getByLabelText(/reason/i), 'Because I say so')
-    await userEvent.click(screen.getByRole('button', { name: /confirm/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Partially' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('This audit is locked.')
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByLabelText(/reason/i)).toHaveValue('Because I say so')
     expect(status()).toBe('none')
-    await userEvent.click(screen.getByRole('button', { name: /confirm/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Partially' }))
     await waitFor(() => expect(status()).toBe('partially'))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('other answer clicks do nothing while that item is posting', async () => {
@@ -406,7 +349,6 @@ describe('failures and double clicks', () => {
     await waitFor(() => expect(postDecision).toHaveBeenCalled())
     expect(screen.getByRole('button', { name: 'Flag' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'No' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /^override/i })).toBeDisabled()
     expect(onSave).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -423,28 +365,12 @@ describe('failures and double clicks', () => {
         onDecided: () => {},
       }),
     )
-    void act(() => void result.current.accept(ITEM))
+    void act(() => void result.current.handleClick(ITEM, 'compliant'))
     await waitFor(() => expect(postDecision).toHaveBeenCalledTimes(1))
     let took = false
     await act(async () => { took = await result.current.handleClick(ITEM, 'partially') })
     expect(took).toBe(true)
-    expect(result.current.dialogProps).toBeNull()
     expect(postDecision).toHaveBeenCalledTimes(1)
-  })
-
-  it('accept does nothing when the flow cannot decide', async () => {
-    const { result } = renderHook(() =>
-      useResponseFlow({
-        projectId: 'p1',
-        canDecide: false,
-        evidence: { suggestionsByItem: new Map([[ITEM, makeSuggestion()]]), decisionsByItem: new Map(), refresh: () => Promise.resolve() },
-        getUnsavedFindings: () => undefined,
-        getUnsavedNotes: () => undefined,
-        onDecided: () => {},
-      }),
-    )
-    await act(async () => result.current.accept(ITEM))
-    expect(postDecision).not.toHaveBeenCalled()
   })
 
   it('a failed button-accept on an item with no card still shows the error', async () => {
@@ -469,9 +395,8 @@ describe('failures and double clicks', () => {
     const button = screen.getByRole('button', { name: 'Yes' })
     fireEvent.click(button)
     fireEvent.click(button)
-    fireEvent.click(screen.getByRole('button', { name: /^accept/i }))
     await waitFor(() => expect(postDecision).toHaveBeenCalledTimes(1))
-    expect(screen.getByRole('button', { name: /^accept/i })).toBeDisabled()
+    expect(button).toBeDisabled()
     await act(async () => finish())
     await waitFor(() => expect(status()).toBe('compliant'))
     expect(postDecision).toHaveBeenCalledTimes(1)

@@ -21,7 +21,7 @@ const USERS: User[] = [
 const project = (over: Partial<AuditProject>): AuditProject => ({
   id: 'p1', name: 'TikTok audit', platform: 'TikTok', guidelineIds: ['g1'], status: 'in_progress',
   submissionStatus: 'not_submitted', headAuditorId: 'h1', auditorIds: ['h1', 'a1'],
-  createdAt: '2026-01-01', updatedAt: '2026-03-01', scope: [], ...over,
+  createdAt: '2026-01-01', updatedAt: '2026-03-01', ...over,
 })
 
 // Today is fixed at 10 March 2026 (local time), so due dates are relative to it.

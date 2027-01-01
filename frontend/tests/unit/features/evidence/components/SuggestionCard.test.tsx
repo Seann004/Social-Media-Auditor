@@ -1,11 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../../../../src/features/evidence/api'
 import { makeDecision, makeSuggestion } from '../../../../../src/features/evidence/testFixtures'
 import type { ItemKindView, QuoteView, SuggestionView } from '../../../../../src/features/evidence/types'
-import OverrideDialog from '../../../../../src/features/evidence/components/OverrideDialog'
 import SuggestionCard from '../../../../../src/features/evidence/components/SuggestionCard'
 
 vi.mock('../../../../../src/features/evidence/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../../../../src/features/evidence/api')>()), getScreenshotUrl: vi.fn(), getCode: vi.fn() }))
@@ -30,10 +28,6 @@ function renderCard(over: Partial<CardProps> = {}) {
     suggestion: makeSuggestion({ quotes: [quote()] }),
     decision: null,
     currentStatus: undefined,
-    canDecide: true,
-    onAccept: vi.fn(),
-    onOverride: vi.fn(),
-    onKeepMine: vi.fn(),
     ...over,
   }
   render(<SuggestionCard {...props} />)
@@ -70,47 +64,23 @@ describe('SuggestionCard', () => {
     expect(getScreenshotUrl).toHaveBeenCalledWith('quote', 'q1')
   })
 
-  it('shows "Needs human review" on a flagged suggestion, and Accept still works', async () => {
-    const props = renderCard({ suggestion: makeSuggestion({ flags: [{ type: 'low_confidence', reason: 'Low.' }] }) })
+  it('shows "Needs human review" on a flagged suggestion', () => {
+    renderCard({ suggestion: makeSuggestion({ flags: [{ type: 'low_confidence', reason: 'Low.' }] }) })
     expect(screen.getByText('Needs human review')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /^accept/i }))
-    expect(props.onAccept).toHaveBeenCalledOnce()
   })
 
   describe('on an answer the AI filled in', () => {
     const mark = makeDecision({ userId: null, origin: 'auto_fill' })
     const filled = { decision: mark, currentStatus: 'compliant' as const, filledOn: '2026-12-26' }
 
-    it('says so with the day, and offers Keep and Change', async () => {
-      const props = renderCard(filled)
+    it('says so with the day', () => {
+      renderCard(filled)
       expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
       expect(screen.getByText('Yes')).toBeInTheDocument()
       expect(screen.getByText(/We verify age at sign-up\./)).toBeInTheDocument()
       expect(screen.queryByText('Accepted')).toBeNull()
-      expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(expect.arrayContaining(['Keep', 'Change']))
-      expect(screen.queryByRole('button', { name: /Accept|Override/ })).toBeNull()
-      await userEvent.click(screen.getByRole('button', { name: 'Keep' }))
-      expect(props.onAccept).toHaveBeenCalledOnce()
-      await userEvent.click(screen.getByRole('button', { name: 'Change' }))
-      expect(props.onOverride).toHaveBeenCalledOnce()
     })
 
-    it('has no buttons for someone who only reads', () => {
-      renderCard({ ...filled, canDecide: false })
-      expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /Keep|Change/ })).toBeNull()
-    })
-
-    it('has no buttons when there is no suggestion left to decide on', () => {
-      renderCard({ ...filled, decision: null, suggestion: makeSuggestion({ id: 's-2', suggestedResult: null }) })
-      expect(screen.getByText('Filled in by AI · 26 Dec')).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /Keep|Change/ })).toBeNull()
-    })
-
-    it('can still be kept when the newest suggestion has no result', () => {
-      renderCard({ ...filled, suggestion: makeSuggestion({ id: 's-2', suggestedResult: null }) })
-      expect(screen.getByRole('button', { name: 'Keep' })).toBeInTheDocument()
-    })
   })
 
   it('does not show the review chip on an unflagged suggestion', () => {
@@ -137,28 +107,17 @@ describe('SuggestionCard', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
-  it('no_suggestion shows the reason and flags, with no Accept', () => {
+  it('no_suggestion shows the reason and flags', () => {
     renderCard({
       suggestion: makeSuggestion({ suggestedResult: null, reason: 'Needs internal records.', flags: [{ type: 'not_web_assessable', reason: 'Server side.' }] }),
     })
     expect(screen.getByText('Needs internal records.')).toBeInTheDocument()
     expect(screen.getByText('Server side.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /accept/i })).not.toBeInTheDocument()
   })
 
-  it('disagrees shows Accept suggestion and Keep my answer', async () => {
-    const props = renderCard({ currentStatus: 'non_compliant' })
+  it('disagrees says so', () => {
+    renderCard({ currentStatus: 'non_compliant' })
     expect(screen.getByText(/disagrees with your answer/i)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Keep my answer' }))
-    expect(props.onKeepMine).toHaveBeenCalledOnce()
-    await userEvent.click(screen.getByRole('button', { name: 'Accept suggestion' }))
-    expect(props.onAccept).toHaveBeenCalledOnce()
-  })
-
-  it('pending shows Accept and Override', async () => {
-    const props = renderCard()
-    await userEvent.click(screen.getByRole('button', { name: /^override/i }))
-    expect(props.onOverride).toHaveBeenCalledOnce()
   })
 
   it('new_differs shows "New suggestion differs from current answer"', () => {
@@ -170,13 +129,12 @@ describe('SuggestionCard', () => {
     expect(screen.getByText('New suggestion differs from current answer')).toBeInTheDocument()
   })
 
-  it('shows accepted decisions without action buttons', () => {
+  it('shows accepted decisions', () => {
     renderCard({ decision: makeDecision(), currentStatus: 'compliant' })
     expect(screen.getByText(/accepted/i)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /accept|override/i })).not.toBeInTheDocument()
   })
 
-  it('shows the reason of an overridden decision', () => {
+  it('still shows a reason given with an earlier override', () => {
     renderCard({
       decision: makeDecision({ decision: 'overridden', finalResult: 'partially', overrideReason: 'Policy is in a PDF' }),
       currentStatus: 'partially',
@@ -188,19 +146,19 @@ describe('SuggestionCard', () => {
   it('after the auditor flags an accepted item the card is no longer "Accepted"', () => {
     renderCard({ decision: makeDecision(), currentStatus: 'needs_review' })
     expect(screen.queryByText(/^accepted/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^accept/i })).toBeInTheDocument()
   })
 
-  it('Head Auditor and locked audits see the card with no action buttons', () => {
-    renderCard({ canDecide: false, currentStatus: 'non_compliant' })
-    expect(screen.getByText('Because.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /accept|override|keep/i })).not.toBeInTheDocument()
+  it.each([
+    ['before an answer', {}],
+    ['beside a different answer', { currentStatus: 'non_compliant' as const }],
+    ['on an answer the AI filled in', { currentStatus: 'compliant' as const, filledOn: '2026-12-26' }],
+  ])('has nothing to decide with %s: the answer buttons do that', (_when, over) => {
+    renderCard(over)
+    expect(screen.queryByRole('button', { name: /accept|override|keep|change/i })).not.toBeInTheDocument()
   })
 
-  it('disables the buttons while busy and shows a failure with the server sentence', () => {
-    renderCard({ busy: true, error: 'This audit was locked while you were working.' })
-    expect(screen.getByRole('button', { name: /^accept/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /^override/i })).toBeDisabled()
+  it('shows a failure with the server sentence', () => {
+    renderCard({ error: 'This audit was locked while you were working.' })
     expect(screen.getByRole('alert')).toHaveTextContent('This audit was locked while you were working.')
   })
 
@@ -250,10 +208,9 @@ describe('SuggestionCard', () => {
 
   it('shows a plain placeholder when a thumbnail cannot load, and the card still works', async () => {
     getScreenshotUrl.mockRejectedValue(new api.EvidenceApiError(429, 'Too many requests. Wait a moment and try again.'))
-    const props = renderCard()
+    renderCard()
     expect(await screen.findByText(/preview unavailable/i)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /^accept/i }))
-    expect(props.onAccept).toHaveBeenCalled()
+    expect(screen.getByText('Because.')).toBeInTheDocument()
   })
 
   it('never loads a javascript: or data: screenshot link as a picture', async () => {
@@ -305,117 +262,22 @@ describe('SuggestionCard', () => {
   })
 })
 
-describe('OverrideDialog', () => {
-  function renderDialog(over: Partial<React.ComponentProps<typeof OverrideDialog>> = {}) {
-    const props = { suggestedLabel: 'Yes', onConfirm: vi.fn(), onCancel: vi.fn(), ...over }
-    render(<OverrideDialog {...props} />)
-    return props
-  }
-
-  it('Override cannot be confirmed without a result and a reason', async () => {
-    const props = renderDialog()
-    const confirm = screen.getByRole('button', { name: /confirm/i })
-    expect(confirm).toBeDisabled()
-    await userEvent.click(screen.getByRole('radio', { name: 'No' }))
-    expect(confirm).toBeDisabled()
-    await userEvent.type(screen.getByLabelText(/reason/i), '  a ')
-    expect(confirm).toBeDisabled()
-    await userEvent.type(screen.getByLabelText(/reason/i), 'bc')
-    expect(confirm).toBeEnabled()
-    await userEvent.click(confirm)
-    expect(props.onConfirm).toHaveBeenCalledWith('non_compliant', 'a bc')
-  })
-
-  it('a reason of 2 characters is refused, 3 is enough, padding does not count', async () => {
-    renderDialog({ presetResult: 'partially' })
-    const confirm = screen.getByRole('button', { name: /confirm/i })
-    const box = screen.getByLabelText(/reason/i)
-    await userEvent.type(box, '  ab  ')
-    expect(confirm).toBeDisabled()
-    await userEvent.clear(box)
-    await userEvent.type(box, 'abc')
-    expect(confirm).toBeEnabled()
-  })
-
-  it('a click on the backdrop keeps focus inside, so Escape still closes', async () => {
-    const props = renderDialog()
-    const overlay = screen.getByRole('dialog').parentElement as HTMLElement
-    await userEvent.click(overlay)
-    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
-    await userEvent.keyboard('{Escape}')
-    expect(props.onCancel).toHaveBeenCalled()
-  })
-
-  it('is labelled, starts with the preset chosen, and omits the AI result', () => {
-    renderDialog({ presetResult: 'partially', excludeResult: 'compliant' })
-    expect(screen.getByRole('dialog', { name: /override/i })).toHaveAttribute('aria-modal', 'true')
-    expect(screen.getByRole('radio', { name: 'Partially' })).toBeChecked()
-    expect(screen.queryByRole('radio', { name: 'Yes' })).not.toBeInTheDocument()
-  })
-
-  it('caps the reason at 2000 characters', () => {
-    renderDialog()
-    expect(screen.getByLabelText(/reason/i)).toHaveAttribute('maxlength', '2000')
-  })
-
-  it('closes on Escape and returns focus to the opener', async () => {
-    function Opener() {
-      const [open, setOpen] = useState(false)
-      return (
-        <>
-          <button onClick={() => setOpen(true)}>open</button>
-          {open && <OverrideDialog suggestedLabel="Yes" onConfirm={() => {}} onCancel={() => setOpen(false)} />}
-        </>
-      )
-    }
-    render(<Opener />)
-    const opener = screen.getByRole('button', { name: 'open' })
-    await userEvent.click(opener)
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(opener).toHaveFocus()
-  })
-
-  it('keeps focus inside while tabbing', async () => {
-    renderDialog()
-    for (let i = 0; i < 12; i++) {
-      await userEvent.tab()
-      expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
-    }
-    for (let i = 0; i < 12; i++) {
-      await userEvent.tab({ shift: true })
-      expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
-    }
-  })
-
-  it('shows a failure and keeps the typed reason; Confirm is disabled while busy', async () => {
-    const { rerender } = render(<OverrideDialog suggestedLabel="Yes" onConfirm={() => {}} onCancel={() => {}} />)
-    await userEvent.type(screen.getByLabelText(/reason/i), 'my reason')
-    rerender(<OverrideDialog suggestedLabel="Yes" error="Locked." onConfirm={() => {}} onCancel={() => {}} />)
-    expect(screen.getByRole('alert')).toHaveTextContent('Locked.')
-    expect(screen.getByLabelText(/reason/i)).toHaveValue('my reason')
-    rerender(<OverrideDialog suggestedLabel="Yes" busy onConfirm={() => {}} onCancel={() => {}} />)
-    expect(screen.getByRole('button', { name: /confirm/i })).toBeDisabled()
-  })
-})
-
 describe('SuggestionCard replay', () => {
   it('shows Replay steps for app suggestions only, for a Head Auditor too', () => {
     const { unmount } = render(
-      <SuggestionCard suggestion={makeSuggestion({ source: 'app' })} decision={null} currentStatus={undefined} canDecide={false} onAccept={vi.fn()} onOverride={vi.fn()} onKeepMine={vi.fn()} />,
+      <SuggestionCard suggestion={makeSuggestion({ source: 'app' })} decision={null} currentStatus={undefined} />,
     )
     expect(screen.getByRole('button', { name: 'Replay steps' })).toBeInTheDocument()
     unmount()
     render(
-      <SuggestionCard suggestion={makeSuggestion({ source: 'pages' })} decision={null} currentStatus={undefined} canDecide onAccept={vi.fn()} onOverride={vi.fn()} onKeepMine={vi.fn()} />,
+      <SuggestionCard suggestion={makeSuggestion({ source: 'pages' })} decision={null} currentStatus={undefined} />,
     )
     expect(screen.queryByRole('button', { name: 'Replay steps' })).not.toBeInTheDocument()
   })
 
   it('shows no Replay steps for a repo suggestion', () => {
     render(
-      <SuggestionCard suggestion={makeSuggestion({ source: 'repo' })} decision={null} currentStatus={undefined} canDecide onAccept={vi.fn()} onOverride={vi.fn()} onKeepMine={vi.fn()} />,
+      <SuggestionCard suggestion={makeSuggestion({ source: 'repo' })} decision={null} currentStatus={undefined} />,
     )
     expect(screen.queryByRole('button', { name: 'Replay steps' })).not.toBeInTheDocument()
   })
@@ -565,7 +427,7 @@ describe("SuggestionCard: the source can't show this item", () => {
       { suggestion: noResult() },
     ]
     for (const over of cases) {
-      const { unmount } = render(<SuggestionCard decision={null} currentStatus={undefined} canDecide onAccept={vi.fn()} onOverride={vi.fn()} onKeepMine={vi.fn()} {...(over as CardProps)} />)
+      const { unmount } = render(<SuggestionCard decision={null} currentStatus={undefined} {...(over as CardProps)} />)
       expect(screen.queryByText(NOTE)).toBeNull()
       unmount()
     }
