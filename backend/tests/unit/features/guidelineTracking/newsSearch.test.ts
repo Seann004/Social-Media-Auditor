@@ -53,6 +53,15 @@ describe('the news search', () => {
     expect(seen[0].tools).toEqual([{ type: 'web_search_20260318', name: 'web_search', max_uses: 2, allowed_callers: ['direct'] }])
     expect(seen[0].messages[0].content).toContain('Version 2.1, saved on 2026-01-05')
   })
+  it('asks for the latest edition, so a shared search serves every edition held here', async () => {
+    answers = [{ content: [...results(), text({ newEdition: false })] }]
+    await search()
+    const system = JSON.stringify(seen[0].system)
+    expect(system).toMatch(/latest published, final edition/)
+    expect(system).toMatch(/draft, a consultation/)
+    expect(system).toMatch(/not sure, answer that there is no new edition/)
+    expect(seen[0].messages[0].content).toMatch(/What is the latest published edition of this document, and was it published after 2026-01-05\?/)
+  })
   it('counts a revision of the text when the guideline is a set of web pages', async () => {
     answers = [{ content: [...results(), text({ newEdition: false })] }]
     await search()
