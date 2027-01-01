@@ -84,12 +84,12 @@ describe('what sending back does', () => {
     ])
   })
 
-  it('replaces the note when the same question is sent again before the auditor answers', async () => {
+  it('keeps both notes when the same question is sent again before the auditor answers', async () => {
     const { sendBack, rows, gate } = world()
     await sendBack.send(P, HEAD, [{ itemId: Q1, note: 'Old note' }])
     gate.state!.submissionStatus = 'rejected'
     await sendBack.send(P, HEAD, [{ itemId: Q1, note: 'New note' }])
-    expect(rows.all.filter((r) => r.answeredAt === null).map((r) => r.note)).toEqual(['New note'])
+    expect(rows.all.filter((r) => r.answeredAt === null).map((r) => r.note)).toEqual(['Old note', 'New note'])
   })
 
   it('opens only the parts of the auditors it went to', async () => {
@@ -209,5 +209,14 @@ describe('reading and closing send-backs', () => {
     await sendBack.answered(P, ALI)
     expect(rows.all.map((r) => [r.userId, r.note, r.answeredAt])).toEqual([[ALI, 'for Ali', NOW], [BEN, 'for Ben', null]])
     expect((await sendBack.listFor(P, { userId: HEAD, isHead: true })).map((r) => [r.note, r.answeredAt])).toEqual([['for Ali', NOW], ['for Ben', null]])
+  })
+
+  it('marks every open note of that auditor answered, also two on one question', async () => {
+    const { sendBack, rows, gate } = world()
+    await sendBack.send(P, HEAD, [{ itemId: Q1, note: 'first' }])
+    gate.state!.submissionStatus = 'rejected'
+    await sendBack.send(P, HEAD, [{ itemId: Q1, note: 'second' }])
+    await sendBack.answered(P, ALI)
+    expect(rows.all.map((r) => [r.note, r.answeredAt])).toEqual([['first', NOW], ['second', NOW]])
   })
 })

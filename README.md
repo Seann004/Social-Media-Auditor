@@ -219,6 +219,7 @@ An auditor works on one item at a time. Each item is one line: a tick, the quest
 - **The open item** shows, in order: the clause, severity and **Clause and help**; the head auditor's note if it was sent back; the AI's suggestion, which folds to one line once the answer matches it; the four answers; Findings; photos; then **Add photo**, **Flag** and **Next**. Next goes to the next item without an answer, in another section or guideline if need be.
 - **Findings and photos belong to an answer.** Findings typed first are saved once an answer is chosen; photos can be added after that. A flagged item still needs an answer.
 - **The filter** above the list offers *All* (the section being read), *Not answered*, *Flagged*, *From earlier audits*, *Flagged by AI* and *Filled in by AI*. All but the first list the whole project, and a choice with no items is hidden.
+- **The Sent back tab** appears once the head auditor has sent a question back. It lists those questions with every note, and how many still wait for a new answer.
 - **The top row** holds the project name, its notes, how many items are answered, **AI evidence** and **Submit**. Pressing Submit early says how many items are missing and opens the first.
 - Scores and agreement are not on this page. They are in Reports, and on the head auditor's page.
 

@@ -24,6 +24,8 @@ vi.mock('../../../../../src/lib/db', async (orig) => ({
   fillInSameRequirementItems: vi.fn(async () => []),
   fetchProjectReliability: vi.fn(async () => ({ kappa: null, sharedItems: 0, raterPair: null })),
 }))
+const sentBack = vi.hoisted(() => ({ rows: [] as unknown[] }))
+vi.mock('../../../../../src/features/sendBack/api', () => ({ fetchSendBacks: vi.fn(async () => sentBack.rows), sendQuestionsBack: vi.fn() }))
 vi.mock('../../../../../src/features/evidence/api', async (orig) => ({
   ...(await orig<typeof import('../../../../../src/features/evidence/api')>()),
   postDecision: vi.fn(),
@@ -66,6 +68,7 @@ const mount = () => render(<MemoryRouter initialEntries={['/audits/p1']}><Routes
 const toggle = () => screen.findByRole('button', { name: /^Flagged by AI/ })
 
 beforeEach(() => {
+  sentBack.rows = []
   for (const m of [sugg, vi.mocked(api.getLatestRun), vi.mocked(api.getSources), vi.mocked(db.fetchProjectComplianceSummary), vi.mocked(api.postDecision), vi.mocked(db.upsertAuditResult)]) m.mockReset()
   vi.mocked(db.fetchProjectComplianceSummary).mockResolvedValue({ p1: { percentage: 0, answered: 0, total: 3 } } as never)
   vi.mocked(api.getLatestRun).mockResolvedValue({ run: makeRun(), pages: [] } as never)
@@ -157,6 +160,17 @@ describe('flagged filter, counts and provenance on the audit page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Flagged 1' }))
     expect(screen.getByText('Item two')).toBeInTheDocument()
     expect(screen.queryByText('Item one')).toBeNull()
+  })
+
+  it('jumping to an item the filter hides turns the filter off so the item shows', async () => {
+    sentBack.rows = [{ id: 'n1', projectId: 'p1', itemId: 'i2', userId: 'u1', sentBy: 'h', note: 'Look again', sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null }]
+    setup({ responses: { p1__i2: resp('i2', 'needs_review') } }); mount()
+    await userEvent.click(await toggle())
+    expect(screen.queryByText('Item two')).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: 'Sent back (1)' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Go to the question' }))
+    expect(await screen.findByText('Item two')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Flagged by AI/ })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('answers the flagged items through the same controls while filtering', async () => {

@@ -12,10 +12,9 @@ import AuditorDetail from './AuditorDetail'
 import AuditorTable from './AuditorTable'
 import FinalAnswers from './FinalAnswers'
 import SendBackBar from '../../sendBack/components/SendBackBar'
-import { questionText } from '../../sendBack/format'
-import SentBackList from '../../sendBack/components/SentBackList'
 import { useSendBackMarks } from '../../sendBack/useSendBackMarks'
 import { useSendBacks } from '../../sendBack/useSendBacks'
+import { waitingQuestions } from '../../sendBack/grouping'
 
 interface Props {
   projectId: string
@@ -53,8 +52,7 @@ export default function ResultsTab({ projectId, items, answers, finalAnswers, di
   const settle = itemsToSettle({ projectId, items, answers, finalAnswers, groupStatusOf, isSubmitted, divided })
   const sentBacks = useSendBacks(projectId)
   const marks = useSendBackMarks(projectId, () => { onSent?.(); return Promise.all([sentBacks.reload(), reload()]) })
-  const sentBackOf = (userId: string): number => sentBacks.open.filter((r) => r.userId === userId).length
-  const textOf = (itemId: string): string => questionText(items, itemId)
+  const sentBackOf = (userId: string): number => waitingQuestions(sentBacks.open.filter((r) => r.userId === userId))
 
   return (
     <div>
@@ -79,7 +77,6 @@ export default function ResultsTab({ projectId, items, answers, finalAnswers, di
             )}
             {current.length > 0 && <div className="mb-8"><AuditorTable auditors={current} onOpen={setOpenId} sentBackOf={sentBackOf} /></div>}
             {results && <FinalAnswers open={settle.open} settled={settle.settled} isApproved={isApproved} nameOf={nameOf} onResolve={onResolve} sendBack={marks.forForm} />}
-            {results && <SentBackList rows={sentBacks.rows} textOf={textOf} nameOf={nameOf} />}
             {filled > 0 && (
               <p className="mt-3 text-sm text-slate-500">{filled} {filled === 1 ? 'answer was' : 'answers were'} filled in by the AI earlier, and {filled === 1 ? 'is' : 'are'} not counted as any auditor's.</p>
             )}

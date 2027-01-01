@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { supabase } from '../../config/supabase.js'
 import { fetchAllRows } from '../../services/paging.js'
-import type { NewSendBack, ProjectGate, SendBackRepository } from './repository.js'
+import type { ProjectGate, SendBackRepository } from './repository.js'
 import type { SendBackRow } from './types.js'
 
 const TABLE = 'Item_Send_Back'
@@ -18,14 +18,7 @@ const toRow = (r: SendBackRow): SendBackRow => ({
 
 export const sendBackRepository: SendBackRepository = {
   async saveOpen(rows) {
-    // An auditor's open send-backs of these questions are replaced. Each auditor is done in one step, so another auditor's stay.
-    const byUser = new Map<string, NewSendBack[]>()
-    for (const row of rows) byUser.set(`${row.projectId}|${row.userId}`, [...(byUser.get(`${row.projectId}|${row.userId}`) ?? []), row])
-    for (const list of byUser.values()) {
-      const [{ projectId, userId }] = list
-      const { error } = await supabase.from(TABLE).delete().eq('projectId', projectId).eq('userId', userId).is('answeredAt', null).in('itemId', list.map((r) => r.itemId))
-      throwOn(error)
-    }
+    // Each send adds its notes; an earlier note on the same question stays until the auditor answers.
     const { error } = await supabase.from(TABLE).insert(rows.map((r) => ({ ...r, id: randomUUID() })))
     throwOn(error)
   },

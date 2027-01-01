@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import SendBackForm from '../../../../../src/features/sendBack/components/SendBackForm'
 import SendBackBar from '../../../../../src/features/sendBack/components/SendBackBar'
-import SentBackList from '../../../../../src/features/sendBack/components/SentBackList'
 import type { SendBackRow } from '../../../../../src/features/sendBack/types'
 
 const row = (itemId: string, userId: string, note: string, answeredAt: string | null = null): SendBackRow => ({
@@ -87,24 +86,5 @@ describe('the send-back bar', () => {
   it('can’t be pressed twice while sending', () => {
     render(<SendBackBar count={2} sending error={null} onSend={vi.fn()} onClear={vi.fn()} />)
     expect(screen.getByRole('button', { name: /Sending/ })).toBeDisabled()
-  })
-})
-
-describe('the list of questions sent back', () => {
-  const textOf = (itemId: string) => `Text of ${itemId}`
-  const nameOf = (userId: string) => (userId === 'ali' ? 'Ali' : 'Mei')
-
-  it('lists each question with who it went to, the note, and whether it is answered again', () => {
-    render(<SentBackList rows={[row('a1', 'ali', 'Check the sign-up page'), row('b1', 'mei', 'Which screen?', '2027-01-03T09:00:00.000Z')]} textOf={textOf} nameOf={nameOf} />)
-    expect(screen.getByRole('heading', { name: 'Sent back (2)' })).toBeInTheDocument()
-    expect(screen.getByText('Text of a1')).toBeInTheDocument()
-    expect(screen.getByText('To Ali on 2 Jan 2027: Check the sign-up page')).toBeInTheDocument()
-    expect(screen.getByText('Waiting for their new answer')).toBeInTheDocument()
-    expect(screen.getByText('Answered again on 3 Jan 2027')).toBeInTheDocument()
-  })
-
-  it('shows nothing when no question was sent back', () => {
-    const { container } = render(<SentBackList rows={[]} textOf={textOf} nameOf={nameOf} />)
-    expect(container).toBeEmptyDOMElement()
   })
 })

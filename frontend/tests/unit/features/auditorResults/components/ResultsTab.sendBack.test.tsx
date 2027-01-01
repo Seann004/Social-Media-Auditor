@@ -61,9 +61,24 @@ describe('sending questions back from the Results tab', () => {
     fetchResults.mockResolvedValue({ auditors: [summary('ali', 'Ali', { status: 'in_progress' })], filledByAi: 0 })
     await userEvent.click(screen.getByRole('button', { name: 'Send back 1 question' }))
     expect(sendBack).toHaveBeenCalledWith('p1', [{ itemId: 'a1', note: 'Check the sign-up page' }])
-    const sent = within(await screen.findByRole('region', { name: 'Sent back (1)' }))
-    expect(sent.getByText('To Ali on 2 Jan 2027: Check the sign-up page')).toBeInTheDocument()
+    expect(await screen.findByText('Sent back: 1 question')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Send back 1 question/ })).toBeNull()
+  })
+
+  it('counts a question sent back twice once in the auditors table', async () => {
+    fetchSendBacks.mockResolvedValue([row('a1', 'first'), row('a1', 'second')])
+    fetchResults.mockResolvedValue({ auditors: [summary('ali', 'Ali', { status: 'in_progress' })], filledByAi: 0 })
+    await open()
+    expect(await screen.findByText('Sent back: 1 question')).toBeInTheDocument()
+  })
+
+  it('no longer lists the questions sent back; they are in the Sent back tab', async () => {
+    fetchSendBacks.mockResolvedValue([row('a1', 'Check the sign-up page')])
+    fetchResults.mockResolvedValue({ auditors: [summary('ali', 'Ali', { status: 'in_progress' })], filledByAi: 0 })
+    await open()
+    expect(await screen.findByText('Sent back: 1 question')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /^Sent back/ })).toBeNull()
+    expect(screen.queryByText(/To Ali on 2 Jan 2027/)).toBeNull()
   })
 
   it('tells the page once questions were sent back, so its banner can update', async () => {

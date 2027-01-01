@@ -119,6 +119,16 @@ describe('one item open at a time', () => {
     expect(screen.getByRole('button', { name: 'Flagged 1' })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('stays on the Sent back tab when it was chosen while the page was still loading', async () => {
+    vi.mocked(sendBack.fetchSendBacks).mockResolvedValue([{ id: 'n1', projectId: 'p1', itemId: 'i2', userId: 'ali', sentBy: 'h', note: 'Look again', sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null }] as never)
+    let arrive: (v: never) => void = () => {}
+    vi.mocked(work.fetchWork).mockReturnValue(new Promise((r) => { arrive = r as never }))
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Sent back (1)' }))
+    await act(async () => { arrive(part()); await new Promise((r) => setTimeout(r, 30)) })
+    expect(screen.getByRole('button', { name: 'Go to the question' })).toBeInTheDocument()
+  })
+
   it('closes the open item when another one is opened, and when it is clicked again', async () => {
     open()
     await opened('Is there an age limit?')
