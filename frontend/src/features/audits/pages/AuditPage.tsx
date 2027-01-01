@@ -15,6 +15,7 @@ import {
   XIcon,
   PencilSimpleIcon as PencilSimple,
   TrashIcon as Trash,
+  ProhibitIcon as Prohibit,
   UserPlusIcon as UserPlus,
   MagnifyingGlassIcon as MagnifyingGlass,
   WarningCircleIcon as WarningCircle,
@@ -69,6 +70,8 @@ import { useAssignments } from '../../assignments/useAssignments'
 import { isAuditorWork, isHeadWork } from '../../assignments/types'
 import { partsLeft } from '../../assignments/parts'
 import AssignWorkTab from '../../assignments/components/AssignWorkTab'
+import ItemsNotAudited from '../../assignments/components/ItemsNotAudited'
+import { switchItem } from '../../assignments/api'
 import PartStatus from '../../assignments/components/PartStatus'
 import WaitingFor from '../../assignments/components/WaitingFor'
 import SendBackChoice from '../../assignments/components/SendBackChoice'
@@ -246,6 +249,8 @@ function AuditPageContent() {
   }, [activeGuidelineCategories, isHeadAuditor])
 
   const [selectedCategory, setSelectedCategory] = useState<string>(() => categories[0] ?? '')
+  const selectedSection = activeGuidelineCategories.find((c) => c.category === selectedCategory)
+  const itemsTurnedOff = headWork?.items.filter((i) => !i.on && i.category === selectedCategory && i.guidelineId === activeGuidelineTab) ?? []
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set())
 
   const sections = useMemo(() => {
@@ -386,6 +391,7 @@ function AuditPageContent() {
   const [editSeverity, setEditSeverity] = useState<Severity>('minor')
   const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<string | null>(null)
 
+  const [switchingItem, setSwitchingItem] = useState(false)
   const [pendingCategoryToggle, setPendingCategoryToggle] = useState<
     { category: string; guidelineId: string; label: string } | null
   >(null)
@@ -1024,6 +1030,39 @@ function AuditPageContent() {
     } catch (err) {
       setFieldSaveState((prev) => ({ ...prev, [key]: 'error' }))
       setFieldSaveError((prev) => ({ ...prev, [key]: `${reasonOr(err, "Couldn't save these findings.")} Your text is still here. Click away and back to retry.` }))
+    }
+  }
+
+  /** Off asks first; on is done at once. */
+  async function toggleCategory({ category, guidelineId, enabled, label }: { category: string; guidelineId: string; enabled: boolean; label: string }) {
+    if (!guidelineId || togglingCategory) return
+    setCategoryError(null)
+    if (enabled) {
+      setPendingCategoryToggle({ category, guidelineId, label })
+      return
+    }
+    setTogglingCategory(true)
+    try {
+      await toggleProjectChecklistCategory(id!, { category, enabled: true, guidelineId })
+      reload()
+    } catch {
+      setCategoryError('Failed to update this category. Please try again.')
+    } finally {
+      setTogglingCategory(false)
+    }
+  }
+
+  async function handleSwitchItem(itemId: string, on: boolean) {
+    if (switchingItem) return
+    setResponseError(null)
+    setSwitchingItem(true)
+    try {
+      await switchItem(id!, itemId, on)
+      reload()
+    } catch (err) {
+      setResponseError(unwrapApiError(err))
+    } finally {
+      setSwitchingItem(false)
     }
   }
 
@@ -1902,32 +1941,7 @@ helpText: newItemHelp.trim() || undefined,
                                         checked={sub.enabled}
                                         disabled={togglingCategory}
                                         aria-label={`${sub.enabled ? 'Disable' : 'Enable'} category ${sub.subcategoryName}`}
-                                        onChange={async (e) => {
-                                          e.stopPropagation()
-                                          if (!sub.guidelineId || togglingCategory) return
-                                          setCategoryError(null)
-                                          if (sub.enabled) {
-                                            setPendingCategoryToggle({
-                                              category: sub.originalCategory,
-                                              guidelineId: sub.guidelineId,
-                                              label: sub.subcategoryName,
-                                            })
-                                            return
-                                          }
-                                          setTogglingCategory(true)
-                                          try {
-                                            await toggleProjectChecklistCategory(id!, {
-                                              category: sub.originalCategory,
-                                              enabled: true,
-                                              guidelineId: sub.guidelineId,
-                                            })
-                                            reload()
-                                          } catch {
-                                            setCategoryError('Failed to update this category. Please try again.')
-                                          } finally {
-                                            setTogglingCategory(false)
-                                          }
-                                        }}
+                                        onChange={() => void toggleCategory({ category: sub.originalCategory, guidelineId: sub.guidelineId, enabled: sub.enabled, label: sub.subcategoryName })}
                                         className="w-3.5 h-3.5 rounded text-blue-600 border-slate-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                                       />
                                     </div>
@@ -1995,6 +2009,13 @@ helpText: newItemHelp.trim() || undefined,
                           <Plus size={12} weight="bold" /> Add Item
                         </Button>
                       )}
+                      {/* On a wide screen this is the tick in the list of sections. */}
+                      {isHeadAuditor && !answersLocked && selectedSection && (
+                        <Button variant="secondary" size="xs" className="md:hidden" disabled={togglingCategory}
+                          onClick={() => void toggleCategory({ ...selectedSection, label: selectedCategory.split(' > ').slice(1).join(' > ') || selectedCategory })}>
+                          {selectedSection.enabled ? 'Turn off section' : 'Turn on section'}
+                        </Button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2003,7 +2024,7 @@ helpText: newItemHelp.trim() || undefined,
                   <p className="text-xs text-slate-400 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-5">
                     {answersLocked
                       ? 'This audit is locked while it is under review or approved, so checklist items can no longer be changed.'
-                      : 'You can edit or delete checklist items. Responses are recorded by assigned auditors.'}
+                      : 'You can edit, turn off or delete checklist items. An item you turn off is not audited, and keeps its answers. Responses are recorded by assigned auditors.'}
                   </p>
                 )}
 
@@ -2081,7 +2102,7 @@ helpText: newItemHelp.trim() || undefined,
                   </div>
                 ) : categoryItems.length === 0 ? (
                   <div className="py-12 text-center">
-                    <p className="text-slate-400 text-sm">No checklist items in this category.</p>
+                    <p className="text-slate-400 text-sm">{itemsTurnedOff.length > 0 ? 'Nothing in this section is audited.' : 'No checklist items in this category.'}</p>
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white overflow-hidden">
@@ -2306,6 +2327,13 @@ helpText: newItemHelp.trim() || undefined,
                                       title="Edit" aria-label="Edit checklist item">
                                       <PencilSimple size={14} />
                                     </button>
+                                    {headWork && (
+                                      <button type="button" onClick={() => void handleSwitchItem(ci.id, false)} disabled={switchingItem}
+                                        className="p-1.5 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                                        title="Turn off: don't audit this item" aria-label="Turn off this item">
+                                        <Prohibit size={14} />
+                                      </button>
+                                    )}
                                     <button type="button" onClick={() => { setConfirmDeleteItemId(ci.id); setItemActionError(null) }}
                                       className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
                                       title="Delete" aria-label="Delete checklist item">
@@ -2635,6 +2663,9 @@ helpText: newItemHelp.trim() || undefined,
                       )
                     })}
                   </div>
+                )}
+                {!loading && !loadError && (
+                  <ItemsNotAudited items={itemsTurnedOff} busy={switchingItem} onTurnOn={answersLocked ? undefined : (itemId) => void handleSwitchItem(itemId, true)} />
                 )}
               </motion.div>
             </AnimatePresence>

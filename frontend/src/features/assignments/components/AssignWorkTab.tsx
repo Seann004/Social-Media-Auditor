@@ -3,7 +3,7 @@ import { SpinnerIcon as Spinner, UserPlusIcon as UserPlus, WarningCircleIcon as 
 import Button from '../../../components/ui/Button'
 import type { Guideline, User } from '../../../types'
 import { holds, type WorkDraft } from '../sectionTicks'
-import { isHeadWork, type ChangeEffects, type HeadWork } from '../types'
+import { isHeadWork, type ChangeEffects, type HeadWork, type WorkItem } from '../types'
 import type { Assignments } from '../useAssignments'
 import GuidelineBlock from './GuidelineBlock'
 import SaveChangesDialog, { losesWork } from './SaveChangesDialog'
@@ -23,8 +23,8 @@ const LOCKED_BECAUSE: Partial<Record<HeadWork['submissionStatus'], string>> = {
   approved: 'This audit is approved, so who does what can\'t be changed.',
 }
 
-const unassignedIn = ({ items }: HeadWork, draft: WorkDraft, auditors: readonly User[]): number =>
-  items.filter((i) => draft.on.has(i.itemId) && !auditors.some((a) => holds(draft, i.itemId, a.id))).length
+const unassignedIn = (items: readonly WorkItem[], draft: WorkDraft, auditors: readonly User[]): number =>
+  items.filter((i) => !auditors.some((a) => holds(draft, i.itemId, a.id))).length
 
 const EMPTY = 'text-center py-10 px-6 bg-white border border-dashed border-slate-200 rounded-xl'
 
@@ -60,10 +60,12 @@ export default function AssignWorkTab({ assignments, auditors, guidelines, onAdd
   }
 
   const lockedBecause = LOCKED_BECAUSE[work.submissionStatus]
-  const nobody = unassignedIn(work, draft, auditors)
+  // What is audited is chosen in the Checklist tab.
+  const items = work.items.filter((i) => i.on)
+  const nobody = unassignedIn(items, draft, auditors)
   const isFirstSave = !work.divided
   const nameOf = (userId: string): string => auditors.find((a) => a.id === userId)?.name ?? 'Someone who left'
-  const blocks = [...new Set(work.items.map((i) => i.guidelineId))].map((id) => ({ id, name: guidelines.find((g) => g.id === id)?.name ?? 'Guideline', items: work.items.filter((i) => i.guidelineId === id) }))
+  const blocks = [...new Set(items.map((i) => i.guidelineId))].map((id) => ({ id, name: guidelines.find((g) => g.id === id)?.name ?? 'Guideline', items: items.filter((i) => i.guidelineId === id) }))
 
   return (
     <div>
@@ -71,7 +73,7 @@ export default function AssignWorkTab({ assignments, auditors, guidelines, onAdd
         <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
           <div className="max-w-2xl">
             <h2 className="text-base font-semibold text-slate-800 mb-1">Assign work</h2>
-            <p className="text-sm text-slate-500">Choose what is audited, and who does it. Tick two auditors on the same section to have it checked twice.</p>
+            <p className="text-sm text-slate-500">Choose who does each section. Tick two auditors on the same section to have it checked twice. To choose what is audited, use the Checklist tab.</p>
           </div>
           <Button variant="secondary" size="sm" onClick={onOpenGuidelines}>Add or remove guidelines</Button>
         </div>
@@ -90,7 +92,7 @@ export default function AssignWorkTab({ assignments, auditors, guidelines, onAdd
             <Button size="sm" onClick={onAddAuditor}><UserPlus size={14} /> Add an auditor</Button>
           </div>
         ) : blocks.length === 0 ? (
-          <p className={`${EMPTY} text-sm text-slate-500`}>This project has no checklist yet. Add a guideline first.</p>
+          <p className={`${EMPTY} text-sm text-slate-500`}>{work.items.length > 0 ? 'Every item is turned off. Turn items on in the Checklist tab.' : 'This project has no checklist yet. Add a guideline first.'}</p>
         ) : (
           <>
             <div className="md:overflow-x-auto">

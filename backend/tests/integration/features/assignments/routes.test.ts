@@ -163,6 +163,51 @@ describe('POST /api/projects/:id/work/preview', () => {
   })
 })
 
+describe('PUT /api/projects/:id/work/items/:itemId', () => {
+  const turn = (who: string, sent: object, itemId = PI1, projectId = P) => request(app).put(`/api/projects/${projectId}/work/items/${itemId}`).set('Authorization', who).send(sent)
+
+  it('turns one item off and on again, without dividing the project', async () => {
+    tables.Audit_Result = [answer(P, PI1, U.aud, 'compliant')]
+    expect((await turn(as.head, { on: false })).status).toBe(200)
+    expect([categoryOf(PI1), categoryOf(PI3)]).toEqual(['__deactivated__Age', 'Age'])
+    // Twice changes nothing more.
+    await turn(as.head, { on: false })
+    expect(categoryOf(PI1)).toBe('__deactivated__Age')
+    await turn(as.head, { on: true })
+    expect(categoryOf(PI1)).toBe('Age')
+    expect(tables.Audit_Result).toHaveLength(1)
+    expect(tables.Audit_Project.find((p) => p.projectId === P)!.workDivided).toBe(false)
+  })
+
+  it('keeps who does the item, and opens their submitted part when it comes back unanswered', async () => {
+    tables.Audit_Result = [answer(P, PI3, U.aud, 'compliant')]
+    divide({ [U.aud]: [PI1, PI3], [U.aud2]: [PI2] }, [U.aud])
+    await turn(as.head, { on: false })
+    expect(submitters()).toEqual([U.aud])
+    await turn(as.head, { on: true })
+    expect(holdersOf(PI1)).toEqual([U.aud])
+    expect(submitters()).toEqual([])
+  })
+
+  it.each([
+    ['an auditor', as.aud, 403],
+    ['the head auditor of another project', as.headOther, 403],
+  ])('refuses %s', async (_who, who, status) => {
+    expect((await turn(who, { on: false })).status).toBe(status)
+    expect(categoryOf(PI1)).toBe('Age')
+  })
+
+  it.each(['pending_review', 'approved'])('refuses while the project is %s', async (submissionStatus) => {
+    tables.Audit_Project.find((p) => p.projectId === P)!.submissionStatus = submissionStatus
+    expect((await turn(as.head, { on: false })).status).toBe(409)
+    expect(categoryOf(PI1)).toBe('Age')
+  })
+
+  it('refuses an item of another project, an id that is not one, and a switch that is not on or off', async () => {
+    for (const res of [await turn(as.head, { on: false }, LI1), await turn(as.head, { on: false }, 'x'), await turn(as.head, { on: 'no' })]) expect(res.status).toBe(400)
+  })
+})
+
 describe('changes of the checklist in a divided project', () => {
   const addItem = (category: string) => request(app).post(`/api/projects/${P}/checklist/items`).set('Authorization', as.head)
     .send({ category, text: 'A new one', severity: 'major', guidelineId: PG })

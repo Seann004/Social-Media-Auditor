@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { requireAuth, requireRole } from '../../middleware/auth.js'
 import { requireProjectAccess, requireProjectOwner } from '../../middleware/projectAccess.js'
 import { compareReferences, fetchAuditResults, fetchUserNames } from '../../services/dbService.js'
+import { afterItemsSwitched } from './followUp.js'
 import { planAssignmentChange } from './plan.js'
 import { WORK_ERRORS, WorkError, type ListedItem, type StoredWork } from './repository.js'
 import { auditorSummaries } from './auditorResults.js'
@@ -22,6 +23,9 @@ const changeSchema = z.object({
   off: itemIds,
   on: itemIds,
 })
+
+const switchSchema = z.object({ itemId: z.string().uuid(), on: z.boolean() })
+const LOCKED_STATUSES: readonly string[] = ['pending_review', 'approved']
 
 type Handler = (req: Request, res: Response) => Promise<unknown>
 
@@ -97,6 +101,20 @@ export function createAssignmentsRouter(): Router {
     const work = await store.load(projectId)
     if (work === null) throw WORK_ERRORS.unavailable()
     return res.json(await headView(projectId, work))
+  }))
+
+  /** The single-item switch of the Checklist tab. Also for a project that is not divided. */
+  router.put('/projects/:id/work/items/:itemId', ...headOnly, handle(async (req, res) => {
+    const projectId = String(req.params.id)
+    const parsed = switchSchema.safeParse({ ...req.body, itemId: req.params.itemId })
+    if (!parsed.success) throw new WorkError('Say which item to turn on or off.', 400)
+    const { itemId, on } = parsed.data
+    if (LOCKED_STATUSES.includes(await store.submissionStatus(projectId))) throw WORK_ERRORS.locked()
+    const item = (await store.items(projectId)).find((i) => i.itemId === itemId)
+    if (!item) throw WORK_ERRORS.unknownItem()
+    await store.switchItem(item, on)
+    await afterItemsSwitched(projectId)
+    return res.json({ success: true })
   }))
 
   router.get('/projects/:id/auditor-results', ...headOnly, handle(async (req, res) => {

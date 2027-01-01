@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeOf, draftOf, holds, isChanged, rebase, setItem, setItemOn, setSection, tickOf } from '../../../../src/features/assignments/sectionTicks'
+import { changeOf, draftOf, holds, isChanged, rebase, setItem, setSection, tickOf } from '../../../../src/features/assignments/sectionTicks'
 import { ALI, MEI, headWork } from './sample'
 
 const work = headWork()
@@ -21,8 +21,8 @@ describe('the ticks of Assign work', () => {
     expect([tick(['b1']), tick(['a1', 'b1']), tick(['a1', 'a2']), tick([])]).toEqual(['all', 'some', 'none', 'none'])
   })
 
-  it('sets every item of a section that is on, and skips those that are off', () => {
-    const next = setSection(start, work.items.filter((i) => i.category === 'Privacy'), MEI, true)
+  it('sets every item of a section', () => {
+    const next = setSection(start, ['a1', 'a2'], MEI, true)
     expect(['a1', 'a2', 'a3'].map((id) => holds(next, id, MEI))).toEqual([true, true, false])
     expect(holds(start, 'a1', MEI)).toBe(false)
   })
@@ -32,23 +32,16 @@ describe('the ticks of Assign work', () => {
     expect(holds(setItem(start, 'a1', ALI, false), 'a1', ALI)).toBe(false)
   })
 
-  it('switches an item off and on again with the same auditors', () => {
-    const off = setItemOn(start, 'a1', false)
-    expect(changeOf(work, off, [ALI, MEI])).toMatchObject({ off: ['a1'], on: [] })
-    const back = setItemOn(off, 'a1', true)
-    expect(holds(back, 'a1', ALI)).toBe(true)
-    expect(isChanged(start, back)).toBe(false)
-  })
-
-  it('sends only the switches that changed', () => {
-    expect(changeOf(work, setItemOn(start, 'a3', true), [ALI, MEI])).toMatchObject({ revision: 4, off: [], on: ['a3'] })
+  it('never switches an item on or off, and keeps who does one that is off', () => {
+    const draft = draftOf(headWork({ assignments: [{ itemId: 'a3', userId: ALI }] }), [ALI, MEI])
+    expect(changeOf(work, draft, [ALI, MEI])).toEqual({ revision: 4, assignments: [{ itemId: 'a3', userId: ALI }], off: [], on: [] })
+    expect(isChanged(start, draft)).toBe(true)
   })
 
   it('puts the own changes on top of work that was read again', () => {
     const mine = setItem(start, 'a1', MEI, true)
-    const now = draftOf(headWork({ items: work.items.map((i) => (i.itemId === 'b1' ? { ...i, on: false } : i)) }), [ALI, MEI])
+    const now = draftOf(headWork({ assignments: [{ itemId: 'c1', userId: ALI }] }), [ALI, MEI])
     const next = rebase(mine, start, now)
-    expect(holds(next, 'a1', MEI)).toBe(true)
-    expect(next.on.has('b1')).toBe(false)
+    expect([holds(next, 'a1', MEI), holds(next, 'c1', ALI), holds(next, 'b1', ALI)]).toEqual([true, true, false])
   })
 })

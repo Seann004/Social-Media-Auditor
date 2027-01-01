@@ -47,26 +47,30 @@ describe('the Assign work tab', () => {
     expect(box('Ali does Privacy')).toBeChecked()
     expect(box('Mei does Privacy')).not.toBeChecked()
     expect(box('Mei does Safety > Reporting')).toBePartiallyChecked()
-    expect(box('Audit Privacy')).toBePartiallyChecked()
   })
 
-  it('ticks the items of a section that are on, and lets one item differ', async () => {
+  it('ticks the items of a section, and lets one item differ', async () => {
     await open()
     await userEvent.click(box('Mei does Privacy'))
     await userEvent.click(screen.getByRole('button', { name: /Show the items of Privacy/ }))
     expect(box('Mei does A1')).toBeChecked()
-    expect(screen.queryByRole('checkbox', { name: 'Mei does A3' })).toBeNull()
     await userEvent.click(box('Mei does A1'))
     expect(box('Mei does Privacy')).toBePartiallyChecked()
     expect(box('Ali does A1')).toBeChecked()
   })
 
-  it('switches one item off', async () => {
+  it('only says who does what: items that are off are not listed, and nothing is switched on or off here', async () => {
     await open()
     await userEvent.click(screen.getByRole('button', { name: /Show the items of Privacy/ }))
-    await userEvent.click(box('Audit A1'))
-    await userEvent.click(saveButton())
-    await waitFor(() => expect(saveWork).toHaveBeenCalledWith('p1', expect.objectContaining({ off: ['a1'], on: [] })))
+    expect(screen.queryByText('Text of a3')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /^Audit / })).toBeNull()
+    expect(screen.getByText('2 items', { selector: 'button[aria-expanded="true"] span' })).toBeInTheDocument()
+  })
+
+  it('points to the Checklist tab when every item is off', async () => {
+    fetchWork.mockResolvedValue(headWork({ items: headWork().items.map((i) => ({ ...i, on: false })) }))
+    await open()
+    expect(screen.getByText('Every item is turned off. Turn items on in the Checklist tab.')).toBeInTheDocument()
   })
 
   it('says when nobody is assigned, until someone is', async () => {

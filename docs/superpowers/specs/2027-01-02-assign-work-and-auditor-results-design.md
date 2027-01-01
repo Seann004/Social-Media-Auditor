@@ -151,6 +151,8 @@ Read-only counts on 2 January 2027, over 32 projects, many of which look like te
 4. Final answers stop counting when the answers behind them change.
 5. An auditor can't be removed while the project is waiting for review or approved.
 
+6. After it went live, the user moved every on/off switch to the Checklist tab, which now also turns single items off and on. Assign work only says who does what, and lists only the items that are on. This replaces the left tick above.
+
 ## Left to the builder
 
 Names of tables and routes, the order of work, loading and empty states, and the exact wording.

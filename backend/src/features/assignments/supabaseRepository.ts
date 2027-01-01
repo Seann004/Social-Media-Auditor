@@ -138,6 +138,12 @@ export const workRepository: WorkRepository = {
     return data as number
   },
 
+  async switchItem({ itemId, category, on: isOn }, on) {
+    if (isOn === on) return
+    const { error } = await supabase.from('Checklist_Item').update({ category: on ? category : OFF_MARK + category }).eq('itemId', itemId)
+    throwOn(error)
+  },
+
   async assign(projectId, itemId, userIds) {
     if (userIds.length === 0) return
     const { error } = await supabase.from('Item_Assignment').insert(userIds.map((userId) => ({ projectId, itemId, userId })))

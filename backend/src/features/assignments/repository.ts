@@ -30,6 +30,8 @@ export interface WorkRepository {
   members(projectId: string): Promise<string[]>
   /** Gives the new revision. Throws a WorkError when the project changed or is locked. */
   save(projectId: string, by: string, revision: number, change: WorkChange, effects: ChangeEffects): Promise<number>
+  /** Turns one item on or off. Its answers and its auditors are kept. */
+  switchItem(item: WorkItem, on: boolean): Promise<void>
   assign(projectId: string, itemId: string, userIds: readonly string[]): Promise<void>
   /** Takes the items and the submitted part of these auditors away. */
   dropAuditors(projectId: string, userIds: readonly string[]): Promise<void>

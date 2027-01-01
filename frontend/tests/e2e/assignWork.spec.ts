@@ -102,3 +102,34 @@ for (const width of [390, 768, 1280]) {
     expect(stub.violations).toEqual([])
   })
 }
+
+for (const width of [390, 768, 1280]) {
+  test(`an item is turned off and on in the Checklist tab, and Assign work follows, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await seedCoreSession(page, HEAD)
+    const stub = await installWorkStub(page)
+    await page.goto(`/projects/${SEEDED_PROJECT.id}`)
+
+    await row(page, 1).getByRole('button', { name: 'Turn off this item' }).click()
+    const off = page.getByRole('region', { name: 'Not audited' })
+    await expect(off.getByText(CORE_ITEMS[1].text)).toBeVisible()
+    await expect(row(page, 1)).toHaveCount(0)
+    expect(stub.work()).toMatchObject({ divided: false, off: [itemId('a2')] })
+    await expectNoSidewaysScroll(page)
+
+    await tab(page, 'Assign work').click()
+    await page.getByRole('button', { name: `Show the items of ${CATEGORY}` }).click()
+    await expect(page.getByText(CORE_ITEMS[0].text)).toBeVisible()
+    await expect(page.getByText(CORE_ITEMS[1].text)).toHaveCount(0)
+    await expect(page.getByRole('checkbox', { name: /^Audit / })).toHaveCount(0)
+    await expectNoSidewaysScroll(page)
+
+    await tab(page, 'Checklist').click()
+    await off.getByRole('button', { name: `Turn on ${CORE_ITEMS[1].text}` }).click()
+    await expect(row(page, 1)).toBeVisible()
+    await expect(off).toHaveCount(0)
+    // On a phone the sections are in a dropdown, without their ticks.
+    await expect(page.getByRole('button', { name: 'Turn off section' })).toBeVisible({ visible: width < 768 })
+    expect(stub.violations).toEqual([])
+  })
+}

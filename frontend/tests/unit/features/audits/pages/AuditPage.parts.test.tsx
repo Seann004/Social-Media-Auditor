@@ -32,7 +32,7 @@ vi.mock('../../../../../src/features/evidence/api', async (orig) => ({
   getSources: vi.fn(async () => ({ source: null, permission: null })),
 }))
 vi.mock('../../../../../src/features/auditorResults/api', () => ({ fetchAuditorResults: vi.fn(async () => ({ auditors: [], filledByAi: 0 })) }))
-vi.mock('../../../../../src/features/assignments/api', () => ({ fetchWork: vi.fn(), previewWork: vi.fn(), saveWork: vi.fn() }))
+vi.mock('../../../../../src/features/assignments/api', () => ({ fetchWork: vi.fn(), previewWork: vi.fn(), saveWork: vi.fn(), switchItem: vi.fn() }))
 
 // The store first: lib/db imports the store, so loading the store first gives it the mocked lib/db.
 import { useStore } from '../../../../../src/store/useStore'
@@ -239,6 +239,52 @@ describe('the head auditor of a divided project', () => {
     open({ as: 'h' })
     await userEvent.click(await screen.findByRole('button', { name: 'Results' }))
     expect(await screen.findByText('No auditors on this project yet')).toBeInTheDocument()
+  })
+})
+
+describe('turning single items on and off in the Checklist tab', () => {
+  const switchItem = vi.mocked(work.switchItem)
+  const withOneOff = () => headWork({ items: [workItem('i1'), { ...workItem('i2'), text: 'Item two', on: false }] })
+  beforeEach(() => { switchItem.mockReset(); switchItem.mockResolvedValue(undefined) })
+
+  it('turns an item off, and reads the page again', async () => {
+    fetchWork.mockResolvedValue(headWork())
+    open({ as: 'h' })
+    await userEvent.click(await waitFor(() => rowOf('Item one').getByRole('button', { name: 'Turn off this item' })))
+    expect(switchItem).toHaveBeenCalledWith('p1', 'i1', false)
+    await waitFor(() => expect(reloadPage).toHaveBeenCalled())
+  })
+
+  it('lists the items that are off, and turns one on again', async () => {
+    loadedItems = [ITEMS[0]]
+    fetchWork.mockResolvedValue(withOneOff())
+    open({ as: 'h' })
+    const off = within(await screen.findByRole('region', { name: 'Not audited' }))
+    expect(off.getByText('Item two')).toBeInTheDocument()
+    await userEvent.click(off.getByRole('button', { name: 'Turn on Item two' }))
+    expect(switchItem).toHaveBeenCalledWith('p1', 'i2', true)
+  })
+
+  it('says why it was refused', async () => {
+    fetchWork.mockResolvedValue(headWork())
+    switchItem.mockRejectedValue(refused('The server said no.', 409))
+    open({ as: 'h' })
+    await userEvent.click(await waitFor(() => rowOf('Item one').getByRole('button', { name: 'Turn off this item' })))
+    expect(await screen.findByText('The server said no.')).toBeInTheDocument()
+  })
+
+  it('has no switches while the audit is locked', async () => {
+    loadedItems = [ITEMS[0]]
+    fetchWork.mockResolvedValue(withOneOff())
+    open({ as: 'h', submissionStatus: 'pending_review' })
+    expect(await screen.findByText('Item two')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Turn o/ })).toBeNull()
+  })
+
+  it('has no switches for an auditor, or on a server without the feature', async () => {
+    open()
+    expect(await screen.findByText('Item one')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Turn o/ })).toBeNull()
   })
 })
 

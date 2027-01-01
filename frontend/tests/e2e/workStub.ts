@@ -80,13 +80,22 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
     return json(route, headView())
   }
 
+  const switchItem = (route: Route, id: string) => {
+    const { on } = route.request().postDataJSON() as { on: boolean }
+    const others = work.off.filter((other) => other !== id)
+    work = { ...work, off: on ? others : [...others, id] }
+    return json(route, { success: true })
+  }
+
   await page.route(`**${BLANK_PAGE}`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '' }))
   // Registered after the core stub, so it runs first. What it does not know falls through.
   await page.route(`**/api/projects/${PROJECT}/**`, (route) => {
     const request = route.request()
     const userId = (request.headers()['authorization'] ?? '').replace('Bearer e2e-token-', '')
     const isHead = userId === HEAD.userId
-    switch (`${request.method()} ${new URL(request.url()).pathname.split(`/${PROJECT}`)[1]}`) {
+    const address = new URL(request.url()).pathname.split(`/${PROJECT}/`).slice(1).join(`/${PROJECT}/`)
+    if (request.method() === 'PUT' && address.startsWith('work/items/')) return switchItem(route, address.slice('work/items/'.length))
+    switch (`${request.method()} /${address}`) {
       case 'GET /work': return json(route, isHead ? headView() : auditorView(userId))
       case 'POST /work/preview': return json(route, NO_EFFECTS)
       case 'PUT /work': return saveWork(route)
