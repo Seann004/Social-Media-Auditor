@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { auditMemoryOf } from '../../../../src/features/evidence/appAuditItem.js'
+import { answerAfterCheck, answerFromSavedScreens, auditMemoryOf } from '../../../../src/features/evidence/appAuditItem.js'
 import type { Judgement } from '../../../../src/features/evidence/appJudge.js'
 import { appMapOf, type MapPage } from '../../../../src/features/evidence/appMap.js'
 import type { AppSource, TestAccount } from '../../../../src/features/evidence/appTypes.js'
@@ -81,7 +81,7 @@ describe('an item answered from every saved page', () => {
     await answer(spying)
     await answer(spying, { item: { ...PRIVATE_ITEM, id: 'i2', text: 'Are quiet hours on?' } })
     expect(ai.asked[1]?.book).toBe(ai.asked[0]?.book)
-    expect(seen).toEqual([[true, false], [true, false]])
+    expect(seen).toEqual([['hour', false], ['hour', false]])
   })
 
   it.each([
@@ -193,6 +193,58 @@ describe('pictures', () => {
     const ai = mapAi((q) => replying({ quotes: quoteOf(q, PRIVATE_TEXT), wantPictures: ['S1'] }))
     expect((await answer(ai)).result).toBe('yes')
     expect(ai.asked).toHaveLength(1)
+  })
+})
+
+describe('a page seen after the run began', () => {
+  const NEW_TEXT = 'Only friends can comment on your posts.'
+  const ASKED: AssessItem = { ...PRIVATE_ITEM, id: 'i2', text: 'Can teens choose who comments?' }
+  const withAi = (ai: MapAi) => ({ ...kit.ctx, deps: { ...kit.ctx.deps, app: { ...kit.ctx.deps.app!, verifyClaim: kit.secondCheck.current, askMap: ai.ask } } })
+
+  it('comes in a block of its own, so the saved pages stay word for word the same and are paid for once', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY, { at: '/alerts', texts: ['Quiet hours are on.'] }])
+    const ai = mapAi(quoting(PRIVATE_TEXT))
+    const ctx = withAi(ai)
+    const memory = await auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts: [TEEN] }, 'The app')
+    const meter = createMeter()
+    await answerFromSavedScreens(ctx, PRIVATE_ITEM, memory, meter, 400_000)
+    const steps = await savePages(kit, kit.run.id, TEEN, [{ at: '/settings/comments', title: 'Comments', texts: [NEW_TEXT] }])
+    const second = mapAi(quoting(NEW_TEXT))
+    const judgement = await answerAfterCheck(withAi(second), kit.appRepo, memory, { item: ASKED, steps, stoppedBy: null, meter, cap: 400_000 })
+    expect(second.asked[0]?.book).toBe(ai.asked[0]?.book)
+    expect(second.asked[0]?.later?.pages.map((p) => [p.page, p.title])).toEqual([['S3', 'Comments']])
+    expect(judgement).toMatchObject({ result: 'yes', proof: [{ pageId: steps[0]!.pageId, text: NEW_TEXT }] })
+  })
+
+  it('that says the same as a saved one is not sent again, and stands behind its quote', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const ai = mapAi(quoting(PRIVATE_TEXT))
+    const ctx = withAi(ai)
+    const memory = await auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts: [TEEN] }, 'The app')
+    const steps = await savePages(kit, kit.run.id, TEEN, [PRIVACY])
+    const judgement = await answerAfterCheck(ctx, kit.appRepo, memory, { item: PRIVATE_ITEM, steps, stoppedBy: null, meter: createMeter(), cap: 400_000 })
+    expect(ai.asked[0]?.later).toBeNull()
+    expect(judgement.proof).toEqual([{ pageId: steps[0]!.pageId, text: PRIVATE_TEXT }])
+  })
+
+  it('leaves a saved page that has changed since in the text, named as gone, and its words prove nothing', async () => {
+    const [step] = await savePages(kit, saving.id, TEEN, [PRIVACY, { at: '/alerts', texts: ['Quiet hours are on.'] }])
+    const ai = mapAi(quoting(PRIVATE_TEXT))
+    const ctx = withAi(ai)
+    const memory = await auditMemoryOf(ctx, kit.appRepo, { source: APP, accounts: [TEEN] }, 'The app')
+    const judgement = await answerFromSavedScreens(ctx, PRIVATE_ITEM, { ...memory, outdated: new Set([step!.pageId!]) }, createMeter(), 400_000)
+    expect(ai.asked[0]?.later).toMatchObject({ pages: [], gone: ['S1'] })
+    expect(judgement).toMatchObject({ result: null, verifiedAnswer: false })
+  })
+})
+
+describe('an item for people the app does not admit', () => {
+  it('is told apart from something the app leaves out', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const ai = mapAi(quoting(PRIVATE_TEXT))
+    await answer(ai)
+    expect(ai.asked[0]?.system).toMatch(/only speaks of people the app doesn't admit/)
+    expect(ai.asked[0]?.system).toMatch(/Never for an item that asks whether such people are kept out/)
   })
 })
 

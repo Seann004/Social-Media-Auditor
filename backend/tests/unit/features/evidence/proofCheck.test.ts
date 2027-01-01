@@ -95,7 +95,8 @@ describe('the page an answer rests on', () => {
     const ai = quotingEither()
     const { judgement } = await answer(ai)
     expect(ai.asked).toHaveLength(2)
-    expect(ai.asked[1]?.book).not.toContain(BEFORE)
+    expect(JSON.stringify(ai.asked[1]?.pages)).not.toContain(BEFORE)
+    expect(ai.asked[1]?.later?.gone).toHaveLength(1)
     expect((await judgement.store())?.quotes[0]).toMatchObject({ quoteText: NOW, verified: true })
     expect(await kit.appRepo.listSteps(kit.run.id, WORDS.id)).toHaveLength(1)
     // Read twice before its words count as gone; the page saved now isn't opened again.
@@ -209,7 +210,8 @@ describe('the page an answer rests on', () => {
     const ai = quotingEither(HELP_REPORT_TEXT)
     const { judgement, addition } = await answer(ai)
     expect(ai.asked).toHaveLength(2)
-    expect(ai.asked[1]?.book).not.toContain(BEFORE)
+    expect(JSON.stringify(ai.asked[1]?.pages)).not.toContain(BEFORE)
+    expect(ai.asked[1]?.later?.gone).toHaveLength(1)
     expect((await judgement.store())?.quotes[0]).toMatchObject({ quoteText: HELP_REPORT_TEXT, verified: true })
     expect(addition).toBeNull()
     // Read twice before its words count as gone; the page saved now isn't opened again.

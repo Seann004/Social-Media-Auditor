@@ -128,7 +128,7 @@ export const MAX_URL_LENGTH = 2_048
 export const MAX_PERMISSION_NOTE_CHARS = 500
 
 // App evidence: the AI checks items by using the platform's web app
-export const APP_PROMPT_VERSION = 'app-evidence-v17'
+export const APP_PROMPT_VERSION = 'app-evidence-v18'
 /** Steps of looking around that one check may take. Steps that sign an account in are not counted: see APP_MAX_SIGN_IN_STEPS. */
 export const APP_MAX_STEPS_PER_CHECK = 15
 /** Steps for an item whose answer is spread over several places: an action on a post, comment or account, or one between two people. */
@@ -164,6 +164,8 @@ export const APP_JUDGE_TOKENS = 15_000
 // Answering an item from every saved page of the app at once
 /** How much page text one question may hold. Every item of a run sends the same text, so it is paid in full only once. */
 export const MAP_MAX_INPUT_TOKENS = 150_000
+/** How much text of pages seen after the run began one question may hold beside that. */
+export const MAP_MAX_LATER_TOKENS = 40_000
 /** How many pages' pictures the AI may ask for, for one item. */
 export const MAP_MAX_PICTURES = 4
 /** What a run of picked items may cost, in US dollars: this per item, and this in all. */

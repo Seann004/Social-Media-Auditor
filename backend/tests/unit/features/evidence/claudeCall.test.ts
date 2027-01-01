@@ -139,6 +139,15 @@ describe('sending text and pictures', () => {
 })
 
 describe('counting cost', () => {
+  it('keeps text marked for an hour that long, with the instructions before it, and counts storing it at twice', async () => {
+    answer = () => reply('{"ok":true}', { usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 500, cache_creation: { ephemeral_1h_input_tokens: 400, ephemeral_5m_input_tokens: 100 } } })
+    const result = await call({ user: [{ type: 'text', text: 'Every page', cache: 'hour' }, { type: 'text', text: 'New pages', cache: true }] })
+    const hour = { type: 'ephemeral', ttl: '1h' }
+    expect((seen[0] as Seen).body.system).toEqual([expect.objectContaining({ cache_control: hour })])
+    expect((seen[0] as Seen).body.messages[0].content.map((b: { cache_control: unknown }) => b.cache_control)).toEqual([hour, { type: 'ephemeral' }])
+    expect(result.costTokens).toBe(10 + 20 + 800 + 125)
+  })
+
   it('counts reused text at a tenth and text stored for reuse at one and a quarter', async () => {
     answer = () => reply('{"ok":true}', { usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 1_000, cache_creation_input_tokens: 400 } })
     const result = await call()

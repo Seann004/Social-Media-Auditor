@@ -7,7 +7,7 @@ import type { AuditMemory } from './appAuditItem.js'
 import { APP_NO_STEPS_REASON, confirmClaims, STEP_LINE_POSITION, unprovenRule, type Judgement } from './appJudge.js'
 import { dayOf } from './dayOf.js'
 import { stepsOfWalks } from './appLibrary.js'
-import { readMapPages, withoutNames, type AppMap, type MapPage } from './appMap.js'
+import { appMapOf, readMapPages, withoutNames, type AppMap, type MapPage } from './appMap.js'
 import { isQuoteVerified } from './quotes.js'
 import { pathOf, SETTINGS_SWEEP_DONE } from './appSteps.js'
 import type { AgentAccount, AppStep, StoppedBy } from './appTypes.js'
@@ -288,10 +288,10 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     source: 'app',
     stoppedBy: stoppedBy === null ? undefined : new Map([[item.id, stoppedBy]]),
   }
-  const reading = readMapPages(map, item, MAP_MAX_INPUT_TOKENS)
+  const reading = readMapPages(map, item, MAP_MAX_INPUT_TOKENS, memory.atStart === undefined ? map : await appMapOf(ctx, memory.atStart))
   if (reading.passages.length === 0) return unanswered(ctx, item, batch, APP_NO_STEPS_REASON)
 
-  const book = bookOf(map, reading.passages, memory)
+  const book = bookOf(map, reading.passages, memory, reading.start)
   const given = await askOfPages(ctx, input, book)
   if (given === null) {
     logRunProblem(ctx, "The AI's reply about an item could not be read", item.id)

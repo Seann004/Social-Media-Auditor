@@ -13,33 +13,43 @@ export class OverBudgetError extends Error {
   }
 }
 
-/** Text the AI keeps for reuse costs a quarter more when it is new, and a tenth when it was sent a short while ago. */
-const NEW_TEXT_RATE = 1.25
+/** Text the AI keeps for reuse costs more when it is new, and a tenth when it was sent a short while ago. */
 const REUSED_TEXT_RATE = 0.1
-/** It is kept for 5 minutes. */
-const REUSED_FOR_MS = 240_000
+/** What new text costs, and how long it counts as kept: a little less than it is. */
+const KEPT = { hour: { newRate: 2, forMs: 55 * 60_000 }, minutes: { newRate: 1.25, forMs: 240_000 } }
 const PICTURE_TOKENS = 1_600
 
-/** The pages each run sent last, and when. */
-const lastSent = new WeakMap<TokenMeter, { text: string; at: number }>()
+interface KeptText {
+  text: string
+  kind: keyof typeof KEPT
+}
 
-const keptText = (parts: readonly AiPart[]): string => parts.flatMap((p) => (p.type === 'text' && p.cache === true ? [p.text] : [])).join('')
+/** The texts each run sent last that are kept for reuse, in their order, and when. */
+const lastSent = new WeakMap<TokenMeter, { texts: readonly KeptText[]; at: number }>()
+
+const keptTexts = (parts: readonly AiPart[]): KeptText[] =>
+  parts.flatMap((p) => (p.type === 'text' && p.cache !== undefined ? [{ text: p.text, kind: p.cache === 'hour' ? ('hour' as const) : ('minutes' as const) }] : []))
 
 export function questionCost(meter: TokenMeter, system: string, parts: readonly AiPart[], now: number): number {
-  const kept = keptText(parts)
+  const kept = keptTexts(parts)
   const last = lastSent.get(meter)
-  const rate = last !== undefined && last.text === kept && now - last.at < REUSED_FOR_MS ? REUSED_TEXT_RATE : NEW_TEXT_RATE
-  const others = parts.reduce((sum, p) => sum + (p.type === 'image' ? PICTURE_TOKENS : p.cache === true ? 0 : estimateTokens(p.text)), 0)
-  return Math.ceil(estimateTokens(kept) * rate) + others + estimateTokens(system) + MAX_OUTPUT_TOKENS_PER_CALL
+  // A text is only reused when everything before it is the same too.
+  const isReused = (at: number): boolean => last !== undefined && kept.slice(0, at + 1).every(({ text, kind }, i) => last.texts[i]?.text === text && now - last.at < KEPT[kind].forMs)
+  const keptCost = kept.reduce((sum, { text, kind }, i) => sum + Math.ceil(estimateTokens(text) * (isReused(i) ? REUSED_TEXT_RATE : KEPT[kind].newRate)), 0)
+  const others = parts.reduce((sum, p) => sum + (p.type === 'image' ? PICTURE_TOKENS : p.cache !== undefined ? 0 : estimateTokens(p.text)), 0)
+  return keptCost + others + estimateTokens(system) + MAX_OUTPUT_TOKENS_PER_CALL
 }
 
 /** Remembers that these pages were sent, so that the next question about them counts at its lower price. */
 export function noteSent(meter: TokenMeter, parts: readonly AiPart[], now: number): void {
-  lastSent.set(meter, { text: keptText(parts), at: now })
+  lastSent.set(meter, { texts: keptTexts(parts), at: now })
 }
 
-/** What to keep back for judging an item after a visit: the visit changes the pages, so they are paid for in full again. */
+/** What to keep back for judging an item after a visit: the saved pages at their lower price, and what the visit showed. */
 export function judgeReserveOf(map: AppMap): number {
   const length = map.pages.reduce((sum, page) => sum + page.passages.reduce((s, p) => s + estimateTokens(p.text), 0), 0)
-  return Math.max(APP_JUDGE_TOKENS, Math.ceil(Math.min(length, MAP_MAX_INPUT_TOKENS) * NEW_TEXT_RATE) + MAX_OUTPUT_TOKENS_PER_CALL)
+  // Pages that don't all fit are picked anew for each item, so they are never reused.
+  const isReused = length <= MAP_MAX_INPUT_TOKENS
+  const reading = isReused ? length * REUSED_TEXT_RATE : MAP_MAX_INPUT_TOKENS * KEPT.hour.newRate
+  return APP_JUDGE_TOKENS + Math.ceil(reading) + MAX_OUTPUT_TOKENS_PER_CALL
 }

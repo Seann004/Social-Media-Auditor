@@ -14,6 +14,8 @@ export interface MapQuestion {
   item: { text: string; name: string | null }
   /** What was just done in the app for the item. */
   stepsTaken: string[]
+  /** The block with what was seen after the run began, or null when there is none. */
+  later: { text: string; pages: MapQuestion['pages']; gone: string[]; clicksFromStart: Record<string, number> } | null
   pictures: Extract<AiPart, { type: 'image' }>[]
   system: string
 }
@@ -24,14 +26,18 @@ export function questionOf({ user, system }: AiJsonOptions): MapQuestion {
   const parts = user as readonly AiPart[]
   const texts = parts.flatMap((p) => (p.type === 'text' ? [p.text] : []))
   const dataOf = (text: string): Record<string, never> => JSON.parse(text.slice(text.indexOf('{'))) as Record<string, never>
+  const added = texts[1]?.startsWith('Seen since') ? dataOf(texts[1] as string) : null
+  const asked = dataOf(texts.at(added === null ? 1 : 2) as string)
   return {
     book: texts[0] as string,
+    later: added === null ? null : { text: texts[1] as string, pages: added.pages, gone: added.goneLabels, clicksFromStart: added.clicksFromStart },
     platform: dataOf(texts[0] as string).platform,
     accounts: dataOf(texts[0] as string).testAccounts,
-    records: dataOf(texts[0] as string).records,
-    pages: dataOf(texts[0] as string).pages,
-    item: dataOf(texts[1] as string).item,
-    stepsTaken: dataOf(texts[1] as string).stepsTaken ?? [],
+    records: [...(dataOf(texts[0] as string).records as MapQuestion['records']), ...((added?.records ?? []) as MapQuestion['records'])],
+    // It goes by what it is told: a page named as gone isn't read.
+    pages: [...(dataOf(texts[0] as string).pages as MapQuestion['pages']), ...((added?.pages ?? []) as MapQuestion['pages'])].filter((p) => !((added?.goneLabels ?? []) as string[]).includes(p.page)),
+    item: asked.item,
+    stepsTaken: asked.stepsTaken ?? [],
     pictures: parts.flatMap((p) => (p.type === 'image' ? [p] : [])),
     system,
   }

@@ -8,6 +8,7 @@ import { createAppRunKit, judged, type AppRunKit } from '../../../fixtures/appRu
 import { startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { connectAccount } from '../../../fixtures/connectedAccounts.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
+import { questionOf } from '../../../fixtures/mapAi.js'
 import { finishedSaving, saveHelpPage, savePages } from '../../../fixtures/savedScreens.js'
 
 /** A run of picked items answers from the pages an earlier run saved, and looks in the practice app only for what these leave open. */
@@ -159,7 +160,7 @@ describe('what is said about the steps just taken', () => {
   it('goes along with the question, only after the item was looked for', async () => {
     const said: string[][] = []
     const ask = kit.deps.app!.askMap!
-    kit.deps.app = { ...kit.deps.app!, askMap: async (opts) => (said.push(JSON.parse((opts.user as { text: string }[])[1].text.replace(/^[^{]*/, '')).stepsTaken ?? []), ask(opts)) }
+    kit.deps.app = { ...kit.deps.app!, askMap: async (opts) => (said.push(questionOf(opts).stepsTaken), ask(opts)) }
     kit.judge.current = replying((input) => answerOf(input, NOTHING))
     kit.scripts.i1 = [{ type: 'switch_account', account: 'Teen 15' }]
     await kit.run({ checkedItemIds: ['i1'] })

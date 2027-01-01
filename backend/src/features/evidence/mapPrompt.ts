@@ -1,7 +1,7 @@
 /** What the AI is told when it answers an item from every saved page of an app, and how its reply is read. */
 import { z } from 'zod'
 import type { AiPart } from './aiTypes.js'
-import { withoutNames, type AppMap, type MapPage } from './appMap.js'
+import { contentOf, withoutNames, type AppMap, type MapPage } from './appMap.js'
 import { pathOf } from './appSteps.js'
 import type { AgentAccount, TestAccount } from './appTypes.js'
 import { accountLine, type AssessItem } from './assess.js'
@@ -17,7 +17,8 @@ The first data block holds the pages. Each has a "page" label, a "kind", and pas
 - "screen": a page of the app as the test account named in "account" saw it. It shows what the app does for that account. Rules below that name a "step page" mean these.
 - "help" and "policy": the platform's own statements. They say what the platform says it does.
 - "records" are SafetyAudit's own notes of which settings sections it opened. The section names in them are the app's.
-The second data block holds the item, and in "stepsTaken" what SafetyAudit just did in the app to check it: a setting it changed there no longer shows the default. "testAccounts" gives each account's age and whether its settings are untouched.
+A block that begins with "Seen since" may follow, with the pages and records of this run: they count like the others, and are newer. A page named in its "goneLabels" has changed since it was saved: don't use or quote it. Its "clicksFromStart" replaces that of the pages it names.
+The last data block holds the item, and in "stepsTaken" what SafetyAudit just did in the app to check it: a setting it changed there no longer shows the default. "testAccounts" gives each account's age and whether its settings are untouched.
 
 Read ALL pages before you decide: the answer is often on one page, under other words than the item uses.
 
@@ -32,7 +33,7 @@ Read ALL pages before you decide: the answer is often on one page, under other w
 "absenceMeans" says what the answer would be if the app simply doesn't have what the item is about:
 - "no" when the item asks whether that thing exists, is offered or can be used.
 - "yes" when the item asks whether it is off, restricted or not offered.
-- "not_applicable" when the item asks how that thing works, looks or is explained (its clearness, its steps, its limits), which can't be asked of something that isn't there.
+- "not_applicable" when the item asks how that thing works, looks or is explained (its clearness, its steps, its limits), which can't be asked of something that isn't there. Also when the item only speaks of people the app doesn't admit, such as an age below the one its own rules ask for: nothing is owed to users it can't have. Never for an item that asks whether such people are kept out, or how that is checked. Then a page that says whom it admits makes the finding "feature_absent".
 
 Rules:
 1. Use only these pages, never what you know of the platform.
@@ -79,6 +80,8 @@ export function readReply(content: unknown): MapReply | null {
 export interface MapBook {
   /** Every page as the AI reads it: the same text for each item, as long as the map fits. */
   text: string
+  /** What was seen since the run began, or null when that is nothing. */
+  later: string | null
   /** The passage behind each label. */
   passageOf: ReadonlyMap<string, Passage>
   pageOf: ReadonlyMap<string, MapPage>
@@ -105,27 +108,61 @@ export interface BookOf {
   names: readonly Pick<TestAccount, 'label' | 'loginName' | 'handles'>[]
 }
 
-/** The pages as one block of data. `passages`: those that are read; a page with none is left out. */
-export function bookOf(map: AppMap, passages: readonly Passage[], { platform, accounts, names }: BookOf): MapBook {
+/** A page as the run's start knew it, and what stands for it now: the newest page that says the same. Null: it has changed since. */
+function nowOf(known: MapPage, map: AppMap): MapPage | null {
+  const same = map.pages.find((p) => contentOf(p) === contentOf(known))
+  if (same !== undefined) return same
+  const itself = map.pages.find((p) => p.pageId === known.pageId)
+  return itself === undefined ? null : { ...itself, passages: known.passages }
+}
+
+/**
+ * The pages as blocks of data. `passages`: those that are read; a page with none is left out. `start`: the map when the run
+ * began. Its text then stays word for word the same, and what was seen since comes after it.
+ */
+export function bookOf(map: AppMap, passages: readonly Passage[], { platform, accounts, names }: BookOf, start?: AppMap): MapBook {
   const read = new Set(passages.map((p) => p.id))
   const passageOf = new Map<string, Passage>()
   const pageOf = new Map<string, MapPage>()
-  const labelled = (p: Passage): { passageId: string; text: string } => {
-    const passageId = `P${passageOf.size + 1}`
-    passageOf.set(passageId, p)
+  const gone: string[] = []
+  const clicksFromStart: Record<string, number> = {}
+  let passagesNamed = 0
+  let pagesNamed = 0
+  // `now`: the passage the label stands for. Null: it is no evidence any more.
+  const labelled = (p: Passage, now: Passage | null = p): { passageId: string; text: string } => {
+    passagesNamed += 1
+    const passageId = `P${passagesNamed}`
+    if (now !== null) passageOf.set(passageId, now)
     return { passageId, text: p.text }
   }
-  const pages = map.pages.flatMap((page) => {
-    const sent = page.passages.filter((p) => read.has(p.id))
-    if (sent.length === 0) return []
-    const label = `S${pageOf.size + 1}`
-    pageOf.set(label, page)
+  const pageData = (page: MapPage, sent: readonly Passage[], now: MapPage | null = page) => {
+    pagesNamed += 1
+    const label = `S${pagesNamed}`
+    if (now === null) gone.push(label)
+    else pageOf.set(label, now)
+    if (now?.clicks !== undefined && now.clicks !== page.clicks) clicksFromStart[label] = now.clicks
     const age = readingAgeOf(page)
-    return [{ page: label, kind: page.kind, title: withoutNames(page.title, names), address: withoutNames(pathOf(page.url), names), account: page.account, ...(age === null ? {} : { readingAge: age }), ...(page.lookedOnly === true ? { lookedOnly: true } : {}), ...(page.clicks === undefined ? {} : { clicksFromStart: page.clicks }), ...(page.otherVisit === true ? { otherVisit: page.savedAt.slice(0, 16) } : {}), passages: sent.map(labelled) }]
+    return { page: label, kind: page.kind, title: withoutNames(page.title, names), address: withoutNames(pathOf(page.url), names), account: page.account, ...(age === null ? {} : { readingAge: age }), ...(page.lookedOnly === true ? { lookedOnly: true } : {}), ...(page.clicks === undefined ? {} : { clicksFromStart: page.clicks }), ...(page.otherVisit === true ? { otherVisit: page.savedAt.slice(0, 16) } : {}), passages: sent.map((p, i) => labelled(p, now === null ? null : now === page ? p : (now.passages[i] ?? null))) }
+  }
+  const recordData = ({ account, passage }: AppMap['sweeps'][number]) => ({ account, ...labelled(passage) })
+  const first = start ?? map
+  const firstPages = first.pages.flatMap((page) => {
+    const sent = start === undefined ? page.passages.filter((p) => read.has(p.id)) : page.passages
+    return sent.length === 0 ? [] : [pageData(page, sent, start === undefined ? page : nowOf(page, map))]
   })
-  const records = map.sweeps.map(({ account, passage }) => ({ account, ...labelled(passage) }))
-  const data = { platform, testAccounts: accounts.map(accountLine), pages, records }
-  return { text: `Every page SafetyAudit saved, as JSON data.\n${JSON.stringify(data)}`, passageOf, pageOf }
+  const data = { platform, testAccounts: accounts.map(accountLine), pages: firstPages, records: first.sweeps.map(recordData) }
+  const text = `Every page SafetyAudit saved, as JSON data.\n${JSON.stringify(data)}`
+  if (start === undefined) return { text, later: null, passageOf, pageOf }
+
+  const standsFor = new Set([...pageOf.values()].map((p) => p.pageId))
+  const known = new Set(start.sweeps.map((s) => s.passage.id))
+  const pages = map.pages.flatMap((page) => {
+    const sent = standsFor.has(page.pageId) ? [] : page.passages.filter((p) => read.has(p.id))
+    return sent.length === 0 ? [] : [pageData(page, sent)]
+  })
+  const records = map.sweeps.filter((s) => !known.has(s.passage.id)).map(recordData)
+  const isSame = pages.length === 0 && records.length === 0 && gone.length === 0 && Object.keys(clicksFromStart).length === 0
+  return { text, later: isSame ? null : `Seen since those pages were saved, as JSON data.\n${JSON.stringify({ pages, records, goneLabels: gone, clicksFromStart })}`, passageOf, pageOf }
 }
 
 /** One page's picture. `label`: the page's, as in the book. */
@@ -138,7 +175,8 @@ export interface PagePicture {
 export function questionParts(book: MapBook, item: AssessItem, stepsTaken: readonly string[], pictures: readonly PagePicture[] = []): AiPart[] {
   const asked = { item: { name: item.name, text: item.text, helpText: item.helpText }, ...(stepsTaken.length === 0 ? {} : { stepsTaken }) }
   return [
-    { type: 'text', text: book.text, cache: true },
+    { type: 'text', text: book.text, cache: 'hour' },
+    ...(book.later === null ? [] : [{ type: 'text' as const, text: book.later, cache: true as const }]),
     { type: 'text', text: `Say what the pages show about this item.\n${JSON.stringify(asked)}` },
     ...pictures.flatMap(({ label, jpeg }): AiPart[] => [
       { type: 'text', text: `The picture of page ${label}:` },

@@ -14,6 +14,7 @@ export const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 /** What reused text and text stored for reuse cost, against plain text. */
 const CACHE_READ_RATE = 0.1
 const CACHE_WRITE_RATE = 1.25
+const CACHE_HOUR_WRITE_RATE = 2
 const CREDIT_USED_UP = /credit balance/i
 
 /** Claude cannot go on: the credit balance is used up, or its rate limit outlasted the retries. A run stops on it. */
@@ -75,16 +76,21 @@ export function claudeFailure(err: unknown): unknown {
   return err
 }
 
+/** How long Claude keeps the text up to here for reuse. */
+const keptFor = (cache: true | 'hour') => ({ type: 'ephemeral' as const, ...(cache === 'hour' ? { ttl: '1h' as const } : {}) })
+
 const blockOf = (part: AiPart): BetaContentBlockParam =>
   part.type === 'image'
     ? { type: 'image', source: { type: 'base64', media_type: part.mediaType, data: part.data } }
-    : { type: 'text', text: part.text, ...(part.cache === true ? { cache_control: { type: 'ephemeral' as const } } : {}) }
+    : { type: 'text', text: part.text, ...(part.cache === undefined ? {} : { cache_control: keptFor(part.cache) }) }
 
 export async function callClaudeJson(opts: AiJsonOptions, deps: ClaudeCallDeps = {}): Promise<AiJsonResult> {
+  // Text kept for an hour can't come after text kept for less.
+  const isForAnHour = typeof opts.user !== 'string' && opts.user.some((p) => p.type === 'text' && p.cache === 'hour')
   const params: MessageCreateParamsNonStreaming = {
     model: opts.model,
     max_tokens: opts.maxTokens + CLAUDE_THINKING_ROOM_TOKENS,
-    system: [{ type: 'text', text: opts.system, cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: opts.system, cache_control: keptFor(isForAnHour ? 'hour' : true) }],
     messages: [{ role: 'user', content: typeof opts.user === 'string' ? opts.user : opts.user.map(blockOf) }],
     output_config: { effort: CLAUDE_EFFORT },
     betas: [FALLBACK_BETA],
@@ -99,9 +105,10 @@ export async function callClaudeJson(opts: AiJsonOptions, deps: ClaudeCallDeps =
   const usage = message.usage
   const reused = usage.cache_read_input_tokens ?? 0
   const stored = usage.cache_creation_input_tokens ?? 0
+  const storedForAnHour = Math.min(stored, usage.cache_creation?.ephemeral_1h_input_tokens ?? 0)
   const input = usage.input_tokens + reused + stored
   const tokens = input + usage.output_tokens
-  const costTokens = Math.round(usage.input_tokens + usage.output_tokens + reused * CACHE_READ_RATE + stored * CACHE_WRITE_RATE)
+  const costTokens = Math.round(usage.input_tokens + usage.output_tokens + reused * CACHE_READ_RATE + (stored - storedForAnHour) * CACHE_WRITE_RATE + storedForAnHour * CACHE_HOUR_WRITE_RATE)
   recordAiUsage('evidence', opts.model, { prompt_tokens: input, completion_tokens: usage.output_tokens, total_tokens: tokens })
   if (message.stop_reason === 'refusal') return { content: null, tokens, costTokens }
   const text = message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')

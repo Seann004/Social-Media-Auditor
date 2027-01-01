@@ -57,6 +57,8 @@ export interface AuditMemory {
   /** Saved pages that were opened again and still say the same, and those that had changed: these are no evidence any more. */
   reopened?: ReadonlySet<string>
   outdated?: ReadonlySet<string>
+  /** What was known when the run began. Its pages are sent the same way for every item, so that they are paid for once. */
+  atStart?: AuditMemory
 }
 
 const walkSteps = ({ screens }: AuditMemory): AppStep[] => stepsOfWalks(screens.walks)
@@ -125,7 +127,7 @@ export async function auditMemoryOf(ctx: RunCtx, appRepo: AppRepository, app: Pi
     names: (app?.accounts ?? []).map(({ label, loginName, handles }) => ({ label, loginName, handles })),
   }
   for (const [itemId, steps] of visitsIn(await appRepo.listSteps(ctx.run.capturedInRunId))) memory = await withVisit(ctx, appRepo, memory, itemId, steps)
-  return memory
+  return { ...memory, atStart: memory }
 }
 
 /** The screens the item is judged from, those that fit it best last. */

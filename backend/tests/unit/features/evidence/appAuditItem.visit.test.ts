@@ -142,7 +142,8 @@ describe('a visit', () => {
     expect(stored).toMatchObject({ itemId: 'i2', runId: run.id, source: 'app', quotes: [{ quoteText: FAMILY_TEXT, verified: true, highlightScreenshotPath: expect.stringMatching(/highlight-/) }] })
     // Its screens are read for the items after it, and by a server that takes the audit over.
     expect(await pathsKept(visited.memory)).toEqual(['/landing', '/family'])
-    expect({ ...visited.memory, swept: before.swept }).toEqual(await memoryNow())
+    // A memory that is read back starts anew, so what it began with is its own.
+    expect({ ...visited.memory, swept: before.swept, atStart: null }).toEqual({ ...(await memoryNow()), atStart: null })
     expect(limited).toHaveBeenCalledWith(600_000)
   })
 
