@@ -87,8 +87,9 @@ describe('useTeamPresence', () => {
     expect(online()).toEqual(['u1'])
   })
 
-  it.each(['CHANNEL_ERROR', 'TIMED_OUT'])('logs and clears the list on %s', (status) => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  it.each(['CHANNEL_ERROR', 'TIMED_OUT'])('warns (not an error) and clears the list on %s', (status) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {})
     useStore.setState({ currentUserId: 'u1' } as never)
     renderHook(() => useTeamPresence())
     const ch = channels[0]
@@ -96,6 +97,7 @@ describe('useTeamPresence', () => {
     act(() => ch.sync!())
     expect(() => act(() => ch.status!(status))).not.toThrow()
     expect(log).toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
     expect(online()).toEqual([])
   })
 

@@ -24,9 +24,10 @@ export function useTeamPresence(): void {
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          channel.track({ userId }).catch((err: unknown) => console.error('Could not announce presence', err))
+          channel.track({ userId }).catch((err: unknown) => console.warn('Could not announce presence', err))
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          console.error(`Team presence connection failed: ${status}`)
+          // Expected when the live server can't be reached: the Team card just keeps its normal order.
+          console.warn(`Team presence connection failed: ${status}`)
           setOnlineUserIds([])
         }
       })
