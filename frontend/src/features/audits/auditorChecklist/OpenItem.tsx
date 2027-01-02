@@ -7,7 +7,6 @@ import { ANSWER_BUTTONS } from '../answerButtons'
 import { formatAnswerOptions } from '../answerOptions'
 import NamedFindings from '../components/NamedFindings'
 import type { LinkedItem } from '../linkedItems'
-import ClauseAndHelp from './ClauseAndHelp'
 import ItemPhotos, { type Photo } from './ItemPhotos'
 import LinkedItemTags from './LinkedItemTags'
 import SavedTextBox, { type SavedText } from './SavedTextBox'
@@ -80,7 +79,6 @@ function About({ item, answers, auditorsDisagree, clashes, finalAnswer, links, o
   return (
     <>
       {item.itemName && <p className="break-words text-sm leading-relaxed text-slate-600">{item.text}</p>}
-      <ClauseAndHelp item={item} />
       {extras.length > 0 && <p className="break-words text-2xs text-slate-500">{extras.join(' · ')}</p>}
       {(auditorsDisagree || clashes) && (
         <div className="flex flex-wrap gap-1.5">

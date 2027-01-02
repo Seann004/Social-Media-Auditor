@@ -216,7 +216,7 @@ Color thresholds: **≥ 80%** emerald · **≥ 60%** amber · **< 60%** rose
 
 An auditor works on one item at a time. Each item is one line: a tick, the question, and the answer or what it needs (*Sent back*, *Flagged*, or the AI's suggestion). The page opens on the first item without an answer, and opening one item closes the one before.
 
-- **The open item** shows, in order: the clause, severity and **Clause and help**; the head auditor's note if it was sent back; the AI's suggestion, which folds to one line once the answer matches it; the four answers; Findings; photos; then **Add photo**, **Flag** and **Next**. Next goes to the next item without an answer, in another section or guideline if need be.
+- **The open item** shows, in order: its number, clause and severity above the question, with **Help** on the right (the clause tag opens the clause wording); the head auditor's note if it was sent back; the AI's suggestion, which folds to one line once the answer matches it; the four answers; Findings; photos; then **Add photo**, **Flag** and **Next**. Next goes to the next item without an answer, in another section or guideline if need be.
 - **Findings and photos belong to an answer.** Findings typed first are saved once an answer is chosen; photos can be added after that. A flagged item still needs an answer.
 - **The filter** above the list offers *All* (the section being read), *Not answered*, *Flagged*, *From earlier audits*, *Flagged by AI* and *Filled in by AI*. All but the first list the whole project, and a choice with no items is hidden.
 - **The Sent back tab** appears once the head auditor has sent a question back. It lists those questions with every note, and how many still wait for a new answer.
