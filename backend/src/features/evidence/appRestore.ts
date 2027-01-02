@@ -93,7 +93,9 @@ async function sessionOf(pool: AppSessionPool, accountId: string, signal: AbortS
 
 async function attempt(pool: AppSessionPool, change: AppChange, signal: AbortSignal, safety: SafetyContext): Promise<Result> {
   if (signal.aborted) return { restored: false, detail: RESTORE_DETAILS.outOfTime }
-  const currentAccount = safety.accounts.find((a) => a.id === change.accountId) ?? null
+  const account = safety.accounts.find((a) => a.id === change.accountId) ?? null
+  // Only its own recorded change is undone here, so an account that is kept untouched gets its default back. Every other rule holds.
+  const currentAccount = account === null ? null : { ...account, untouched: false }
   try {
     // It may rest: its page is opened again for this.
     const session = change.accountId === null ? null : await sessionOf(pool, change.accountId, signal)

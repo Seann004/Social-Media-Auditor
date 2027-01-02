@@ -11,7 +11,7 @@ import { nextPosition } from './appCollect.js'
 import { freshHelpKeys } from './appHelpPages.js'
 import { liveHighlighter, type Judgement } from './appJudge.js'
 import { appMapOf } from './appMap.js'
-import { checkInApp, pagesOf, putBack, restApp, seenScreenLines, type CheckSetup, type HelpState } from './appRunSetup.js'
+import { checkInApp, leftByEarlierRuns, pagesOf, putBack, putBackLeftOver, restApp, seenScreenLines, type CheckSetup, type HelpState } from './appRunSetup.js'
 import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import { isFullSweep } from './appSteps.js'
 import type { AppChange, AppStep, StoppedBy } from './appTypes.js'
@@ -291,6 +291,7 @@ async function withNotLookedFor(ctx: RunCtx, entries: readonly Entry[]): Promise
 
 export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[], memory: AuditMemory): Promise<Progress> {
   const { meter } = setup
+  await putBackLeftOver(ctx, await leftByEarlierRuns(ctx, setup.appRepo, setup.agents), setup.agents, async () => setup)
   const read = await answerFromSaved(ctx, setup, items, memory)
   let { stop } = read
   let carried: Carried = { memory, help: { read: new Set(), saved: await savedHelp(ctx, memory), pagesLeft: APP_MAX_HELP_PAGES }, leftChanged: [], isToured: false }

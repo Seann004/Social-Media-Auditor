@@ -40,6 +40,14 @@ describe('restoreChanges', () => {
     expect(await kit.appRepo.listChanges(RUN.id)).toEqual(restored)
   })
 
+  it('puts a setting back on an account that is kept untouched, where nothing else may be changed', async () => {
+    await kit.check([...signIn('Teen 15'), openPath('/settings'), on('switch', 'Private account', 'toggle'), FINISH])
+    const safety = { ...kit.safety, accounts: kit.safety.accounts.map((a) => ({ ...a, untouched: true })) }
+    const restored = await restoreChanges(kit.pool, await kit.appRepo.listChanges(RUN.id), kit.appRepo, world.abort.signal, safety)
+    expect(restored.map((c) => c.restoreDetail)).toEqual(['Put back.'])
+    expect(world.social.state().privateAccount.teen15).toBe(true)
+  })
+
   it('tries once more when the app does not open the first time', async () => {
     await kit.check([...signIn('Teen 15'), openPath('/settings'), on('switch', 'Private account', 'toggle'), FINISH])
     await kit.pool.rest()

@@ -10,7 +10,7 @@ import { isInAppScope } from './appGuard.js'
 import { isHelpName, type HelpLink } from './appHelpLinks.js'
 import { readHelpPages } from './appHelpPages.js'
 import type { AppRepository } from './appRepository.js'
-import { checkInApp, closeCheckSetup, configuredApp, leftChangedOf, openCheckSetup, putBack, putBackLeftOver, recordHelpRead, restApp, setupOf, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
+import { checkInApp, closeCheckSetup, configuredApp, leftByEarlierRuns, leftChangedOf, openCheckSetup, putBack, putBackLeftOver, recordHelpRead, restApp, setupOf, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
 import { addressOpens, DESTRUCTIVE_ACTION, GENERIC_LINK, SWEEP_SKIP } from './appSafety.js'
 import { decodeSafely, handleName, mentionsOf, parseUrl, plain } from './appSafetyText.js'
 import { LOGIN_PATH } from './appSafetyWords.js'
@@ -275,9 +275,10 @@ async function collectHelp(ctx: RunCtx, appRepo: AppRepository, state: CollectSt
 
 /** Puts back what a turn that was cut off left changed. An account that isn't connected any more can't be opened for it. */
 async function putBackFirst(ctx: RunCtx, appRepo: AppRepository, openApp: () => Promise<CheckSetup>): Promise<void> {
-  const left = await appRepo.listChanges(ctx.run.id, { unrestoredOnly: true })
-  if (left.length === 0) return
   const accounts = (await setupOf(ctx, appRepo))?.accounts ?? []
+  const own = await appRepo.listChanges(ctx.run.id, { unrestoredOnly: true })
+  const left = [...(await leftByEarlierRuns(ctx, appRepo, accounts)).filter((c) => c.runId !== ctx.run.id), ...own]
+  if (left.length === 0) return
   await putBackLeftOver(ctx, left, accounts.filter((a) => a.connection === 'connected'), openApp)
 }
 

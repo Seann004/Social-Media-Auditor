@@ -26,6 +26,25 @@ describe('C2: nothing is changed on an untouched account', () => {
     refusedAsUntouched({ type: 'toggle', ref: 'e1' }, one('Private account', { role: 'switch' }, SETTINGS))
   })
 
+  it.each([
+    ['a switch', { role: 'switch', state: { checked: true } }],
+    ['a switch that does not say its state', { role: 'switch' }],
+    ['a checkbox', { role: 'checkbox', state: { checked: false } }],
+    ['a radio button', { role: 'radio', state: { checked: false } }],
+    ['a plain check box of the page', { role: 'generic', tag: 'input', inputType: 'checkbox' }],
+    ['an option of a list', { role: 'option' }],
+    ['a choice of a menu', { role: 'menuitemradio', state: { checked: false } }],
+    ['an on/off choice of a menu', { role: 'menuitemcheckbox', state: { checked: false } }],
+    ['a button that stays pressed', { role: 'button', state: { checked: false } }],
+  ])('refuses clicking %s: a click changes it just as a toggle does', (_what, over) => {
+    refusedAsUntouched({ type: 'click', ref: 'e1' }, one('Targeted ads', over, SETTINGS))
+  })
+
+  it('still allows a click that only opens a drop-down or a section', () => {
+    allowed({ type: 'click', ref: 'e1' }, one('Language', { role: 'combobox', tag: 'div' }, SETTINGS), ON_KEPT)
+    allowed({ type: 'click', ref: 'e1' }, one('Interactions', { role: 'button' }, SETTINGS), ON_KEPT)
+  })
+
   it('refuses choosing from a drop-down', () => {
     refusedAsUntouched({ type: 'select', ref: 'e1', option: 'Friends' }, one('Who can message you', { role: 'combobox', tag: 'select' }, SETTINGS))
   })
