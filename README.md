@@ -252,7 +252,7 @@ Different guidelines often ask the same thing in different words. The app finds 
 
 **Setup**
 - Run `backend/supabase/migrations/004_cross_guideline_mapping.sql` and `005_mapping_fixes.sql` in the Supabase SQL editor, in order.
-- Matching uses Claude and needs `CLAUDE_API_KEY` in `backend/.env`. `MAPPING_CLAUDE_MODEL` picks the model (default `claude-sonnet-5-5`).
+- Matching uses Claude and needs `CLAUDE_API_KEY` in `backend/.env`. `MAPPING_CLAUDE_MODEL` picks the model (default `claude-haiku-5-5`).
 - If Claude cannot be reached, is overloaded or asks to slow down, the call is tried again up to 6 times after the wait it asks for. If the key has no credit left, the check stops with that message; run **Find links** again later.
 - `GET /api/admin/ai-usage` (admin only) shows the tokens used per AI feature and model since the server started, and every call writes an `[ai-usage]` line to the log, so the real cost of a test round can be added up.
 - Each upload sends the new items to Claude in batches, so a large guideline can take several minutes and uses tokens. A pair already saved is not asked about again, and a rejected pair stays rejected.

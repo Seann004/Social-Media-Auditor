@@ -5,7 +5,6 @@ import { pickCandidates } from './mappingCandidates.js'
 import { loadItemVectors } from './mappingEmbeddings.js'
 import { cosine, createEmbedder, type Embedder } from '../lib/embedder.js'
 import { supabase } from '../config/supabase.js'
-import { DEFAULT_CLAUDE_MODEL } from '../features/evidence/config.js'
 import { checkMayAnswer } from '../features/assignments/access.js'
 import { itemsFor } from '../features/assignments/counting.js'
 import { afterAnswersChanged } from '../features/assignments/followUp.js'
@@ -64,9 +63,11 @@ export const MIN_SEMANTIC_SIMILARITY = 0.75
 /** How many matching prompts may be in flight at once. */
 export const MAPPING_CONCURRENCY = 3
 
-/** Link matching has its own model setting; without it, it uses the same Claude model as the other AI features. */
+/** Link matching has its own model setting. The default is Claude's cheapest model, because an admin approves every link. */
+const DEFAULT_MAPPING_MODEL = 'claude-haiku-5-5'
+
 export function resolveMappingModel(env: Record<string, string | undefined>): string {
-  return env.MAPPING_CLAUDE_MODEL?.trim() || DEFAULT_CLAUDE_MODEL
+  return env.MAPPING_CLAUDE_MODEL?.trim() || DEFAULT_MAPPING_MODEL
 }
 
 export class MappingNotFoundError extends Error {

@@ -19,7 +19,7 @@ let answers: Answer[]
 
 const reply = (text: string, usage = { input_tokens: 1200, output_tokens: 300 }): Answer => ({
   status: 200,
-  body: { id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null, usage },
+  body: { id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null, usage },
 })
 const failure = (status: number, type: string, message: string): Answer => ({ status, body: { type: 'error', error: { type, message } } })
 
@@ -54,15 +54,18 @@ describe('askMappingModel', () => {
   it('asks Claude with both prompts and returns its JSON', async () => {
     answers = [reply('{"matches":[1]}')]
     expect(await ask()).toEqual({ matches: [1] })
-    expect(sent[0].model).toBe('claude-sonnet-5-5')
+    expect(sent[0].model).toBe('claude-haiku-5-5')
     expect(sent[0].system[0].text).toBe('SYS')
     expect(sent[0].messages).toEqual([{ role: 'user', content: 'USR' }])
+    // Haiku has no backup model to hand a declined request to.
+    expect(sent[0]).not.toHaveProperty('fallbacks')
   })
 
   it('uses MAPPING_CLAUDE_MODEL when it is set', async () => {
     answers = [reply('{"matches":[]}')]
-    await ask({ ...ENV, MAPPING_CLAUDE_MODEL: 'claude-haiku-5-5' })
-    expect(sent[0].model).toBe('claude-haiku-5-5')
+    await ask({ ...ENV, MAPPING_CLAUDE_MODEL: 'claude-sonnet-5-5' })
+    expect(sent[0].model).toBe('claude-sonnet-5-5')
+    expect(sent[0].fallbacks).toBe('default')
   })
 
   it('asks for a key when only Groq is set up, without calling anything', async () => {
@@ -104,6 +107,6 @@ describe('askMappingModel', () => {
     answers = [reply('{"matches":[]}', { input_tokens: 1000, output_tokens: 200 }), reply('{"matches":[]}', { input_tokens: 500, output_tokens: 50 })]
     await ask()
     await ask()
-    expect(getAiUsage()).toEqual([{ feature: 'matching', model: 'claude-sonnet-5-5', calls: 2, inputTokens: 1500, outputTokens: 250 }])
+    expect(getAiUsage()).toEqual([{ feature: 'matching', model: 'claude-haiku-5-5', calls: 2, inputTokens: 1500, outputTokens: 250 }])
   })
 })
