@@ -5,7 +5,7 @@ import { ADMIN, CORE_ITEMS, GUIDELINE, installCoreStub, seedCoreSession } from '
 import { HEAD } from './stubApi'
 import { ID, installTrackingStub } from './trackingStub'
 
-// Browser checks for downloading a guideline (report TC-106, FR-059): the checklist as Excel and the document as PDF,
+// Browser checks for downloading a guideline (report TC-106, FR-044): the checklist as Excel and the document as PDF,
 // each in the version that is chosen. The files are opened and read, not only asked for.
 // On top of trackingStub.ts: a checklist with two saved versions, and a mark in each PDF that says which one it is.
 
@@ -59,7 +59,7 @@ async function questionsIn(file: Download): Promise<{ text: string; reference: s
 const asRead = (questions: typeof FIRST) => questions.map((q) => ({ text: q.itemDescription, reference: q.reference }))
 
 for (const [role, user] of [['admin', ADMIN], ['head auditor', HEAD]] as const) {
-  test(`TC-106 (FR-059): the ${role} downloads the checklist as Excel and the document as PDF, in the version chosen`, async ({ page }) => {
+  test(`TC-106 (FR-044): the ${role} downloads the checklist as Excel and the document as PDF, in the version chosen`, async ({ page }) => {
     await openLibrary(page, user)
 
     const current = await download(page, 'Checklist (Excel)')

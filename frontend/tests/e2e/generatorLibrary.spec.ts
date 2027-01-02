@@ -195,7 +195,7 @@ test.describe('Guideline generator and library', () => {
   // The first page load waits for Vite to compile the app (xlsx, pdf.js); that alone can pass a minute on a busy machine.
   test.describe.configure({ timeout: 120_000 })
 
-  test('TC-22 (FR-015): an Excel guideline with 2 sections and 3 items is read and its items are shown', async ({ page, baseURL }) => {
+  test('TC-22 (FR-039): an Excel guideline with 2 sections and 3 items is read and its items are shown', async ({ page, baseURL }) => {
     const { core, library } = await openAsAdmin(page, baseURL, '/generator')
     await uploadExcel(page)
 
@@ -214,7 +214,7 @@ test.describe('Guideline generator and library', () => {
     expectNoViolations(core, library)
   })
 
-  test('TC-23 (FR-016): the checklist generated from the Excel file has 3 items in Accounts > Default settings and Messaging, with clause references and severity, and is saved', async ({ page, baseURL }) => {
+  test('TC-23 (FR-040): the checklist generated from the Excel file has 3 items in Accounts > Default settings and Messaging, with clause references and severity, and is saved', async ({ page, baseURL }) => {
     const { core, library } = await openAsAdmin(page, baseURL, '/generator')
     await uploadExcel(page)
 
@@ -266,7 +266,7 @@ test.describe('Guideline generator and library', () => {
     expectNoViolations(core, library)
   })
 
-  test('TC-25 (FR-017): the guideline saved from the Excel file is listed in the library next to the existing one', async ({ page, baseURL }) => {
+  test('TC-25 (FR-043): the guideline saved from the Excel file is listed in the library next to the existing one', async ({ page, baseURL }) => {
     const { core, library } = await openAsAdmin(page, baseURL, '/generator')
     await uploadExcel(page)
 
@@ -298,7 +298,7 @@ test.describe('Guideline generator and library', () => {
     expectNoViolations(core, library)
   })
 
-  test('TC-27 (FR-018) and TC-72 (NFR-02): deleting a guideline asks first; Cancel deletes nothing, confirming deletes it and removes it from the list', async ({ page, baseURL }) => {
+  test('TC-27 (FR-041) and TC-72 (NFR-02): deleting a guideline asks first; Cancel deletes nothing, confirming deletes it and removes it from the list', async ({ page, baseURL }) => {
     const saved: StoredGuideline = {
       guideline: {
         guidelineId: 'g-kos',
