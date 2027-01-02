@@ -19,7 +19,7 @@ describe('questionCost', () => {
     expect(questionCost(meter, '', [saved, question], 2 * MINUTE)).toBeLessThan(questionCost(createMeter(), '', [saved, question], 0) / 2)
   })
 
-  it('counts the saved pages at a tenth after they were sent, also with new pages behind them', () => {
+  it('counts the saved pages at a twentieth after they were sent, also with new pages behind them', () => {
     const meter = createMeter()
     const first = questionCost(meter, '', [saved, question], 0)
     noteSent(meter, [saved, question], 0)

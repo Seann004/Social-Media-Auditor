@@ -7,14 +7,10 @@ import Anthropic from '@anthropic-ai/sdk'
 import type { BetaContentBlockParam, MessageCreateParamsNonStreaming } from '@anthropic-ai/sdk/resources/beta/messages/messages'
 import { recordAiUsage } from '../../lib/aiUsage.js'
 import type { AiJsonOptions, AiJsonResult, AiPart } from './aiTypes.js'
-import { CLAUDE_EFFORT, CLAUDE_MAX_RETRIES, CLAUDE_THINKING_ROOM_TOKENS, CLAUDE_TIMEOUT_MS } from './config.js'
+import { CACHE_HOUR_WRITE_RATE, CACHE_READ_RATE, CACHE_WRITE_RATE, CLAUDE_EFFORT, CLAUDE_MAX_RETRIES, CLAUDE_THINKING_ROOM_TOKENS, CLAUDE_TIMEOUT_MS, OUTPUT_RATE } from './config.js'
 
 /** A declined request is re-run on the next model inside the same call, chosen by Anthropic from the kind of refusal. */
 export const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
-/** What reused text and text stored for reuse cost, against plain text. */
-const CACHE_READ_RATE = 0.1
-const CACHE_WRITE_RATE = 1.25
-const CACHE_HOUR_WRITE_RATE = 2
 const CREDIT_USED_UP = /credit balance/i
 
 /** Claude cannot go on: the credit balance is used up, or its rate limit outlasted the retries. A run stops on it. */
@@ -108,7 +104,7 @@ export async function callClaudeJson(opts: AiJsonOptions, deps: ClaudeCallDeps =
   const storedForAnHour = Math.min(stored, usage.cache_creation?.ephemeral_1h_input_tokens ?? 0)
   const input = usage.input_tokens + reused + stored
   const tokens = input + usage.output_tokens
-  const costTokens = Math.round(usage.input_tokens + usage.output_tokens + reused * CACHE_READ_RATE + (stored - storedForAnHour) * CACHE_WRITE_RATE + storedForAnHour * CACHE_HOUR_WRITE_RATE)
+  const costTokens = Math.round(usage.input_tokens + usage.output_tokens * OUTPUT_RATE + reused * CACHE_READ_RATE + (stored - storedForAnHour) * CACHE_WRITE_RATE + storedForAnHour * CACHE_HOUR_WRITE_RATE)
   recordAiUsage('evidence', opts.model, { prompt_tokens: input, completion_tokens: usage.output_tokens, total_tokens: tokens })
   if (message.stop_reason === 'refusal') return { content: null, tokens, costTokens }
   const text = message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')

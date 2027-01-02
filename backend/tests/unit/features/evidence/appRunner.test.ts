@@ -244,7 +244,9 @@ describe('executeAppRun, a capture run', () => {
     ])
     expect(run.tokensUsed).toBe(cap)
     expect(run.status).toBe('partial')
-    expect(run.uncheckedItemIds).toEqual(['i2', 'i3'])
+    expect(run.uncheckedItemIds).toEqual(['i3'])
+    const second = (await kit.suggestions(run.id)).find((s) => s.itemId === 'i2')
+    expect(second).toMatchObject({ suggestedResult: null, reason: expect.stringContaining('did not get to look for it in the app') })
   })
 
   it('the cap reached before a judge call ends partial with that item unchecked and no judge call', async () => {

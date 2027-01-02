@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runTokenCap } from '../../../../src/features/evidence/appBudget.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import type { AssessedItem, AssessInput } from '../../../../src/features/evidence/assess.js'
 import type { AppAction } from '../../../../src/features/evidence/appTypes.js'
@@ -228,7 +229,7 @@ describe('the order of a run', () => {
 
     it('keeps its answer and says so when there is no budget left to open the app for it', async () => {
       kit.judge.current = replying((input) => quoting(input, isClaim))
-      kit.judgeTokens.current = 250_000
+      kit.judgeTokens.current = runTokenCap(1) - 20_000
       const run = await kit.run({ checkedItemIds: ['i1'] })
       expect(kit.prompts).toEqual([])
       const [stored] = await kit.suggestions(run.id)

@@ -285,21 +285,23 @@ function restoreDeadline(runSignal: AbortSignal, graceMs: number, onExpired: () 
  * afresh so that a check that threw is covered too. Returns what stays changed. Never throws.
  */
 export async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string | null, accountId?: string): Promise<AppChange[]> {
-  let changes: AppChange[]
-  try {
-    const unrestored = await setup.appRepo.listChanges(ctx.run.id, { itemId: itemId ?? undefined, unrestoredOnly: true })
-    changes = accountId === undefined ? unrestored : unrestored.filter((c) => c.accountId === accountId)
-  } catch (err) {
-    logRunProblem(ctx, `Could not read the changes of ${itemId === null ? 'the run' : `item ${itemId}`}, so they were not put back`, err)
-    return []
-  }
-  return putBackThese(ctx, setup, changes)
+  return putBackThese(ctx, setup, async () => {
+    try {
+      const unrestored = await setup.appRepo.listChanges(ctx.run.id, { itemId: itemId ?? undefined, unrestoredOnly: true })
+      return accountId === undefined ? unrestored : unrestored.filter((c) => c.accountId === accountId)
+    } catch (err) {
+      logRunProblem(ctx, `Could not read the changes of ${itemId === null ? 'the run' : `item ${itemId}`}, so they were not put back`, err)
+      return []
+    }
+  })
 }
 
-/** Puts these changes back. Gives those that stay. */
-async function putBackThese(ctx: RunCtx, setup: CheckSetup, changes: AppChange[]): Promise<AppChange[]> {
+/** Puts these changes back. Gives those that stay. Reading what they are counts towards the time it may take. */
+async function putBackThese(ctx: RunCtx, setup: CheckSetup, read: () => Promise<AppChange[]>): Promise<AppChange[]> {
   const deadline = restoreDeadline(ctx.signal, setup.restoreGraceMs, setup.endSessions)
   try {
+    const changes = await read()
+    if (changes.length === 0) return []
     const safety: SafetyContext = { accounts: setup.agents, currentAccount: null, appUrl: setup.source.appUrl, loginDomains: setup.source.loginDomains }
     const results = await restoreChanges(setup.pool, changes, setup.appRepo, deadline.signal, safety)
     return results.filter((c) => !c.restored)
@@ -333,7 +335,7 @@ export async function putBackLeftOver(ctx: RunCtx, left: readonly AppChange[], a
       logRunProblem(ctx, `Could not open ${label} to put its settings back`, err)
     }
   }
-  await putBackThese(ctx, setup, left.filter((c) => changed.some((a) => a.id === c.accountId)))
+  await putBackThese(ctx, setup, async () => left.filter((c) => changed.some((a) => a.id === c.accountId)))
 }
 
 /** The settings that the run changed and couldn't put back, a sentence each. */

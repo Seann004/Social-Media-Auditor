@@ -8,9 +8,9 @@ describe('what a run of picked items may cost', () => {
   })
 
   it('is turned into tokens', () => {
-    expect(runTokenCap(1)).toBe(266_666)
+    expect(runTokenCap(1)).toBe(480_000)
     expect(runTokenCap(5)).toBe(APP_MAX_TOKENS_PER_RUN)
-    expect(APP_MAX_TOKENS_PER_RUN).toBe(555_555)
+    expect(APP_MAX_TOKENS_PER_RUN).toBe(1_000_000)
   })
 })
 
@@ -36,9 +36,9 @@ describe('itemTokenLimit', () => {
   })
 
   it('keeps each item\u2019s judge call back, so the last item is still judged after the earlier judges (real run, 21 Dec 2026)', () => {
-    // Three items at 150 000: the third starts at 119 000 used, and its own judge needs about 12 000 more.
-    const limit = itemTokenLimit({ used: 119_000, runCap: 150_000, itemsLeft: 1 })
-    expect(limit + APP_JUDGE_TOKENS + ONE_STEP_TOKENS).toBeLessThanOrEqual(150_000)
+    // Three items at 300 000: the third starts at 238 000 used, and its own judge needs about 24 000 more.
+    const limit = itemTokenLimit({ used: 238_000, runCap: 300_000, itemsLeft: 1 })
+    expect(limit + APP_JUDGE_TOKENS + ONE_STEP_TOKENS).toBeLessThanOrEqual(300_000)
     // The first item's share leaves room for all three judges.
     const first = itemTokenLimit({ used: 0, runCap: 150_000, itemsLeft: 3 })
     expect(first).toBe(Math.floor((150_000 - ONE_STEP_TOKENS - 3 * APP_JUDGE_TOKENS) / 3))
@@ -78,12 +78,12 @@ describe('visitTokenLimit', () => {
 describe('what one audit may cost', () => {
   it('is the limit set on the server, turned into tokens', () => {
     expect(auditMaxUsd({ EVIDENCE_AUDIT_MAX_USD: '7.5' })).toBe(7.5)
-    expect(auditTokenCap({ EVIDENCE_AUDIT_MAX_USD: '3.6' })).toBe(1_000_000)
+    expect(auditTokenCap({ EVIDENCE_AUDIT_MAX_USD: '3.6' })).toBe(1_800_000)
   })
 
   it.each([undefined, '', '  ', 'fifteen', '0', '-3', 'Infinity', '15 dollars'])('is 15 dollars when the server says %s', (value) => {
     expect(auditMaxUsd({ EVIDENCE_AUDIT_MAX_USD: value })).toBe(15)
-    expect(auditTokenCap({ EVIDENCE_AUDIT_MAX_USD: value })).toBe(4_166_666)
+    expect(auditTokenCap({ EVIDENCE_AUDIT_MAX_USD: value })).toBe(7_500_000)
   })
 })
 

@@ -409,6 +409,24 @@ describe('the second check', () => {
     expect(stored?.flags.map((f) => f.type)).toContain('second_check_unconfirmed')
   })
 
+  it('takes a quoted "no" back that it does not agree with: what the quotes leave out may be somewhere else', async () => {
+    saying({ supported: false })
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const judgement = await answer(mapAi(quoting(PRIVATE_TEXT, { finding: 'opposite_shown', reason: 'The page does not say it.' })))
+    expect(asked[0]).toMatchObject({ claim: 'no', rests: { on: 'quote', finding: 'opposite_shown' } })
+    expect(judgement).toMatchObject({ result: null, verifiedAnswer: false, backed: false })
+    const stored = await judgement.store()
+    expect(stored?.suggestedResult).toBeNull()
+    expect(stored?.reason).toContain("a second check didn't agree that the quotes show it")
+    expect(stored?.reason).toContain('The page does not say it.')
+  })
+
+  it('leaves a quoted "no" that it agrees with', async () => {
+    saying({ supported: true })
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    expect((await answer(mapAi(quoting(PRIVATE_TEXT, { finding: 'opposite_shown' })))).result).toBe('no')
+  })
+
   it('never counts as agreement when it cannot be read', async () => {
     saying({ supported: true, isUnread: true })
     await savePages(kit, saving.id, TEEN, [PRIVACY])

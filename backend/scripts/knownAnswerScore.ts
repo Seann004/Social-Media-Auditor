@@ -7,15 +7,14 @@
  * and after a change are always compared on the same items. drawHeldSet picks the held items once, by a printed seed.
  */
 import { basename, dirname, join } from 'node:path'
-import { runTokenCap } from '../src/features/evidence/appBudget.js'
+import { ONE_STEP_TOKENS, runTokenCap } from '../src/features/evidence/appBudget.js'
 import { z } from 'zod'
 import {
   APP_MAX_SIGN_IN_STEPS,
   APP_MAX_STEPS_WIDE_CHECK,
-  APP_STEP_INPUT_TOKENS,
-  APP_STEP_OUTPUT_TOKENS,
   MAX_INPUT_TOKENS_PER_CALL,
   MAX_OUTPUT_TOKENS_PER_CALL,
+  OUTPUT_RATE,
 } from '../src/features/evidence/config.js'
 
 export type ScoreSet = 'tune' | 'held'
@@ -213,9 +212,8 @@ export const goAheadGiven = (args: readonly string[]): boolean => args.includes(
  * may pass it.
  */
 export function worstCaseTokens(itemCount: number): number {
-  const step = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
-  const judgeCall = MAX_INPUT_TOKENS_PER_CALL + MAX_OUTPUT_TOKENS_PER_CALL
-  const perItem = (APP_MAX_STEPS_WIDE_CHECK + APP_MAX_SIGN_IN_STEPS) * step + 2 * judgeCall
+  const judgeCall = MAX_INPUT_TOKENS_PER_CALL + MAX_OUTPUT_TOKENS_PER_CALL * OUTPUT_RATE
+  const perItem = (APP_MAX_STEPS_WIDE_CHECK + APP_MAX_SIGN_IN_STEPS) * ONE_STEP_TOKENS + 2 * judgeCall
   return Math.min(runTokenCap(itemCount) + judgeCall, itemCount * perItem)
 }
 
