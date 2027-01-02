@@ -144,6 +144,26 @@ export function readingOf(view: AppView): string {
 export const nothingNewRefusal = (step: number): string =>
   `Clicked at step ${step} already, and nothing new appeared on this page: its text is already in your view. Choose another control, or finish.`
 
+/** How often an address may show the same before it isn't opened again. */
+export const SAME_OPENINGS = 3
+
+/** What opening an address showed: how often in a row it was the same, and at which step first. */
+export interface Opening {
+  reading: string
+  times: number
+  step: number
+}
+
+export const nextOpening = (last: Opening | undefined, reading: string, step: number): Opening =>
+  last?.reading === reading ? { ...last, times: last.times + 1 } : { reading, times: 1, step }
+
+/**
+ * The refusal of an address that showed the same each time it was opened. A live run opened one page seven times, with another
+ * settings tab in between each time: no step repeated the one before it, and each changed the page.
+ */
+export const sameOpeningRefusal = (step: number): string =>
+  `Opened ${SAME_OPENINGS} times already, first at step ${step}, and it showed the same each time. Open something else, or finish.`
+
 /** What the repeat hint knows: the account in use, and whether this check filled a field for it. */
 export interface RepeatHintContext {
   account: string | null

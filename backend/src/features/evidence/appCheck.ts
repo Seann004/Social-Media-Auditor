@@ -11,7 +11,7 @@ import { ensureSignedIn } from './appConnectionCheck.js'
 import { besidePasswordField, isCredentialField, SIGN_IN_CONTROL, saysSignInLockedOut, sendsSignIn, signInButtonOf } from './appFields.js'
 import { canOnlyLook } from './browser.js'
 import { dataRightsIn, LOOKED_ONLY, nextInLook } from './appLookOnly.js'
-import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, type DoneAction } from './appRepeat.js'
+import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nextOpening, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, SAME_OPENINGS, sameOpeningRefusal, type DoneAction, type Opening } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
 import { isClearableBlock, TIME_LIMIT_REASON } from './appSafetyBlock.js'
@@ -318,6 +318,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   let deadEnds: ReadonlyArray<{ accountId: string | null; done: DoneAction }> = []
   const deadEndsOf = (accountId: string | null): DoneAction[] => deadEnds.filter((d) => d.accountId === accountId).map((d) => d.done)
   /** Clicks that showed nothing new (account, page address, control), with their step: the same click there again is refused. */
+  /** What each address showed when the AI opened it, by account. */
+  let openings: ReadonlyMap<string, Opening> = new Map()
   let nothingNew: ReadonlyMap<string, { step: number; reading: string }> = new Map()
   const nothingNewKey = (url: string, el: AppElement): string => `${account?.id ?? ''}|${url}|${labelOf(el)}`
   /** Per account, the fields this check filled (a fill or a typed text), by path, form and label: for the repeat hint. */
@@ -955,6 +957,10 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     // Refused only while the page still reads as it did then: once anything on it changed, the click may show something new.
     const shownNothing = action.type === 'click' && el !== null && before !== null ? nothingNew.get(nothingNewKey(before.url, el)) : undefined
     if (shownNothing !== undefined && before !== null && shownNothing.reading === readingOf(before)) return refuse(action, nothingNewRefusal(shownNothing.step))
+    const address = action.type === 'open_link' ? (action.url ?? el?.href ?? null) : null
+    const openingKey = address === null ? null : `${account?.id ?? ''}|${URL.canParse(address, before?.url) ? new URL(address, before?.url).href : address}`
+    const opened = openingKey === null ? undefined : openings.get(openingKey)
+    if (opened !== undefined && opened.times >= SAME_OPENINGS) return refuse(action, sameOpeningRefusal(opened.step))
     const current = session()
     const who = account
     if (current === null || who === null) {
@@ -1024,6 +1030,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (action.type === 'click' && el !== null && before !== null && after !== null && readsSame && !isStatefulRole(el.role) && detail === NOTHING_NEW_DETAIL) {
       nothingNew = new Map(nothingNew).set(nothingNewKey(before.url, el), { step: steps.at(-1)?.position ?? steps.length, reading: readingOf(after) })
     }
+    if (openingKey !== null && after !== null && !wasStillLoading(result)) openings = new Map(openings).set(openingKey, nextOpening(opened, JSON.stringify(pageState(after)), steps.at(-1)?.position ?? steps.length))
     // A settings tab clicked counts as opened, whether or not the app marks it selected.
     if (action.type === 'click' && el?.role === 'tab' && before !== null && isSettingsPage(before)) seenPaths = new Set(seenPaths).add(tabKey(before.url, el.name))
     noteExplored(afterUrl, signedInNow ? 'sign-in' : 'other')

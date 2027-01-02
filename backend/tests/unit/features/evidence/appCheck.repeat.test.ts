@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import type { StepPrompt } from '../../../../src/features/evidence/appAgent.js'
 import { REPEATED_ACTION } from '../../../../src/features/evidence/appCheck.js'
 import { APP_STALLED_STEPS_BEFORE_STOP } from '../../../../src/features/evidence/config.js'
-import { REPEATED_FILL } from '../../../../src/features/evidence/appRepeat.js'
+import { REPEATED_FILL, sameOpeningRefusal } from '../../../../src/features/evidence/appRepeat.js'
 import { buildStepPrompt } from '../../../../src/features/evidence/appAgent.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
@@ -32,6 +32,22 @@ afterAll(async () => {
 
 const FINISH = { type: 'finish', observations: 'Seen.', evidenceSteps: [] } as const
 const fillLogin = (p: StepPrompt) => ({ type: 'fill_credential', ref: refOf(p, 'textbox', 'Username'), account: 'Teen 15', field: 'login' }) as const
+
+describe('runCheck: going back and forth between the same pages', () => {
+  const [help, settings] = [openPath('/filters'), openPath('/family')]
+
+  it('opens an address no fourth time when it showed the same three times, and says so', async () => {
+    const { outcome } = await kit.check([...signIn('Teen 15'), help, settings, help, settings, help, settings, help, FINISH, FINISH])
+    expect(outcome.steps.slice(4, 11).map((s) => s.outcome)).toEqual(['done', 'done', 'done', 'done', 'done', 'done', 'refused'])
+    expect(outcome.steps[10].refusalReason).toBe(sameOpeningRefusal(5))
+  })
+
+  it('opens it again once it showed something else', async () => {
+    const [changing, turn] = [openPath('/settings'), on('switch', 'Private account', 'toggle')]
+    const { outcome } = await kit.check([...signIn('Teen 15'), changing, help, changing, turn, help, changing, help, changing, FINISH, FINISH])
+    expect(outcome.steps.slice(4, 12).map((s) => s.outcome)).not.toContain('refused')
+  })
+})
 
 describe('runCheck: what a refused repeat says', () => {
   const fillPassword = (p: StepPrompt) => ({ type: 'fill_credential', ref: refOf(p, 'textbox', 'Password'), account: 'Teen 15', field: 'password' }) as const

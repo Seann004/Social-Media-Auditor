@@ -221,7 +221,7 @@ describe('runCheck: stopping', () => {
   })
 
   it(`stops at ${APP_MAX_STEPS_PER_CHECK} steps of looking around, and does not count the sign-in steps`, async () => {
-    const pages = Array.from({ length: 20 }, (_, i) => openPath(i % 2 === 0 ? '/settings' : '/home'))
+    const pages = Array.from({ length: 20 }, (_, i) => openPath(`/settings?visit=${i}`))
     const login = signIn('Teen 15')
     const { outcome, agent } = await kit.check([...login, ...pages])
     expect(outcome.steps).toHaveLength(login.length + APP_MAX_STEPS_PER_CHECK)
@@ -845,7 +845,7 @@ describe('runCheck: signing in by itself', () => {
   })
 
   it('does not count the sign-in steps it took against the step limit', async () => {
-    const pages = Array.from({ length: 20 }, (_, i) => openPath(i % 2 === 0 ? '/settings' : '/home'))
+    const pages = Array.from({ length: 20 }, (_, i) => openPath(`/settings?visit=${i}`))
     const { outcome } = await kit.check([{ type: 'switch_account', account: 'Teen 15' }, ...pages], {}, { autoSignIn: true })
     expect(outcome.steps).toHaveLength(4 + APP_MAX_STEPS_PER_CHECK)
   })
