@@ -5,7 +5,7 @@ import { CORE_ITEMS, GUIDELINE, SECOND_AUDITOR, SEEDED_PROJECT, installCoreStub,
 import { AUDITOR, HEAD } from './stubApi'
 
 interface Assignment { itemId: string; userId: string }
-interface SendBack { id: string; projectId: string; itemId: string; userId: string; sentBy: string; note: string; sentAt: string; answeredAt: string | null }
+interface SendBack { id: string; projectId: string; itemId: string; userId: string; sentBy: string; note: string; sentAt: string; answeredAt: string | null; answerWhenSent: string | null }
 interface WorkState { divided: boolean; revision: number; assignments: Assignment[]; off: string[]; submittedBy: string[] }
 
 const PROJECT = SEEDED_PROJECT.id
@@ -89,8 +89,10 @@ export async function installWorkStub(page: Page): Promise<WorkStub> {
     const { items } = route.request().postDataJSON() as { items: { itemId: string; note: string }[] }
     const answered = core.answers(PROJECT)
     const people = (id: string) => (work.divided ? work.assignments.filter((a) => a.itemId === id).map((a) => a.userId) : [...new Set(answered.filter((a) => a.itemId === id).map((a) => a.userId))])
+    const answerOf = (id: string, userId: string) => answered.find((a) => a.itemId === id && a.userId === userId)?.result ?? null
     const rows = items.flatMap(({ itemId: id, note }) => people(id).map((userId) => ({
       id: `sb-${sendBacks.length}-${id}-${userId}`, projectId: PROJECT, itemId: id, userId, sentBy: HEAD.userId, note, sentAt: `2027-01-02T10:${String(sendBacks.length).padStart(2, '0')}:00.000Z`, answeredAt: null,
+      answerWhenSent: answerOf(id, userId),
     })))
     const sentTo = [...new Set(rows.map((r) => r.userId))]
     // Every note is kept, also a second one on a question still waiting.

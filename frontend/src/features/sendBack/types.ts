@@ -8,6 +8,8 @@ export interface SendBackRow {
   note: string
   sentAt: string
   answeredAt: string | null
+  /** The auditor's answer when it was sent back; null when they had none saved (and on notes sent before this was kept). */
+  answerWhenSent: string | null
 }
 
 /** A question the head auditor marks to send back, with the note the auditor will read. */

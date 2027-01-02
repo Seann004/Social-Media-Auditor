@@ -8,9 +8,9 @@ import type { Caret } from '../../../../../src/features/guidelineTracking/types'
 const caret = (over: Partial<Caret> = {}): Caret => ({ side: 'before', page: 1, x: 0.25, y: 0.5, h: 0.0625, ...over })
 const mark = (carets: Caret[]): Mark => ({ changeId: 9, type: 'modified', side: carets[0].side, rects: [], carets })
 
-function show(marks: Mark[], activeId: number | null = null) {
+function show(marks: Mark[], activeId: number | null = null, activePart: number | null = null) {
   const [onSelect, onHover] = [vi.fn(), vi.fn()]
-  const view = render(<div className="relative"><PageMarks marks={marks} activeId={activeId} onSelect={onSelect} onHover={onHover} /></div>)
+  const view = render(<div className="relative"><PageMarks marks={marks} activeId={activeId} activePart={activePart} onSelect={onSelect} onHover={onHover} /></div>)
   return { spot: () => view.container.querySelector<HTMLElement>('[data-caret="9"]'), container: view.container, onSelect, onHover }
 }
 
@@ -55,13 +55,55 @@ describe('pointing at a change', () => {
   const box = (over = {}) => ({ page: 1, x: 0.1, y: 0.25, w: 0.5, h: 0.0625, strong: false, ...over })
   const sentence: Mark = { changeId: 9, type: 'modified', side: 'after', rects: [box(), box({ x: 0.6, w: 0.1, strong: true })], carets: [] }
 
-  it('reports the change from anywhere in its sentence, and that the pointer left', () => {
-    const { container, onHover } = show([sentence])
-    const area = container.querySelector('[data-sentence]')!
-    fireEvent.mouseEnter(area.parentElement!)
-    expect(onHover).toHaveBeenLastCalledWith(9)
-    fireEvent.mouseLeave(area.parentElement!)
+  // Two changed bits in one sentence, and a third that is only a gap mark here.
+  const parts: Mark = { ...sentence, rects: [box(), box({ x: 0.6, w: 0.1, strong: true, part: 0 }), box({ x: 0.8, w: 0.1, strong: true, part: 1 })], carets: [caret({ side: 'after', part: 2 })] }
+  const lit = (container: HTMLElement) => [...container.querySelectorAll('span, [data-caret]')].map((e) => e.className.includes('ring-1'))
+
+  it('reports a changed bit with its number, and that the pointer left', () => {
+    const { container, onHover, onSelect } = show([parts])
+    const second = container.querySelectorAll('span')[1]
+    fireEvent.mouseEnter(second)
+    expect(onHover).toHaveBeenLastCalledWith(9, 1)
+    fireEvent.mouseLeave(second)
     expect(onHover).toHaveBeenLastCalledWith(null)
+    fireEvent.click(second)
+    expect(onSelect).toHaveBeenCalledWith(9, 1)
+  })
+
+  it('reports a gap mark with the number of the words missing there', () => {
+    const { spot, onHover } = show([parts])
+    fireEvent.mouseEnter(spot()!)
+    expect(onHover).toHaveBeenLastCalledWith(9, 2)
+  })
+
+  it('says nothing for the unchanged words around a change', () => {
+    const { container, onHover } = show([parts])
+    const plain = container.querySelector('[data-sentence]')!
+    fireEvent.mouseEnter(plain)
+    fireEvent.mouseEnter(plain.parentElement!)
+    expect(onHover).not.toHaveBeenCalled()
+    expect(plain.className).toContain('pointer-events-none')
+  })
+
+  it('lights only the bit with the number pointed at, and leaves the sentence plain', () => {
+    const { container } = show([parts], 9, 1)
+    expect(lit(container)).toEqual([false, true, false])
+    expect(container.querySelector('[data-sentence]')!.className).not.toContain('ring')
+  })
+
+  it('lights only the gap mark when its words are pointed at in the other version', () => {
+    expect(lit(show([parts], 9, 2).container)).toEqual([false, false, true])
+  })
+
+  it('lights the whole change when no single bit is pointed at, as after a step with the arrows', () => {
+    expect(lit(show([parts], 9).container)).toEqual([true, true, true])
+  })
+
+  it('reports the change alone when an older server gave its words no number', () => {
+    const { container, onHover } = show([sentence])
+    fireEvent.mouseEnter(container.querySelector('span')!)
+    expect(onHover).toHaveBeenLastCalledWith(9)
+    expect(lit(show([sentence], 9).container)).toEqual([true])
   })
 
   it('reports a gap mark and a margin bar too', () => {

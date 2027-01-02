@@ -120,7 +120,7 @@ describe('one item open at a time', () => {
   })
 
   it('stays on the Sent back tab when it was chosen while the page was still loading', async () => {
-    vi.mocked(sendBack.fetchSendBacks).mockResolvedValue([{ id: 'n1', projectId: 'p1', itemId: 'i2', userId: 'ali', sentBy: 'h', note: 'Look again', sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null }] as never)
+    vi.mocked(sendBack.fetchSendBacks).mockResolvedValue([{ id: 'n1', projectId: 'p1', itemId: 'i2', userId: 'ali', sentBy: 'h', note: 'Look again', sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null, answerWhenSent: null }] as never)
     let arrive: (v: never) => void = () => {}
     vi.mocked(work.fetchWork).mockReturnValue(new Promise((r) => { arrive = r as never }))
     open()
@@ -221,7 +221,7 @@ describe('the open item', () => {
   })
 
   it('shows the mark and the note of a question that was sent back', async () => {
-    vi.mocked(sendBack.fetchSendBacks).mockResolvedValue([{ id: 'b', projectId: 'p1', itemId: 'i1', userId: 'ali', sentBy: 'h', note: 'Check the web version', sentAt: '2027-01-02T00:00:00Z', answeredAt: null }])
+    vi.mocked(sendBack.fetchSendBacks).mockResolvedValue([{ id: 'b', projectId: 'p1', itemId: 'i1', userId: 'ali', sentBy: 'h', note: 'Check the web version', sentAt: '2027-01-02T00:00:00Z', answeredAt: null, answerWhenSent: null }])
     open({ rows: [answer('i1', 'compliant')] })
     await waitFor(() => expect(line('Is there an age limit?')).toHaveTextContent('Sent back'))
     await userEvent.click(line('Is there an age limit?'))

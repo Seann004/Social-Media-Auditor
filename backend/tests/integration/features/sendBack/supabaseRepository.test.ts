@@ -9,9 +9,26 @@ const { sendBackRepository: repo, projectGate: gate } = await import('../../../.
 
 const T1 = '2027-01-02T10:00:00.000Z'
 const T2 = '2027-01-02T11:00:00.000Z'
-const row = (itemId: string, userId: string, note: string, sentAt = T1) => ({ projectId: P, itemId, userId, sentBy: U.head, note, sentAt })
+const row = (itemId: string, userId: string, note: string, sentAt = T1, answerWhenSent: string | null = null) => ({ projectId: P, itemId, userId, sentBy: U.head, note, sentAt, answerWhenSent })
 
 beforeEach(() => resetTables({ ...coreWorld(), Item_Send_Back: [] }))
+
+describe('the answer a note was sent about', () => {
+  it('saves the answer with the note and reads it back', async () => {
+    await repo.saveOpen([row(PI1, U.aud, 'look again', T1, 'non_compliant'), row(PI2, U.aud, 'and this', T1, null)])
+    expect((await repo.list(P, U.aud)).map((r) => [r.note, r.answerWhenSent])).toEqual([['look again', 'non_compliant'], ['and this', null]])
+  })
+
+  it('reads the answers saved now on the questions asked about, in this project only', async () => {
+    tables.Audit_Result = [
+      { resultId: 'r1', projectId: P, itemId: PI1, userId: U.aud, result: 'partially' },
+      { resultId: 'r2', projectId: P, itemId: PI2, userId: U.aud, result: 'compliant' },
+      { resultId: 'r3', projectId: 'other-project', itemId: PI1, userId: U.aud, result: 'compliant' },
+    ]
+    expect(await repo.answersNow(P, [PI1])).toEqual([{ itemId: PI1, userId: U.aud, result: 'partially' }])
+    expect(await repo.answersNow(P, [])).toEqual([])
+  })
+})
 
 describe('saving send-backs', () => {
   it('adds one open record per question and auditor', async () => {
@@ -59,7 +76,7 @@ describe('reading and closing send-backs', () => {
   it('gives each record in the shape the rules use', async () => {
     await repo.saveOpen([row(PI1, U.aud, 'Ali')])
     const [read] = await repo.list(P)
-    expect(read).toEqual({ id: expect.any(String), projectId: P, itemId: PI1, userId: U.aud, sentBy: U.head, note: 'Ali', sentAt: T1, answeredAt: null })
+    expect(read).toEqual({ id: expect.any(String), projectId: P, itemId: PI1, userId: U.aud, sentBy: U.head, note: 'Ali', sentAt: T1, answeredAt: null, answerWhenSent: null })
   })
 })
 

@@ -37,10 +37,12 @@ export interface LinedUpPaneProps {
   marks: Record<Side, PageMarks>
   /** The change pointed at, or else the one picked. */
   activeId: number | null
+  /** The one changed bit of it, or null for all of it. */
+  activePart?: number | null
   /** The change pointed at. A note says where a side has it while that is off screen. */
   hoveredId?: number | null
-  onSelect: (changeId: number) => void
-  onHover: (changeId: number | null) => void
+  onSelect: (changeId: number, part?: number) => void
+  onHover: (changeId: number | null, part?: number) => void
   /** A note was clicked: bring the change of that side here. */
   onGo: (changeId: number, side: Side) => void
   /** On a phone only this side is shown. */
@@ -106,7 +108,7 @@ interface RowsProps extends Omit<LinedUpPaneProps, 'guidelineId' | 'versionIds' 
 }
 
 /** The open documents in rows. Only the rows near the screen are drawn. */
-const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparison, zoom, marks, activeId, hoveredId = null, onSelect, onHover, onGo, side }, ref) {
+const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparison, zoom, marks, activeId, activePart = null, hoveredId = null, onSelect, onHover, onGo, side }, ref) {
   const box = useRef<HTMLDivElement>(null)
   const size = useSize(box)
   const isWide = useIsWide()
@@ -142,7 +144,7 @@ const Rows = forwardRef<LinedUpHandle, RowsProps>(function Rows({ pdfs, comparis
                   {row[s].strips.filter((strip) => isNear(row.top + strip.top, strip.height)).map((strip) => (
                     <div key={`${strip.page} ${strip.from}`} className="absolute inset-x-0" style={{ top: strip.top }}>
                       <PageSlice images={images[s]} index={strip.page} from={strip.from} to={strip.to} width={pageWidth}
-                        pageHeight={layout.pageHeights[s][strip.page]} marks={marks[s].get(strip.page + 1) ?? NOTHING} activeId={activeId} onSelect={onSelect} onHover={onHover} />
+                        pageHeight={layout.pageHeights[s][strip.page]} marks={marks[s].get(strip.page + 1) ?? NOTHING} activeId={activeId} activePart={activePart} onSelect={onSelect} onHover={onHover} />
                     </div>
                   ))}
                   {row[s].gap && <GapFill gap={row[s].gap} changeId={row.changeId} isActive={row.changeId === activeId} onSelect={onSelect} onHover={onHover} />}

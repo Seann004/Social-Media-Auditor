@@ -20,12 +20,13 @@ export interface PageSliceProps {
   /** All the marks of the page: those outside the strip are cut off. */
   marks: readonly Mark[]
   activeId: number | null
-  onSelect?: (changeId: number) => void
-  onHover?: (changeId: number | null) => void
+  activePart?: number | null
+  onSelect?: (changeId: number, part?: number) => void
+  onHover?: (changeId: number | null, part?: number) => void
 }
 
 /** One strip of a page in the lined-up view: its part copied from the page's shared drawing, with the page's marks over it. */
-function PageSlice({ images, index, from, to, width, pageHeight, marks, activeId, onSelect, onHover }: PageSliceProps) {
+function PageSlice({ images, index, from, to, width, pageHeight, marks, activeId, activePart, onSelect, onHover }: PageSliceProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const isDrawn = useRef(false)
   const [status, setStatus] = useState<'drawing' | 'drawn' | 'failed'>('drawing')
@@ -63,7 +64,7 @@ function PageSlice({ images, index, from, to, width, pageHeight, marks, activeId
       <canvas ref={canvasRef} className="block w-full h-full" aria-hidden />
       {status === 'failed' && <p className="absolute inset-0 flex items-center justify-center text-xs text-rose-600">Page {index + 1} could not be drawn.</p>}
       <div data-whole-page className="absolute left-0" style={{ top: -from * pageHeight, width, height: pageHeight }}>
-        <PageMarks marks={marks} activeId={activeId} onSelect={onSelect} onHover={onHover} />
+        <PageMarks marks={marks} activeId={activeId} activePart={activePart} onSelect={onSelect} onHover={onHover} />
       </div>
     </div>
   )

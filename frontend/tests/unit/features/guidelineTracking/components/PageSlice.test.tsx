@@ -50,7 +50,7 @@ describe('PageSlice', () => {
     const page = container.querySelector<HTMLElement>('[data-whole-page]')
     expect(page?.style.top).toBe('-100px')
     expect(page?.style.height).toBe('400px')
-    fireEvent.click(container.querySelector('[data-change="4"]')!)
+    fireEvent.click(container.querySelector('[data-change="4"] span')!)
     expect(onSelect).toHaveBeenCalledWith(4)
   })
 
