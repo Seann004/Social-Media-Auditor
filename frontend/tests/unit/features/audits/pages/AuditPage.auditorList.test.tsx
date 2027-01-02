@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const item = (id: string, text: string, over = {}) => ({ id, guidelineId: 'g1', category: 'Accounts', text, severity: 'major', reference: '2.3', ...over })
 const ITEMS = [
-  item('i1', 'Is there an age limit?', { itemCode: 'A-1', verbatimClauseText: 'Users must be 13 or older.', helpText: 'Look at the sign-up page.' }),
+  item('i1', 'Is there an age limit?', { itemCode: 'A-1', answerOptions: 'Yes/Partially/No', evidenceSource: 'documents', verbatimClauseText: 'Users must be 13 or older.', helpText: 'Look at the sign-up page.' }),
   item('i2', 'Is the birthday asked?'),
   item('i3', 'Is there a report button?', { category: 'Safety' }),
   item('i4', 'Are ads marked?', { guidelineId: 'g2', category: 'Ads' }),
@@ -213,6 +213,13 @@ describe('the open item', () => {
     await click('Dismiss')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(isOpen('Is there an age limit?')).toBe(true)
+  })
+
+  it('does not list the answers in words above the buttons, or where the evidence is', async () => {
+    open()
+    await opened('Is there an age limit?')
+    expect(screen.queryByText(/Answers:/)).toBeNull()
+    expect(screen.queryByText(/Needs company documents/)).toBeNull()
   })
 
   it('has no Add note button, but still shows and edits a note that exists', async () => {

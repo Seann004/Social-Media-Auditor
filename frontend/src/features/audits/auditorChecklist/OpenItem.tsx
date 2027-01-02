@@ -2,9 +2,7 @@ import type { ReactNode } from 'react'
 import { ArrowRightIcon as ArrowRight, FlagIcon as Flag, ImageIcon as Image, WarningCircleIcon as WarningCircle } from '@phosphor-icons/react'
 import Button from '../../../components/ui/Button'
 import type { AuditResponse, ChecklistItem, ChecklistItemStatus } from '../../../types'
-import { evidenceLabel } from '../../guidelines/evidenceSource'
 import { ANSWER_BUTTONS } from '../answerButtons'
-import { formatAnswerOptions } from '../answerOptions'
 import NamedFindings from '../components/NamedFindings'
 import type { LinkedItem } from '../linkedItems'
 import ItemPhotos, { type Photo } from './ItemPhotos'
@@ -75,11 +73,9 @@ function AnswerButtons({ status, disabled, onAnswer }: { status: ChecklistItemSt
 
 /** What the item is: everything to read before answering. */
 function About({ item, answers, auditorsDisagree, clashes, finalAnswer, links, onGoToItem }: OpenItemProps) {
-  const extras = [formatAnswerOptions(item.answerOptions) && `Answers: ${formatAnswerOptions(item.answerOptions)}`, evidenceLabel(item.evidenceSource)].filter(Boolean)
   return (
     <>
       {item.itemName && <p className="break-words text-sm leading-relaxed text-slate-600">{item.text}</p>}
-      {extras.length > 0 && <p className="break-words text-2xs text-slate-500">{extras.join(' · ')}</p>}
       {(auditorsDisagree || clashes) && (
         <div className="flex flex-wrap gap-1.5">
           {auditorsDisagree && <span className={`${BADGE} border-amber-200 bg-amber-50 text-amber-700`}><Flag size={9} weight="fill" /> Auditors disagree</span>}
