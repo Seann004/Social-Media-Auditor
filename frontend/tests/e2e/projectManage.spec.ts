@@ -206,7 +206,7 @@ for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
 }
 
 test.describe('Managing an existing project', () => {
-  test('TC-08 (FR-004): guidelines and team changes to an existing project are sent and shown', async ({ page }) => {
+  test('TC-08 (FR-011): guidelines and team changes to an existing project are sent and shown', async ({ page }) => {
     const stub = await installCoreStub(page, { project: 'in_progress' })
     const overlay = await installManageOverlay(page, stub)
     await seedCoreSession(page, HEAD)
@@ -243,7 +243,7 @@ test.describe('Managing an existing project', () => {
     expect(stub.violations).toEqual([])
   })
 
-  test('TC-14 (FR-008): ticking a second guideline in the Guidelines tab sends both on Save Changes', async ({ page }) => {
+  test('TC-14 (FR-015): ticking a second guideline in the Guidelines tab sends both on Save Changes', async ({ page }) => {
     const stub = await installCoreStub(page, { project: 'in_progress' })
     const overlay = await installManageOverlay(page, stub)
     await seedCoreSession(page, HEAD)
@@ -297,7 +297,7 @@ test.describe('Managing an existing project', () => {
     expect(stub.violations).toEqual([])
   })
 
-  test('TC-19 (FR-012): an Auditor is added by search and another removed, and the team list shows both changes', async ({ page }) => {
+  test('TC-19 (FR-016): an Auditor is added by search and another removed, and the team list shows both changes', async ({ page }) => {
     const stub = await installCoreStub(page, { project: 'in_progress' })
     const overlay = await installManageOverlay(page, stub)
     await seedCoreSession(page, HEAD)
@@ -328,7 +328,7 @@ test.describe('Managing an existing project', () => {
     expect(stub.violations).toEqual([])
   })
 
-  test('TC-20 (FR-013): Manage Auditors lists each team member with their role and marks the Head Auditor', async ({ page }) => {
+  test('TC-20 (FR-017): Manage Auditors lists each team member with their role and marks the Head Auditor', async ({ page }) => {
     const stub = await installCoreStub(page, { project: 'in_progress' })
     await installManageOverlay(page, stub)
     await seedCoreSession(page, HEAD)

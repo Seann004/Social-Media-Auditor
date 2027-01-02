@@ -51,15 +51,19 @@ export interface MappingRow {
 type EvidenceImage = { url: string; name: string }
 
 const IN_CHUNK = 100
-const CANDIDATES_PER_ITEM = 5
+/** How many candidates an item gets when they can only be found by shared words. */
+const WORD_CANDIDATES_PER_ITEM = 5
 const MIN_SIMILARITY = 0.12
 const ITEMS_PER_PROMPT = 8
 const CLAUSE_CHARS = 150
+/** The most pairs one prompt compares. An item with more candidates than this is spread over several prompts. */
+export const MAX_PAIRS_PER_PROMPT = 40
 /**
- * The lowest cosine of two item vectors that counts as close in meaning. Measured once with gemini-embedding-001: a
- * paraphrase of the same requirement scored 0.85 and unrelated text 0.69. Tune it against pairs the admin has decided.
+ * The closeness in meaning (cosine of two item vectors) from which a pair is shown to the AI. Every pair at or above it
+ * is compared. Measured on 2 Jan 2027 with gemini-embedding-001 on 589 items of five guidelines: 0.82 keeps 95% of the
+ * links the AI was at least 50% sure of, at about 7,800 pairs; 0.80 needs 18,800 pairs for 99%, and 0.84 keeps 84%.
  */
-export const MIN_SEMANTIC_SIMILARITY = 0.75
+export const MIN_SEMANTIC_SIMILARITY = 0.82
 /** How many matching prompts may be in flight at once. */
 export const MAPPING_CONCURRENCY = 3
 
@@ -216,14 +220,15 @@ Return JSON only:
 {"matches":[{"source":"S1","candidate":"C2","relation":"equivalent","confidence":0.85,"reason":"one short sentence"}]}`
 
 /**
- * Chooses the items of other guidelines to show the AI for one item: by shared words, and by closeness in meaning when
- * vectors are given, merged. `isNew` leaves out pairs that need no comparing. Exported so that its recall can be measured.
+ * Chooses the items of other guidelines to show the AI for one item: every item close enough in meaning, the closest
+ * first. Where a vector is missing, the best few by shared words are used instead (`limit`). `isNew` leaves out pairs
+ * that need no comparing. Exported so that its recall can be measured.
  */
 export function candidatePicker(
   others: readonly GlobalItem[],
   vectors: ReadonlyMap<string, number[]>,
   isNew: (a: string, b: string) => boolean = () => true,
-  limit: number = CANDIDATES_PER_ITEM,
+  limit: number = WORD_CANDIDATES_PER_ITEM,
 ): (item: GlobalItem) => GlobalItem[] {
   const otherTokens = others.map((o) => tokenize(itemText(o)))
   const byId = new Map(others.map((o) => [o.itemId, o]))
@@ -231,21 +236,45 @@ export function candidatePicker(
   return (item) => {
     const t = tokenize(itemText(item))
     if (!isRequirement(t)) return []
+    const mine = vectors.get(item.itemId.toLowerCase())
     const lexical = others
       .map((o, idx) => ({ id: o.itemId, score: similarity(t, otherTokens[idx]) }))
-      .filter(({ score }) => score >= MIN_SIMILARITY)
-    const mine = vectors.get(item.itemId.toLowerCase())
+      .filter(({ id, score }) => score >= MIN_SIMILARITY && (mine === undefined || !vectors.has(id.toLowerCase())))
     const semantic = mine === undefined
-      ? null
+      ? []
       : others
         .flatMap((o) => {
           const theirs = vectors.get(o.itemId.toLowerCase())
           return theirs === undefined || !real.has(o.itemId) ? [] : [{ id: o.itemId, score: cosine(mine, theirs) }]
         })
         .filter(({ score }) => score >= MIN_SEMANTIC_SIMILARITY)
-    // Picked before dropping pairs already compared, so running again never reaches further down the list.
-    return pickCandidates(lexical, semantic, limit).filter((id) => isNew(item.itemId, id)).map((id) => byId.get(id) as GlobalItem)
+        .sort((a, b) => b.score - a.score)
+    // Picked before dropping pairs already compared, so running again never reaches further down the list of words.
+    return [...semantic.map((s) => s.id), ...pickCandidates(lexical, null, limit)].filter((id) => isNew(item.itemId, id)).map((id) => byId.get(id) as GlobalItem)
   }
+}
+
+interface ItemWork {
+  item: GlobalItem
+  candidates: GlobalItem[]
+}
+
+/** Divides the work over prompts, so that none holds more than ITEMS_PER_PROMPT items or MAX_PAIRS_PER_PROMPT pairs. */
+function intoPrompts(work: readonly ItemWork[]): ItemWork[][] {
+  const parts = work.flatMap((w) => chunk(w.candidates, MAX_PAIRS_PER_PROMPT).map((candidates) => ({ item: w.item, candidates })))
+  const prompts: ItemWork[][] = []
+  let pairs = 0
+  for (const part of parts) {
+    const last = prompts[prompts.length - 1]
+    if (last && last.length < ITEMS_PER_PROMPT && pairs + part.candidates.length <= MAX_PAIRS_PER_PROMPT) {
+      prompts[prompts.length - 1] = [...last, part]
+      pairs += part.candidates.length
+    } else {
+      prompts.push([part])
+      pairs = part.candidates.length
+    }
+  }
+  return prompts
 }
 
 /** Compares every item of one guideline with the items of all the other guidelines. New pairs are saved as "suggested" for an admin to review. */
@@ -270,8 +299,7 @@ export async function generateMappingsForGuideline(guidelineId: string, ask: Ask
     .map((item) => ({ item, candidates: pick(item) }))
     .filter((w) => w.candidates.length > 0)
 
-  const batches: typeof work[] = []
-  for (let i = 0; i < work.length; i += ITEMS_PER_PROMPT) batches.push(work.slice(i, i + ITEMS_PER_PROMPT))
+  const batches = intoPrompts(work)
 
   let suggested = 0
   let failedBatches = 0
@@ -847,15 +875,14 @@ async function sameRequirementTargets(projectId: string, answeredItemId: string)
   const original = (own as { originalItemId: string | null } | null)?.originalItemId?.toLowerCase()
   if (!original) return []
 
-  // The whole group counts, not only the items linked to this one directly.
-  const edges = await fetchAllRows<MappingRow>((from, to) => supabase
-    .from('Item_Mapping')
-    .select('itemIdA, itemIdB, relation')
-    .eq('status', 'confirmed')
-    .eq('relation', 'equivalent')
-    .order('mappingId')
-    .range(from, to))
-  const others = (groupIndex(edges).get(original) ?? []).filter((id) => id !== original)
+  // The whole group counts, not only the items linked to this one directly, but never a pair the admin rejected.
+  const linksWith = (status: MappingStatus) => fetchAllRows<MappingRow>((from, to) => {
+    const query = supabase.from('Item_Mapping').select('itemIdA, itemIdB, relation').eq('status', status)
+    return (status === 'confirmed' ? query.eq('relation', 'equivalent') : query).order('mappingId').range(from, to)
+  })
+  const edges = await linksWith('confirmed')
+  if (edges.length === 0) return []
+  const others = (groupIndex(edges, await linksWith('rejected')).get(original) ?? []).filter((id) => id !== original)
   if (others.length === 0) return []
 
   const { data: checklists, error: clError } = await supabase.from('Checklist').select('checklistId').eq('projectId', projectId)

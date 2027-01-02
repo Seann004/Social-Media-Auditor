@@ -1,5 +1,4 @@
 import type { ItemMapping, MappingUsage } from '../../../lib/db'
-import { MIN_DECISIONS_TO_SHOW } from './confidenceGroups'
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`
@@ -17,14 +16,10 @@ function percent(value: number): string {
   return `${Math.round(value * 100)}%`
 }
 
-/** The AI's confidence, with what the admin's past decisions say about it once there are enough of them. */
+/** How sure the AI is of the pair. */
 export function confidenceLabel(pair: ItemMapping): string {
   if (pair.addedByAdmin) return 'Added by an admin'
   if (pair.confidence === null) return 'No confidence score'
-  const learned = pair.learnedConfidence
-  if (learned !== null && pair.learnedFrom >= MIN_DECISIONS_TO_SHOW && Math.abs(learned - pair.confidence) >= 0.01) {
-    return `AI ${percent(pair.confidence)} · learned ${percent(learned)} (from ${plural(pair.learnedFrom, 'past decision')})`
-  }
   return `${percent(pair.confidence)} sure`
 }
 

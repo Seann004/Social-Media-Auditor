@@ -1,4 +1,4 @@
-import { levelOf, type ConfidenceLevel } from '../src/services/calibration.js'
+import { levelOf, type ConfidenceLevel } from '../src/services/confidenceLevel.js'
 import type { MappingRelation } from '../src/services/mappingService.js'
 
 export const MARKERS = ['sean', 'dennis'] as const
