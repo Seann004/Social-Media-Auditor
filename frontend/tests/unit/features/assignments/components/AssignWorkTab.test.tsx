@@ -77,9 +77,23 @@ describe('the Assign work tab', () => {
     await open()
     const act = within(screen.getByRole('region', { name: 'Age Act' }))
     expect(act.getByText('Nobody assigned')).toBeInTheDocument()
-    expect(screen.getByText('1 item has nobody assigned')).toBeInTheDocument()
     await userEvent.click(box('Mei does Age'))
     expect(act.queryByText('Nobody assigned')).toBeNull()
+  })
+
+  it('shows the save bar only while something has changed', async () => {
+    const bar = () => screen.queryByRole('button', { name: 'Save' })
+    await open()
+    expect(bar()).toBeNull()
+    expect(screen.queryByText(/nobody assigned$/)).toBeNull()
+    await userEvent.click(box('Mei does Privacy'))
+    expect(bar()).toBeEnabled()
+    expect(screen.getByText('1 item has nobody assigned')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Undo changes' }))
+    expect(bar()).toBeNull()
+    await userEvent.click(box('Mei does Age'))
+    await userEvent.click(saveButton())
+    await waitFor(() => expect(bar()).toBeNull())
   })
 
   it('saves straight away when nothing is lost', async () => {
@@ -125,11 +139,6 @@ describe('the Assign work tab', () => {
     expect(screen.getByText(/everyone does everything/i)).toBeInTheDocument()
     expect(box('Mei does Age')).toBeChecked()
     expect(saveButton()).toBeEnabled()
-  })
-
-  it('has nothing to save in a divided project until something changes', async () => {
-    await open()
-    expect(saveButton()).toBeDisabled()
   })
 
   it('asks for an auditor when there is none', async () => {

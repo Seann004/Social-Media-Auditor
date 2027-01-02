@@ -64,6 +64,7 @@ export default function AssignWorkTab({ assignments, auditors, guidelines, onAdd
   const items = work.items.filter((i) => i.on)
   const nobody = unassignedIn(items, draft, auditors)
   const isFirstSave = !work.divided
+  const canSave = isDirty || isFirstSave
   const nameOf = (userId: string): string => auditors.find((a) => a.id === userId)?.name ?? 'Someone who left'
   const blocks = [...new Set(items.map((i) => i.guidelineId))].map((id) => ({ id, name: guidelines.find((g) => g.id === id)?.name ?? 'Guideline', items: items.filter((i) => i.guidelineId === id) }))
 
@@ -101,7 +102,7 @@ export default function AssignWorkTab({ assignments, auditors, guidelines, onAdd
               {blocks.map((b) => <GuidelineBlock key={b.id} name={b.name} items={b.items} auditors={auditors} draft={draft} locked={Boolean(lockedBecause) || isSaving} onChange={change} />)}
               </div>
             </div>
-            {!lockedBecause && (
+            {!lockedBecause && (canSave || isSaving || saveError) && (
               <div className="sticky bottom-0 z-10 mt-5 -mx-4 md:mx-0 px-4 py-3 flex flex-wrap items-center justify-end gap-3 bg-white border-t md:border border-slate-200 md:rounded-xl">
                 {saveError ? (
                   <div role="alert" className="flex flex-wrap items-center gap-2 mr-auto text-sm text-rose-600">
@@ -110,7 +111,7 @@ export default function AssignWorkTab({ assignments, auditors, guidelines, onAdd
                   </div>
                 ) : <p className={`mr-auto text-sm tabular-nums ${nobody > 0 ? 'text-amber-700' : 'text-slate-500'}`}>{nobody > 0 ? `${nobody} ${nobody === 1 ? 'item has' : 'items have'} nobody assigned` : 'Every item has an auditor'}</p>}
                 {isDirty && <Button variant="ghost" onClick={discard} disabled={isSaving}>Undo changes</Button>}
-                <Button onClick={() => void handleSave()} disabled={isSaving || (!isDirty && !isFirstSave)}>{isSaving ? 'Saving…' : 'Save'}</Button>
+                <Button onClick={() => void handleSave()} disabled={isSaving || !canSave}>{isSaving ? 'Saving…' : 'Save'}</Button>
               </div>
             )}
           </>

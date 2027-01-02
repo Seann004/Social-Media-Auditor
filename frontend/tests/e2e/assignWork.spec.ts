@@ -49,7 +49,7 @@ for (const width of [390, 768, 1280]) {
     await expectNoSidewaysScroll(page)
     await expect(tab(page, 'Save')).toBeInViewport()
     await tab(page, 'Save').click()
-    await expect(tab(page, 'Save')).toBeDisabled()
+    await expect(page.getByRole('button', { name: /^(Save|Saving…)$/ })).toHaveCount(0)
     expect(stub.work().assignments).toHaveLength(5)
 
     // Each auditor sees and submits only their own part.
