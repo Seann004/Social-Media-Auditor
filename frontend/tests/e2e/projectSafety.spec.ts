@@ -152,6 +152,9 @@ test.describe('Project safety', () => {
     await expect(main.getByText(SEEDED_PROJECT.platform, { exact: true })).toHaveCount(0)
     await expect(main.getByLabel(`Guideline: ${GUIDELINE.guidelineName}`)).toHaveCount(0)
     await expect(main.getByText('In Progress', { exact: true }).first()).toBeVisible()
+    // The notes stay folded until they are asked for, so the checklist has the room.
+    await expect(main.getByText(PROJECT_NOTES)).toHaveCount(0)
+    await main.getByRole('button', { name: 'Project notes' }).click()
     await expect(main.getByText(PROJECT_NOTES)).toBeVisible()
     await expectAllItemsShown(page)
 
