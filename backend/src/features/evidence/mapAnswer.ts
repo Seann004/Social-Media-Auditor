@@ -19,7 +19,7 @@ import { showsInApp, type ItemPlace } from './itemPlaceTypes.js'
 import { noteSent, OverBudgetError, questionCost } from './mapCost.js'
 import { LIMITS } from './fixedMeasures.js'
 import { bookOf, MAP_SYSTEM_PROMPT, questionParts, readingAgeOf, readReply, type MapBook, type MapReply, type PagePicture, withTitles } from './mapPrompt.js'
-import { decideResult, findingOfParts, missingParts, placeIsComplete, type Decision } from './resultRule.js'
+import { decideResult, findingOfParts, partsNote, placeIsComplete, type Decision, type PlaceState } from './resultRule.js'
 import { draftQuotes, hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, storeRound, storeSuggestion, takeCloseUps, withAddition, withoutEvidence, type BatchContext, type Highlighter, type Round, type TokenMeter } from './runnerAssess.js'
 import { abortable, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { Passage } from './types.js'
@@ -227,16 +227,18 @@ function assessedOf({ item, map }: MapAnswerInput, reply: MapReply, quotes: Asse
   }
 }
 
+const placeOf = ({ map, memory, place, stoppedBy }: MapAnswerInput, leftOut: readonly MapPage[]): PlaceState =>
+  placeIsComplete({ map, place, accounts: memory.accounts, leftOut, isStopped: stoppedBy !== null })
+
 /** What the reply comes to: its quotes looked up, its pictures checked against those it was shown, and the rule applied. */
-function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply, quotes: AssessedItem['quotes'], round: Round, leftOut: readonly MapPage[]): Found {
-  const { map, memory, place, stoppedBy } = input
+function findingOf(input: MapAnswerInput, book: MapBook, { reply, seen }: Reply, quotes: AssessedItem['quotes'], round: Round, state: PlaceState): Found {
+  const { map, memory, place } = input
   const sent = new Map(round.selected.map((p) => [p.id, p]))
   const verified = draftQuotes({ quotes } as AssessedItem, sent, round).filter((d) => d.verified && !d.text.includes(SETTINGS_SWEEP_DONE))
   const shown = [...new Set(reply.pictureProof)].flatMap((label) => {
     const [page, jpeg] = [book.pageOf.get(label), seen.get(label)]
     return page === undefined || jpeg === undefined ? [] : [{ page, jpeg }]
   })
-  const state = placeIsComplete({ map, place, accounts: memory.accounts, leftOut, isStopped: stoppedBy !== null })
   const decision = decideResult({
     finding: reply.finding,
     hasProof: verified.length > 0 || shown.length > 0,
@@ -304,8 +306,11 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     return unanswered(ctx, item, batch, UNREADABLE)
   }
 
-  const finding = findingOfParts(given.reply.finding, given.reply.parts, given.reply.quotes.length > 0)
-  const reason = withAddition(given.reply.reason, finding === 'partly_shown' ? missingParts(given.reply.parts) : undefined)
+  const state = placeOf(input, reading.leftOut)
+  const { parts } = given.reply
+  const finding = findingOfParts(given.reply.finding, parts, given.reply.quotes.length > 0, state.isComplete)
+  const isNotFull = finding === 'partly_shown' || (finding === 'unclear' && parts.some((p) => p.shown === 'yes' || p.shown === 'in_part'))
+  const reason = withAddition(given.reply.reason, isNotFull ? partsNote(parts, state.isComplete) : undefined)
   const answer: Reply = { ...given, reply: { ...given.reply, finding, reason: withTitles(reason, book, memory.names) } }
 
   const selected: Passage[] = [...book.passageOf.values()]
@@ -319,7 +324,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     defaultItem: (itemId) => itemId === item.id && isAboutDefault(`${item.name ?? ''} ${item.text}`),
   }
   const quotes = onNewestPages(answer.reply.quotes.map((q) => ({ passageId: book.passageOf.get(q.passageId)?.id ?? null, text: q.text })), map, selected)
-  const found = findingOf(input, book, answer, quotes, asked, reading.leftOut)
+  const found = findingOf(input, book, answer, quotes, asked, state)
   const results = await confirmClaims(ctx, item, [assessedOf(input, answer.reply, quotes, found)], meter, accountsOf(input), { rests: found.rests, ...(found.jpegs.length === 0 ? {} : { pictures: found.jpegs }) })
 
   const round: Round = { ...asked, results, ...(found.isDefaultShown ? { defaultItem: undefined } : {}) }

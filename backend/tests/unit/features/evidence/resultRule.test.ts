@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AppMap, MapPage } from '../../../../src/features/evidence/appMap.js'
 import type { ItemPlace } from '../../../../src/features/evidence/itemPlaceTypes.js'
-import { decideResult, findingOfParts, placeIsComplete, type DecisionInput, type PlaceState } from '../../../../src/features/evidence/resultRule.js'
+import { decideResult, findingOfParts, partsNote, placeIsComplete, type DecisionInput, type PlaceState } from '../../../../src/features/evidence/resultRule.js'
 
 /** The fixed rule that turns what the AI found into one of the four results. No AI. */
 const WHOLE: PlaceState = { isComplete: true, missing: [] }
@@ -52,28 +52,47 @@ describe('the result', () => {
 })
 
 describe('what the parts of an item come to', () => {
-  const parts = (...shown: ('yes' | 'in_part' | 'no')[]) => shown.map((s, i) => ({ part: `part ${i + 1}`, shown: s }))
+  const parts = (...shown: ('yes' | 'in_part' | 'missing' | 'not_seen')[]) => shown.map((s, i) => ({ part: `part ${i + 1}`, shown: s }))
 
   it.each([
     ['every part is shown', parts('yes', 'yes'), 'shown'],
-    ['one of two parts is not shown', parts('yes', 'no'), 'partly_shown'],
+    ['one of two parts is missing', parts('yes', 'missing'), 'partly_shown'],
+    ['one of two parts was never seen', parts('yes', 'not_seen'), 'unclear'],
+    ['one part is missing and another was never seen', parts('yes', 'missing', 'not_seen'), 'partly_shown'],
     ['its only part is shown for a narrower case', parts('in_part'), 'partly_shown'],
-    ['no part is shown', parts('no', 'no'), 'unclear'],
+    ['no part is shown', parts('missing', 'not_seen'), 'unclear'],
     ['the AI named no parts', [], 'shown'],
   ] as const)('is, of something called shown, when %s: %s', (_what, given, finding) => {
-    expect(findingOfParts('shown', given, true)).toBe(finding)
+    expect(findingOfParts('shown', given, true, false)).toBe(finding)
   })
 
-  it.each(['partly_shown', 'opposite_shown', 'feature_absent', 'not_found', 'unclear'] as const)('leaves "%s" as it is', (finding) => {
-    expect(findingOfParts(finding, parts('yes', 'no'), false)).toBe(finding)
+  it('counts a part that was not seen as missing once everything was opened where it would show', () => {
+    expect(findingOfParts('shown', parts('yes', 'not_seen'), true, true)).toBe('partly_shown')
+  })
+
+  it('does not call something partly shown when the other part was only never seen', () => {
+    expect(findingOfParts('partly_shown', parts('yes', 'not_seen'), true, false)).toBe('unclear')
+    expect(findingOfParts('partly_shown', parts('yes', 'missing'), true, false)).toBe('partly_shown')
+    expect(findingOfParts('partly_shown', [], true, false)).toBe('partly_shown')
+  })
+
+  it('tells a part that is missing from one that was not checked', () => {
+    const named = [{ part: 'a lock', shown: 'yes' }, { part: 'a timer', shown: 'missing' }, { part: 'a bell.', shown: 'in_part' }, { part: 'a key', shown: 'not_seen' }] as const
+    expect(partsNote(named, false)).toBe('Missing: a timer. Shown only in part: a bell. Not checked: a key.')
+    expect(partsNote(named, true)).toBe('Missing: a timer. Shown only in part: a bell. Not found, after everything there was opened: a key.')
+    expect(partsNote([named[0]], false)).toBeUndefined()
+  })
+
+  it.each(['opposite_shown', 'feature_absent', 'not_found', 'unclear'] as const)('leaves "%s" as it is', (finding) => {
+    expect(findingOfParts(finding, parts('yes', 'missing'), false, false)).toBe(finding)
   })
 
   it.each([
-    ['a part is shown and something is quoted', parts('yes', 'no'), true, 'partly_shown'],
-    ['a part is shown, but nothing is quoted', parts('yes', 'no'), false, 'unclear'],
+    ['a part is shown and something is quoted', parts('yes', 'missing'), true, 'partly_shown'],
+    ['a part is shown, but nothing is quoted', parts('yes', 'missing'), false, 'unclear'],
     ['something near it is all there is', parts('in_part', 'in_part'), true, 'unclear'],
   ] as const)('is, of something called unclear, when %s: %s', (_what, given, isQuoted, finding) => {
-    expect(findingOfParts('unclear', given, isQuoted)).toBe(finding)
+    expect(findingOfParts('unclear', given, isQuoted, false)).toBe(finding)
   })
 })
 

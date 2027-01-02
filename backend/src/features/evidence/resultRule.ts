@@ -11,8 +11,11 @@ import type { SuggestedResult } from './types.js'
 export const FINDINGS = ['shown', 'partly_shown', 'opposite_shown', 'feature_absent', 'not_found', 'unclear'] as const
 export type Finding = (typeof FINDINGS)[number]
 
-/** How far the pages show one part of what an item asks: in part when only for a narrower case, or only something near it. */
-export const PART_SHOWN = ['yes', 'in_part', 'no'] as const
+/**
+ * How far the pages show one part of what an item asks. "in_part": they show it holds only in some cases. "missing": they show
+ * it isn't so. "not_seen": no saved page shows the place where it would be, so nobody knows.
+ */
+export const PART_SHOWN = ['yes', 'in_part', 'missing', 'not_seen'] as const
 
 export interface ItemPart {
   /** The part, in a few words. */
@@ -21,20 +24,29 @@ export interface ItemPart {
 }
 
 /**
- * What the parts of an item come to: something is only shown when every part of it is, and isn't unclear when a part is shown
- * and quoted. Without parts the finding stands.
+ * What the parts of an item come to: shown when every part is, and partly shown only when a part has a real gap. A part that was
+ * never seen is a gap only once everything was opened where it would show (`isComplete`); until then the item has no answer.
+ * Without parts the finding stands.
  */
-export function findingOfParts(finding: Finding, parts: readonly ItemPart[], isQuoted: boolean): Finding {
-  if (finding === 'unclear' && isQuoted && parts.some((p) => p.shown === 'yes')) return 'partly_shown'
-  if (finding !== 'shown' || parts.every((p) => p.shown === 'yes')) return finding
-  return parts.every((p) => p.shown === 'no') ? 'unclear' : 'partly_shown'
+export function findingOfParts(finding: Finding, parts: readonly ItemPart[], isQuoted: boolean, isComplete: boolean): Finding {
+  const has = (...shown: ItemPart['shown'][]): boolean => parts.some((p) => shown.includes(p.shown))
+  if (finding === 'unclear' ? !isQuoted || !has('yes') : finding !== 'shown' && finding !== 'partly_shown') return finding
+  if (!has('in_part', 'missing', 'not_seen')) return finding === 'unclear' ? 'partly_shown' : finding
+  if (!has('yes', 'in_part')) return 'unclear'
+  return has('in_part', 'missing') || isComplete ? 'partly_shown' : 'unclear'
 }
 
-/** What is missing from an answer that is only partly a yes, or undefined when nothing is named. */
-export function missingParts(parts: readonly ItemPart[]): string | undefined {
-  const named = (shown: ItemPart['shown']): string => parts.flatMap((p) => (p.shown === shown && p.part.trim() !== '' ? [p.part.trim().replace(/[.?]+$/, '')] : [])).join('; ')
-  const [none, some] = [named('no'), named('in_part')]
-  const told = [...(none === '' ? [] : [`Not shown: ${none}.`]), ...(some === '' ? [] : [`Shown only in part: ${some}.`])]
+/** What keeps an item from being a full yes, part by part, or undefined when nothing does. */
+export function partsNote(parts: readonly ItemPart[], isComplete: boolean): string | undefined {
+  const named = (shown: ItemPart['shown'], label: string): string[] => {
+    const names = parts.flatMap((p) => (p.shown === shown && p.part.trim() !== '' ? [p.part.trim().replace(/[.?]+$/, '')] : []))
+    return names.length === 0 ? [] : [`${label}: ${names.join('; ')}.`]
+  }
+  const told = [
+    ...named('missing', 'Missing'),
+    ...named('in_part', 'Shown only in part'),
+    ...named('not_seen', isComplete ? 'Not found, after everything there was opened' : 'Not checked'),
+  ]
   return told.length === 0 ? undefined : told.join(' ')
 }
 

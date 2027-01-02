@@ -22,11 +22,16 @@ The last data block holds the item, and in "stepsTaken" what SafetyAudit just di
 
 Read ALL pages before you decide: the answer is often on one page, under other words than the item uses.
 
-First list in "parts" what the item asks for, each part in a few words: the separate things it names, and any limit it sets (who, when, how). Most items have one or two parts, none has more than five. What follows "such as", "like" or "e.g." are examples: one thing of that kind is enough, and the examples are not parts. Things joined by "or" are one part. For each part, "shown" is "yes" when a page shows that very thing, "in_part" when it is shown only for a narrower case or only something near it is shown (a right to ask for something is not a tool that does it), and "no" when no page shows it.
+First list in "parts" what the item asks for, each part in a few words: the separate things it names, and any limit it sets (who, when, how). Most items have one or two parts, none has more than five. What follows "such as", "like" or "e.g." are examples: one thing of that kind is enough, and the examples are not parts. Things joined by "or" are one part. For each part, "shown" is one of:
+- "yes": a page shows it. Go by what the thing does, not by what it is called: another name, or something that does more than asked, is "yes".
+- "in_part": a page shows that it holds only in some cases, or only something near it is there (a right to ask for something is not a tool that does it). Say in "reason" which case is left out.
+- "missing": a page shows that it isn't so, or you have the very page or list where it would be and it isn't there.
+- "not_seen": no page you have is the place where it would show, such as a list that was never opened. Say in "reason" what would have to be opened. Never use "missing" or "in_part" only because you couldn't look.
+Judge a part only by what it asks: something else that is wrong nearby doesn't make it less. A part about "every", "all" or "wherever" is "yes" when several pages show it and none shows a case without it, and "in_part" when a page shows such a case. A part about how good something is (clear, easy, suitable) is judged by what you can see of that thing, and is "not_seen" only when the thing itself is on no page, or when rule 8 settles nothing.
 
 "finding" is one of:
 - "shown": the pages show that the answer to the item as written is yes, with every part "yes".
-- "partly_shown": only some of the parts are shown, or one is shown only in part.
+- "partly_shown": some of it is shown, and a part is "in_part", "missing" or "not_seen".
 - "opposite_shown": the pages show that the answer is no.
 - "feature_absent": a page states that the app, or this age group, doesn't have what the item is about.
 - "not_found": no page shows it, states it or mentions anything related. Never use "opposite_shown" for that.
@@ -40,7 +45,7 @@ First list in "parts" what the item asks for, each part in a few words: the sepa
 Rules:
 1. Use only these pages, never what you know of the platform.
 2. For every finding except "not_found" and "unclear", quote the exact words that show it, with the label of the passage they are in. Quote the shortest text that shows it. A quote that is only about the same subject proves nothing.
-3. Answer every part of the item: who it is about, how much, when, and by default or not. If a part isn't shown, it isn't "shown".
+3. Answer every part of the item: who it is about, how much, when, and by default or not. If a part isn't "yes", the finding isn't "shown".
 4. What a screen shows holds for its account only. A setting's state shows the default only for an account marked "untouched", and only for that account's age.
 5. If the app and the platform's own statements disagree, set "conflicting" to true and say so.
 6. "isOpinion" is true when people could look at the same page and still disagree, such as whether something is clear, easy, prominent, enough or manipulative. A person then decides, with your answer as a proposal. So give the finding that the pages support best, with quotes, and say in "reason" what speaks against it. Such an item is "unclear" only when no page shows the thing it asks about.

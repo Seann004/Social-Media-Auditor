@@ -53,19 +53,37 @@ describe('an item answered from every saved page', () => {
     expect((await judgement.store())?.quotes).toEqual([expect.objectContaining({ quoteText: PRIVATE_TEXT, verified: true })])
   })
 
-  it('is only partly a yes when the AI says yes but a part of the question is not shown, and names that part', async () => {
+  it('is only partly a yes when the AI says yes but a part of the question is missing, and names that part', async () => {
     await savePages(kit, saving.id, TEEN, [PRIVACY])
-    const parts = [{ part: 'the account is private', shown: 'yes' }, { part: 'a tool to correct data', shown: 'no' }, { part: 'a reminder', shown: 'in_part' }]
+    const parts = [{ part: 'the account is private', shown: 'yes' }, { part: 'a tool to correct data', shown: 'missing' }, { part: 'a reminder', shown: 'in_part' }]
     const judgement = await answer(mapAi(quoting(PRIVATE_TEXT, { parts })))
     expect(judgement.result).toBe('partially')
-    expect((await judgement.store())?.reason).toMatch(/Not shown: a tool to correct data\. Shown only in part: a reminder\.$/)
+    expect((await judgement.store())?.reason).toMatch(/Missing: a tool to correct data\. Shown only in part: a reminder\.$/)
+  })
+
+  it('has no answer yet when a part was never seen, and names what was not checked', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const parts = [{ part: 'the account is private', shown: 'yes' }, { part: 'who can send messages', shown: 'not_seen' }]
+    const judgement = await answer(mapAi(quoting(PRIVATE_TEXT, { finding: 'partly_shown', parts })))
+    expect(judgement).toMatchObject({ result: null, verifiedAnswer: false })
+    expect((await judgement.store())?.reason).toMatch(/Not checked: who can send messages\.$/)
+  })
+
+  it('is partly a yes when a part was not found although everything there was opened', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    await saveSweep(kit, saving.id, TEEN, ['Privacy'])
+    await saveOfficial()
+    const parts = [{ part: 'the account is private', shown: 'yes' }, { part: 'who can send messages', shown: 'not_seen' }]
+    const judgement = await answer(mapAi(quoting(PRIVATE_TEXT, { parts })))
+    expect(judgement.result).toBe('partially')
+    expect((await judgement.store())?.reason).toMatch(/Not found, after everything there was opened: who can send messages\.$/)
   })
 
   it('stays a yes when every part of the question is shown', async () => {
     await savePages(kit, saving.id, TEEN, [PRIVACY])
     const judgement = await answer(mapAi(quoting(PRIVATE_TEXT, { parts: [{ part: 'the account is private', shown: 'yes' }] })))
     expect(judgement.result).toBe('yes')
-    expect((await judgement.store())?.reason).not.toMatch(/Not shown|in part/)
+    expect((await judgement.store())?.reason).not.toMatch(/Missing|Not checked|in part/)
   })
 
   it('still reads a reply whose parts are not as asked', async () => {
