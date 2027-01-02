@@ -193,7 +193,7 @@ email where email is set up. It names the account's label, the app and the reaso
   screens, and the App section shows how old the oldest of them are.
 - My call: screens are saved in a tall window (1280 by 2000), so one picture shows a whole settings page. An answer read from
   a saved screen comes with that picture. It has no close-up, because the saved page can't be opened again.
-- Screens belong to the project that saved them. Removing a project removes only its own.
+- Screens belong to the project that saved them. A project that shares its accounts reads them too (since 2 January 2027), because only the project that holds an account can save its screens; the pictures stay open to the holder's members only. Removing a project removes only its own.
 
 ## Part 4. Audit the whole checklist
 
