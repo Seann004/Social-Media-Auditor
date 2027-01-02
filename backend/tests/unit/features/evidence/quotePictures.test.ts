@@ -5,7 +5,7 @@ import { createSignInStore } from '../../../../src/features/evidence/appSignIn.j
 import type { AppSource } from '../../../../src/features/evidence/appTypes.js'
 import type { HighlightOptions } from '../../../../src/features/evidence/highlight.js'
 import { agentAccountOf } from '../../../../src/features/evidence/loginKind.js'
-import { pictureQuotes, wordsToShow } from '../../../../src/features/evidence/quotePictures.js'
+import { hasRoomForPicture, pictureScreens, pictureTheRest, wordsToShow } from '../../../../src/features/evidence/quotePictures.js'
 import type { EvidenceRun, Suggestion } from '../../../../src/features/evidence/types.js'
 import { PROJECT_ID, startAppWorld, type AppWorld } from '../../../fixtures/appWorld.js'
 import { connectAccount } from '../../../fixtures/connectedAccounts.js'
@@ -54,11 +54,13 @@ async function picture(answer: Suggestion, connected = true): Promise<(string | 
   const ctx = { ...kit.ctx, browser: async () => world.browser, deps: { ...kit.ctx.deps, guard: world.baseGuard, highlights } }
   const memory = await auditMemoryOf(ctx, kit.appRepo, { source: app, accounts: [world.teen] }, 'The app')
   const setup = { appRepo: kit.appRepo, pool, source: app, agents: [agentAccountOf(world.teen)], connected: new Set(connected ? [world.teen.id] : []) }
-  await pictureQuotes(ctx, setup, [answer], memory)
+  const taken = await pictureScreens(ctx, setup, answer, memory, new Map())
+  const now = await kit.repo.getSuggestion(answer.id)
+  await pictureTheRest(ctx, setup, now === null ? [] : [now], memory, taken)
   return ((await kit.repo.getSuggestion(answer.id))?.quotes ?? []).map((q) => q.highlightScreenshotPath)
 }
 
-describe('pictureQuotes', () => {
+describe('the pictures of an answer', () => {
   it('opens the saved screen again, and keeps a picture of the quoted words with the stored quote', async () => {
     const [path] = await picture(await stored([{ pageId: await screen('/filters', WORDS), text: WORDS }]))
     expect(path).toContain(`${PROJECT_ID}/${kit.run.id}/`)
@@ -85,6 +87,28 @@ describe('pictureQuotes', () => {
     expect(open).not.toHaveBeenCalled()
   })
 
+  it('takes the rules of the app without the app, also when they were read in it', async () => {
+    const pageId = await screen('/legal/privacy-policy', HELP)
+    const open = vi.spyOn(pool, 'open')
+    expect(await picture(await stored([{ pageId, text: HELP }]))).toEqual([expect.any(String)])
+    expect(highlights).toHaveBeenCalledTimes(1)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('gives an answer that was stored again the pictures it had', async () => {
+    const pageId = await screen('/filters', WORDS)
+    const first = await stored([{ pageId, text: WORDS }])
+    const second = await stored([{ pageId, text: WORDS }], 'i2')
+    const ctx = { ...kit.ctx, browser: async () => world.browser, deps: { ...kit.ctx.deps, guard: world.baseGuard, highlights } }
+    const memory = await auditMemoryOf(ctx, kit.appRepo, { source: app, accounts: [world.teen] }, 'The app')
+    const setup = { appRepo: kit.appRepo, pool, source: app, agents: [agentAccountOf(world.teen)], connected: new Set([world.teen.id]) }
+    const taken = await pictureScreens(ctx, setup, first, memory, new Map())
+    await pictureTheRest(ctx, setup, [second], memory, taken)
+    const pathOf = async (id: string) => (await kit.repo.getSuggestion(id))?.quotes[0]?.highlightScreenshotPath
+    expect(await pathOf(second.id)).toBe(await pathOf(first.id))
+    expect(highlights).not.toHaveBeenCalled()
+  })
+
   it('opens a public page once more when it was not drawn in time', async () => {
     highlights.mockResolvedValueOnce(new Map())
     const pageId = await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/teens', texts: [HELP] })
@@ -94,6 +118,7 @@ describe('pictureQuotes', () => {
 
   it('takes none when the page no longer says so, the quote was not found, or its account is not connected', async () => {
     const pageId = await screen('/filters', 'Posts with bad words are always hidden.')
+    highlights.mockResolvedValue(new Map())
     expect(await picture(await stored([{ pageId, text: 'Posts with bad words are always hidden.' }]))).toEqual([null])
     expect(await picture(await stored([{ pageId, text: WORDS, verified: false }], 'i2'))).toEqual([null])
     expect(await picture(await stored([{ pageId, text: WORDS }], 'i3'), false)).toEqual([null])
@@ -103,6 +128,14 @@ describe('pictureQuotes', () => {
     const answer = await stored([{ pageId: await screen('/filters', WORDS), text: WORDS }])
     vi.spyOn(kit.ctx.deps.screenshots, 'upload').mockRejectedValue(new Error('storage is away'))
     expect(await picture(answer)).toEqual([null])
+  })
+})
+
+describe('hasRoomForPicture', () => {
+  it('says no once most of the memory is in use, and yes where there is no limit', async () => {
+    expect(await hasRoomForPicture(async () => ({ usedMb: 528, limitMb: 954 }))).toBe(true)
+    expect(await hasRoomForPicture(async () => ({ usedMb: 700, limitMb: 954 }))).toBe(false)
+    expect(await hasRoomForPicture(async () => null)).toBe(true)
   })
 })
 

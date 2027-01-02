@@ -66,8 +66,10 @@ export const JPEG_QUALITY = 70
 export const MAX_SCREENSHOT_HEIGHT = 10_000
 /** And the widest. */
 export const MAX_SCREENSHOT_WIDTH = 2_560
-/** How many quoted pages are opened again at the end of an app check to photograph their words; each takes one or two page loads. */
+/** How many public pages are opened again at the end of an app check to photograph quoted words; each takes one or two page loads. */
 export const MAX_PICTURED_PAGES_PER_RUN = 15
+/** Of the server's memory: with more in use, no page is opened for a picture. A page takes up to a quarter of a small server. */
+export const PICTURE_MEMORY_SHARE = 0.7
 /** Context kept around a highlighted quote in its close-up, in CSS pixels. */
 export const HIGHLIGHT_PADDING_PX = 80
 /** How many places a quote is tried at before it is left out, when its words occur more than once. */

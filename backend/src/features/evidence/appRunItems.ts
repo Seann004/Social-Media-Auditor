@@ -20,7 +20,7 @@ import { APP_JUDGE_TOKENS, APP_MAX_HELP_PAGES, APP_SEEN_SCREENS_LINES } from './
 import { judgeOrStop, type Progress } from './itemRun.js'
 import { answerFromMap } from './mapAnswer.js'
 import { judgeReserveOf } from './mapCost.js'
-import { pictureQuotes } from './quotePictures.js'
+import { pictureScreens, pictureTheRest, type QuotePictures } from './quotePictures.js'
 import { answerWithLiveProof, confirmWithLiveProof, unopenedNote } from './proofCheck.js'
 import type { StopReason } from './runnerFinish.js'
 import { endIfRunGone, isGroqLimit, logRunProblem, RunGoneError, updateRun, type RunCtx } from './runnerShared.js'
@@ -298,10 +298,12 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
   let { stop } = read
   let carried: Carried = { memory, help: { read: new Set(), saved: await savedHelp(ctx, memory), pagesLeft: APP_MAX_HELP_PAGES }, leftChanged: [], isToured: false }
   let entries: Entry[] = []
+  let pictures: QuotePictures = new Map()
   for (const first of read.entries) {
     const confirmed = await confirmOne(ctx, setup, first, carried.memory)
     entries = [...entries, confirmed.entry]
     carried = { ...carried, memory: confirmed.memory }
+    pictures = await pictureScreens(ctx, setup, confirmed.entry.stored, confirmed.memory, pictures)
     await updateRun(ctx, { categoriesDone: entries.filter(isDone).length, tokensUsed: meter.used() })
   }
   await restApp(ctx, setup)
@@ -317,6 +319,7 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
       carried = looked.carried
       stop = looked.stop
       entries = entries.map((e) => (e.item.id === entry.item.id ? looked.entry : e))
+      if (stop === null) pictures = await pictureScreens(ctx, setup, looked.entry.stored, carried.memory, pictures)
     } finally {
       carried = { ...carried, leftChanged: [...carried.leftChanged, ...(await putBack(ctx, setup, entry.item.id))] }
     }
@@ -330,6 +333,6 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
   // After an AI limit no second call can succeed.
   if (stop !== 'limit') entries = await judgeOpenAgain(ctx, setup, entries, carried.memory)
   await updateRun(ctx, { tokensUsed: meter.used() })
-  await pictureQuotes(ctx, setup, entries.flatMap((e) => e.stored ?? []), carried.memory)
+  await pictureTheRest(ctx, setup, entries.flatMap((e) => e.stored ?? []), carried.memory, pictures)
   return { done, stop, created: entries.flatMap((e) => e.stored ?? []) }
 }
