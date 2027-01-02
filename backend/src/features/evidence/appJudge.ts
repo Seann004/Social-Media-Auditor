@@ -17,7 +17,7 @@ import { hasBackedAnswer, hasVerifiedAnswer, isProvenAnswer, queryOf, storeRound
 import { highlightKey } from './runnerHighlights.js'
 import { checkAction, type SafetyContext } from './appSafety.js'
 import { isFullSweep, restoreAddress } from './appSteps.js'
-import { unconfirmedClaim, withdrawnClaim, type AccountQuote, type ClaimCheckInput, type QuoteAccount } from './claimCheck.js'
+import { unconfirmedClaim, withdrawnClaim, withdrawnNo, type AccountQuote, type ClaimCheckInput, type QuoteAccount } from './claimCheck.js'
 import { abortable, isGroqLimit, logRunProblem, type RunCtx } from './runnerShared.js'
 import type { PageSummary, Passage, SuggestedResult, Suggestion } from './types.js'
 
@@ -263,7 +263,7 @@ function honestNotFound(results: AssessedItem[], check: { swept: boolean; stoppe
  * A yes or no that has quotes gets a second look when the server is set up for it. A claim the quotes
  * do not show becomes "no answer". Errors of the second call never lose the first answer, except an abort
  * and a Groq limit, which end the check as they would anywhere else. `rests`: what an answer from the saved pages rests on; one
- * that rests on a search or a picture is checked without a quote too, and one on a search is taken back when it isn't agreed with.
+ * that rests on a search or a picture is checked without a quote too, and one on a search, or a "no", is taken back when it isn't agreed with.
  */
 export async function confirmClaims(
   ctx: RunCtx,
@@ -296,7 +296,7 @@ export async function confirmClaims(
         ctx.signal,
       )
       meter.add(verdict.tokensUsed)
-      if (!verdict.supported) checked.push(isSearch ? withdrawnClaim(r) : unconfirmedClaim(r))
+      if (!verdict.supported) checked.push(isSearch ? withdrawnClaim(r) : claim === 'no' && rests !== undefined ? withdrawnNo(r) : unconfirmedClaim(r))
       else if (verdict.isUnread === true) checked.push(isSearch ? withdrawnClaim(r, false) : r)
       else checked.push({ ...r, secondCheckAgreed: true })
     } catch (err) {

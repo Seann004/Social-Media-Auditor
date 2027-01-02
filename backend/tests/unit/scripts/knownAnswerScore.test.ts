@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { runTokenCap } from '../../../src/features/evidence/appBudget.js'
+import { ONE_STEP_TOKENS, runTokenCap } from '../../../src/features/evidence/appBudget.js'
 import {
   goAheadGiven,
   groupOf,
@@ -21,7 +21,7 @@ import {
   type ExpectedAnswer,
   historyPathOf,
 } from '../../../scripts/knownAnswerScore.js'
-import { APP_MAX_SIGN_IN_STEPS, APP_MAX_STEPS_WIDE_CHECK, APP_MAX_TOKENS_PER_RUN, APP_STEP_INPUT_TOKENS, APP_STEP_OUTPUT_TOKENS, MAX_INPUT_TOKENS_PER_CALL, MAX_OUTPUT_TOKENS_PER_CALL } from '../../../src/features/evidence/config.js'
+import { APP_MAX_SIGN_IN_STEPS, APP_MAX_STEPS_WIDE_CHECK, APP_MAX_TOKENS_PER_RUN, MAX_INPUT_TOKENS_PER_CALL, MAX_OUTPUT_TOKENS_PER_CALL, OUTPUT_RATE } from '../../../src/features/evidence/config.js'
 
 /** The known-answer scoring table, without running anything. */
 describe('scoreAnswers', () => {
@@ -67,13 +67,13 @@ describe('the go-ahead', () => {
   })
 
   it('counts sign-in steps, the judge and its second check for each item', () => {
-    const step = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
-    const judgeCall = MAX_INPUT_TOKENS_PER_CALL + MAX_OUTPUT_TOKENS_PER_CALL
+    const step = ONE_STEP_TOKENS
+    const judgeCall = MAX_INPUT_TOKENS_PER_CALL + MAX_OUTPUT_TOKENS_PER_CALL * OUTPUT_RATE
     expect(worstCaseTokens(1)).toBe(Math.min(runTokenCap(1) + judgeCall, (APP_MAX_STEPS_WIDE_CHECK + APP_MAX_SIGN_IN_STEPS) * step + 2 * judgeCall))
   })
 
   it('estimates the run’s cap for that many items, plus the one AI call that may pass it', () => {
-    const judgeCall = MAX_INPUT_TOKENS_PER_CALL + MAX_OUTPUT_TOKENS_PER_CALL
+    const judgeCall = MAX_INPUT_TOKENS_PER_CALL + MAX_OUTPUT_TOKENS_PER_CALL * OUTPUT_RATE
     expect(worstCaseTokens(6)).toBe(runTokenCap(6) + judgeCall)
     expect(worstCaseTokens(1)).toBeLessThan(worstCaseTokens(2))
     expect(worstCaseTokens(1_000)).toBe(APP_MAX_TOKENS_PER_RUN + judgeCall)

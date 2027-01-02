@@ -20,8 +20,12 @@ export interface ItemPart {
   shown: (typeof PART_SHOWN)[number]
 }
 
-/** What the parts of an item come to: something is only shown when every part of it is. Without parts the finding stands. */
-export function findingOfParts(finding: Finding, parts: readonly ItemPart[]): Finding {
+/**
+ * What the parts of an item come to: something is only shown when every part of it is, and isn't unclear when a part is shown
+ * and quoted. Without parts the finding stands.
+ */
+export function findingOfParts(finding: Finding, parts: readonly ItemPart[], isQuoted: boolean): Finding {
+  if (finding === 'unclear' && isQuoted && parts.some((p) => p.shown === 'yes')) return 'partly_shown'
   if (finding !== 'shown' || parts.every((p) => p.shown === 'yes')) return finding
   return parts.every((p) => p.shown === 'no') ? 'unclear' : 'partly_shown'
 }

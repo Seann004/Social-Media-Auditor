@@ -145,13 +145,13 @@ describe('counting cost', () => {
     const hour = { type: 'ephemeral', ttl: '1h' }
     expect((seen[0] as Seen).body.system).toEqual([expect.objectContaining({ cache_control: hour })])
     expect((seen[0] as Seen).body.messages[0].content.map((b: { cache_control: unknown }) => b.cache_control)).toEqual([hour, { type: 'ephemeral' }])
-    expect(result.costTokens).toBe(10 + 20 + 800 + 125)
+    expect(result.costTokens).toBe(10 + 100 + 800 + 125)
   })
 
-  it('counts reused text at a tenth and text stored for reuse at one and a quarter', async () => {
+  it('counts a written word as five read ones, reused text at a twentieth and text stored for reuse at one and a quarter', async () => {
     answer = () => reply('{"ok":true}', { usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 1_000, cache_creation_input_tokens: 400 } })
     const result = await call()
-    expect(result.costTokens).toBe(10 + 20 + 100 + 500)
+    expect(result.costTokens).toBe(10 + 100 + 50 + 500)
     expect(result.tokens).toBe(1_430)
   })
 

@@ -460,15 +460,15 @@ describe("a visit near the audit's limit", () => {
   it('gets what is left after its judgement is paid for', async () => {
     kit.stepTokens.current = 3_000
     kit.scripts.i2 = [switchTo('Teen 15'), ...PATHS.map(openPath)]
-    const visited = await visit(await open({ runCap: 27_000 }))
-    // 27,000 less one step and one judgement leaves 8,200: the third step passes it.
+    const visited = await visit(await open({ runCap: 46_200 }))
+    // 46,200 less one step and one judgement leaves 8,200: the third step passes it.
     expect(kit.aiCalls.map((c) => c.kind)).toEqual(['step', 'step', 'step', 'judge'])
     expect(visited).toMatchObject({ stop: null })
     expect(visited.judgement).not.toBeNull()
   })
 
   it('ends the audit before anything is opened when nothing is left', async () => {
-    const memory = await open({ runCap: 18_800 })
+    const memory = await open({ runCap: 38_000 })
     const opened = vi.spyOn(world.browser, 'newContext')
     expect(await visit(memory)).toEqual({ judgement: null, memory, setAside: [], leftChanged: [], stop: 'tokens' })
     expect(kit.aiCalls).toEqual([])

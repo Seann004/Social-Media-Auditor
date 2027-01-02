@@ -89,16 +89,16 @@ describe('what an audit may cost', () => {
   it('ends before an answer that could cost more than its limit', async () => {
     vi.stubEnv('EVIDENCE_AUDIT_MAX_USD', '0.1')
     await begin()
-    judgingCosts(12_000)
+    judgingCosts(20_000)
     const run = await w.turn(await w.newAudit())
-    expect(run).toMatchObject({ status: 'partial', error: 'The limit of $0.1 for one audit was reached; 4 items not checked.', uncheckedItemIds: ['words', 'records', 'family', 'limit'], tokensUsed: 24_020 })
+    expect(run).toMatchObject({ status: 'partial', error: 'The limit of $0.1 for one audit was reached; 4 items not checked.', uncheckedItemIds: ['words', 'records', 'family', 'limit'], tokensUsed: 40_020 })
     expect(await w.answers(run)).toEqual({ posts: 'yes', activity: 'yes' })
   })
 
   it("opens the app for no visit that there isn't enough left for", async () => {
     vi.stubEnv('EVIDENCE_AUDIT_MAX_USD', '0.1')
     const { kit } = await begin({ items: [FAMILY], saved: [POSTS] })
-    judgingCosts(10_000)
+    judgingCosts(13_000)
     const run = await w.turn(await w.newAudit())
     expect(run).toMatchObject({ status: 'partial', error: 'The limit of $0.1 for one audit was reached; 1 item not checked.' })
     expect(kit.browserProvider).not.toHaveBeenCalled()

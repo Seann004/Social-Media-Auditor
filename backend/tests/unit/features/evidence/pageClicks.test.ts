@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clicksFromStart, type ClickStep } from '../../../../src/features/evidence/pageClicks.js'
+import { clicksFromStart, clicksToLinked, type ClickStep } from '../../../../src/features/evidence/pageClicks.js'
 
 const SWITCH = { type: 'switch_account', account: 'Teen' } as const
 const click = (ref: string) => ({ type: 'click', ref }) as const
@@ -111,5 +111,22 @@ describe('how many clicks a page is from the start', () => {
 
   it('gives none for a control that the screen before did not show', () => {
     expect(count(start('home', HOME), step('odd', click('e7')))).toEqual({ home: 0 })
+  })
+})
+
+describe('how many clicks the pages that screens link to are from the start', () => {
+  const linked = (...steps: Made[]): Map<string, number> => {
+    const recorded = steps.map((s, i) => ({ runId: 'r', position: i + 1, ...s }))
+    return clicksToLinked(recorded, clicksFromStart(recorded))
+  }
+
+  it("counts one click more than the screen with the link", () => {
+    expect(linked(start('home', ['e2 link "Policy" → https://app.test/legal'])).get('https://app.test/legal')).toBe(1)
+  })
+
+  it("keeps a page's own count when its table of contents links to the page itself", () => {
+    const legal = { address: 'https://app.test/legal/en' }
+    const found = linked(start('home', ['e2 link "Policy" → https://app.test/legal']), step('legal', click('e2'), ['e3 link "Your rights" → https://app.test/legal/en#rights'], legal))
+    expect(found.get('https://app.test/legal/en')).toBe(1)
   })
 })

@@ -65,6 +65,8 @@ export interface AppRepository {
   addChange(input: NewAppChange): Promise<AppChange>
   updateChange(id: string, patch: AppChangePatch): Promise<AppChange>
   listChanges(runId: string, opts?: { itemId?: string; unrestoredOnly?: boolean }): Promise<AppChange[]>
+  /** What any run changed on these accounts and couldn't put back, oldest first. */
+  listLeftChanged(accountIds: readonly string[]): Promise<AppChange[]>
   /** Whether SafetyAudit ever recorded a change on this account, in any run, put back or not. */
   hasChangesForAccount(accountId: string): Promise<boolean>
 }

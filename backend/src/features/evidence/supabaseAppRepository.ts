@@ -218,6 +218,14 @@ export function createSupabaseAppRepository(admin: SupabaseClient): AppRepositor
       )
       return toChange(row)
     },
+    async listLeftChanged(accountIds) {
+      if (accountIds.length === 0) return []
+      const rows = unwrap(
+        'listLeftChanged',
+        await admin.from('Evidence_App_Change').select('*').in('accountId', [...accountIds]).eq('restored', false).order('createdAt', { ascending: true }).order('id', { ascending: true }),
+      )
+      return (rows ?? []).map(toChange)
+    },
     async hasChangesForAccount(accountId) {
       const rows = unwrap(
         'hasChangesForAccount',

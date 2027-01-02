@@ -114,7 +114,17 @@ export function unconfirmedClaim(result: AssessedItem): AssessedItem {
 
 const NOT_AGREED = "No page showed it, but a second check didn't agree that it would have been seen there."
 
+const NO_NOT_AGREED = "This was read as a \"no\", but a second check didn't agree that the quotes show it."
+
 const NOT_CHECKED = "No page showed it, but the second check that this needs couldn't be done."
+
+/**
+ * What a "no" from the saved pages becomes when the second check doesn't agree that its quotes show it: a page that merely leaves
+ * something out was quoted, and it may be somewhere else. So the item stays open.
+ */
+export function withdrawnNo(result: AssessedItem): AssessedItem {
+  return { ...result, suggestedResult: null, reason: `${NO_NOT_AGREED} ${result.reason}`, evidenceSufficient: false, confidence: 'low' }
+}
 
 /** What an answer that rests on a search becomes when the second check doesn't agree, or couldn't be done: nothing else backs it, so there is none. */
 export function withdrawnClaim(result: AssessedItem, isDone = true): AssessedItem {

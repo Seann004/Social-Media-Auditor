@@ -11,7 +11,7 @@ import { nextPosition } from './appCollect.js'
 import { freshHelpKeys } from './appHelpPages.js'
 import { liveHighlighter, type Judgement } from './appJudge.js'
 import { appMapOf } from './appMap.js'
-import { checkInApp, pagesOf, putBack, restApp, seenScreenLines, type CheckSetup, type HelpState } from './appRunSetup.js'
+import { checkInApp, leftByEarlierRuns, pagesOf, putBack, putBackLeftOver, restApp, seenScreenLines, type CheckSetup, type HelpState } from './appRunSetup.js'
 import { TIME_LIMIT_REASON } from './appSafetyBlock.js'
 import { isFullSweep } from './appSteps.js'
 import type { AppChange, AppStep, StoppedBy } from './appTypes.js'
@@ -55,8 +55,10 @@ interface Entry {
 }
 
 const isDone = ({ kept }: Entry): boolean => kept !== null && isSettled(kept.judgement)
-/** For an answer that only the platform's own pages state, when the run ended or ran short before the app was opened for it. */
+/** For an item that the run ended or ran short before the app was opened for it. */
 const NOT_LOOKED_FOR = 'This check did not get to look for it in the app.'
+
+const withNotLooked = ({ judgement, addition }: Kept): Kept => ({ judgement, addition: addition === null ? NOT_LOOKED_FOR : `${addition} ${NOT_LOOKED_FOR}` })
 
 const isClaimed = ({ kept }: Entry): boolean => kept?.judgement.lacksAppProof === true
 const mayImprove = (j: Judgement): boolean => j.result === null || j.result === 'partially'
@@ -180,7 +182,6 @@ interface Looked {
 async function checkOne(ctx: RunCtx, setup: CheckSetup, entry: Entry, carried: Carried, itemsLeft: number): Promise<Looked> {
   const { item } = entry
   const { meter, runCap: cap } = setup
-  const used = meter.used()
   let now = entry
   let known = carried
   // What only the platform states has to be seen in the app: the pages opened for other items are judged with its own screens.
@@ -196,14 +197,14 @@ async function checkOne(ctx: RunCtx, setup: CheckSetup, entry: Entry, carried: C
       if (isDone(now)) return { entry: now, carried: known, stop: null }
     }
   }
-  if (isClaimed(now)) {
-    // Each look gets enough to come somewhere, even if that leaves none for the last items: they have an answer already.
-    const looks = looksWithin({ used, runCap: cap, itemsLeft })
-    if (looks === 0) return { entry, carried, stop: null }
-    return lookInApp(ctx, setup, now, { ...known, isToured: true }, { limit: itemTokenLimit({ used, runCap: cap, itemsLeft: looks }), tour: !carried.isToured })
-  }
-  const limit = itemTokenLimit({ used, runCap: cap, itemsLeft, judgeReserve: await reserveFor(ctx, known.memory) })
-  return lookInApp(ctx, setup, now, { ...known, isToured: true }, { limit, tour: !carried.isToured })
+  const used = meter.used()
+  const share = { used, runCap: cap, ...(isClaimed(now) ? {} : { judgeReserve: await reserveFor(ctx, known.memory) }) }
+  // Each look gets enough to come somewhere, even if that leaves none for the last items.
+  const looks = looksWithin({ ...share, itemsLeft })
+  if (looks > 0) return lookInApp(ctx, setup, now, { ...known, isToured: true }, { limit: itemTokenLimit({ ...share, itemsLeft: looks }), tour: !carried.isToured })
+  // An answer that only the platform states gets the sentence at the end of the run (withNotLookedFor).
+  if (now.kept === null || isClaimed(now)) return { entry: now, carried: known, stop: null }
+  return { entry: await withStored(ctx, now, withNotLooked(now.kept)), carried: known, stop: null }
 }
 
 /** Looks for the item in the app and judges it from what that showed and every page known before. */
@@ -284,13 +285,14 @@ async function withNotLookedFor(ctx: RunCtx, entries: readonly Entry[]): Promise
   for (const entry of entries) {
     const { kept, look, stored } = entry
     const isMissed = isClaimed(entry) && look === null && stored !== null && kept !== null
-    after.push(isMissed ? await withStored(ctx, entry, { ...kept, addition: kept.addition === null ? NOT_LOOKED_FOR : `${kept.addition} ${NOT_LOOKED_FOR}` }) : entry)
+    after.push(isMissed ? await withStored(ctx, entry, withNotLooked(kept)) : entry)
   }
   return after
 }
 
 export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[], memory: AuditMemory): Promise<Progress> {
   const { meter } = setup
+  await putBackLeftOver(ctx, await leftByEarlierRuns(ctx, setup.appRepo, setup.agents), setup.agents, async () => setup)
   const read = await answerFromSaved(ctx, setup, items, memory)
   let { stop } = read
   let carried: Carried = { memory, help: { read: new Set(), saved: await savedHelp(ctx, memory), pagesLeft: APP_MAX_HELP_PAGES }, leftChanged: [], isToured: false }

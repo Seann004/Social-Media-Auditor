@@ -285,16 +285,23 @@ function restoreDeadline(runSignal: AbortSignal, graceMs: number, onExpired: () 
  * afresh so that a check that threw is covered too. Returns what stays changed. Never throws.
  */
 export async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string | null, accountId?: string): Promise<AppChange[]> {
-  const deadline = restoreDeadline(ctx.signal, setup.restoreGraceMs, setup.endSessions)
-  try {
-    let changes: AppChange[]
+  return putBackThese(ctx, setup, async () => {
     try {
       const unrestored = await setup.appRepo.listChanges(ctx.run.id, { itemId: itemId ?? undefined, unrestoredOnly: true })
-      changes = accountId === undefined ? unrestored : unrestored.filter((c) => c.accountId === accountId)
+      return accountId === undefined ? unrestored : unrestored.filter((c) => c.accountId === accountId)
     } catch (err) {
       logRunProblem(ctx, `Could not read the changes of ${itemId === null ? 'the run' : `item ${itemId}`}, so they were not put back`, err)
       return []
     }
+  })
+}
+
+/** Puts these changes back. Gives those that stay. Reading what they are counts towards the time it may take. */
+async function putBackThese(ctx: RunCtx, setup: CheckSetup, read: () => Promise<AppChange[]>): Promise<AppChange[]> {
+  const deadline = restoreDeadline(ctx.signal, setup.restoreGraceMs, setup.endSessions)
+  try {
+    const changes = await read()
+    if (changes.length === 0) return []
     const safety: SafetyContext = { accounts: setup.agents, currentAccount: null, appUrl: setup.source.appUrl, loginDomains: setup.source.loginDomains }
     const results = await restoreChanges(setup.pool, changes, setup.appRepo, deadline.signal, safety)
     return results.filter((c) => !c.restored)
@@ -303,8 +310,21 @@ export async function putBack(ctx: RunCtx, setup: CheckSetup, itemId: string | n
   }
 }
 
-/** Puts back what an earlier turn, one that was cut off, left changed on these accounts. On one that can't be opened it stays changed. */
-export async function putBackLeftOver(ctx: RunCtx, left: readonly AppChange[], accounts: readonly TestAccount[], openApp: () => Promise<CheckSetup>): Promise<void> {
+/**
+ * What earlier runs couldn't put back on the accounts that are kept untouched: their settings stand for the app's defaults.
+ * Another account's may have been set by somebody since, so they stay.
+ */
+export async function leftByEarlierRuns(ctx: RunCtx, appRepo: AppRepository, accounts: readonly Pick<TestAccount, 'id' | 'untouched'>[]): Promise<AppChange[]> {
+  try {
+    return await appRepo.listLeftChanged(accounts.filter((a) => a.untouched).map((a) => a.id))
+  } catch (err) {
+    logRunProblem(ctx, 'Could not read what earlier runs left changed, so it was not put back', err)
+    return []
+  }
+}
+
+/** Puts back what an earlier turn or run left changed on these accounts. On one that can't be opened it stays changed. */
+export async function putBackLeftOver(ctx: RunCtx, left: readonly AppChange[], accounts: readonly Pick<TestAccount, 'id' | 'label'>[], openApp: () => Promise<CheckSetup>): Promise<void> {
   const changed = accounts.filter((a) => left.some((c) => c.accountId === a.id))
   if (changed.length === 0) return
   const setup = await openApp()
@@ -315,7 +335,7 @@ export async function putBackLeftOver(ctx: RunCtx, left: readonly AppChange[], a
       logRunProblem(ctx, `Could not open ${label} to put its settings back`, err)
     }
   }
-  await putBack(ctx, setup, null)
+  await putBackThese(ctx, setup, async () => left.filter((c) => changed.some((a) => a.id === c.accountId)))
 }
 
 /** The settings that the run changed and couldn't put back, a sentence each. */

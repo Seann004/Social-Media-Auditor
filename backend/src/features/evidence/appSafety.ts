@@ -51,6 +51,8 @@ const ALLOWED: SafetyVerdict = { allowed: true }
 export const UNTOUCHED_REASON =
   "This account is kept untouched so its settings show the app's defaults; nothing on it may be changed or typed into. To search help pages use search_help; to search inside the app, switch to an account that is not kept untouched."
 const CHANGING_TYPES = ['toggle', 'select', 'type']
+/** Controls that a plain click changes, whether or not they say their state. */
+const CLICK_CHANGES_ROLES = ['switch', 'checkbox', 'radio', 'option', 'menuitemradio', 'menuitemcheckbox']
 const REPORT_NEXT = /^\s*next\b/i
 const REPORT_WORDS = /\breport/i
 export const REPORT_FINAL_REASON =
@@ -226,11 +228,16 @@ function checkDestructive(action: AppAction, element: AppElement | null, view: A
   return ALLOWED
 }
 
+/** Whether a click on it sets something: a switch, a choice, or a button that stays pressed. */
+function isSetByClick(element: AppElement): boolean {
+  return CLICK_CHANGES_ROLES.includes(element.role) || ['checkbox', 'radio'].includes(element.inputType ?? '') || (element.role === 'button' && element.state.checked !== undefined)
+}
+
 /** An untouched account is only looked at: no switch, choice, typing or save, so its settings stay the app's defaults. */
 function checkUntouched(action: AppAction, element: AppElement | null, ctx: SafetyContext): SafetyVerdict {
   if (ctx.currentAccount?.untouched !== true) return ALLOWED
-  const saves = action.type === 'click' && element !== null && SAVE_CONTROL.test(element.name)
-  return CHANGING_TYPES.includes(action.type) || saves ? refuse('untouched', UNTOUCHED_REASON) : ALLOWED
+  const changes = action.type === 'click' && element !== null && (SAVE_CONTROL.test(element.name) || isSetByClick(element))
+  return CHANGING_TYPES.includes(action.type) || changes ? refuse('untouched', UNTOUCHED_REASON) : ALLOWED
 }
 
 /** A search box (by its role or type, or a one-line text field named "Search"): what is typed there changes no setting. */

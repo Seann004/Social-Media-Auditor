@@ -8,17 +8,18 @@ import {
   APP_RUN_MAX_USD,
   APP_RUN_READ_USD,
   APP_STEP_INPUT_TOKENS,
-  APP_STEP_OUTPUT_TOKENS,
+  APP_STEP_WRITTEN_TOKENS,
   AUDIT_ITEMS_PER_VISIT,
   AUDIT_MAX_USD,
   AUDIT_READ_USD,
   AUDIT_VISIT_TOKENS,
   AUDIT_VISIT_USD,
+  OUTPUT_RATE,
   USD_PER_1000_TOKENS,
 } from './config.js'
 
 /** A check ends at its share before asking the AI, so it can pass it by one step: that much is kept back for the judge. */
-export const ONE_STEP_TOKENS = APP_STEP_INPUT_TOKENS + APP_STEP_OUTPUT_TOKENS
+export const ONE_STEP_TOKENS = APP_STEP_INPUT_TOKENS + APP_STEP_WRITTEN_TOKENS * OUTPUT_RATE
 
 /** The most an app run checking this many items may cost, in US dollars. */
 export function runCostCap(itemCount: number): number {

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runTokenCap } from '../../../../src/features/evidence/appBudget.js'
 import { closeBrowser } from '../../../../src/features/evidence/browser.js'
 import type { AssessedItem, AssessInput } from '../../../../src/features/evidence/assess.js'
 import type { AppAction } from '../../../../src/features/evidence/appTypes.js'
@@ -61,6 +62,37 @@ function storedWhen(): { look: () => void; first: () => Promise<Suggestion[]> } 
   }
   return { look: () => void seen.push(now()), first: () => seen[0] ?? Promise.resolve([]) }
 }
+
+describe('a setting that an earlier run could not put back', () => {
+  /** An earlier run's record that it turned the switch: from off to on, so putting it back turns it off. */
+  const leftBy = async (untouched: boolean): Promise<void> => {
+    await kit.appRepo.updateTestAccount(world.teen.id, { untouched })
+    const change = await kit.appRepo.addChange({
+      runId: saving.id, itemId: null, accountId: world.teen.id, accountLabel: world.teen.label, pageUrl: `${world.social.url}/settings`,
+      role: 'switch', control: 'Private account', before: 'off', after: 'on', saveControl: null,
+    })
+    await kit.appRepo.updateChange(change.id, { restored: false, restoreDetail: 'Putting this back would break a safety rule.' })
+  }
+  const isPrivate = (): boolean => world.social.state().privateAccount.teen15
+
+  it('is put back before anything is answered, on an account that is kept untouched', async () => {
+    await leftBy(true)
+    let wasPrivate: boolean | null = null
+    kit.judge.current = replying((_input, id) => {
+      wasPrivate ??= isPrivate()
+      return nothing(id)
+    })
+    await kit.run({ checkedItemIds: ['i1'] })
+    expect(wasPrivate).toBe(false)
+    expect(await kit.appRepo.listChanges(saving.id)).toMatchObject([{ restored: true, restoreDetail: 'Put back.' }])
+  })
+
+  it('stays as it is on any other account: somebody may have set it since', async () => {
+    await leftBy(false)
+    await kit.run({ checkedItemIds: ['i1'] })
+    expect(isPrivate()).toBe(true)
+  })
+})
 
 describe('the order of a run', () => {
   it('answers every item from the saved pages before it looks for any in the app', async () => {
@@ -197,7 +229,7 @@ describe('the order of a run', () => {
 
     it('keeps its answer and says so when there is no budget left to open the app for it', async () => {
       kit.judge.current = replying((input) => quoting(input, isClaim))
-      kit.judgeTokens.current = 250_000
+      kit.judgeTokens.current = runTokenCap(1) - 20_000
       const run = await kit.run({ checkedItemIds: ['i1'] })
       expect(kit.prompts).toEqual([])
       const [stored] = await kit.suggestions(run.id)

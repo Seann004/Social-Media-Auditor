@@ -128,7 +128,7 @@ export const MAX_URL_LENGTH = 2_048
 export const MAX_PERMISSION_NOTE_CHARS = 500
 
 // App evidence: the AI checks items by using the platform's web app
-export const APP_PROMPT_VERSION = 'app-evidence-v20'
+export const APP_PROMPT_VERSION = 'app-evidence-v21'
 /** Steps of looking around that one check may take. Steps that sign an account in are not counted: see APP_MAX_SIGN_IN_STEPS. */
 export const APP_MAX_STEPS_PER_CHECK = 15
 /** Steps for an item whose answer is spread over several places: an action on a post, comment or account, or one between two people. */
@@ -152,14 +152,15 @@ export const APP_HELP_PASSAGES = 10
 export const APP_MAX_HELP_LINKS = 5
 /** How many help pages an app run reads in all, from the help links its checks found (no AI). */
 export const APP_MAX_HELP_PAGES = 30
-/** What one visit to the app for an item may use, its steps and its judge together: a real-app item used about 40 000 (2026-12-10). */
-export const APP_TOKENS_PER_ITEM = 50_000
+/** What one visit to the app for an item may use, its steps and its judge together, counted at their price (see OUTPUT_RATE). */
+export const APP_TOKENS_PER_ITEM = 90_000
 
 /**
- * Kept back in an app run's budget for each item's judge (the judge call and its second check): a real run's judge calls used
- * 11 000 to 13 000 (2026-12-21). Without it, earlier judges used up the last item's share and its check was never judged.
+ * Kept back in an app run's budget for each item's judge (the judge call and its second check): a real run's judge calls read
+ * 11 000 to 13 000 (2026-12-21) and write about 500, which count five times. Without it, earlier judges used up the last item's
+ * share and its check was never judged.
  */
-export const APP_JUDGE_TOKENS = 15_000
+export const APP_JUDGE_TOKENS = 25_000
 
 // Answering an item from every saved page of the app at once
 /** How much page text one question may hold. Every item of a run sends the same text, so it is paid in full only once. */
@@ -175,8 +176,14 @@ export const MAP_MAX_PICTURES = 4
 export const APP_RUN_READ_USD = 0.7
 export const APP_RUN_ITEM_USD = 0.26
 export const APP_RUN_MAX_USD = 2
-/** About what 1,000 tokens cost, reading and writing together (Claude, December 2026). */
-export const USD_PER_1000_TOKENS = 0.0036
+/** What 1,000 tokens that the AI reads cost (Claude Sonnet 5.5, January 2027). A run's meter counts every other token at its price against these. */
+export const USD_PER_1000_TOKENS = 0.002
+/** What a token that the AI writes costs, against one it reads. */
+export const OUTPUT_RATE = 5
+/** What text the AI kept from an earlier call costs, against new text, and what keeping it for five minutes or an hour does. */
+export const CACHE_READ_RATE = 0.05
+export const CACHE_WRITE_RATE = 1.25
+export const CACHE_HOUR_WRITE_RATE = 2
 /** The most any one app run may use, however many items it checks. */
 export const APP_MAX_TOKENS_PER_RUN = Math.floor((APP_RUN_MAX_USD * 1_000) / USD_PER_1000_TOKENS)
 export const APP_MAX_ITEMS_PER_RUN = 5
@@ -184,6 +191,8 @@ export const APP_MAX_ITEMS_PER_RUN = 5
 // Step prompt budget
 export const APP_STEP_INPUT_TOKENS = 3_000
 export const APP_STEP_OUTPUT_TOKENS = 800
+/** What the AI writes for one step with its thinking, which its reply limit leaves room for: 1 500 to 1 900 on a real app (2 January 2027). */
+export const APP_STEP_WRITTEN_TOKENS = 2_000
 export const APP_PAGE_TEXT_CHARS = 4_800
 export const APP_MAX_ELEMENTS = 120
 export const APP_ELEMENT_LINE_CHARS = 160

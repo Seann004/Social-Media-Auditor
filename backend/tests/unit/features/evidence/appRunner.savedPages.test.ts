@@ -96,6 +96,23 @@ describe('a run of picked items', () => {
   })
 })
 
+describe('an item that there is no budget left to look for', () => {
+  it('is asked from the saved pages only once, is not opened in the app, and says so', async () => {
+    const asked: string[] = []
+    kit.judge.current = (input) => {
+      const id = input.items[0]?.id ?? ''
+      asked.push(id)
+      return { results: [judged(id, { suggestedResult: null, evidenceSufficient: false })], missingItemIds: [], tokensUsed: runTokenCap(1) - 20_000 }
+    }
+    const run = await kit.run({ checkedItemIds: ['i1'] })
+    expect(asked).toEqual(['i1'])
+    expect(kit.prompts).toEqual([])
+    const [stored] = await kit.suggestions(run.id)
+    expect(stored).toMatchObject({ itemId: 'i1', suggestedResult: null })
+    expect(stored?.reason).toContain('did not get to look for it in the app')
+  })
+})
+
 describe('a run that a server restart cut off', () => {
   it('ends with the answers it has, shown as its result, and opens and asks nothing more', async () => {
     kit.judge.current = replying((input) => answerOf(input, FILTERS))

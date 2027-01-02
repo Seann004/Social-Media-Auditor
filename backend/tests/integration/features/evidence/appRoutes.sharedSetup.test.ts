@@ -125,10 +125,10 @@ describe('what the set-up says about the saved screens', () => {
     expect(await screensOf(P1)).toEqual({ screens: null, saving: false, savingProblem: "Saving the app's screens was cut off: its server stopped." })
   })
 
-  it("is about the project's own: screens belong to the project that saved them", async () => {
+  it("is the same for a project that shares the accounts, until it saved screens itself", async () => {
     const run = await aSaving(P1)
     await savePages(world, run.id, { id: accountId, label: 'Teen 15' }, [{ at: '/settings/privacy' }])
-    expect(await screensOf(P3)).toEqual({ screens: null, saving: false, savingProblem: null })
+    expect(await screensOf(P3)).toMatchObject({ screens: { count: 1 }, saving: false, savingProblem: null })
     const own = await aSaving(P3)
     await savePages(world, own.id, { id: accountId, label: 'Teen 15' }, [{ at: '/settings/privacy' }, { at: '/settings/alerts' }])
     expect(await screensOf(P3)).toMatchObject({ screens: { count: 2 }, saving: false })
