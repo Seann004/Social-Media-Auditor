@@ -141,7 +141,7 @@ async function expectNoItemsShown(page: Page): Promise<void> {
 }
 
 test.describe('Project safety', () => {
-  test('TC-10 (FR-006): an assigned auditor opening a project sees its status, notes and checklist, and no platform or guideline tags', async ({ page, baseURL }) => {
+  test('TC-10 (FR-013): an assigned auditor opening a project sees its status, notes and checklist, and no platform or guideline tags', async ({ page, baseURL }) => {
     const { core, extra } = await setUp(page, baseURL, AUDITOR, { notes: PROJECT_NOTES })
     await page.goto('/projects')
     await page.getByRole('main').getByRole('link', { name: new RegExp(SEEDED_PROJECT.title) }).click()
@@ -168,7 +168,7 @@ test.describe('Project safety', () => {
     expect(core.violations).toEqual([])
   })
 
-  test('TC-16 (FR-010): disabling a category asks first, Cancel keeps it, and enabling brings its items back', async ({ page, baseURL }) => {
+  test('TC-16 (FR-019): disabling a category asks first, Cancel keeps it, and enabling brings its items back', async ({ page, baseURL }) => {
     const { core, extra } = await setUp(page, baseURL, HEAD)
     await page.goto(`/projects/${SEEDED_PROJECT.id}`)
     await expectAllItemsShown(page)

@@ -202,7 +202,7 @@ test.describe('Linked items', () => {
   // The first page of a fresh dev server compiles the whole app, which can take over a minute on a busy machine.
   test.describe.configure({ timeout: 180_000 })
 
-  test('TC-30 (FR-020): Find links on a framework already checked finds no new pairs', async ({ page }) => {
+  test('TC-30 (FR-054): Find links on a framework already checked finds no new pairs', async ({ page }) => {
     const core = await installCoreStub(page, { project: 'none' })
     await letAppLoad(page)
     const stub = await installMappingStub(page, [approvedPair()])
@@ -227,7 +227,7 @@ test.describe('Linked items', () => {
     expect(core.violations).toEqual([])
   })
 
-  test('TC-32 (FR-021): an approved pair marked Not related moves to the Rejected tab', async ({ page }) => {
+  test('TC-32 (FR-056): an approved pair marked Not related moves to the Rejected tab', async ({ page }) => {
     const core = await installCoreStub(page, { project: 'none' })
     await letAppLoad(page)
     const stub = await installMappingStub(page, [approvedPair()])
@@ -256,7 +256,7 @@ test.describe('Linked items', () => {
     expect(core.violations).toEqual([])
   })
 
-  test("TC-58 (FR-037): dismissing a linked item's answer sends the dismissal and answers nothing", async ({ page }) => {
+  test("TC-58 (FR-059): dismissing a linked item's answer sends the dismissal and answers nothing", async ({ page }) => {
     const core = await installCoreStub(page, { project: 'in_progress' })
     await letAppLoad(page)
     const target = `${SEEDED_PROJECT.id}-${CORE_ITEMS[1].key}`

@@ -328,10 +328,10 @@ describe('what the browser is shown', () => {
   })
 })
 
-// FR-024: an AI suggestion is only a suggestion. The compliance score is computed from the Auditor's
+// FR-051: an AI suggestion is only a suggestion. The compliance score is computed from the Auditor's
 // answers alone (UT-11), and applyAnswer is the evidence module's only way to write an answer, so
 // "no applyAnswer call" means the answer and the score have not changed.
-describe('FR-024: the answer and score stay the same until the Auditor decides', () => {
+describe('FR-051: the answer and score stay the same until the Auditor decides', () => {
   it('writes no answer when a suggestion exists, is listed or is re-assessed', async () => {
     const { world, seeded } = await setup()
     const listed = await request(world.app).get(`/api/projects/${P1}/ai-suggestions`).set(world.auth(USERS.auditor))

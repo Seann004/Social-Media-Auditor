@@ -96,7 +96,7 @@ async function openSeededAudit(page: Page): Promise<void> {
 test.describe('Review, score and reports', () => {
   test.describe.configure({ timeout: 300_000 })
 
-  test('TC-46 (FR-029): the head auditor rejects a submission with remarks and the rejection banner shows them', async ({ page, baseURL }) => {
+  test('TC-46 (FR-036): the head auditor rejects a submission with remarks and the rejection banner shows them', async ({ page, baseURL }) => {
     const stub = await installStub(page, baseURL, { project: 'pending_review' })
     await seedCoreSession(page, HEAD)
     await openSeededAudit(page)
@@ -137,7 +137,7 @@ test.describe('Review, score and reports', () => {
     expect(stub.violations).toEqual([])
   })
 
-  test('TC-55 (FR-035): a photo over 5 MB is refused with its name and nothing is uploaded', async ({ page, baseURL }) => {
+  test('TC-55 (FR-027): a photo over 5 MB is refused with its name and nothing is uploaded', async ({ page, baseURL }) => {
     const stub = await installStub(page, baseURL, { project: 'in_progress' })
     const uploads: SentRequest[] = []
     const evidencePath = new RegExp(`^/projects/${SEEDED_PROJECT.id}/results/([^/]+)/evidence$`)
@@ -186,7 +186,7 @@ test.describe('Review, score and reports', () => {
     expect(stub.violations).toEqual([])
   })
 
-  test('TC-60 (FR-038): the compliance score is recomputed after each answer', async ({ page, baseURL }) => {
+  test('TC-60 (FR-029): the compliance score is recomputed after each answer', async ({ page, baseURL }) => {
     const stub = await installStub(page, baseURL, { project: 'in_progress' })
     const sent = await recordApi(page)
     await seedCoreSession(page, AUDITOR)
@@ -229,7 +229,7 @@ test.describe('Review, score and reports', () => {
     expect(stub.violations).toEqual([])
   })
 
-  test('TC-61 (FR-039): score, progress, passing and failing counts and the category score are shown to the head auditor', async ({ page, baseURL }) => {
+  test('TC-61 (FR-004): score, progress, passing and failing counts and the category score are shown to the head auditor', async ({ page, baseURL }) => {
     const stub = await installStub(page, baseURL, { project: 'in_progress' })
     await seedCoreSession(page, AUDITOR)
     await openSeededAudit(page)
@@ -277,7 +277,7 @@ test.describe('Review, score and reports', () => {
     // A fixed time zone, so the date range the page sends is the same on any machine.
     test.use({ timezoneId: 'Asia/Kuala_Lumpur' })
 
-    test('TC-64 (FR-041): search and date filters narrow the reports, and Clear filters brings both back', async ({ page, baseURL }) => {
+    test('TC-64 (FR-007): search and date filters narrow the reports, and Clear filters brings both back', async ({ page, baseURL }) => {
       const stub = await installStub(page, baseURL, { project: 'pending_review' })
       const october = {
         projectId: 'p-oct',
@@ -392,7 +392,7 @@ test.describe('Review, score and reports', () => {
     expect(stub.violations).toEqual([])
   })
 
-  test('TC-66 (FR-043): Print on an open report opens the browser print dialog', async ({ page, baseURL }) => {
+  test('TC-66 (FR-009): Print on an open report opens the browser print dialog', async ({ page, baseURL }) => {
     await page.addInitScript(() => {
       const calls: number[] = []
       ;(window as unknown as { __printCalls: number[] }).__printCalls = calls
