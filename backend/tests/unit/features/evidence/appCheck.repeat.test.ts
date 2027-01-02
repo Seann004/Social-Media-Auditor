@@ -49,6 +49,17 @@ describe('runCheck: going back and forth between the same pages', () => {
   })
 })
 
+describe('runCheck: a control called by its name', () => {
+  it('is used when only one has that name, and is still refused when it would delete the account', async () => {
+    const { outcome } = await kit.check([...signIn('Teen 15'), openPath('/settings'), { type: 'toggle', ref: 'Private account' }, { type: 'click', ref: 'Delete account' }, FINISH, FINISH])
+    const [turned, deleted] = outcome.steps.slice(5, 7)
+    expect(turned).toMatchObject({ outcome: 'done', action: { type: 'toggle' } })
+    expect(deleted).toMatchObject({ outcome: 'refused' })
+    expect(deleted.refusalReason).not.toContain('not on the page')
+    expect(world.social.state().deleted).toEqual([])
+  })
+})
+
 describe('runCheck: what a refused repeat says', () => {
   const fillPassword = (p: StepPrompt) => ({ type: 'fill_credential', ref: refOf(p, 'textbox', 'Password'), account: 'Teen 15', field: 'password' }) as const
 

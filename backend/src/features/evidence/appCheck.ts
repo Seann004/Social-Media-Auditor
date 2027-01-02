@@ -11,6 +11,7 @@ import { ensureSignedIn } from './appConnectionCheck.js'
 import { besidePasswordField, isCredentialField, SIGN_IN_CONTROL, saysSignInLockedOut, sendsSignIn, signInButtonOf } from './appFields.js'
 import { canOnlyLook } from './browser.js'
 import { dataRightsIn, LOOKED_ONLY, nextInLook } from './appLookOnly.js'
+import { withNamedRef } from './namedRef.js'
 import { DEAD_ENDS_KEPT, isDeadEnd, isRepeat, isStatefulRole, labelOf, NOTHING_NEW_DETAIL, nextOpening, nothingNewRefusal, pageState, readingOf, repeatRefusal, returnsToDeadEnd, SAME_OPENINGS, sameOpeningRefusal, type DoneAction, type Opening } from './appRepeat.js'
 import { pageDetail, type PageDetailOptions } from './appStepNotes.js'
 import { addressOpens, checkAction, DESTRUCTIVE_ACTION, SAVE_CONTROL, detectBlock, GENERIC_LINK, removesContentOnly, SWEEP_SKIP, type SafetyContext } from './appSafety.js'
@@ -939,8 +940,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     }
   }
 
-  async function act(action: Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' } | { type: 'search_help' }>): Promise<void> {
+  async function act(asked: Exclude<AppAction, { type: 'finish' } | { type: 'switch_account' } | { type: 'search_help' }>): Promise<void> {
     const before = view
+    const action = withNamedRef(asked, before)
     const el = 'ref' in action && action.ref !== undefined ? (before?.elements.find((e) => e.ref === action.ref) ?? null) : null
     const known = account === null ? { unusable: null, isSignedIn: false } : { unusable: pool.stateOf(account.id).unusable, isSignedIn: pool.isSignedIn(account.id) }
     const refusal = credentialRefusal(action, el, before, account, known)
