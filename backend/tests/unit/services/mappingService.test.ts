@@ -180,17 +180,17 @@ describe('generateMappingsForGuideline', () => {
 })
 
 describe('resolveMappingModel', () => {
-  it('uses a model Groq currently serves by default', () => {
-    expect(mapping.resolveMappingModel({})).toBe('openai/gpt-oss-120b')
+  it('uses the same Claude model as the other AI features by default', () => {
+    expect(mapping.resolveMappingModel({})).toBe('claude-sonnet-5-5')
   })
 
-  it('does not follow GROQ_MODEL, which the other prompts use', () => {
-    expect(mapping.resolveMappingModel({ GROQ_MODEL: 'llama-3.1-8b-instant' })).toBe('openai/gpt-oss-120b')
+  it('no longer follows the Groq settings', () => {
+    expect(mapping.resolveMappingModel({ GROQ_MODEL: 'llama-3.1-8b-instant', MAPPING_GROQ_MODEL: 'openai/gpt-oss-120b' })).toBe('claude-sonnet-5-5')
   })
 
-  it('uses MAPPING_GROQ_MODEL when it is set, ignoring blanks around it', () => {
-    expect(mapping.resolveMappingModel({ MAPPING_GROQ_MODEL: '  openai/gpt-oss-120b ' })).toBe('openai/gpt-oss-120b')
-    expect(mapping.resolveMappingModel({ MAPPING_GROQ_MODEL: '   ' })).toBe('openai/gpt-oss-120b')
+  it('uses MAPPING_CLAUDE_MODEL when it is set, ignoring blanks around it', () => {
+    expect(mapping.resolveMappingModel({ MAPPING_CLAUDE_MODEL: '  claude-haiku-5-5 ' })).toBe('claude-haiku-5-5')
+    expect(mapping.resolveMappingModel({ MAPPING_CLAUDE_MODEL: '   ' })).toBe('claude-sonnet-5-5')
   })
 })
 

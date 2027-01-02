@@ -1,131 +1,109 @@
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getAiUsage, resetAiUsage } from '../../../src/lib/aiUsage.js'
 import { askMappingModel } from '../../../src/services/mappingAi.js'
 
-const ENV = { GROQ_API_KEY: 'test-key' }
-const NO_WAIT = [0, 0, 0]
+vi.mock('../../../src/config/supabase.js', () => ({ supabase: {} }))
 
-function groqReply(content: unknown, usage = { prompt_tokens: 1200, completion_tokens: 300 }) {
-  return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }], usage }), { status: 200 })
-}
+/** The matching call against a fake Claude endpoint on this machine. No request leaves it and nothing is paid for. */
+const KEY = 'sk-ant-test-key-never-shown-0000'
+const ENV = { CLAUDE_API_KEY: KEY }
 
-function connectTimeout() {
-  return Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) })
-}
+interface Answer { status: number; body: unknown }
 
-const fetchMock = vi.fn()
+let server: Server
+let baseURL: string
+let sent: Record<string, any>[]
+let answers: Answer[]
 
-beforeEach(() => {
-  fetchMock.mockReset()
-  vi.stubGlobal('fetch', fetchMock)
-  vi.spyOn(console, 'error').mockImplementation(() => {})
-  vi.spyOn(console, 'log').mockImplementation(() => {})
+const reply = (text: string, usage = { input_tokens: 1200, output_tokens: 300 }): Answer => ({
+  status: 200,
+  body: { id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null, usage },
+})
+const failure = (status: number, type: string, message: string): Answer => ({ status, body: { type: 'error', error: { type, message } } })
+
+const ask = (env: Record<string, string | undefined> = ENV, maxRetries = 0) => askMappingModel('SYS', 'USR', env, { baseURL, maxRetries })
+
+beforeEach(async () => {
+  sent = []
+  answers = []
   resetAiUsage()
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (chunk) => (raw += chunk))
+    req.on('end', () => {
+      sent.push(JSON.parse(raw))
+      // The last answer repeats.
+      const { status, body } = answers.length > 1 ? answers.shift()! : answers[0]
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
 
-afterEach(() => {
-  vi.unstubAllGlobals()
+afterEach(async () => {
   vi.restoreAllMocks()
+  await new Promise<void>((resolve) => server.close(() => resolve()))
 })
 
 describe('askMappingModel', () => {
-  it('returns the parsed JSON reply', async () => {
-    fetchMock.mockResolvedValueOnce(groqReply({ matches: [] }))
-    expect(await askMappingModel('system', 'user', ENV, NO_WAIT)).toEqual({ matches: [] })
+  it('asks Claude with both prompts and returns its JSON', async () => {
+    answers = [reply('{"matches":[1]}')]
+    expect(await ask()).toEqual({ matches: [1] })
+    expect(sent[0].model).toBe('claude-sonnet-5-5')
+    expect(sent[0].system[0].text).toBe('SYS')
+    expect(sent[0].messages).toEqual([{ role: 'user', content: 'USR' }])
   })
 
-  it('uses the matching model and sends both prompts', async () => {
-    fetchMock.mockResolvedValueOnce(groqReply({ matches: [] }))
-    await askMappingModel('SYS', 'USR', { ...ENV, MAPPING_GROQ_MODEL: 'some/model' }, NO_WAIT)
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
-    expect(body.model).toBe('some/model')
-    expect(body.messages).toEqual([{ role: 'system', content: 'SYS' }, { role: 'user', content: 'USR' }])
+  it('uses MAPPING_CLAUDE_MODEL when it is set', async () => {
+    answers = [reply('{"matches":[]}')]
+    await ask({ ...ENV, MAPPING_CLAUDE_MODEL: 'claude-haiku-5-5' })
+    expect(sent[0].model).toBe('claude-haiku-5-5')
   })
 
-  it('tries again when the connection to Groq times out, then succeeds', async () => {
-    fetchMock.mockRejectedValueOnce(connectTimeout()).mockRejectedValueOnce(connectTimeout()).mockResolvedValueOnce(groqReply({ matches: [1] }))
-    expect(await askMappingModel('s', 'u', ENV, NO_WAIT)).toEqual({ matches: [1] })
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+  it('asks for a key when only Groq is set up, without calling anything', async () => {
+    await expect(ask({ GROQ_API_KEY: 'x', CLAUDE_API_KEY: '  ' })).rejects.toThrow(/CLAUDE_API_KEY/)
+    expect(sent).toHaveLength(0)
   })
 
-  it('gives up after the last try and throws the network error', async () => {
-    fetchMock.mockRejectedValue(connectTimeout())
-    await expect(askMappingModel('s', 'u', ENV, NO_WAIT)).rejects.toThrow(/fetch failed/)
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+  it('tries again when Claude is overloaded', async () => {
+    answers = [failure(529, 'overloaded_error', 'Overloaded'), reply('{"matches":[]}')]
+    expect(await ask(ENV, 1)).toEqual({ matches: [] })
+    expect(sent).toHaveLength(2)
   })
 
-  it('does not try again after an error answer from Groq', async () => {
-    fetchMock.mockResolvedValue(new Response('model not found', { status: 404 }))
-    await expect(askMappingModel('s', 'u', ENV, NO_WAIT)).rejects.toThrow(/Groq API error: model not found/)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+  it('says so when the credit is used up, and does not ask again', async () => {
+    answers = [failure(400, 'invalid_request_error', 'Your credit balance is too low')]
+    await expect(ask()).rejects.toThrow(/credit balance is used up/)
+    expect(sent).toHaveLength(1)
   })
 
-  it('waits out a short rate limit and then succeeds', async () => {
-    vi.useFakeTimers()
-    fetchMock.mockResolvedValueOnce(new Response('slow down', { status: 429, headers: { 'retry-after': '5' } })).mockResolvedValueOnce(groqReply({ matches: [] }))
-    const result = askMappingModel('s', 'u', ENV, NO_WAIT)
-    await vi.advanceTimersByTimeAsync(6_000)
-    expect(await result).toEqual({ matches: [] })
-    vi.useRealTimers()
+  it('never puts the key in an error', async () => {
+    answers = [failure(401, 'authentication_error', `invalid x-api-key ${KEY}`)]
+    const error = await ask().catch((e: Error) => e)
+    expect(String(error)).toMatch(/status 401/)
+    expect(String(error)).not.toContain(KEY)
   })
 
-  it('gives up at once when Groq asks for a long wait, such as a daily limit', async () => {
-    fetchMock.mockResolvedValue(new Response('daily limit', { status: 429, headers: { 'retry-after': '1500' } }))
-    await expect(askMappingModel('s', 'u', ENV, NO_WAIT)).rejects.toThrow(/rate limit/i)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+  it('asks once more when the reply is not JSON', async () => {
+    answers = [reply('I am not sure.'), reply('{"matches":[1]}')]
+    expect(await ask()).toEqual({ matches: [1] })
   })
 
-  it('throws a clear message when the key is missing, without calling Groq', async () => {
-    await expect(askMappingModel('s', 'u', {}, NO_WAIT)).rejects.toThrow(/GROQ_API_KEY/)
-    expect(fetchMock).not.toHaveBeenCalled()
+  it('throws when the reply is not JSON twice', async () => {
+    answers = [reply('nope')]
+    await expect(ask()).rejects.toThrow(/invalid JSON/i)
+    expect(sent).toHaveLength(2)
   })
 
-  it('counts the tokens of each successful call under matching', async () => {
-    fetchMock.mockResolvedValueOnce(groqReply({ matches: [] }, { prompt_tokens: 1000, completion_tokens: 200 }))
-    fetchMock.mockResolvedValueOnce(groqReply({ matches: [] }, { prompt_tokens: 500, completion_tokens: 50 }))
-    await askMappingModel('s', 'u', ENV, NO_WAIT)
-    await askMappingModel('s', 'u', ENV, NO_WAIT)
-    expect(getAiUsage()).toEqual([{ feature: 'matching', model: 'openai/gpt-oss-120b', calls: 2, inputTokens: 1500, outputTokens: 250 }])
-  })
-
-  it('does not count a call that failed on the network', async () => {
-    fetchMock.mockRejectedValue(connectTimeout())
-    await askMappingModel('s', 'u', ENV, NO_WAIT).catch(() => {})
-    expect(getAiUsage()).toEqual([])
-  })
-})
-
-describe('askMappingModel cost controls', () => {
-  it('asks gpt-oss models for low reasoning and caps the reply length', async () => {
-    fetchMock.mockResolvedValueOnce(groqReply({ matches: [] }))
-    await askMappingModel('s', 'u', ENV, NO_WAIT)
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
-    expect(body.reasoning_effort).toBe('low')
-    expect(body.max_tokens).toBeGreaterThan(0)
-  })
-
-  it('sends no reasoning_effort to a model that does not take it', async () => {
-    fetchMock.mockResolvedValueOnce(groqReply({ matches: [] }))
-    await askMappingModel('s', 'u', { ...ENV, MAPPING_GROQ_MODEL: 'llama-3.3-70b-versatile' }, NO_WAIT)
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('reasoning_effort')
-  })
-
-  it('asks once more when the reply is not valid JSON', async () => {
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: '{"matches": [' } }], usage: {} }), { status: 200 }))
-    fetchMock.mockResolvedValueOnce(groqReply({ matches: [1] }))
-    expect(await askMappingModel('s', 'u', ENV, NO_WAIT)).toEqual({ matches: [1] })
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-  })
-
-  it('throws when the reply is not valid JSON twice', async () => {
-    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'nope' } }], usage: {} }), { status: 200 }))
-    await expect(askMappingModel('s', 'u', ENV, NO_WAIT)).rejects.toThrow(/invalid JSON/i)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-  })
-
-  it('treats a Groq json_validate_failed 400 as an unreadable reply and tries once more', async () => {
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 }))
-    fetchMock.mockResolvedValueOnce(groqReply({ matches: [] }))
-    expect(await askMappingModel('s', 'u', ENV, NO_WAIT)).toEqual({ matches: [] })
+  it('counts the tokens under matching, not under the audit', async () => {
+    answers = [reply('{"matches":[]}', { input_tokens: 1000, output_tokens: 200 }), reply('{"matches":[]}', { input_tokens: 500, output_tokens: 50 })]
+    await ask()
+    await ask()
+    expect(getAiUsage()).toEqual([{ feature: 'matching', model: 'claude-sonnet-5-5', calls: 2, inputTokens: 1500, outputTokens: 250 }])
   })
 })

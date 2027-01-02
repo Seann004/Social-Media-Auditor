@@ -46,8 +46,8 @@ describe('POST /api/guidelines', () => {
     expect(tables.Checklist_Item.filter((i) => i.checklistId === checklist.checklistId).map((i) => i.itemDescription))
       .toEqual(['Sign-up asks for a birth date', 'Teen accounts default to private'])
     await settle()
-    // The background matching only ever talks to the stubbed Groq endpoint.
-    for (const [url] of fetchMock.mock.calls) expect(String(url)).toBe('https://api.groq.com/openai/v1/chat/completions')
+    // The background matching uses Claude, which has no key here, so nothing is asked and the upload still succeeds.
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('accepts and stores each item\'s evidence source: product, documents, blank or none', async () => {

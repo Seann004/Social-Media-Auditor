@@ -105,7 +105,7 @@ export async function callClaudeJson(opts: AiJsonOptions, deps: ClaudeCallDeps =
   const input = usage.input_tokens + reused + stored
   const tokens = input + usage.output_tokens
   const costTokens = Math.round(usage.input_tokens + usage.output_tokens * OUTPUT_RATE + reused * CACHE_READ_RATE + (stored - storedForAnHour) * CACHE_WRITE_RATE + storedForAnHour * CACHE_HOUR_WRITE_RATE)
-  recordAiUsage('evidence', opts.model, { prompt_tokens: input, completion_tokens: usage.output_tokens, total_tokens: tokens })
+  recordAiUsage(opts.feature ?? 'evidence', opts.model, { prompt_tokens: input, completion_tokens: usage.output_tokens, total_tokens: tokens })
   if (message.stop_reason === 'refusal') return { content: null, tokens, costTokens }
   const text = message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
   return { content: parseJsonReply(text), tokens, costTokens }
