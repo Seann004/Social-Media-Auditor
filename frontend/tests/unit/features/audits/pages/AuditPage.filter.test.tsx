@@ -207,23 +207,13 @@ describe('flagged filter, counts and provenance on the audit page', () => {
   })
 })
 
-describe('answer options on the audit page', () => {
-  const open = async (text: string) => {
-    const line = await screen.findByRole('button', { name: new RegExp(text) })
-    if (line.getAttribute('aria-expanded') === 'false') await userEvent.click(line)
-  }
-  it('shows an open item\'s answer options, and no line for an item without them', async () => {
-    setup(); mount()
-    await open('Item one')
-    expect(screen.getByText(/^Answers:/)).toHaveTextContent('Answers: Yes · No · Partially · Not Determinable')
-    await open('Item two')
+describe('the line of answers under a question', () => {
+  it.each(['auditor', 'head_auditor'])('is not shown to the %s, nor where the evidence is', async (role) => {
+    setup({ role }); mount()
+    await screen.findByText('Item one')
     expect(screen.queryByText(/^Answers:/)).toBeNull()
-  })
-
-  it('adds "Needs company documents" to the answers line of an item that needs them', async () => {
-    setup(); mount()
     await userEvent.selectOptions(screen.getByRole('combobox'), 'Beta')
-    await open('Item three')
-    expect(screen.getByText(/^Answers:/)).toHaveTextContent('Answers: Yes · Partially · No · Needs company documents')
+    await screen.findByText('Item three')
+    expect(screen.queryByText(/^Answers:|Needs company documents/)).toBeNull()
   })
 })

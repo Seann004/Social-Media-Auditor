@@ -46,8 +46,6 @@ import ChecklistFilters, { FILTER_LABEL } from '../auditorChecklist/ChecklistFil
 import EarlierAnswerCard from '../auditorChecklist/EarlierAnswerCard'
 import OpenItem from '../auditorChecklist/OpenItem'
 import { countsAsAnswered, entriesFor, filterCounts, groupBySection, inListOrder, nextUnanswered, sectionOrder, type ItemFilter, type ListEntry } from '../auditorChecklist/itemList'
-import { formatAnswerOptions } from '../answerOptions'
-import { evidenceLabel } from '../../guidelines/evidenceSource'
 import SeverityBadge from '../components/SeverityBadge'
 import AuditorAvatar from '../../../components/ui/AuditorAvatar'
 import ScoreRing from '../components/ScoreRing'
@@ -66,6 +64,7 @@ import { useResponseFlow } from '../../evidence/useResponseFlow'
 import { textOnBlur } from '../textOnBlur'
 import { linkedItemsByItem, visibleLinks, disagreeingLinks } from '../linkedItems'
 import ChecklistItemDetailModal from '../components/ChecklistItemDetailModal'
+import { ClauseTag, HelpButton } from '../components/ItemTags'
 import Button from '../../../components/ui/Button'
 import Modal from '../../../components/ui/Modal'
 import { formatPercent } from '../../../lib/scoreColor'
@@ -370,6 +369,10 @@ function AuditPageContent() {
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
   const [selectedItemForModal, setSelectedItemForModal] = useState<ChecklistItem | null>(null)
   const [itemModalTab, setItemModalTab] = useState<'help' | 'traceability'>('help')
+  const openItemDetails = (item: ChecklistItem, tab: 'help' | 'traceability') => {
+    setSelectedItemForModal(item)
+    setItemModalTab(tab)
+  }
 
   const [editText, setEditText] = useState('')
   const [editSeverity, setEditSeverity] = useState<Severity>('minor')
@@ -2155,6 +2158,7 @@ helpText: newItemHelp.trim() || undefined,
                     hasUnsavedText={hasUnsavedText}
                     onToggle={({ item }) => (item.id === openItemId ? setOpenItemId(null) : goToItem(item, { isQuiet: true }))}
                     rowRef={(itemId, el) => { itemRefs.current[itemId] = el }}
+                    onShowDetails={openItemDetails}
                     renderOpenItem={renderOpenItem}
                   />
                 ) : isAuditor && itemFilter !== 'all' ? (
@@ -2242,13 +2246,7 @@ helpText: newItemHelp.trim() || undefined,
                                   {ci.itemCode && (
                                     <span className="text-2xs font-mono text-slate-400">{ci.itemCode}</span>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() => { setSelectedItemForModal(ci); setItemModalTab('traceability'); }}
-                                    className="text-2xs text-blue-600 bg-blue-50 hover:bg-blue-100 font-mono px-1.5 py-0.5 rounded-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                                  >
-                                    {ci.reference || 'No ref'}
-                                  </button>
+                                  <ClauseTag reference={ci.reference} onClick={() => openItemDetails(ci, 'traceability')} />
                                   <SeverityBadge severity={ci.severity} />
                                   {groupStatus === 'needs_review' && (
                                     <span className="flex items-center gap-1 text-2xs text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md font-medium">
@@ -2279,14 +2277,6 @@ helpText: newItemHelp.trim() || undefined,
                                 <p className="text-sm text-slate-600 leading-relaxed">
                                   {ci.itemCode ? '' : `${itemIdx + 1}. `}{ci.text}
                                 </p>
-                                {(formatAnswerOptions(ci.answerOptions) || evidenceLabel(ci.evidenceSource)) && (
-                                  <p className="mt-1 text-2xs text-slate-500 break-words">
-                                    {[
-                                      formatAnswerOptions(ci.answerOptions) && `Answers: ${formatAnswerOptions(ci.answerOptions)}`,
-                                      evidenceLabel(ci.evidenceSource),
-                                    ].filter(Boolean).join(' · ')}
-                                  </p>
-                                )}
                                 {(raters.length > 1 || (isHeadAuditor && raters.length === 1)) && (
                                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                                     {raters.map((r) => {
@@ -2369,13 +2359,7 @@ helpText: newItemHelp.trim() || undefined,
                                     </>
                                   )
                                 })()}
-                                <button
-                                  type="button"
-                                  onClick={() => { setSelectedItemForModal(ci); setItemModalTab('help'); }}
-                                  className="text-2xs text-blue-600 bg-blue-50 border border-blue-100 hover:bg-blue-100 px-2 py-0.5 rounded-md transition-colors cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                                >
-                                  Help
-                                </button>
+                                <HelpButton onClick={() => openItemDetails(ci, 'help')} />
                                 {isHeadAuditor && !answersLocked && (
                                   <div className="flex items-center gap-1 ml-0.5">
                                     <button type="button" onClick={() => startEditItem(ci.id, ci.text, ci.severity)}

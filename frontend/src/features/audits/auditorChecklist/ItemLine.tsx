@@ -63,7 +63,8 @@ export default function ItemLine({ entry, position, isOpen, panelId, hasUnsavedT
           : <Circle size={18} className="mt-0.5 shrink-0 text-slate-300" aria-hidden="true" />}
         <span className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
           <span className={`min-w-0 flex-1 break-words text-sm leading-relaxed ${isOpen ? 'font-semibold text-slate-900' : 'line-clamp-2 text-slate-700'}`}>
-            <span className="text-slate-400 tabular-nums">{item.itemCode || `${position}.`}</span>{' '}
+            {/* An open item has its number above the question. */}
+            {!(isOpen && item.itemCode) && <><span className="text-slate-400 tabular-nums">{item.itemCode || `${position}.`}</span>{' '}</>}
             <span>{item.itemName || item.text}</span>
           </span>
           {(mark || hasUnsavedText) && (

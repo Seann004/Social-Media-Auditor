@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const item = (id: string, text: string, over = {}) => ({ id, guidelineId: 'g1', category: 'Accounts', text, severity: 'major', reference: '2.3', ...over })
 const ITEMS = [
-  item('i1', 'Is there an age limit?', { verbatimClauseText: 'Users must be 13 or older.', helpText: 'Look at the sign-up page.' }),
+  item('i1', 'Is there an age limit?', { itemCode: 'A-1', answerOptions: 'Yes/Partially/No', evidenceSource: 'documents', verbatimClauseText: 'Users must be 13 or older.', helpText: 'Look at the sign-up page.' }),
   item('i2', 'Is the birthday asked?'),
   item('i3', 'Is there a report button?', { category: 'Safety' }),
   item('i4', 'Are ads marked?', { guidelineId: 'g2', category: 'Ads' }),
@@ -191,16 +191,35 @@ describe('the open item', () => {
     await waitFor(() => expect(line('Is there an age limit?')).toHaveTextContent('Not saved'))
   })
 
-  it('opens the clause and the help in the item', async () => {
+  it('shows the number, clause and severity above the question of the open item only', async () => {
     open()
     await opened('Is there an age limit?')
-    await click('Clause and help')
-    expect(screen.getByText('Users must be 13 or older.')).toBeInTheDocument()
-    expect(screen.getByText('Look at the sign-up page.')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).toBeNull()
-    await userEvent.click(line('Is the birthday asked?'))
-    await click('Clause and help')
-    expect(screen.getByText('The checklist has no clause wording for this item.')).toBeInTheDocument()
+    const clause = screen.getByRole('button', { name: '2.3' })
+    expect(screen.getByText('Major')).toBeInTheDocument()
+    expect(screen.getAllByText('A-1')).toHaveLength(1)
+    expect(clause.compareDocumentPosition(line('Is there an age limit?')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Clause and help' })).toBeNull()
+  })
+
+  it('opens the clause wording from its tag and the guidance from Help, in a pop-up', async () => {
+    open()
+    await opened('Is there an age limit?')
+    await click('2.3')
+    expect(within(screen.getByRole('dialog')).getByText('Users must be 13 or older.')).toBeInTheDocument()
+    await click('Dismiss')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await click('Help')
+    expect(within(screen.getByRole('dialog')).getByText('Look at the sign-up page.')).toBeInTheDocument()
+    await click('Dismiss')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(isOpen('Is there an age limit?')).toBe(true)
+  })
+
+  it('does not list the answers in words above the buttons, or where the evidence is', async () => {
+    open()
+    await opened('Is there an age limit?')
+    expect(screen.queryByText(/Answers:/)).toBeNull()
+    expect(screen.queryByText(/Needs company documents/)).toBeNull()
   })
 
   it('has no Add note button, but still shows and edits a note that exists', async () => {
