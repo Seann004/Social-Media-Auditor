@@ -57,127 +57,28 @@ beforeEach(() => {
   setup()
 })
 
-describe('ReportsPage provenance badges', () => {
-  it('shows each failing item\'s source, in the list and in the print view', async () => {
-    getSuggestions.mockResolvedValue(reply([makeDecision({ itemId: 'i1', suggestedResult: 'no', finalResult: 'non_compliant' })]))
-    await openReport()
-    await waitFor(() => expect(screen.getAllByText('AI suggested No · accepted')).toHaveLength(2))
-    expect(screen.getAllByText('Manual')).toHaveLength(2) // i2 has no decision: once in the list, once in print
-    expect(getSuggestions).toHaveBeenCalledWith('p1')
-  })
-
-  it('marks an answer the AI filled in, also when the suggestions cannot be read', async () => {
-    vi.mocked(db.fetchAuditResults).mockResolvedValue([{ ...result('i1', 'non_compliant'), timeSubmitted: '2026-12-26T10:00:00Z', filledByAi: true }] as never)
-    getSuggestions.mockRejectedValue(new Error('down'))
-    render(<MemoryRouter><ReportsPage /></MemoryRouter>)
-    await userEvent.click(await screen.findByRole('button', { name: /Proj/ }))
-    expect(await screen.findAllByText('Filled in by AI · 26 Dec')).toHaveLength(2)
-  })
-
-  it('no longer marks it once the head auditor has settled the item', async () => {
-    vi.mocked(db.fetchAuditResults).mockResolvedValue([{ ...result('i1', 'non_compliant'), timeSubmitted: '2026-12-26T10:00:00Z', filledByAi: true }] as never)
-    vi.mocked(db.fetchResolutions).mockResolvedValue([{ itemId: 'i1', resolvedStatus: 'non_compliant', notes: '' }] as never)
-    getSuggestions.mockResolvedValue(reply([]))
-    render(<MemoryRouter><ReportsPage /></MemoryRouter>)
-    await userEvent.click(await screen.findByRole('button', { name: /Proj/ }))
-    expect(await screen.findAllByText('Manual')).toHaveLength(2)
-    expect(screen.queryByText(/Filled in by AI/)).toBeNull()
-  })
-
-  it('renders the report before the badges arrive, then adds them', async () => {
-    let resolve!: (v: never) => void
-    getSuggestions.mockReturnValue(new Promise<never>((r) => { resolve = r }))
-    const container = await openReport()
-    expect(screenPane(container).getAllByText('Needs a policy').length).toBeGreaterThan(0)
-    expect(screen.queryByText('Manual')).toBeNull()
-    expect(screen.queryByText(/AI suggested/)).toBeNull()
-    await act(async () => resolve(reply([makeDecision({ itemId: 'i1', suggestedResult: 'no', finalResult: 'non_compliant' })])))
-    await waitFor(() => expect(screen.getAllByText('AI suggested No · accepted').length).toBeGreaterThan(0))
-  })
-
-  it.each([
-    ['503', () => Promise.reject(new api.EvidenceApiError(503, 'down'))],
-    ['network', () => Promise.reject(new api.EvidenceApiError(0, 'offline'))],
-    ['unexpected', () => Promise.reject(new Error('boom'))],
-  ])('a failed suggestions fetch (%s) leaves the report rendering with no badges', async (_name, fail) => {
-    getSuggestions.mockImplementation(fail as never)
-    const container = await openReport()
-    await waitFor(() => expect(getSuggestions).toHaveBeenCalled())
-    await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
-    expect(screenPane(container).getAllByText('Needs a contact').length).toBeGreaterThan(0)
-    expect(screenPane(container).getByRole('heading', { name: 'Proj' })).toBeInTheDocument()
-    expect(screen.queryByText('Manual')).toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
-  })
-
-  it('a missing auth token leaves the report rendering with no badges', async () => {
-    const real = await vi.importActual<typeof import('../../evidence/api')>('../../../../../src/features/evidence/api')
-    getSuggestions.mockImplementation(real.getSuggestions)
-    useStore.setState({ authToken: null } as never)
+describe('ReportsPage', () => {
+  it('lists the failing items without saying whether the AI or a person answered, on screen and in print', async () => {
+    vi.mocked(db.fetchAuditResults).mockResolvedValue([{ ...result('i1', 'non_compliant'), filledByAi: true }, result('i2', 'partially')] as never)
+    getSuggestions.mockResolvedValue(reply([makeDecision({ itemId: 'i2', suggestedResult: 'yes', finalResult: 'partially' })]))
     await openReport()
     await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
-    expect(screen.queryByText('Manual')).toBeNull()
-    expect(screen.getAllByText('Needs a policy').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Needs a contact')).toHaveLength(2)
+    expect(screen.queryByText(/Manual|AI suggested|Filled in by AI/)).toBeNull()
   })
 
-  it('does not ask for suggestions as an admin', async () => {
+  it('does not load reports of an admin', async () => {
     setup('admin')
     render(<MemoryRouter><ReportsPage /></MemoryRouter>)
     expect(screen.getByText('Access Restricted')).toBeInTheDocument()
-    expect(getSuggestions).not.toHaveBeenCalled()
   })
 
-  it('badges only the failing rows: a passing item is not listed, the failing one reads Manual', async () => {
-    getSuggestions.mockResolvedValue(reply([]))
-    vi.mocked(db.fetchAuditResults).mockResolvedValue([result('i1', 'compliant'), result('i2', 'non_compliant')] as never)
-    render(<MemoryRouter><ReportsPage /></MemoryRouter>)
-    await userEvent.click(await screen.findByRole('button', { name: /Proj/ }))
-    await screen.findAllByText('Needs a contact')
-    await waitFor(() => expect(screen.getAllByText('Manual')).toHaveLength(2))
-    const failing = screen.getAllByText('Needs a contact')[0].closest('li') as HTMLElement
-    expect(within(failing).getByText('Manual')).toBeInTheDocument()
-  })
-
-  it('badges the resolved result: a resolution to compliant takes the item off the failing list', async () => {
-    getSuggestions.mockResolvedValue(reply([makeDecision({ itemId: 'i1', suggestedResult: 'no', finalResult: 'non_compliant' })]))
+  it('takes an item off the failing list once the head auditor settled it as compliant', async () => {
     vi.mocked(db.fetchResolutions).mockResolvedValue([
       { itemId: 'i2', resolvedBy: 'u1', resolvedStatus: 'compliant', notes: null, resolvedAt: '2026-01-02' },
     ])
     const container = await openReport()
-    await waitFor(() => expect(screen.getAllByText('AI suggested No · accepted')).toHaveLength(2))
     expect(screenPane(container).queryByText('Needs a contact')).toBeNull()
-    expect(screen.queryByText('Manual')).toBeNull()
-  })
-
-  describe('switching reports', () => {
-    const OTHER = { ...REPORT, projectId: 'p2', projectTitle: 'Other' }
-    const pick = async (name: RegExp) => { await userEvent.click(screen.getByRole('button', { name })); await screen.findAllByText('Needs a policy') }
-    beforeEach(() => vi.mocked(db.fetchAuditReports).mockResolvedValue([REPORT, OTHER] as never))
-
-    it('does not show the previous reports badges while the next one loads', async () => {
-      getSuggestions.mockImplementation((id) =>
-        id === 'p1' ? Promise.resolve(reply([makeDecision({ itemId: 'i1', suggestedResult: 'no', finalResult: 'non_compliant' })])) : new Promise<never>(() => undefined))
-      render(<MemoryRouter><ReportsPage /></MemoryRouter>)
-      await userEvent.click(await screen.findByRole('button', { name: /Proj/ }))
-      await waitFor(() => expect(screen.getAllByText('AI suggested No · accepted').length).toBeGreaterThan(0))
-      await pick(/Other/)
-      expect(screen.queryByText(/AI suggested/)).toBeNull()
-      expect(screen.queryByText('Manual')).toBeNull()
-    })
-
-    it('ignores a late answer for the report that is no longer selected', async () => {
-      let lateA!: (v: never) => void
-      getSuggestions.mockImplementation((id) =>
-        id === 'p1' ? new Promise<never>((r) => { lateA = r }) : Promise.resolve(reply([])))
-      render(<MemoryRouter><ReportsPage /></MemoryRouter>)
-      await userEvent.click(await screen.findByRole('button', { name: /Proj/ }))
-      await screen.findAllByText('Needs a policy')
-      await pick(/Other/)
-      await waitFor(() => expect(screen.getAllByText('Manual').length).toBeGreaterThan(0))
-      await act(async () => lateA(reply([makeDecision({ itemId: 'i1', suggestedResult: 'no', finalResult: 'non_compliant' })])))
-      expect(screen.queryByText(/AI suggested/)).toBeNull()
-      expect(screen.getAllByText('Manual').length).toBeGreaterThan(0)
-    })
   })
 })
 

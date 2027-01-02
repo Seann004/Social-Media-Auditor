@@ -364,7 +364,7 @@ test.describe('Review, score and reports', () => {
     })
   })
 
-  test('an answer the AI filled in says so for the head auditor and in the report, without a name', async ({ page, baseURL }) => {
+  test('an answer the AI filled in says so for the head auditor, without a name, and not in the report', async ({ page, baseURL }) => {
     const stub = await installStub(page, baseURL, {
       project: 'pending_review',
       filled: [{ key: 'a2', result: 'non_compliant', reason: 'Anyone can send a message request.', quote: 'Who can message you: Everyone' }],
@@ -377,15 +377,14 @@ test.describe('Review, score and reports', () => {
     await page.goto('/reports')
     await reportButton(page, SEEDED_PROJECT.title).click()
     // The report also holds a print copy of each line, hidden on screen.
-    const mark = page.getByText('Filled in by AI · 26 Dec').and(page.locator(':visible'))
+    const line = page.getByText('Anyone can send a message request.').and(page.locator(':visible'))
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 })
-      await expect(mark).toHaveCount(1)
-      await mark.scrollIntoViewIfNeeded()
-      const box = (await mark.boundingBox())!
-      expect(box.x).toBeGreaterThanOrEqual(0)
-      expect(box.x + box.width).toBeLessThanOrEqual(width)
+      await expect(line.first()).toBeVisible()
+      await expect(page.getByText(/Filled in by AI|^Manual$/)).toHaveCount(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       if (process.env.E2E_SHOTS) {
+        await line.first().scrollIntoViewIfNeeded()
         await page.waitForTimeout(500)
         await page.screenshot({ path: `${process.env.E2E_SHOTS}/report-${width}.png` })
       }

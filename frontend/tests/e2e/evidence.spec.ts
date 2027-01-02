@@ -113,7 +113,7 @@ test.describe('AI evidence assessment', () => {
       await snap(row(page, 1), `different-answer-${width}`)
     }
 
-    // The Head Auditor sees where each answer came from, on the audit and in the report.
+    // The Head Auditor sees where each answer came from on the audit. The report only lists the answers.
     const accepted = 'AI suggested No · accepted'
     const overridden = 'AI suggested Yes · overridden to No'
     await switchSession(page, HEAD)
@@ -122,9 +122,9 @@ test.describe('AI evidence assessment', () => {
     await expect(row(page, 1).getByText(overridden)).toBeVisible()
     await page.goto('/reports')
     await page.getByRole('button', { name: /Kids Chat Audit/ }).click()
-    // The report also holds a print copy of each line, hidden on screen.
-    await expect(page.getByText(accepted).and(page.locator(":visible"))).toHaveCount(1)
-    await expect(page.getByText(overridden).and(page.locator(":visible"))).toHaveCount(1)
+    await expect(page.getByText('Failing (2)').and(page.locator(':visible'))).toHaveCount(1)
+    await expect(page.getByText(accepted)).toHaveCount(0)
+    await expect(page.getByText(overridden)).toHaveCount(0)
 
     expect(stub.violations).toEqual([])
   })
