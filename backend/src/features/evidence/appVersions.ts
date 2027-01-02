@@ -6,11 +6,11 @@
 import type { AuditMemory } from './appAuditItem.js'
 import { collectStateOf, isScreenSaved, markOf } from './appCollect.js'
 import { groupByPage, STEP_LINE_POSITION } from './appJudge.js'
-import { stepsOfWalks, withoutChanged, type LibraryDeps, type SavedScreens, type SavedWalk } from './appLibrary.js'
+import { savingRunsOf, stepsOfWalks, withoutChanged, type LibraryDeps, type SavedScreens, type SavedWalk } from './appLibrary.js'
 import type { ProjectSetup } from './appSharedSetup.js'
 import { isFullSweep, pathOf } from './appSteps.js'
 import type { AppStep } from './appTypes.js'
-import { COLLECT_RUNS_READ, OTHER_VERSION_WORDS, OTHER_VISITS_READ, SCREENS_FRESH_MS } from './config.js'
+import { OTHER_VERSION_WORDS, OTHER_VISITS_READ, SCREENS_FRESH_MS } from './config.js'
 import type { EvidenceRepository } from './repository.js'
 import type { Passage } from './types.js'
 
@@ -98,7 +98,7 @@ function pickAdding({ steps, pathOfStep, contentOfStep }: PagesOf & { steps: rea
 async function otherVisitsOf(deps: LibraryDeps, projectId: string, { source, accounts }: Pick<ProjectSetup, 'source' | 'accounts'>, walk: SavedWalk, now: number): Promise<AppStep[]> {
   const who = accounts.find((a) => a.id === walk.accountId)
   if (who === undefined || settingsSteps(walk).length === 0) return []
-  const runs = await deps.repo.listCollectRuns(projectId, COLLECT_RUNS_READ)
+  const runs = await savingRunsOf(deps, projectId, source)
   const own = runs.find((r) => r.id === walk.runId)
   const mark = markOf(who, source)
   const earlier = runs.filter(

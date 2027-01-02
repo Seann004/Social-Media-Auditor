@@ -77,6 +77,17 @@ describe('the saved screens an audit reads', () => {
     expect(await read()).toEqual({ walks: [], runIds: [], swept: new Set(), oldest: null, pageCount: 0 })
   })
 
+  it('are also those of the project that holds the accounts, the newest walk of either', async () => {
+    const shared = { ...APP, projectId: 'holder' }
+    const held = await aSaving(2, { walked: ['teen'] }, { project: 'holder' })
+    await savePages(stores, held.id, TEEN, [{ at: '/settings/privacy' }])
+    expect(await screensOf(await read([TEEN], shared), TEEN)).toEqual(['/settings/privacy'])
+
+    const own = await aSaving(1, { walked: ['teen'] })
+    await savePages(stores, own.id, TEEN, [{ at: '/settings/alerts' }])
+    expect(await screensOf(await read([TEEN], shared), TEEN)).toEqual(['/settings/alerts'])
+  })
+
   it.each([
     ['a bot check', { walked: ['teen'], notes: { teen: 'Teen 15: The page asks to prove the visitor is human.' } }],
     ['a restart', { walking: 'teen', tries: { teen: 1 } }],

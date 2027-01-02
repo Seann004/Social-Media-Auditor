@@ -9,7 +9,7 @@ import { rankPages } from './appRelevance.js'
 import type { AppRepository } from './appRepository.js'
 import type { ProjectSetup } from './appSharedSetup.js'
 import { isFullSweep, pathOf } from './appSteps.js'
-import type { AppStep, TestAccount } from './appTypes.js'
+import type { AppSource, AppStep, TestAccount } from './appTypes.js'
 import type { AssessItem } from './assess.js'
 import { APP_RUN_MEMORY_PAGES, COLLECT_RUNS_READ, SCREENS_FRESH_MS, SCREENS_RETRY_MS } from './config.js'
 import type { EvidenceRepository } from './repository.js'
@@ -100,9 +100,15 @@ async function newestWalkOf(deps: LibraryDeps, savings: readonly Saving[], who: 
 
 const oldestOf = (times: readonly string[]): string | null => [...times].sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null
 
+/** The runs that saved screens with these accounts, newest first: the project's own, and those of the project that holds the accounts. */
+export async function savingRunsOf({ repo }: Pick<LibraryDeps, 'repo'>, projectId: string, { projectId: holderId }: Pick<AppSource, 'projectId'>): Promise<EvidenceRun[]> {
+  const runs = (await Promise.all([...new Set([projectId, holderId])].map((id) => repo.listCollectRuns(id, COLLECT_RUNS_READ)))).flat()
+  return [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, COLLECT_RUNS_READ)
+}
+
 /** The saved screens of the project's accounts. Those of an account that needs reconnecting stay in use. */
 export async function savedScreensOf(deps: LibraryDeps, projectId: string, { source, accounts }: Pick<ProjectSetup, 'source' | 'accounts'>): Promise<SavedScreens> {
-  const savings = (await deps.repo.listCollectRuns(projectId, COLLECT_RUNS_READ)).map((run) => ({ run, state: collectStateOf(run) }))
+  const savings = (await savingRunsOf(deps, projectId, source)).map((run) => ({ run, state: collectStateOf(run) }))
   const stepsOf = stepsOfRuns(deps.appRepo)
   const walks = (await Promise.all(accounts.map((who) => newestWalkOf(deps, savings, who, markOf(who, source), stepsOf)))).flatMap((walk) => walk ?? [])
   // After a walk that was cut short a section is missing. A visit opens them all, or it would say so without having seen that one.

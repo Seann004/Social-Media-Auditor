@@ -258,7 +258,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     return { projectId: holder?.projectId ?? null, title: holder?.title ?? null }
   }
 
-  /** The screens of the app that this project's own runs saved. */
+  /** The screens of the app that were saved with the accounts this project uses. */
   async function savedScreensView(projectId: string, setup: ProjectSetup | null): Promise<SavedScreensView> {
     // First: a saving that was lost with its server is ended here, and says so.
     const saving = await activeCollect(runDeps, projectId)

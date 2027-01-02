@@ -63,6 +63,15 @@ describe('the saved screens of an app that shows its settings in more than one v
     expect(runIds).toEqual([run.id])
   })
 
+  it('also hold it for a project that uses the accounts of another one', async () => {
+    const { steps } = await aVisit(4, [{ at: '/settings', texts: [PRIVATE] }])
+    await aVisit(1, [{ at: '/settings', texts: [MESSAGES] }])
+    vi.setSystemTime(NOW)
+    const setup = { source: APP, accounts: [TEEN] }
+    const { walks } = await withOtherVisits(stores, 'a-sharing-project', setup, await savedScreensOf(stores, 'a-sharing-project', setup), NOW)
+    expect(walks.flatMap((w) => w.otherVisits.map((s) => s.pageId))).toEqual([steps[0]!.pageId])
+  })
+
   it.each<[string, number, string, string]>([
     ['whose setting only has another value', 5, '/settings', 'Discoverability. Direct messages. Who can send you messages. Everyone.'],
     ['of more than a week ago', 8, '/settings', PRIVATE],
