@@ -4,7 +4,7 @@ import { changeLine, readingOrder, textKey } from '../changeLine'
 import { versionTitle } from '../format'
 import { marksOf, NO_MARKS, placeOf, spotIn } from '../marks'
 import { matchingPlace } from '../scrollSync'
-import type { Change, GuidelineVersion, Side, VersionComparison } from '../types'
+import type { Change, GuidelineVersion, PointedAt, Side, VersionComparison } from '../types'
 import { useComparison } from '../useComparison'
 import ChangeStepper from './ChangeStepper'
 import CompareToolbar, { type View } from './CompareToolbar'
@@ -42,8 +42,9 @@ const across = ({ anchors, before, after }: VersionComparison, from: Side, place
 /** Two documents side by side: pointing at a change lights it up in both. Mounted again for every pair. */
 export default function CompareView({ guidelineId, versions, from, to, startAt, onPick }: CompareViewProps) {
   const { comparison, error, retry } = useComparison(guidelineId, from, to)
-  const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [hoveredId, setHoveredId] = useState<number | null>(null)
+  const [picked, setPicked] = useState<PointedAt | null>(null)
+  const [hovered, setHovered] = useState<PointedAt | null>(null)
+  const [selectedId, hoveredId] = [picked?.changeId ?? null, hovered?.changeId ?? null]
   const [zoom, setZoom] = useState(1)
   /** The side a phone shows, and the one last gone to. */
   const [side, setSide] = useState<Side>('after')
@@ -63,7 +64,8 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
   const all = comparison?.changes ?? NO_CHANGES
   const steps = useMemo(() => (comparison ? readingOrder(comparison) : NO_CHANGES), [comparison])
   const marks = useMemo(() => (comparison ? { before: marksOf(all, 'before'), after: marksOf(all, 'after') } : { before: NO_MARKS, after: NO_MARKS }), [comparison, all])
-  const activeId = hoveredId ?? selectedId
+  const pointedAt = hovered ?? picked
+  const [activeId, activePart] = [pointedAt?.changeId ?? null, pointedAt?.part ?? null]
   const active = all.find((c) => c.id === activeId) ?? null
   const selected = all.find((c) => c.id === selectedId) ?? null
 
@@ -87,11 +89,14 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
     if (only !== 'before') afterPane.current?.show(placeOn('after'))
   }, [comparison, isLinedUp, marks])
 
-  const select = useCallback((changeId: number) => {
+  const hover = useCallback((changeId: number | null, part?: number) => setHovered(changeId === null ? null : { changeId, part: part ?? null }), [])
+
+  /** Without a part, as from the arrows, the whole change is picked. */
+  const select = useCallback((changeId: number, part?: number) => {
     const change = all.find((c) => c.id === changeId)
     if (!change) return
-    setSelectedId(changeId)
-    setHoveredId(null)
+    setPicked({ changeId, part: part ?? null })
+    setHovered(null)
     // Lined up, each side shows where every change is, so the open one stays. Whole pages open the side that has the text.
     setSide((shown) => (isLinedUp || change[shown] ? shown : change.after ? 'after' : 'before'))
     showChange(change)
@@ -100,8 +105,8 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
   const goTo = useCallback((changeId: number, where: Side) => {
     const change = all.find((c) => c.id === changeId)
     if (!change) return
-    setSelectedId(changeId)
-    setHoveredId(null)
+    setPicked({ changeId, part: null })
+    setHovered(null)
     setSide(where)
     showChange(change, where)
   }, [all, showChange])
@@ -136,10 +141,10 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
 
   // A mark that scrolls away under the pointer is never "left", so what the pointer is on now decides.
   const lookUnder = ({ target }: { target: EventTarget }) => {
-    if (hoveredId !== null && !(target instanceof Element && target.closest('[data-points]'))) setHoveredId(null)
+    if (hoveredId !== null && !(target instanceof Element && target.closest('[data-points]'))) setHovered(null)
   }
 
-  const pane = { guidelineId, zoom, activeId, hoveredId, onSelect: select, onHover: setHoveredId }
+  const pane = { guidelineId, zoom, activeId, activePart, hoveredId, onSelect: select, onHover: hover }
   const versionOf = (id: string) => versions.find((v) => v.id === id)
 
   return (
@@ -177,7 +182,7 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
           </button>
         ))}
       </div>
-      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-1 md:grid-cols-2" onMouseOver={lookUnder} onMouseLeave={() => setHoveredId(null)}>
+      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-1 md:grid-cols-2" onMouseOver={lookUnder} onMouseLeave={() => setHovered(null)}>
         {isLinedUp ? (
           <section aria-label="Both versions" className="flex md:col-span-2 flex-col min-h-0 min-w-0">
             <div className="grid grid-cols-1 md:grid-cols-2 bg-white border-b border-slate-200 shrink-0">
@@ -185,7 +190,7 @@ export default function CompareView({ guidelineId, versions, from, to, startAt, 
               <SideTitle side="after" version={versionOf(to)} className={`${side === 'after' ? 'flex' : 'hidden'} md:flex`} />
             </div>
             <LinedUpPane ref={linedUp} guidelineId={guidelineId} versionIds={{ before: from, after: to }} comparison={comparison} zoom={zoom}
-              marks={marks} activeId={activeId} hoveredId={hoveredId} onSelect={select} onHover={setHoveredId} onGo={goTo} side={side} />
+              marks={marks} activeId={activeId} activePart={activePart} hoveredId={hoveredId} onSelect={select} onHover={hover} onGo={goTo} side={side} />
           </section>
         ) : (
           <>

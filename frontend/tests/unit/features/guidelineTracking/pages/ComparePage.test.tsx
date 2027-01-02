@@ -9,10 +9,11 @@ import type { PdfPaneHandle, PdfPaneProps } from '../../../../../src/features/gu
 const shown = vi.fn()
 // Drawing a PDF needs a real browser: the end-to-end test does that. Here a pane says what it was told.
 vi.mock('../../../../../src/features/guidelineTracking/components/PdfPane', () => ({
-  default: forwardRef<PdfPaneHandle, PdfPaneProps>(function FakePane({ label, zoom, marks, activeId, onSelect, onHover, onGo, onPlace }, ref) {
+  default: forwardRef<PdfPaneHandle, PdfPaneProps>(function FakePane({ label, zoom, marks, activeId, activePart, onSelect, onHover, onGo, onPlace }, ref) {
     useImperativeHandle(ref, () => ({ show: (place: number) => shown(label, place) }))
     return (
-      <div aria-label={label} role="group" data-zoom={zoom} data-active={activeId ?? ''}>
+      <div aria-label={label} role="group" data-zoom={zoom} data-active={activeId ?? ''} data-part={activePart ?? ''}>
+        <button data-points type="button" onClick={() => onSelect?.(1, 2)} onMouseEnter={() => onHover?.(1, 2)} onMouseLeave={() => onHover?.(null)}>third word of 1</button>
         {[...marks.values()].flat().map((m) => <button key={m.changeId} data-points type="button" onClick={() => onSelect?.(m.changeId)} onMouseEnter={() => onHover?.(m.changeId)} onMouseLeave={() => onHover?.(null)}>mark {m.changeId}</button>)}
         <button type="button" onClick={() => onGo?.(1)}>go to 1</button>
         <button type="button" onClick={() => onPlace?.(0.5)}>scroll</button>
@@ -126,6 +127,25 @@ describe('ComparePage', () => {
     expect(line()).toBe('Reworded · page 1')
     await user.unhover(within(await here()).getByRole('button', { name: 'mark 1' }))
     expect(await there()).toHaveAttribute('data-active', '')
+  })
+
+  it('lights up one changed bit on both sides, keeps it once clicked, and shows the whole change again with the arrows', async () => {
+    const user = open()
+    const word = within(await before()).getByRole('button', { name: 'third word of 1' })
+    await user.hover(word)
+    for (const side of [await before(), await after()]) {
+      expect(side).toHaveAttribute('data-active', '1')
+      expect(side).toHaveAttribute('data-part', '2')
+    }
+    await user.unhover(word)
+    expect(await after()).toHaveAttribute('data-part', '')
+    await user.click(word)
+    await user.unhover(word)
+    expect(await after()).toHaveAttribute('data-part', '2')
+    fireEvent.click(button('Next change'))
+    fireEvent.click(button('Previous change'))
+    expect(await after()).toHaveAttribute('data-active', '1')
+    expect(await after()).toHaveAttribute('data-part', '')
   })
 
   it('leaves the change pointed at when the arrows move on', async () => {
