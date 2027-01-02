@@ -163,7 +163,7 @@ describe('flagged filter, counts and provenance on the audit page', () => {
   })
 
   it('jumping to an item the filter hides turns the filter off so the item shows', async () => {
-    sentBack.rows = [{ id: 'n1', projectId: 'p1', itemId: 'i2', userId: 'u1', sentBy: 'h', note: 'Look again', sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null }]
+    sentBack.rows = [{ id: 'n1', projectId: 'p1', itemId: 'i2', userId: 'u1', sentBy: 'h', note: 'Look again', sentAt: '2027-01-02T10:00:00.000Z', answeredAt: null, answerWhenSent: null }]
     setup({ responses: { p1__i2: resp('i2', 'needs_review') } }); mount()
     await userEvent.click(await toggle())
     expect(screen.queryByText('Item two')).toBeNull()

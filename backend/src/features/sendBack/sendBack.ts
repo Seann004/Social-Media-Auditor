@@ -82,7 +82,9 @@ export function createSendBack(deps: SendBackDeps): SendBack {
       const people = [...new Set([...recipients.values()].flat())]
 
       const sentAt = now().toISOString()
-      const rows: NewSendBack[] = clean.flatMap(({ itemId, note }) => recipients.get(itemId)!.map((userId) => ({ projectId, itemId, userId, sentBy, note, sentAt })))
+      const answers = await deps.rows.answersNow(projectId, clean.map((r) => r.itemId))
+      const answerOf = (itemId: string, userId: string): string | null => answers.find((a) => a.itemId === itemId && a.userId === userId)?.result ?? null
+      const rows: NewSendBack[] = clean.flatMap(({ itemId, note }) => recipients.get(itemId)!.map((userId) => ({ projectId, itemId, userId, sentBy, note, sentAt, answerWhenSent: answerOf(itemId, userId) })))
       await deps.rows.saveOpen(rows)
       // An auditor still working keeps their part open: only a submitted part opens again.
       const submitted = work?.divided === true ? people.filter((userId) => work.submittedBy.includes(userId)) : []

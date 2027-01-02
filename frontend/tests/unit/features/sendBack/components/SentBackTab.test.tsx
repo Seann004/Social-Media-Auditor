@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import SentBackTab from '../../../../../src/features/sendBack/components/SentBackTab'
 import type { SendBackRow } from '../../../../../src/features/sendBack/types'
 
-const row = (id: string, itemId: string, userId: string, note: string, sentAt: string, answeredAt: string | null = null): SendBackRow => ({
-  id, projectId: 'p1', itemId, userId, sentBy: 'head', note, sentAt, answeredAt,
+const row = (id: string, itemId: string, userId: string, note: string, sentAt: string, answeredAt: string | null = null, answerWhenSent: string | null = null): SendBackRow => ({
+  id, projectId: 'p1', itemId, userId, sentBy: 'head', note, sentAt, answeredAt, answerWhenSent,
 })
 const DAY1 = '2027-01-01T10:00:00.000Z'
 const DAY2 = '2027-01-02T10:00:00.000Z'
@@ -19,7 +19,8 @@ const props = {
   textOf: (itemId: string) => `Text of ${itemId}`,
   sectionOf: (itemId: string) => `Section of ${itemId}`,
   nameOf: (userId: string) => (userId === 'ali' ? 'Ali' : 'Mei'),
-  answerOf: (itemId: string, userId: string) => (itemId === 'q1' && userId === 'ali' ? 'Yes' : null),
+  answerOf: (itemId: string, userId: string) => (itemId === 'q1' && userId === 'ali' ? 'compliant' : null),
+  labelOf: (status: string) => ({ compliant: 'Yes', non_compliant: 'No' } as Record<string, string>)[status] ?? status,
 }
 const cards = () => screen.getAllByRole('article')
 
@@ -34,7 +35,7 @@ describe('the Sent back tab', () => {
     expect(notes[0]).toContain('Also the age screen')
     expect(notes[1]).toContain('Check the sign-up page')
     expect(within(card).getAllByText('Waiting for a new answer')).toHaveLength(2)
-    expect(within(card).getByText('Your answer: Yes')).toBeInTheDocument()
+    expect(within(card).getByText('Your answer now: Yes')).toBeInTheDocument()
   })
 
   it('shows answered questions too under All, with the day they were answered', async () => {
@@ -52,8 +53,8 @@ describe('the Sent back tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'All (2)' }))
     expect(screen.getAllByText(/^To Ali, /)).toHaveLength(2)
     expect(screen.getByText(/^To Mei, /)).toBeInTheDocument()
-    expect(screen.getByText('Ali’s answer: Yes')).toBeInTheDocument()
-    expect(screen.getByText('Mei’s answer: none yet')).toBeInTheDocument()
+    expect(screen.getByText('Ali’s answer now: Yes')).toBeInTheDocument()
+    expect(screen.getByText('Mei’s answer now: none yet')).toBeInTheDocument()
   })
 
   it('does not name the auditor to themselves', () => {
@@ -77,5 +78,58 @@ describe('the Sent back tab', () => {
   it('says so when nothing was sent back', () => {
     render(<SentBackTab rows={[]} forHead={false} {...props} onGoTo={vi.fn()} />)
     expect(screen.getByText('Nothing has been sent back in this audit.')).toBeInTheDocument()
+  })
+
+  describe('the answer then and now', () => {
+    const THEN = [
+      row('1', 'q1', 'ali', 'Check the sign-up page', DAY1, null, 'non_compliant'),
+      row('2', 'q1', 'ali', 'Also the age screen', DAY2, null, 'non_compliant'),
+    ]
+
+    it('shows on each note the answer the auditor had when it was sent', () => {
+      render(<SentBackTab rows={THEN} forHead={false} {...props} onGoTo={vi.fn()} />)
+      expect(screen.getAllByText('Your answer then: No')).toHaveLength(2)
+    })
+
+    it('names the auditor to the head auditor', () => {
+      render(<SentBackTab rows={THEN} forHead {...props} onGoTo={vi.fn()} />)
+      expect(screen.getAllByText('Ali’s answer then: No')).toHaveLength(2)
+    })
+
+    it('leaves the line out on a note sent without a saved answer', () => {
+      render(<SentBackTab rows={ROWS} forHead={false} {...props} onGoTo={vi.fn()} />)
+      expect(screen.queryByText(/answer then/)).toBeNull()
+    })
+
+    it('tells the auditor the answer changed and still needs submitting', () => {
+      render(<SentBackTab rows={THEN} forHead={false} {...props} onGoTo={vi.fn()} />)
+      expect(screen.getByText('Changed since it was sent back. Submit to send it.')).toBeInTheDocument()
+    })
+
+    it('tells the head auditor the answer changed but is not submitted yet', () => {
+      render(<SentBackTab rows={THEN} forHead {...props} onGoTo={vi.fn()} />)
+      expect(screen.getByText('Changed, not submitted yet')).toBeInTheDocument()
+    })
+
+    it('says nothing changed when the answer is the same as when it was sent', () => {
+      const same = THEN.map((r) => ({ ...r, answerWhenSent: 'compliant' }))
+      render(<SentBackTab rows={same} forHead={false} {...props} onGoTo={vi.fn()} />)
+      expect(screen.queryByText(/^Changed/)).toBeNull()
+    })
+
+    it('compares with the newest waiting note, not an older one', () => {
+      const rows = [
+        row('1', 'q1', 'ali', 'First', DAY1, DAY2, 'non_compliant'),
+        row('2', 'q1', 'ali', 'Second', DAY3, null, 'compliant'),
+      ]
+      render(<SentBackTab rows={rows} forHead={false} {...props} onGoTo={vi.fn()} />)
+      expect(screen.queryByText(/^Changed/)).toBeNull()
+    })
+
+    it('does not mark a question that was already answered again', async () => {
+      const rows = [row('1', 'q1', 'ali', 'First', DAY1, DAY2, 'non_compliant')]
+      render(<SentBackTab rows={rows} forHead={false} {...props} onGoTo={vi.fn()} />)
+      expect(screen.queryByText(/^Changed/)).toBeNull()
+    })
   })
 })
