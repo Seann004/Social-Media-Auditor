@@ -668,6 +668,32 @@ describe('items that are the same requirement as several others (a group)', () =
   })
 })
 
+describe('a pair the admin rejected inside a group', () => {
+  beforeEach(() => {
+    tables.Audit_Project.find((p) => p.projectId === 'P2')!.submissionStatus = 'draft'
+    giveProjectBothGuidelines()
+    tables.Checklist.push({ checklistId: 'gc3', guidelineId: 'G3', projectId: null, Guideline: { guidelineName: 'EDPB', shortName: 'EDPB' } })
+    tables.Checklist.push({ checklistId: 'pc2c', guidelineId: 'G3', projectId: 'P2', Guideline: { guidelineName: 'EDPB', shortName: 'EDPB' } })
+    tables.Checklist_Item.push({ itemId: 'g3a', checklistId: 'gc3', category: 'Age', itemDescription: 'Age checks', itemName: null, itemCode: 'E-1', reference: null, verbatimClauseText: null })
+    tables.Checklist_Item.push({ itemId: 'p2d', checklistId: 'pc2c', category: 'Age', itemCode: 'E-1', reference: null, originalItemId: 'g3a', itemDescription: 'Age checks' })
+    // g1a = g2a and g2a = g3a are approved, but the admin said g1a and g3a are not the same.
+    tables.Item_Mapping.push(
+      { mappingId: 'm2', itemIdA: 'g2a', itemIdB: 'g3a', relation: 'equivalent', confidence: 0.9, rationale: 'same', status: 'confirmed', createdAt: '2026-01-02T00:00:00Z' },
+      { mappingId: 'm3', itemIdA: 'g1a', itemIdB: 'g3a', relation: 'equivalent', confidence: 0.9, rationale: 'same', status: 'rejected', createdAt: '2026-01-03T00:00:00Z' },
+    )
+    tables.Audit_Result.push(
+      { resultId: 'r9', projectId: 'P2', itemId: 'p2c', userId: USER, result: 'non_compliant', findings: 'ok', evidenceCount: 0, timeSubmitted: '2026-05-02T00:00:00Z' },
+      { resultId: 'r10', projectId: 'P2', itemId: 'p2d', userId: USER, result: 'compliant', findings: null, evidenceCount: 0, timeSubmitted: '2026-05-01T00:00:00Z' },
+    )
+  })
+
+  it('does not carry a changed answer over to the item the admin said is different', async () => {
+    const changed = await mapping.fillInSameRequirement('P2', USER, 'p2c', 'non_compliant', 'compliant')
+    expect(changed.map((a) => a.itemId)).not.toContain('p2d')
+    expect(tables.Audit_Result.find((r) => r.resultId === 'r10')).toMatchObject({ result: 'compliant' })
+  })
+})
+
 describe('generateMappingsForGuideline cost controls', () => {
   beforeEach(() => { tables.Item_Mapping = []; tables.Mapping_Checked = [] })
 
@@ -786,6 +812,57 @@ describe('generateMappingsForGuideline with an embedder', () => {
     const ask = askAll()
     await mapping.generateMappingsForGuideline('G1', ask, embedder)
     expect(offeredTexts(ask)).not.toContain(PARAPHRASE)
+  })
+
+  // A vector whose closeness to [1, 0, 0] is exactly `score`.
+  const at = (score: number) => [score, Math.sqrt(1 - score * score), 0]
+
+  it('offers every item at or above the cut-off, not only the best five', async () => {
+    const close: Record<string, number[]> = { [SOURCE]: [1, 0, 0] }
+    for (let i = 0; i < 12; i++) {
+      const text = `Different wording number ${'abcdefghijkl'[i].repeat(4)} about birthdays`
+      close[text] = at(0.9)
+      tables.Checklist_Item.push({ itemId: `near${i}`, checklistId: 'gc2', category: 'Age', itemDescription: text, itemName: null, itemCode: null, reference: null, verbatimClauseText: null })
+    }
+    const ask = askAll()
+    await mapping.generateMappingsForGuideline('G1', ask, embedderFor(close))
+    expect(offeredTexts(ask).filter((t) => t.startsWith('Different wording'))).toHaveLength(12)
+  })
+
+  it('leaves out an item just under the cut-off, also when it shares words', async () => {
+    const SHARED = 'Age verification restricts minors in adult forums'
+    tables.Checklist_Item.push({ itemId: 'g2s', checklistId: 'gc2', category: 'Age', itemDescription: SHARED, itemName: null, itemCode: null, reference: null, verbatimClauseText: null })
+    const ask = askAll()
+    const cut = mapping.MIN_SEMANTIC_SIMILARITY
+    await mapping.generateMappingsForGuideline('G1', ask, embedderFor({ [SOURCE]: [1, 0, 0], [PARAPHRASE]: at(cut + 0.005), [SHARED]: at(cut - 0.005) }))
+    expect(offeredTexts(ask)).toContain(PARAPHRASE)
+    expect(offeredTexts(ask)).not.toContain(SHARED)
+  })
+
+  it('still finds an item by its words when only that item has no vector', () => {
+    const item = (itemId: string, itemDescription: string) => ({ itemId, guidelineId: itemId[0], guidelineName: '', shortName: null, category: '', itemDescription, itemName: null, itemCode: null, reference: null, verbatimClauseText: null })
+    const others = [item('b1', 'children accounts private default settings'), item('b2', 'birthday asked before joining')]
+    const pick = mapping.candidatePicker(others, new Map([['a1', [1, 0]], ['b2', [0.9, 0.1]]]))
+    expect(pick(item('a1', 'children accounts private default settings')).map((o) => o.itemId).sort()).toEqual(['b1', 'b2'])
+  })
+
+  it('splits an item with many candidates over several prompts, and offers each candidate once', async () => {
+    const close: Record<string, number[]> = { [SOURCE]: [1, 0, 0] }
+    const total = mapping.MAX_PAIRS_PER_PROMPT + 5
+    for (let i = 0; i < total; i++) {
+      const text = `Birthday asked before joining variant${i}`
+      close[text] = at(0.9)
+      tables.Checklist_Item.push({ itemId: `many${i}`, checklistId: 'gc2', category: 'Age', itemDescription: text, itemName: null, itemCode: null, reference: null, verbatimClauseText: null })
+    }
+    const ask = askAll()
+    await mapping.generateMappingsForGuideline('G1', ask, embedderFor(close))
+    const offered = offeredTexts(ask).filter((t) => t.startsWith('Birthday'))
+    expect(offered).toHaveLength(total)
+    expect(new Set(offered).size).toBe(total)
+    for (const call of ask.mock.calls) {
+      const pairs = (JSON.parse(call[1] as string) as { candidates: unknown[] }[]).reduce((n, p) => n + p.candidates.length, 0)
+      expect(pairs).toBeLessThanOrEqual(mapping.MAX_PAIRS_PER_PROMPT)
+    }
   })
 
   it('stores the vectors and does not make them again while the text is unchanged', async () => {

@@ -114,7 +114,7 @@ function PairRows({ pair: m, busy, selected, onSelect, onReview }: {
               {m.status !== 'rejected' && (
                 <Button variant="danger-outline" size="xs" disabled={busy} onClick={() => onReview(m, 'rejected')}>
                   <XIcon size={12} weight="bold" />
-                  Not related
+                  {m.status === 'confirmed' ? 'Remove link' : 'Not related'}
                 </Button>
               )}
             </div>

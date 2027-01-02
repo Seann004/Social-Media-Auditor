@@ -145,7 +145,7 @@ async function rankFresh(): Promise<{ ranked: RankedPair[]; calibration: Calibra
   const [rows, items, usage] = await Promise.all([fetchMappingRows(), fetchGlobalItems(), fetchLibraryItemUsage()])
   const byId = new Map(items.map((i) => [i.itemId.toLowerCase(), i]))
   const calibration = calibrationOf(rows)
-  const groups = groupIndex(rows.filter((r) => r.status === 'confirmed'))
+  const groups = groupIndex(rows.filter((r) => r.status === 'confirmed'), rows.filter((r) => r.status === 'rejected'))
 
   const ranked: RankedPair[] = []
   for (const row of rows) {
@@ -389,7 +389,8 @@ export async function listGroups(): Promise<MappingGroup[]> {
   const byId = new Map(items.map((i) => [i.itemId.toLowerCase(), i]))
   const direct = new Map<string, number>()
   const memberOf = new Map<string, string>()
-  const groups = buildGroups(confirmed)
+  const rejected = rows.filter((r) => r.status === 'rejected')
+  const groups = buildGroups(confirmed, rejected)
   for (const g of groups) for (const id of g) memberOf.set(id, g[0])
   const linksOf = new Map<string, GroupLink[]>()
   const addLink = (key: string | undefined, link: GroupLink) => {
@@ -397,10 +398,12 @@ export async function listGroups(): Promise<MappingGroup[]> {
   }
   for (const r of confirmed) {
     const key = memberOf.get(r.itemIdA.toLowerCase())
+    // A link that a rejected pair keeps out of the group joins nothing.
+    if (key !== memberOf.get(r.itemIdB.toLowerCase())) continue
     if (key) direct.set(key, (direct.get(key) ?? 0) + 1)
     addLink(key, { itemIdA: r.itemIdA.toLowerCase(), itemIdB: r.itemIdB.toLowerCase(), implied: false })
   }
-  for (const d of derivedPairs(confirmed)) addLink(memberOf.get(d.itemIdA), { itemIdA: d.itemIdA, itemIdB: d.itemIdB, implied: true })
+  for (const d of derivedPairs(confirmed, undefined, rejected)) addLink(memberOf.get(d.itemIdA), { itemIdA: d.itemIdA, itemIdB: d.itemIdB, implied: true })
 
   return groups.map((g) => {
     const members = g.map((id) => byId.get(id)).filter((i): i is GlobalItem => !!i)

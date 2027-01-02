@@ -1,8 +1,8 @@
 import { callClaudeJson, type ClaudeCallDeps } from '../features/evidence/claudeCall.js'
 import { resolveMappingModel } from './mappingService.js'
 
-/** Reply cap for one matching call: 8 items with a few matches each, with room to spare. Claude's thinking gets its own room on top. */
-export const MAPPING_MAX_OUTPUT_TOKENS = 1_500
+/** Reply cap for one matching call: enough for a match on all 40 pairs of a prompt. Claude's thinking gets its own room on top. */
+export const MAPPING_MAX_OUTPUT_TOKENS = 4_000
 
 /**
  * Sends one matching prompt to Claude and returns its parsed JSON reply. The Claude library itself waits and tries

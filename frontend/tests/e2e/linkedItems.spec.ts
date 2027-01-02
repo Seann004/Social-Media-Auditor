@@ -154,9 +154,6 @@ async function installMappingStub(page: Page, pairs: Pair[]): Promise<MappingStu
       return json(route, UKCC_ITEMS.map((it, i) => guidelineItem(UKCC, it.key, it.text, i)))
     }
     if (method === 'GET' && path === '/mappings') return list(route, url)
-    if (method === 'GET' && path === '/mappings/learning') {
-      return json(route, { decided: 1, approved: 1, rejected: 0, minDecisionsToShow: 5, bands: [] })
-    }
     if (method === 'POST' && path === '/mappings/bulk') {
       stub.bulk.push(request.postDataJSON() as Json)
       return json(route, { error: 'Not expected in these cases.' }, 500)
@@ -227,7 +224,7 @@ test.describe('Linked items', () => {
     expect(core.violations).toEqual([])
   })
 
-  test('TC-32 (FR-021): an approved pair marked Not related moves to the Rejected tab', async ({ page }) => {
+  test('TC-32 (FR-021): an approved link taken away with Remove link moves to the Rejected tab', async ({ page }) => {
     const core = await installCoreStub(page, { project: 'none' })
     await letAppLoad(page)
     const stub = await installMappingStub(page, [approvedPair()])
@@ -238,7 +235,7 @@ test.describe('Linked items', () => {
     await expect(tab(page, 'Approved')).toHaveAttribute('aria-pressed', 'true')
     await expect(pairRows(page)).toContainText(PAIR_B.text)
 
-    await decisionOf(page).getByRole('button', { name: 'Not related' }).click()
+    await decisionOf(page).getByRole('button', { name: 'Remove link' }).click()
 
     await expect.poll(() => stub.reviews).toEqual([{ mappingId: PAIR_ID, body: { status: 'rejected' } }])
     expect(stub.pair(PAIR_ID)?.status).toBe('rejected')

@@ -9,7 +9,6 @@ vi.mock('../../../../../src/lib/db', async (importOriginal) => {
   return {
     ...actual,
     fetchMappingsPage: vi.fn(),
-    fetchMappingLearning: vi.fn(),
     reviewMapping: vi.fn(),
     bulkReviewMappings: vi.fn(),
     generateMappings: vi.fn(),
@@ -18,7 +17,6 @@ vi.mock('../../../../../src/lib/db', async (importOriginal) => {
 
 const m = {
   page: vi.mocked(db.fetchMappingsPage),
-  learning: vi.mocked(db.fetchMappingLearning),
   review: vi.mocked(db.reviewMapping),
   bulk: vi.mocked(db.bulkReviewMappings),
   generate: vi.mocked(db.generateMappings),
@@ -175,6 +173,23 @@ describe('LinkedItemsPanel sections', () => {
 })
 
 describe('LinkedItemsPanel tabs and filters', () => {
+  it('calls the label filter Any label, and has no section about learning', async () => {
+    serve([pair('p', 0.9)])
+    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
+    await screen.findByText('A text p')
+    expect(screen.getByRole('option', { name: 'Any label' })).toBeInTheDocument()
+    expect(screen.queryByText(/AI label/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/how the ai is learning/i)).not.toBeInTheDocument()
+  })
+
+  it('takes an approved link away with Remove link', async () => {
+    serve([pair('p1', 0.9, { status: 'confirmed' })], { counts: { suggested: 0, confirmed: 1, rejected: 0 } })
+    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove link' }))
+    expect(m.review).toHaveBeenCalledWith('p1', 'rejected', undefined)
+    expect(screen.queryByRole('button', { name: 'Not related' })).not.toBeInTheDocument()
+  })
+
   it('shows the counts of every status and asks again when a tab is chosen', async () => {
     serve([pair('p', 0.9)], { counts: { suggested: 1, confirmed: 4, rejected: 2 } })
     render(<LinkedItemsPanel guidelines={GUIDELINES} />)
@@ -184,14 +199,14 @@ describe('LinkedItemsPanel tabs and filters', () => {
     await waitFor(() => expect(lastFilters()).toEqual({ status: 'confirmed' }))
   })
 
-  it('filters by framework, by AI label and by pairs in use, and clears the filters', async () => {
+  it('filters by framework, by label and by pairs in use, and clears the filters', async () => {
     serve([pair('p', 0.9)])
     render(<LinkedItemsPanel guidelines={GUIDELINES} />)
     await screen.findByText('A text p')
 
     await userEvent.selectOptions(screen.getByLabelText('Filter by framework'), 'UKCC')
     await waitFor(() => expect(lastFilters()).toEqual({ status: 'suggested', guidelineId: 'UKCC' }))
-    await userEvent.selectOptions(screen.getByLabelText('Filter by AI label'), 'partial')
+    await userEvent.selectOptions(screen.getByLabelText('Filter by label'), 'partial')
     await waitFor(() => expect(lastFilters()).toEqual({ status: 'suggested', guidelineId: 'UKCC', relation: 'partial' }))
     await userEvent.click(screen.getByLabelText('Only pairs that are in use'))
     await waitFor(() => expect(lastFilters()).toEqual({ status: 'suggested', guidelineId: 'UKCC', relation: 'partial', inUse: true }))
@@ -519,74 +534,5 @@ describe('LinkedItemsPanel summary and notes', () => {
     await userEvent.click(screen.getByRole('button', { name: /find links/i }))
     expect(m.generate).toHaveBeenCalledWith('ONSA')
     expect(await screen.findByText(/found 3 possible links across 12 items/i)).toBeInTheDocument()
-  })
-})
-
-describe('LearningPanel', () => {
-  it('stays closed until opened, then shows how the AI has done per confidence band', async () => {
-    serve([pair('p', 0.9)])
-    m.learning.mockResolvedValue({
-      decided: 24, approved: 18, rejected: 6, minDecisionsToShow: 5,
-      bands: [{ relation: 'equivalent', fromPercent: 90, toPercent: 100, decided: 20, approved: 18, approvalRate: 0.9 }],
-    })
-    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
-    await screen.findByText('A text p')
-    expect(m.learning).not.toHaveBeenCalled()
-
-    await userEvent.click(screen.getByRole('button', { name: /how the ai is learning/i }))
-    expect(await screen.findByText('90–100%')).toBeInTheDocument()
-    expect(screen.getByText('90% (18 of 20)')).toBeInTheDocument()
-    expect(screen.getByText(/24/)).toBeInTheDocument()
-  })
-
-  it('loads the new numbers again when it is reopened', async () => {
-    serve([pair('p', 0.9)])
-    m.learning
-      .mockResolvedValueOnce({ decided: 0, approved: 0, rejected: 0, minDecisionsToShow: 5, bands: [] })
-      .mockResolvedValueOnce({ decided: 7, approved: 4, rejected: 3, minDecisionsToShow: 5, bands: [] })
-    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
-    const toggle = await screen.findByRole('button', { name: /how the ai is learning/i })
-    await userEvent.click(toggle)
-    expect(await screen.findByText(/nothing to learn from yet/i)).toBeInTheDocument()
-    await userEvent.click(toggle)
-    await userEvent.click(toggle)
-    expect(m.learning).toHaveBeenCalledTimes(2)
-    expect(await screen.findByText('7')).toBeInTheDocument()
-  })
-
-  it('loads the numbers again when a decision is made while it is open', async () => {
-    const waiting = [pair('p', 0.9)]
-    serve(waiting)
-    // After the decision the server counts one approved pair.
-    m.review.mockImplementation(async () => {
-      waiting.length = 0
-      serve(waiting, { totals: { suggested: 0, confirmed: 1, rejected: 0 } })
-    })
-    m.learning
-      .mockResolvedValueOnce({ decided: 0, approved: 0, rejected: 0, minDecisionsToShow: 5, bands: [] })
-      .mockResolvedValue({ decided: 1, approved: 1, rejected: 0, minDecisionsToShow: 5, bands: [{ relation: 'equivalent', fromPercent: 90, toPercent: 100, decided: 1, approved: 1, approvalRate: 1 }] })
-    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
-    await userEvent.click(await screen.findByRole('button', { name: /how the ai is learning/i }))
-    await screen.findByText(/nothing to learn from yet/i)
-
-    await userEvent.click(await screen.findByRole('button', { name: 'Same requirement' }))
-    expect(await screen.findByText('90–100%')).toBeInTheDocument()
-    expect(m.learning).toHaveBeenCalledTimes(2)
-  })
-
-  it('says there is nothing to learn from yet', async () => {
-    serve([pair('p', 0.9)])
-    m.learning.mockResolvedValue({ decided: 0, approved: 0, rejected: 0, minDecisionsToShow: 5, bands: [] })
-    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
-    await userEvent.click(await screen.findByRole('button', { name: /how the ai is learning/i }))
-    expect(await screen.findByText(/nothing to learn from yet/i)).toBeInTheDocument()
-  })
-
-  it('shows the error when it cannot load', async () => {
-    serve([pair('p', 0.9)])
-    m.learning.mockRejectedValue(new Error('no learning'))
-    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
-    await userEvent.click(await screen.findByRole('button', { name: /how the ai is learning/i }))
-    expect(await screen.findByText('no learning')).toBeInTheDocument()
   })
 })

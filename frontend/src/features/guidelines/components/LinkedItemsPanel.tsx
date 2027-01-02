@@ -15,7 +15,6 @@ import {
   type MappingStatus,
 } from '../../../lib/db'
 import { CONFIDENCE_SECTIONS } from './confidenceGroups'
-import LearningPanel from './LearningPanel'
 import AddLinkPanel from './AddLinkPanel'
 import GroupConfirmModal from './GroupConfirmModal'
 import { needsGroupConfirm } from './pairParts'
@@ -228,7 +227,7 @@ export default function LinkedItemsPanel({ guidelines }: Props) {
           </select>
           <Button variant="primary" size="sm" onClick={handleGenerate} disabled={!target || running}>
             <Sparkle size={13} weight="bold" />
-            {running ? 'Matching… this can take a minute' : 'Find links'}
+            {running ? 'Matching… this can take a few minutes' : 'Find links'}
           </Button>
         </div>
         {message && <p className="text-xs text-slate-600 mt-3" role="status">{message}</p>}
@@ -244,8 +243,6 @@ export default function LinkedItemsPanel({ guidelines }: Props) {
         }}
       />
       {notice && <p className="text-xs text-emerald-700 -mt-2" role="status">{notice}</p>}
-
-      <LearningPanel version={reviewed} />
 
       <div>
         <div className="flex items-center gap-1 mb-3 border-b border-slate-200">
@@ -272,9 +269,9 @@ export default function LinkedItemsPanel({ guidelines }: Props) {
               <option key={g.id} value={g.id}>{g.shortName || g.name}</option>
             ))}
           </select>
-          <label htmlFor="filter-relation" className="sr-only">Filter by AI label</label>
+          <label htmlFor="filter-relation" className="sr-only">Filter by label</label>
           <select id="filter-relation" value={relationFilter} onChange={(e) => setRelationFilter(e.target.value as '' | MappingRelation)} className={selectClass}>
-            <option value="">Any AI label</option>
+            <option value="">Any label</option>
             <option value="equivalent">Same requirement</option>
             <option value="partial">Partly overlaps</option>
           </select>

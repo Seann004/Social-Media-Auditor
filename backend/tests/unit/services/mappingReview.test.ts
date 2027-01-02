@@ -337,4 +337,16 @@ describe('groups of same-requirement items', () => {
     const links = groups[0].links.map((l) => `${[l.itemIdA, l.itemIdB].sort().join('+')}${l.implied ? ' implied' : ''}`).sort()
     expect(links).toEqual(['g1a+g2a', 'g1a+g3a implied', 'g2a+g3a'])
   })
+
+  it('keeps two items the admin rejected as a pair out of one group', async () => {
+    seed()
+    tables.Item_Mapping.push(
+      pair('c1', 'g1a', 'g2a', 'equivalent', 0.9, 'confirmed'),
+      pair('c2', 'g2a', 'g3a', 'equivalent', 0.9, 'confirmed'),
+      pair('r1', 'g1a', 'g3a', 'equivalent', 0.9, 'rejected'),
+    )
+    const groups = await review.listGroups()
+    expect(groups.some((g) => ['g1a', 'g3a'].every((id) => g.items.some((i) => i.itemId === id)))).toBe(false)
+    expect(groups.flatMap((g) => g.links).some((l) => l.implied)).toBe(false)
+  })
 })

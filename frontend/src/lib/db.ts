@@ -606,23 +606,6 @@ export interface MappingPage {
   addedByAdmin: number
 }
 
-export interface LearningBand {
-  relation: MappingRelation
-  fromPercent: number
-  toPercent: number
-  decided: number
-  approved: number
-  approvalRate: number
-}
-
-export interface MappingLearning {
-  decided: number
-  approved: number
-  rejected: number
-  minDecisionsToShow: number
-  bands: LearningBand[]
-}
-
 export type BulkReviewRequest = {
   status: MappingStatus
   relation?: MappingRelation
@@ -671,10 +654,6 @@ export async function fetchMappingsPage(filters: MappingFilters, offset: number,
   if (filters.inUse) query.set('inUse', 'true')
   if (filters.level) query.set('level', filters.level)
   return request<MappingPage>(`/mappings?${query.toString()}`)
-}
-
-export async function fetchMappingLearning(): Promise<MappingLearning> {
-  return request<MappingLearning>('/mappings/learning')
 }
 
 /** Decides several pairs at once. Returns how many were changed. */
