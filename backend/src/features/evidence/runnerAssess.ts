@@ -247,7 +247,7 @@ export async function takeCloseUps(ctx: RunCtx, round: Round, highlighter: Highl
 }
 
 /**
- * Quote check, close-ups, flags, then the rows, so that a quote row is never edited afterwards.
+ * Quote check, close-ups, flags, then the rows. Only a picture is added to a quote row afterwards (see quotePictures.ts).
  * A null highlighter takes no close-ups and opens no browser. `addition` is a sentence of SafetyAudit's own, put after the AI's reason.
  */
 export async function storeRound(ctx: RunCtx, round: Round, batch: BatchContext, highlighter: Highlighter | null, addition?: string): Promise<Suggestion[]> {

@@ -50,7 +50,7 @@ function proofsOf(judgement: Judgement, map: AppMap): Proof[] {
     .map((page) => ({ page, quotes: quotes.filter((q) => q.pageId === page.pageId).map((q) => q.text) }))
 }
 
-const stepOf = ({ screens, visited }: AuditMemory, pageId: string): AppStep | undefined => [...stepsOfWalks(screens.walks), ...visited].find((s) => s.pageId === pageId)
+export const stepOf = ({ screens, visited }: AuditMemory, pageId: string): AppStep | undefined => [...stepsOfWalks(screens.walks), ...visited].find((s) => s.pageId === pageId)
 
 const holdsAll = (view: AppView, quotes: readonly string[]): boolean => {
   const passages = appPassagesOf('', view).slice(1)
@@ -63,7 +63,7 @@ interface Seen {
 }
 
 /** The page as the account sees it now. Null when the app shows something else at its address, or what a visitor gets there. */
-async function lookAt(session: AppSession, page: MapPage): Promise<AppView | null> {
+export async function lookAt(session: AppSession, page: Pick<MapPage, 'url'>): Promise<AppView | null> {
   const { blockedReason } = await session.gotoInApp(restoreAddress(page.url))
   if (blockedReason !== null) return null
   const view = { ...(await session.read()), url: session.currentUrl() }
@@ -71,12 +71,16 @@ async function lookAt(session: AppSession, page: MapPage): Promise<AppView | nul
   return isIt ? view : null
 }
 
+/** Whether the safety rules let this account open the saved page's address. */
+export function mayOpen({ agents, source }: Pick<ProofSetup, 'agents' | 'source'>, who: AgentAccount, url: string): boolean {
+  return checkAction({ type: 'open_link', url: restoreAddress(url) }, null, { accounts: agents, currentAccount: who, appUrl: source.appUrl, loginDomains: source.loginDomains }).allowed
+}
+
 /** Whether the page still says so. `seen`: the page as it is now, when it doesn't. */
 async function reopen(setup: ProofSetup, who: AgentAccount, { page, quotes }: Proof, step: AppStep): Promise<{ state: ProofState; seen: Seen | null }> {
   const notOpened = { state: 'not_opened' as const, seen: null }
-  const { pool, source, agents } = setup
-  const address = restoreAddress(page.url)
-  if (!checkAction({ type: 'open_link', url: address }, null, { accounts: agents, currentAccount: who, appUrl: source.appUrl, loginDomains: source.loginDomains }).allowed) return notOpened
+  const { pool } = setup
+  if (!mayOpen(setup, who, page.url)) return notOpened
   const session = await pool.open(who.id)
   if (pool.stateOf(who.id).unusable !== null) return notOpened
   const first = await lookAt(session, page)

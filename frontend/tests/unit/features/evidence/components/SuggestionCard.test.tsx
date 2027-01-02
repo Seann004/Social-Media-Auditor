@@ -390,6 +390,19 @@ describe('SuggestionCard for a code repository suggestion', () => {
 })
 
 describe('SuggestionCard: thumbnails only where a picture exists', () => {
+  const NOTE = 'Picture of the page. It may not show these words.'
+
+  it('says so when the picture of an app quote is not of its words', () => {
+    renderCard({ suggestion: makeSuggestion({ source: 'app', quotes: [quote({ source: 'screen', hasHighlight: false, pageHasScreenshot: true })] }) })
+    expect(screen.getByText(NOTE)).toBeInTheDocument()
+    expect(screen.queryByText('Full page')).toBeNull()
+  })
+
+  it('says nothing under a picture that shows the words', () => {
+    renderCard({ suggestion: makeSuggestion({ source: 'app', quotes: [quote({ source: 'screen', hasHighlight: true, pageHasScreenshot: true })] }) })
+    expect(screen.queryByText(NOTE)).toBeNull()
+  })
+
   it('an app quote whose page has no screenshot and no highlight asks for no picture', async () => {
     renderCard({ suggestion: makeSuggestion({ source: 'app', quotes: [quote({ hasHighlight: false, pageHasScreenshot: false })] }) })
     expect(screen.queryByText('Full page')).toBeNull()

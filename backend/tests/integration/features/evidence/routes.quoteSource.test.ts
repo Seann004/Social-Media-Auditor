@@ -13,13 +13,14 @@ afterEach(() => vi.restoreAllMocks())
 const SCREEN = 'https://app.test/settings/privacy'
 const HELP = 'https://help.app.test/articles/teen-accounts'
 const POLICY = 'https://app.test/legal/terms-of-use'
+const POLICY_IN_APP = 'https://app.test/legal/page/privacy-policy/en'
 
 async function answered(world: World, source: RunSource, urls: string[]) {
   const run = await world.repo.createRun({ projectId: P1, startedBy: USERS.auditor.userId, scope: 'all', source, checkedItemIds: ['item-1'] })
   const quotes = []
   for (const url of urls) {
     const page = await world.repo.addPage(run.id, { url, finalUrl: null, httpStatus: 200, accessStatus: 'ok', accessDetail: null, title: 'T', text: 'words', accessibilitySnapshot: null, screenshotPath: null, contentHash: 'h' })
-    if (url === SCREEN) {
+    if (url === SCREEN || url === POLICY_IN_APP) {
       await world.appRepo.addStep({ runId: run.id, itemId: null, position: 1, accountId: null, accountLabel: 'Teen 15', action: { type: 'back' }, line: 'Step 1', outcome: 'done', refusalReason: null, pageId: page.id })
     }
     quotes.push({ passageId: null, pageId: page.id, quoteText: 'words', verified: true, highlightScreenshotPath: null })
@@ -40,6 +41,12 @@ describe('where a quote was found', () => {
     const world = makeWorld()
     await answered(world, 'app', [SCREEN, HELP, POLICY])
     expect(await sources(world)).toEqual(['screen', 'help', 'policy', null])
+  })
+
+  it('calls a policy page a policy page, also when it was opened in the app', async () => {
+    const world = makeWorld()
+    await answered(world, 'app', [POLICY_IN_APP, SCREEN])
+    expect(await sources(world)).toEqual(['policy', 'screen', null])
   })
 
   it('says nothing for an answer from public pages', async () => {

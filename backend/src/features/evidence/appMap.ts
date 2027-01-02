@@ -57,6 +57,12 @@ const POLICY_ADDRESS = /polic(?:y|ies)|terms|legal|privacy|guidelines|standards|
 /** What an official page of the platform outside the app is, by its address. */
 export const officialKind = (url: string): 'help' | 'policy' => (POLICY_ADDRESS.test(pathOf(url)) ? 'policy' : 'help')
 
+/** An address of a legal document, which an app may open in its own window. "Privacy" alone isn't one: settings are called that too. */
+const DOCUMENT_ADDRESS = /(?:^|\/)(?:legal|terms|policies|policy)(?:\/|$)|privacy-policy|terms-of-|community-guidelines/i
+
+/** What a page opened in the app shows: a screen of the app, or its rules. */
+export const openedKind = (url: string): 'screen' | 'policy' => (DOCUMENT_ADDRESS.test(pathOf(url)) ? 'policy' : 'screen')
+
 const screensOf = (memory: AuditMemory): AppStep[] => [...stepsOfWalks(memory.screens.walks), ...memory.visited].filter((s) => s.pageId !== null && memory.outdated?.has(s.pageId) !== true)
 
 const pageOf = (summary: PageSummary | undefined, pageId: string, rest: Pick<MapPage, 'kind' | 'account' | 'passages'>): MapPage => ({

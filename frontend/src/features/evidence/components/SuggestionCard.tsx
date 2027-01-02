@@ -63,7 +63,7 @@ function QuoteItem({ quote, isRepo }: { quote: QuoteView; isRepo: boolean }) {
           ) : (
             <span className="break-all text-slate-500">{label}</span>
           ))}
-        {picture && !quote.hasHighlight && <span className="text-slate-400">Full page</span>}
+        {picture && !quote.hasHighlight && <span className="text-slate-500">{quote.source ? 'Picture of the page. It may not show these words.' : 'Full page'}</span>}
       </div>
       {picture && <QuoteThumbnail quoteId={quote.id} />}
     </li>

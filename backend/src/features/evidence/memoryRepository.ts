@@ -298,6 +298,11 @@ export function createMemoryRepository(): EvidenceRepository & ScreenshotStore {
       const wanted = new Set(ids)
       return Object.fromEntries(suggestions.filter((s) => wanted.has(s.id)).map((s) => [s.id, s.runId]))
     },
+    async setQuoteHighlight(id, path) {
+      const at = suggestions.findIndex((s) => s.quotes.some((q) => q.id === id))
+      const found = suggestions[at]
+      if (found) suggestions[at] = { ...found, quotes: found.quotes.map((q) => (q.id === id ? { ...q, highlightScreenshotPath: path } : q)) }
+    },
     async getQuote(id) {
       for (const s of suggestions) {
         const quote = s.quotes.find((q) => q.id === id)

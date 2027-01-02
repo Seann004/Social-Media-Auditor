@@ -474,6 +474,10 @@ export function createSupabaseRepository(admin: SupabaseClient): EvidenceReposit
       )
       return Object.fromEntries(rows.map((r) => [r.id, r.runId]))
     },
+    async setQuoteHighlight(id, path) {
+      const { error } = await dbCall('setQuoteHighlight', () => admin.from('AI_Suggestion_Quote').update({ highlightScreenshotPath: path }).eq('id', id))
+      if (error) throw new Error(`setQuoteHighlight: ${error.message}`)
+    },
     async getQuote(id) {
       const row = unwrapById(
         'getQuote',

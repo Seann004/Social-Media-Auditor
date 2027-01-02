@@ -65,8 +65,8 @@ export async function openHighlightWorld(page: Page): Promise<IsolatedWorld> {
  * Scrolls to the quote and draws its boxes, or returns null when it cannot be shown for what it is:
  * not found, hidden, clipped, covered, or off the screen. The boxes stay drawn until the next call.
  */
-export async function locateQuote(world: IsolatedWorld, quote: string): Promise<Placement | null> {
-  return placementSchema.parse(await world.evaluate(`globalThis.__evidenceHighlighter.show(${JSON.stringify(quote)})`))
+export async function locateQuote(world: IsolatedWorld, quote: string, isWide = false): Promise<Placement | null> {
+  return placementSchema.parse(await world.evaluate(`globalThis.__evidenceHighlighter.show(${JSON.stringify(quote)}, ${isWide})`))
 }
 
 /** True when nothing moved since the placement, so that a picture taken meanwhile is of what was placed. */
@@ -86,9 +86,9 @@ async function photograph(world: IsolatedWorld, placement: Placement, step: Step
 }
 
 /** Null when the quote is left out. A picture taken while the page moved is discarded and taken again. */
-async function shootQuote(world: IsolatedWorld, quote: string, pageUrl: string, step: Step, timeoutMs: number): Promise<Buffer | null> {
+async function shootQuote(world: IsolatedWorld, quote: string, pageUrl: string, step: Step, timeoutMs: number, isWide = false): Promise<Buffer | null> {
   for (let attempt = 0; attempt <= HIGHLIGHT_SHOT_RETRIES; attempt += 1) {
-    const placement = await step(locateQuote(world, quote), 'Placing the highlight', timeoutMs)
+    const placement = await step(locateQuote(world, quote, isWide), 'Placing the highlight', timeoutMs)
     if (placement === null) return null
     const image = await photograph(world, placement, step, timeoutMs)
     if (await step(isStillPlaced(world), 'Checking the highlight', timeoutMs)) return image
@@ -99,14 +99,14 @@ async function shootQuote(world: IsolatedWorld, quote: string, pageUrl: string, 
 
 /**
  * A close-up of one quote on a page that is already open, with its world from the last read, for
- * app evidence. Null when the quote is left out. Each step is bounded by timeoutMs. The box is
+ * app evidence, as wide as the window. Null when the quote is left out. Each step is bounded by timeoutMs. The box is
  * cleared afterwards, so that it shows in no later picture. Callers run it inside `withMasks`,
  * so that password and secret fields are black before the shot.
  */
 export async function photographQuote(world: IsolatedWorld, quote: string, pageUrl: string, timeoutMs: number): Promise<Buffer | null> {
   const step: Step = (work, what, limitMs) => withinTimeout(work, limitMs, what)
   try {
-    return await shootQuote(world, quote, pageUrl, step, timeoutMs)
+    return await shootQuote(world, quote, pageUrl, step, timeoutMs, true)
   } finally {
     await step(world.evaluate('globalThis.__evidenceHighlighter.clear()'), 'Clearing the highlight', timeoutMs).catch(() => undefined)
   }

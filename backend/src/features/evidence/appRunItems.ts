@@ -20,6 +20,7 @@ import { APP_JUDGE_TOKENS, APP_MAX_HELP_PAGES, APP_SEEN_SCREENS_LINES } from './
 import { judgeOrStop, type Progress } from './itemRun.js'
 import { answerFromMap } from './mapAnswer.js'
 import { judgeReserveOf } from './mapCost.js'
+import { pictureQuotes } from './quotePictures.js'
 import { answerWithLiveProof, confirmWithLiveProof, unopenedNote } from './proofCheck.js'
 import type { StopReason } from './runnerFinish.js'
 import { endIfRunGone, isGroqLimit, logRunProblem, RunGoneError, updateRun, type RunCtx } from './runnerShared.js'
@@ -329,5 +330,6 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
   // After an AI limit no second call can succeed.
   if (stop !== 'limit') entries = await judgeOpenAgain(ctx, setup, entries, carried.memory)
   await updateRun(ctx, { tokensUsed: meter.used() })
+  await pictureQuotes(ctx, setup, entries.flatMap((e) => e.stored ?? []), carried.memory)
   return { done, stop, created: entries.flatMap((e) => e.stored ?? []) }
 }

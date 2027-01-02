@@ -362,11 +362,11 @@ export const HIGHLIGHT_SOURCE = String.raw`(() => {
     for (const { box } of overlays) dom.setProperty(dom.style(box), 'pointer-events', 'none', 'important')
   }
 
-  const placement = (parts) => {
+  const placement = (parts, isWide) => {
     const b = boundsOf(parts)
-    const x0 = Math.max(0, Math.floor(b.left - PADDING))
+    const x0 = isWide ? 0 : Math.max(0, Math.floor(b.left - PADDING))
     const y0 = Math.max(0, Math.floor(b.top - PADDING))
-    const x1 = Math.min(innerWidth, Math.ceil(b.right + PADDING))
+    const x1 = isWide ? innerWidth : Math.min(innerWidth, Math.ceil(b.right + PADDING))
     const y1 = Math.min(innerHeight, Math.ceil(b.bottom + PADDING))
     if (x1 <= x0 || y1 <= y0) return null
     return {
@@ -378,7 +378,7 @@ export const HIGHLIGHT_SOURCE = String.raw`(() => {
 
   let current = null
 
-  const tryPlace = (segments, position) => {
+  const tryPlace = (segments, position, isWide) => {
     scrollToPosition(segments, position)
     const rects = rectsOf(segments)
     if (rects.length === 0 || !isEntirelyInView(rects[0])) return null
@@ -388,20 +388,21 @@ export const HIGHLIGHT_SOURCE = String.raw`(() => {
     parts.forEach(draw)
     if (!overlaysAreOnTop()) return null
     settleOverlays()
-    const made = placement(parts)
+    const made = placement(parts, isWide)
     if (made) current = { segments, parts, made }
     return made
   }
 
   // The area to photograph, with its boxes, or null when the quote cannot be shown for what it is.
-  const show = (quote) => {
+  // isWide: as wide as the window, because what a setting is set to stands at the far side of its words.
+  const show = (quote, isWide = false) => {
     clear()
     current = null
     for (const span of findAll(quote)) {
       const segments = segmentsOf(span)
       if (segments.size === 0) continue
       for (const position of SCREEN_POSITIONS) {
-        const made = tryPlace(segments, position)
+        const made = tryPlace(segments, position, isWide)
         if (made) return made
         clear()
       }

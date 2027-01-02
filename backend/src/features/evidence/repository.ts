@@ -155,6 +155,8 @@ export interface EvidenceRepository {
   /** The run of each suggestion, in one batched read; unknown ids are left out. */
   getSuggestionRunIds(ids: string[]): Promise<Record<string, string>>
   getQuote(id: string): Promise<SuggestionQuote | null>
+  /** Keeps the picture that shows the quote's words. Nothing else about a stored quote ever changes. */
+  setQuoteHighlight(id: string, path: string): Promise<void>
 
   addDecision(input: NewDecision): Promise<Decision>
   /** Every decision for the project, oldest first. */

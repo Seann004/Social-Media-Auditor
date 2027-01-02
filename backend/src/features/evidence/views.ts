@@ -1,5 +1,5 @@
 import { auditStateOf } from './appAuditPlan.js'
-import { officialKind, type MapPageKind } from './appMap.js'
+import { officialKind, openedKind, type MapPageKind } from './appMap.js'
 import type { EvidenceRepository } from './repository.js'
 import { latestDecisionPerItem } from './decisions.js'
 import type { RepoSuggestionInfo } from './repoSuggestionInfo.js'
@@ -109,7 +109,8 @@ export function toSuggestionView(suggestion: Suggestion, pages: Map<string, Page
   const { quotes, passageIdsSent: _sent, originSuggestionId: _origin, ...rest } = suggestion
   const sourceOf = (page: PageSummary | undefined): MapPageKind | null => {
     if (page === undefined || screens === null || suggestion.source !== 'app') return null
-    return screens.has(page.id) ? 'screen' : officialKind(page.finalUrl ?? page.url)
+    const url = page.finalUrl ?? page.url
+    return screens.has(page.id) ? openedKind(url) : officialKind(url)
   }
   return {
     ...rest,

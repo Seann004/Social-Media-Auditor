@@ -55,7 +55,7 @@ describe('a run of picked items', () => {
     expect(lookedFor()).toEqual(['i3'])
     const [first, second] = await kit.suggestions(run.id)
     expect(first).toMatchObject({ itemId: 'i1', suggestedResult: 'yes', source: 'app' })
-    expect(first?.quotes).toEqual([expect.objectContaining({ quoteText: FILTERS, verified: true })])
+    expect(first?.quotes).toEqual([expect.objectContaining({ quoteText: FILTERS, verified: true, highlightScreenshotPath: expect.any(String) })])
     expect(second).toMatchObject({ itemId: 'i3', suggestedResult: null })
   })
 
