@@ -6,6 +6,7 @@ import { helpOf, withVisit, type AuditMemory } from './appAuditItem.js'
 import { looksLikeVisitorsPage } from './appConnection.js'
 import { stepsOfWalks } from './appLibrary.js'
 import { nextPosition } from './appCollect.js'
+import { wayPast } from './coveringPage.js'
 import type { Judgement } from './appJudge.js'
 import { appMapOf, type AppMap, type MapPage } from './appMap.js'
 import type { CheckSetup } from './appRunSetup.js'
@@ -62,18 +63,29 @@ interface Seen {
   screenshot: Buffer | null
 }
 
+const safetyOf = ({ agents, source }: Pick<ProofSetup, 'agents' | 'source'>, who: AgentAccount) => ({ accounts: agents, currentAccount: who, appUrl: source.appUrl, loginDomains: source.loginDomains })
+
+/** The open page. A page that only covers the app for a moment is passed first, when the safety rules allow its button. */
+async function readPast(setup: Pick<ProofSetup, 'agents' | 'source'>, who: AgentAccount, session: AppSession): Promise<AppView> {
+  const view = await session.read()
+  const ref = detectBlock(view) === null ? wayPast(view) : null
+  if (ref === null || !checkAction({ type: 'click', ref }, view, safetyOf(setup, who)).allowed) return view
+  await session.execute({ type: 'click', ref })
+  return session.read()
+}
+
 /** The page as the account sees it now. Null when the app shows something else at its address, or what a visitor gets there. */
-export async function lookAt(session: AppSession, page: Pick<MapPage, 'url'>): Promise<AppView | null> {
+export async function lookAt(setup: Pick<ProofSetup, 'agents' | 'source'>, who: AgentAccount, session: AppSession, page: Pick<MapPage, 'url'>): Promise<AppView | null> {
   const { blockedReason } = await session.gotoInApp(restoreAddress(page.url))
   if (blockedReason !== null) return null
-  const view = { ...(await session.read()), url: session.currentUrl() }
+  const view = { ...(await readPast(setup, who, session)), url: session.currentUrl() }
   const isIt = pathOf(view.url) === pathOf(page.url) && detectBlock(view) === null && !looksLikeVisitorsPage(view)
   return isIt ? view : null
 }
 
 /** Whether the safety rules let this account open the saved page's address. */
-export function mayOpen({ agents, source }: Pick<ProofSetup, 'agents' | 'source'>, who: AgentAccount, url: string): boolean {
-  return checkAction({ type: 'open_link', url: restoreAddress(url) }, null, { accounts: agents, currentAccount: who, appUrl: source.appUrl, loginDomains: source.loginDomains }).allowed
+export function mayOpen(setup: Pick<ProofSetup, 'agents' | 'source'>, who: AgentAccount, url: string): boolean {
+  return checkAction({ type: 'open_link', url: restoreAddress(url) }, null, safetyOf(setup, who)).allowed
 }
 
 /** Whether the page still says so. `seen`: the page as it is now, when it doesn't. */
@@ -83,13 +95,13 @@ async function reopen(setup: ProofSetup, who: AgentAccount, { page, quotes }: Pr
   if (!mayOpen(setup, who, page.url)) return notOpened
   const session = await pool.open(who.id)
   if (pool.stateOf(who.id).unusable !== null) return notOpened
-  const first = await lookAt(session, page)
+  const first = await lookAt(setup, who, session, page)
   if (first === null) return notOpened
   if (holdsAll(first, quotes)) return { state: 'there', seen: null }
   // What a click showed (a tab, a pop-up) isn't there at the address alone: that says nothing.
   if (step.action.type !== 'open_link') return notOpened
   // A page may have been read before all of it was drawn.
-  const second = await lookAt(session, page)
+  const second = await lookAt(setup, who, session, page)
   if (second === null) return notOpened
   return holdsAll(second, quotes) ? { state: 'there', seen: null } : { state: 'gone', seen: { view: second, screenshot: await session.screenshot() } }
 }

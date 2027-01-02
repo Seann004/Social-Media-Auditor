@@ -85,6 +85,29 @@ describe('runCheck: the settings tour at the start of a run', () => {
     }
   })
 
+  it('goes past a page that covers the app, as one does in the evening, and tours the settings behind it', async () => {
+    const open = kit.pool.open.bind(kit.pool)
+    vi.spyOn(kit.pool, 'open').mockImplementation(async (id) => {
+      const session = await open(id)
+      await session.page.addInitScript(() => {
+        addEventListener('DOMContentLoaded', () => {
+          if (location.pathname !== '/home' || sessionStorage.getItem('rested') !== null) return
+          const cover = document.createElement('div')
+          cover.setAttribute('role', 'dialog')
+          cover.setAttribute('aria-modal', 'true')
+          cover.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;color:#fff'
+          cover.innerHTML = '<h2>Sleep hours</h2><button type="button">Return for now</button>'
+          cover.querySelector('button')?.addEventListener('click', () => (sessionStorage.setItem('rested', '1'), cover.remove()))
+          document.body.append(cover)
+        })
+      })
+      return session
+    })
+    const { outcome } = await kit.check([FINISH, FINISH, FINISH], { tour: true }, TOUR)
+    expect(linesOf(outcome.steps)).toMatch(/clicked button "Return for now"/)
+    expect(sweepsOf(outcome.steps)).toHaveLength(2)
+  })
+
   it('names "Log out" and "Delete account" as skipped and never opens them', async () => {
     const { outcome } = await kit.check([FINISH, FINISH, FINISH], { tour: true }, TOUR)
     const all = linesOf(outcome.steps)

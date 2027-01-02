@@ -183,6 +183,27 @@ const notHigh = (confidence: AssessedItem['confidence']): AssessedItem['confiden
 
 const MIN_TELLING_CHARS = 30
 
+/**
+ * The quotes, each with a page that holds its words. Of many pages that look alike, the AI may quote one and name another. Words
+ * that another account's screen shows are left: that account may have other settings.
+ */
+function onPagesThatSaySo(quotes: AssessedItem['quotes'], map: AppMap, sent: readonly Passage[]): AssessedItem['quotes'] {
+  const pageOf = new Map(map.pages.map((p) => [p.pageId, p]))
+  const passageOf = new Map(sent.map((p) => [p.id, p]))
+  return quotes.map((quote) => {
+    if (quote.text.trim().length < MIN_TELLING_CHARS) return quote
+    const named = passageOf.get(quote.passageId ?? '')
+    const holding = sent.filter((p) => pageOf.has(p.pageId) && isQuoteVerified(quote.text, p.text))
+    if (named !== undefined && holding.some((p) => p.pageId === named.pageId)) return quote
+    const accountOf = (p: Passage): string | null => pageOf.get(p.pageId)?.account ?? null
+    const from = pageOf.get(named?.pageId ?? '')
+    const fitting = from?.kind === 'screen' ? holding.filter((p) => accountOf(p) === from.account) : holding
+    if (new Set(fitting.map(accountOf)).size !== 1) return quote
+    const best = fitting.find((p) => pageOf.get(p.pageId)?.otherVisit !== true && pageOf.get(p.pageId)?.lookedOnly !== true) ?? fitting[0]
+    return best === undefined ? quote : { ...quote, passageId: best.id }
+  })
+}
+
 /** The quotes, each moved from a page of an earlier visit to the newest saved screen of that account that says the same, if one does. */
 function onNewestPages(quotes: AssessedItem['quotes'], map: AppMap, sent: readonly Passage[]): AssessedItem['quotes'] {
   const pageOf = new Map(map.pages.map((p) => [p.pageId, p]))
@@ -323,7 +344,8 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     takesCloseUp: (p) => p.position !== STEP_LINE_POSITION,
     defaultItem: (itemId) => itemId === item.id && isAboutDefault(`${item.name ?? ''} ${item.text}`),
   }
-  const quotes = onNewestPages(answer.reply.quotes.map((q) => ({ passageId: book.passageOf.get(q.passageId)?.id ?? null, text: q.text })), map, selected)
+  const named = answer.reply.quotes.map((q) => ({ passageId: book.passageOf.get(q.passageId)?.id ?? null, text: q.text }))
+  const quotes = onNewestPages(onPagesThatSaySo(named, map, selected), map, selected)
   const found = findingOf(input, book, answer, quotes, asked, state)
   const results = await confirmClaims(ctx, item, [assessedOf(input, answer.reply, quotes, found)], meter, accountsOf(input), { rests: found.rests, ...(found.jpegs.length === 0 ? {} : { pictures: found.jpegs }) })
 

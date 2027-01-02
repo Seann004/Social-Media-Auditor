@@ -92,7 +92,7 @@ async function pictureScreen(ctx: RunCtx, setup: ProofSetup, who: AgentAccount, 
   for (let look = 0; look < 2 && missed.length > 0 && !ctx.signal.aborted; look += 1) {
     if (setup.pool.stateOf(who.id).unusable !== null) return taken
     if (!(await hasRoomForPicture())) return leaveOut(url, 'The server has too little memory to spare.', taken)
-    const view = await lookAt(session, { url })
+    const view = await lookAt(setup, who, session, { url })
     if (view === null) return leaveOut(url, 'The app showed something else at this address.', taken)
     const left: typeof missed = []
     for (const [text, same] of missed) {
@@ -102,7 +102,7 @@ async function pictureScreen(ctx: RunCtx, setup: ProofSetup, who: AgentAccount, 
     }
     missed = left
   }
-  return taken
+  return missed.length === 0 ? taken : leaveOut(url, `The words of ${missed.length} were not in sight.`, taken)
 }
 
 /** A public page, as anyone sees it, under the same rules as when it was read. It may not be drawn in time at first, so it is opened twice. */

@@ -333,6 +333,8 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
   // After an AI limit no second call can succeed.
   if (stop !== 'limit') entries = await judgeOpenAgain(ctx, setup, entries, carried.memory)
   await updateRun(ctx, { tokensUsed: meter.used() })
+  // What covered the app at first, or the version of a page it showed then, may be gone by now.
+  if (stop !== 'app_time_limit') for (const { stored } of entries) pictures = await pictureScreens(ctx, setup, stored, carried.memory, pictures)
   await pictureTheRest(ctx, setup, entries.flatMap((e) => e.stored ?? []), carried.memory, pictures)
   return { done, stop, created: entries.flatMap((e) => e.stored ?? []) }
 }

@@ -11,6 +11,14 @@ import { TEST_TIMEOUT_MS } from '../../../fixtures/pages.js'
 import { questionOf } from '../../../fixtures/mapAi.js'
 import { finishedSaving, saveHelpPage, savePages } from '../../../fixtures/savedScreens.js'
 
+/** How many more times the app's pictures can't be taken, as while a page covers the app. */
+const missed = vi.hoisted(() => ({ left: 0 }))
+vi.mock('../../../../src/features/evidence/quotePictures.js', async (original) => {
+  const real = await original<typeof import('../../../../src/features/evidence/quotePictures.js')>()
+  const pictureScreens: typeof real.pictureScreens = async (...args) => (missed.left > 0 ? ((missed.left -= 1), args[4]) : real.pictureScreens(...args))
+  return { ...real, pictureScreens }
+})
+
 /** A run of picked items answers from the pages an earlier run saved, and looks in the practice app only for what these leave open. */
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS * 3 })
 
@@ -57,6 +65,14 @@ describe('a run of picked items', () => {
     expect(first).toMatchObject({ itemId: 'i1', suggestedResult: 'yes', source: 'app' })
     expect(first?.quotes).toEqual([expect.objectContaining({ quoteText: FILTERS, verified: true, highlightScreenshotPath: expect.any(String) })])
     expect(second).toMatchObject({ itemId: 'i3', suggestedResult: null })
+  })
+
+  it('tries the pictures it could not take at first once more, after the app was used', async () => {
+    missed.left = 1
+    kit.judge.current = replying((input) => answerOf(input, input.items[0]?.id === 'i1' ? FILTERS : NOTHING))
+    const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
+    expect(missed.left).toBe(0)
+    expect((await kit.suggestions(run.id))[0]?.quotes[0]?.highlightScreenshotPath).toEqual(expect.any(String))
   })
 
   it('leaves its answers as suggestions', async () => {

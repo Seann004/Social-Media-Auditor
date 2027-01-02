@@ -53,6 +53,16 @@ describe('an item answered from every saved page', () => {
     expect((await judgement.store())?.quotes).toEqual([expect.objectContaining({ quoteText: PRIVATE_TEXT, verified: true })])
   })
 
+  it('keeps a quote whose words stand on another page than the one the AI named', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY, { at: '/settings/ads', title: 'Ads', texts: ['Ads are chosen by what you watch here.'] }])
+    const wrongPage = (q: MapQuestion): MapReply => replying({ quotes: quoteOf(q, 'Ads are chosen by what you watch here.').map((found) => ({ ...found, text: PRIVATE_TEXT })) })
+    const judgement = await answer(mapAi(wrongPage))
+    const [privacy] = (await judgement.store())?.quotes ?? []
+    expect(judgement).toMatchObject({ result: 'yes', verifiedAnswer: true })
+    expect(privacy).toMatchObject({ quoteText: PRIVATE_TEXT, verified: true })
+    expect((await kit.repo.getPage(privacy?.pageId as string))?.url).toContain('/settings/privacy')
+  })
+
   it('is only partly a yes when the AI says yes but a part of the question is missing, and names that part', async () => {
     await savePages(kit, saving.id, TEEN, [PRIVACY])
     const parts = [{ part: 'the account is private', shown: 'yes' }, { part: 'a tool to correct data', shown: 'missing' }, { part: 'a reminder', shown: 'in_part' }]

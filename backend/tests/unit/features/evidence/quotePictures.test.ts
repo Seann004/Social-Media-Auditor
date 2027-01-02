@@ -73,6 +73,43 @@ describe('the pictures of an answer', () => {
     expect(paths.every((p) => p !== null)).toBe(true)
   })
 
+  /** As an app does in the evening: a page over everything, until its one button is pressed in this session. */
+  function coverTheApp(button: string): void {
+    const open = pool.open.bind(pool)
+    vi.spyOn(pool, 'open').mockImplementation(async (id) => {
+      const session = await open(id)
+      const gotoInApp: typeof session.gotoInApp = async (url) => {
+        const went = await session.gotoInApp(url)
+        await session.page.evaluate((name) => {
+          if (sessionStorage.getItem('rested') !== null) return
+          const cover = document.createElement('div')
+          cover.setAttribute('role', 'dialog')
+          cover.setAttribute('aria-modal', 'true')
+          cover.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;color:#fff'
+          cover.innerHTML = `<h2>Sleep hours</h2><p>Unwind for a good night.</p><button type="button">${name}</button>`
+          cover.querySelector('button')?.addEventListener('click', () => (sessionStorage.setItem('rested', '1'), cover.remove()))
+          document.body.append(cover)
+        }, button)
+        return went
+      }
+      return { ...session, gotoInApp }
+    })
+  }
+
+  it('goes past a page that covers the app and only asks to take a break', async () => {
+    const pageId = await screen('/filters', WORDS)
+    highlights.mockResolvedValue(new Map())
+    coverTheApp('Return for now')
+    expect(await picture(await stored([{ pageId, text: WORDS }]))).toEqual([expect.any(String)])
+  })
+
+  it('never agrees to anything to get past a page', async () => {
+    const pageId = await screen('/filters', WORDS)
+    highlights.mockResolvedValue(new Map())
+    coverTheApp('OK')
+    expect(await picture(await stored([{ pageId, text: WORDS }]))).toEqual([null])
+  })
+
   it('shows a switch by its name', async () => {
     const [path] = await picture(await stored([{ pageId: await screen('/settings/notifications', 'x'), text: 'e4 switch "Notifications" [on]' }]))
     expect(path).not.toBeNull()

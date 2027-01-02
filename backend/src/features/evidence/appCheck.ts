@@ -37,6 +37,7 @@ import {
   type StepContext,
   type StepInput,
 } from './appSteps.js'
+import { wayPast } from './coveringPage.js'
 import type { AgentAccount, AppAction, AppChange, AppElement, AppSource, AppStep, AppView, StoppedBy } from './appTypes.js'
 import type { AssessItem } from './assess.js'
 import { APP_MAX_AUTO_OPEN_STEPS, APP_MAX_HELP_SEARCHES, APP_MAX_SIGN_IN_STEPS, APP_TOUR_MAX_SECTIONS, APP_MAX_TOKENS_PER_RUN, APP_STALLED_STEPS_BEFORE_STOP, LOOK_MAX_READ_ON, APP_UNREADABLE_REPLIES_BEFORE_STOP, SECOND_LOOK_MS } from './config.js'
@@ -1154,6 +1155,10 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     if (pool.stateOf(who.id).unusable !== null) return
     if (view !== null) noteSettingsLinks(view)
     if (await tourBlocked()) return
+    // A page over the whole app, such as an evening reminder, hides the way to the settings.
+    const past = view === null ? null : wayPast(view)
+    if (past !== null) await act({ type: 'click', ref: past })
+    if (past !== null && view !== null) noteSettingsLinks(view)
     // The page in view first, then the app's start page; on each, a "More" menu is opened if no settings link shows.
     if (!hasUntriedSections() && (await openMenusForSettings())) return
     if (!hasUntriedSections()) {
