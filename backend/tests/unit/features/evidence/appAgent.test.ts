@@ -395,6 +395,13 @@ describe('buildStepPrompt: the run memory', () => {
     expect(system).toContain('A finish that comes too early is refused once.')
   })
 
+  it('tells the explorer to look in the app itself for what only the platform states', () => {
+    const { system } = buildStepPrompt(promptWith({ seenAreJudged: true, isClaimed: true }))
+    expect(system).toContain('only its own claim')
+    expect(system).toContain("don't use search_help")
+    expect(buildStepPrompt(promptWith({ seenAreJudged: true })).system).not.toContain('only its own claim')
+  })
+
   it.each([undefined, true])('stays within its budget with a long page and many seen screens (seenAreJudged: %s)', (seenAreJudged) => {
     const lines = Array.from({ length: 30 }, (_, i) => `Teen 15 | ${'Screen '.repeat(20)}${i} | http://app.test/s${i}`)
     const { system, user } = buildStepPrompt(promptWith({ text: 'Long page text. '.repeat(1_000), elementCount: 120, seenScreens: lines, seenAreJudged }))

@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { auditRun } from './auditStub'
 import { APP_URL, CANNOT_TELL, type StubAccount } from './appSetupStub'
 import { PASSWORD, addAccount, barOf, closePanel, connect, expectAllReadable, isUncovered, panelOf } from './evidenceDrawer'
-import { AUDITOR, HEAD, answeredCount, ITEMS, PROJECT_ID, installStub, quote, seedSession, switchSession, type SortedChecklist, type Stub, type StubOptions, type TestUser } from './stubApi'
+import { AUDITOR, HEAD, answeredCount, ITEMS, PROJECT_ID, installStub, openItem, quote, seedSession, switchSession, type SortedChecklist, type Stub, type StubOptions, type TestUser } from './stubApi'
 
 const SHOTS = process.env.E2E_SHOTS ?? ''
 
@@ -64,10 +64,10 @@ test.describe('AI evidence from inside the app', () => {
     await expect(panel.getByText('2 suggestions · 0 flagged')).toBeVisible()
     await expect(panel.getByText('Left changed')).toBeVisible()
     await closePanel(panel)
-    await expect(barOf(page).getByText('Last run: 2 suggestions · 0 flagged')).toBeVisible()
+    await openItem(page, ITEMS[0].text)
 
     // Suggestions alone change nothing.
-    await expect(answeredCount(page)).toHaveText('0/3')
+    await expect(answeredCount(page)).toHaveText('0 of 3 answered')
     await expect(row(page, 0).getByRole('region', { name: 'AI suggestion' })).toContainText('No')
     expect(stub.decisions).toHaveLength(0)
 
@@ -94,8 +94,8 @@ test.describe('AI evidence from inside the app', () => {
 
     // Only a decision moves the answer and the score.
     await row(page, 0).getByRole('button', { name: 'No', exact: true }).click()
-    await expect(row(page, 0).getByText('Accepted', { exact: true })).toBeVisible()
-    await expect(answeredCount(page)).toHaveText('1/3')
+    await expect(row(page, 0).getByText('Matches your answer')).toBeVisible()
+    await expect(answeredCount(page)).toHaveText('1 of 3 answered')
     expect(stub.decisions).toHaveLength(1)
     expect(stub.violations).toEqual([])
   })
@@ -130,8 +130,9 @@ test.describe('AI evidence from inside the app', () => {
     await panel.getByLabel('Public pages').check()
     await expect(panel.getByRole('button', { name: 'Run assessment' })).toBeVisible()
     await closePanel(panel)
-    await row(page, 0).getByRole('button', { name: 'Yes' }).click()
-    await expect(answeredCount(page)).toHaveText('1/3')
+    await openItem(page, ITEMS[0].text)
+    await row(page, 0).getByRole('button', { name: 'Yes', exact: true }).click()
+    await expect(answeredCount(page)).toHaveText('1 of 3 answered')
     expect(stub.savedAnswers).toHaveLength(1)
     expect(stub.violations).toEqual([])
   })
@@ -202,7 +203,7 @@ for (const [device, width] of [['phone', 375], ['tablet', 768]] as const) {
       expect(stub.auditsStarted).toEqual(['all'])
       const progress = panel.getByRole('region', { name: 'Audit of the whole checklist' })
       await expect(progress.getByText('48 of 122 done · 31 answered · 17 need a closer look')).toBeVisible()
-      await expect(barOf(page).getByText('Auditing the checklist · 48 of 122 done')).toBeVisible()
+      await expect(barOf(page).getByRole('button', { name: 'Open AI evidence' })).toHaveAccessibleDescription('Auditing the checklist · 48 of 122 done')
       await expectAllReadable(page, panel)
       await snap(page, `audit-running-${width}`)
       await closePanel(panel)
@@ -392,25 +393,32 @@ for (const [device, width] of [['computer', 1280], ['tablet', 768], ['phone', 37
     await expect(box('i1')).toBeChecked()
     await closePanel(panel)
 
-    const cards = page.getByRole('region', { name: 'AI suggestion' })
+    const card = page.getByRole('region', { name: 'AI suggestion' })
     const isEveryAnswerThere = async (): Promise<void> => {
-      await expect(cards).toHaveCount(5)
-      await expect(cards.nth(0)).toContainText('Yes')
-      await expect(cards.nth(0).getByText('App screen')).toBeVisible()
-      await expect(cards.nth(0).getByText('Help page')).toBeVisible()
-      await expect(cards.nth(1)).toContainText('No')
-      await expect(cards.nth(2)).toContainText('N/A')
-      await expect(cards.nth(3).getByText("Couldn't check")).toBeVisible()
-      await expect(cards.nth(3)).toContainText('Location settings: the page could not be opened.')
-      await expect(cards.nth(4).getByText('Policy page')).toBeVisible()
-      await expect(cards.nth(4).getByText('Stated by the platform')).toBeVisible()
-      await expect(page.getByText('Stated by the platform')).toHaveCount(1)
+      const open = (index: number) => openItem(page, SORTED.items[index].text)
+      await open(0)
+      await expect(card).toContainText('Yes')
+      await expect(card.getByText('App screen')).toBeVisible()
+      await expect(card.getByText('Help page')).toBeVisible()
+      await expect(page.getByText('Stated by the platform')).toHaveCount(0)
+      await open(1)
+      await expect(card).toContainText('No')
+      await open(2)
+      await expect(card).toContainText('N/A')
+      await open(3)
+      await expect(card.getByText("Couldn't check")).toBeVisible()
+      await expect(card).toContainText('Location settings: the page could not be opened.')
+      await open(4)
+      await expect(card.getByText('Policy page')).toBeVisible()
+      await expect(card.getByText('Stated by the platform')).toBeVisible()
     }
     await isEveryAnswerThere()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
     for (const [i, name] of ['yes', 'no', 'not-applicable', 'could-not-check', 'platform'].entries()) {
-      await cards.nth(i).scrollIntoViewIfNeeded()
-      await snap(cards.nth(i), `answer-${name}-${width}`)
+      if (!SHOTS) break
+      await openItem(page, SORTED.items[i].text)
+      await card.scrollIntoViewIfNeeded()
+      await snap(card, `answer-${name}-${width}`)
     }
     await page.reload()
     await isEveryAnswerThere()

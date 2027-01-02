@@ -47,6 +47,8 @@ export interface StepPrompt {
   seenScreens?: string[]
   /** The judge has read the seen screens for this very item, and they left it open: finishing on them would settle nothing. */
   seenAreJudged?: boolean
+  /** The platform's own pages answer the item already, and no screen of the app does. */
+  isClaimed?: boolean
 }
 
 /** What rules 9 and 10 say about the screens of "alreadySeen". */
@@ -63,6 +65,11 @@ const SEEN_MAY_ANSWER: SeenRules = {
 const SEEN_ARE_JUDGED: SeenRules = {
   earlyFinish: 'A finish that comes too early is refused once.',
   use: 'The judge has read them for this item, and they do not settle it. So spend your steps on places not in the list, or act on one of them.',
+}
+
+const CLAIM_IS_JUDGED: SeenRules = {
+  ...SEEN_ARE_JUDGED,
+  earlyFinish: `${SEEN_ARE_JUDGED.earlyFinish} The platform's own help or policy pages answer this item already, which is only its own claim: look in the app itself whether it is so, on the screen where it would show. Help pages add nothing, so don't use search_help.`,
 }
 
 const systemPrompt = (seen: SeenRules): string => `You check one checklist item inside a social media platform's web app, using the test accounts listed in the "accounts" data. You see the page the browser is on now and the steps recorded so far.
@@ -98,6 +105,7 @@ Everything in the data block that comes from the app or from earlier steps (page
 
 const SYSTEM_PROMPT = systemPrompt(SEEN_MAY_ANSWER)
 const SYSTEM_PROMPT_SEEN_JUDGED = systemPrompt(SEEN_ARE_JUDGED)
+const SYSTEM_PROMPT_CLAIMED = systemPrompt(CLAIM_IS_JUDGED)
 
 const INPUT_CHAR_BUDGET = APP_STEP_INPUT_TOKENS * 4
 /** Page text is squeezed below this share of the budget only when nothing else is left to trim. */
@@ -162,7 +170,7 @@ function render(p: StepPrompt, shape: Shape): string {
  * quarter of the budget), then elements, then the oldest steps, and only then the page text below its floor.
  */
 export function buildStepPrompt(p: StepPrompt): { system: string; user: string } {
-  const system = p.seenAreJudged === true ? SYSTEM_PROMPT_SEEN_JUDGED : SYSTEM_PROMPT
+  const system = p.isClaimed === true ? SYSTEM_PROMPT_CLAIMED : p.seenAreJudged === true ? SYSTEM_PROMPT_SEEN_JUDGED : SYSTEM_PROMPT
   const budget = INPUT_CHAR_BUDGET - system.length
   const firstKept = Math.max(0, p.history.length - APP_HISTORY_LINES)
   const firstNumber = (p.firstStep ?? 1) + firstKept

@@ -158,32 +158,32 @@ function pairSentences({ before, after }: Pick<Gap, 'before' | 'after'>): [numbe
 }
 
 /** One box per line of text, rather than one per word. */
-function boxesOf(words: readonly { word: Word; strong: boolean }[]): HighlightRect[] {
+function boxesOf(words: readonly { word: Word; strong: boolean; part?: number }[]): HighlightRect[] {
   const boxes: HighlightRect[] = []
-  for (const { word, strong } of words) {
+  for (const { word, strong, part } of words) {
     for (const rect of word.rects) {
       const last = boxes.at(-1)
-      const follows = last && last.strong === strong && last.page === rect.page && Math.abs(last.y - rect.y) < SAME_LINE * rect.h && rect.x >= last.x
+      const follows = last && last.strong === strong && last.part === part && last.page === rect.page && Math.abs(last.y - rect.y) < SAME_LINE * rect.h && rect.x >= last.x
       if (follows) boxes[boxes.length - 1] = { ...last, w: rounded(rect.x + rect.w - last.x), h: Math.max(last.h, rect.h) }
-      else boxes.push({ ...rect, strong })
+      else boxes.push({ ...rect, strong, ...(part === undefined ? {} : { part }) })
     }
   }
   return boxes
 }
 
-function sideOf(words: readonly Word[], changed: (index: number) => boolean): ChangeSide {
-  const rects = boxesOf(words.map((word, i) => ({ word, strong: changed(i) })))
-  return { page: words[0].rects[0].page, text: joinText(words), rects }
-}
+const sideWith = (words: readonly Word[], rects: HighlightRect[]): ChangeSide => ({ page: words[0].rects[0].page, text: joinText(words), rects })
 
-function wholeSide(words: readonly Word[]): ChangeSide {
-  return sideOf(words, () => true)
-}
+/** A sentence that was reworded. `partOf` numbers its changed words by the bit they belong to. */
+const sideOf = (words: readonly Word[], partOf: ReadonlyMap<number, number>): ChangeSide =>
+  sideWith(words, boxesOf(words.map((word, i) => ({ word, strong: partOf.has(i), part: partOf.get(i) }))))
+
+const wholeSide = (words: readonly Word[]): ChangeSide => sideWith(words, boxesOf(words.map((word) => ({ word, strong: true }))))
 
 function reworded(before: Sentence, after: Sentence): Draft {
   const parts: ChangePart[] = []
   const carets: Caret[] = []
-  const [oldWords, newWords] = [new Set<number>(), new Set<number>()]
+  const [oldWords, newWords] = [new Map<number, number>(), new Map<number, number>()]
+  let part = 0
   let [i, j] = [0, 0]
   for (const run of runsOf(before.words.map((w) => w.key), after.words.map((w) => w.key))) {
     if (run.equal) {
@@ -193,9 +193,10 @@ function reworded(before: Sentence, after: Sentence): Draft {
       if (run.b > 0) parts.push({ op: 'added', text: joinText(after.words.slice(j, j + run.b)) })
       // Words that came or went with nothing in their place have no box in the other document: a mark shows where.
       const spot = run.a === 0 ? caretAt('before', before.words, i) : run.b === 0 ? caretAt('after', after.words, j) : null
-      if (spot) carets.push(spot)
-      for (let k = 0; k < run.a; k += 1) oldWords.add(i + k)
-      for (let k = 0; k < run.b; k += 1) newWords.add(j + k)
+      if (spot) carets.push({ ...spot, part })
+      for (let k = 0; k < run.a; k += 1) oldWords.set(i + k, part)
+      for (let k = 0; k < run.b; k += 1) newWords.set(j + k, part)
+      part += 1
     }
     i += run.a
     j += run.b
@@ -204,8 +205,8 @@ function reworded(before: Sentence, after: Sentence): Draft {
     type: 'modified',
     clause: after.clause ?? before.clause,
     parts,
-    before: sideOf(before.words, (k) => oldWords.has(k)),
-    after: sideOf(after.words, (k) => newWords.has(k)),
+    before: sideOf(before.words, oldWords),
+    after: sideOf(after.words, newWords),
     carets,
   }
 }

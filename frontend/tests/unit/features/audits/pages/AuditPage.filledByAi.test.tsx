@@ -85,12 +85,20 @@ function mount(answers: Record<string, unknown>[], { me = AUDITOR, submissionSta
   return render(<MemoryRouter initialEntries={['/audits/p1']}><Routes><Route path="/audits/:id" element={<AuditPage />} /></Routes></MemoryRouter>)
 }
 const row = (text = 'Item one') => within(screen.getByText(text).closest('[class*="px-6 py-5"]') as HTMLElement)
+/** At most one item is open on the auditor's page. */
+async function openItem(text: string) {
+  await screen.findByRole('button', { name: new RegExp(text) })
+  // The page opens one item itself, which can come just before the click: then the click closed it.
+  while (screen.getByRole('button', { name: new RegExp(text) }).getAttribute('aria-expanded') !== 'true') {
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(text) }))
+  }
+}
 const findingsBox = () => row().getByPlaceholderText(/Describe what you observed/)
 const settle = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)) })
 const rowsOf = (itemId: string) => useStore.getState().allResponses[`p1__${itemId}`]
 const png = (name: string) => new File(['x'], name, { type: 'image/png' })
 async function attach(container: HTMLElement, name: string) {
-  await userEvent.click(row().getAllByRole('button', { name: /photo/i })[0])
+  await userEvent.click(row().getByRole('button', { name: 'Add photo' }))
   await userEvent.upload(container.querySelector('input[type="file"]') as HTMLInputElement, png(name))
 }
 
@@ -110,24 +118,27 @@ describe('an answer the AI filled in', () => {
   it('shows as chosen to an auditor without an answer of their own, with its reason and its picture', async () => {
     photos = { i1: { userId: 'head', images: [AI_PHOTO] } }
     mount([filled('i1')])
+    await openItem('Item one')
     expect(await row().findByRole('region', { name: 'AI suggestion' })).toBeInTheDocument()
     expect(row().getByText(MARK)).toBeInTheDocument()
     expect(row().getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-pressed', 'true')
     expect(findingsBox()).toHaveValue('AI reason')
     expect(await row().findByRole('img', { name: 'AI evidence' })).toBeInTheDocument()
+    await openItem('Item two')
     expect(row('Item two').getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('choosing the same answer keeps it: one answer and one set of pictures', async () => {
     photos = { i1: { userId: 'head', images: [AI_PHOTO] } }
     mount([filled('i1')])
+    await openItem('Item one')
     await row().findByRole('img', { name: 'AI evidence' })
     photos = { i1: { userId: 'u1', images: [AI_PHOTO] } }
     const kept = makeDecision({ suggestionId: 's-i1', itemId: 'i1' })
     post.mockResolvedValue({ decision: kept, answer: { itemId: 'i1', status: 'compliant', findings: 'AI reason', evidenceImages: [AI_PHOTO] } } as never)
     suggestions.mockResolvedValue({ run: ended, suggestions: [suggestionFor('i1')], decisions: [kept], filledItemIds: ['i1'] } as never)
     await userEvent.click(row().getByRole('button', { name: 'Yes' }))
-    expect(await row().findByText('Accepted')).toBeInTheDocument()
+    expect(await row().findByText('Matches your answer')).toBeInTheDocument()
     expect(row().queryByText(MARK)).toBeNull()
     expect(rowsOf('i1')).toHaveLength(1)
     expect(rowsOf('i1')[0].auditorId).toBe('u1')
@@ -137,6 +148,7 @@ describe('an answer the AI filled in', () => {
   it('choosing another answer takes the AI\'s reason and pictures away', async () => {
     photos = { i1: { userId: 'head', images: [AI_PHOTO] } }
     mount([filled('i1')])
+    await openItem('Item one')
     await row().findByRole('img', { name: 'AI evidence' })
     photos = {}
     post.mockResolvedValue({ decision: makeDecision({ suggestionId: 's-i1', itemId: 'i1', decision: 'overridden', finalResult: 'non_compliant' }), answer: { itemId: 'i1', status: 'non_compliant', findings: null, evidenceImages: [] } } as never)
@@ -146,19 +158,9 @@ describe('an answer the AI filled in', () => {
     await waitFor(() => expect(row().queryByRole('img', { name: 'AI evidence' })).toBeNull())
   })
 
-  it('a note typed first makes it the auditor\'s, with the AI\'s reason still there', async () => {
-    mount([filled('i1')])
-    await userEvent.click(row().getByRole('button', { name: /Add note/ }))
-    await userEvent.type(await row().findByPlaceholderText(/Record evidence/), 'my note')
-    fireEvent.blur(row().getByPlaceholderText(/Record evidence/))
-    await waitFor(() => expect(db.upsertAuditResult).toHaveBeenCalledWith('p1', 'i1', 'u1', 'g1', 'compliant', 'my note'))
-    await waitFor(() => expect(rowsOf('i1')[0].auditorId).toBe('u1'))
-    expect(row().queryByText(MARK)).toBeNull()
-    expect(findingsBox()).toHaveValue('AI reason')
-  })
-
   it('a finding typed first makes it the auditor\'s', async () => {
     mount([filled('i1')])
+    await openItem('Item one')
     await userEvent.type(findingsBox(), ' And more.')
     fireEvent.blur(findingsBox())
     await waitFor(() => expect(db.saveAuditFindings).toHaveBeenCalledWith('p1', 'i1', 'u1', 'AI reason And more.'))
@@ -166,13 +168,12 @@ describe('an answer the AI filled in', () => {
     expect(findingsBox()).toHaveValue('AI reason And more.')
   })
 
-  it('clicking into the boxes and out again, or emptying one, saves nothing', async () => {
+  it('clicking into the box and out again, or emptying it, saves nothing', async () => {
     mount([filled('i1')])
+    await openItem('Item one')
     await row().findByText(MARK)
     fireEvent.focus(findingsBox())
     fireEvent.blur(findingsBox())
-    await userEvent.click(row().getByRole('button', { name: /Add note/ }))
-    fireEvent.blur(await row().findByPlaceholderText(/Record evidence/))
     fireEvent.change(findingsBox(), { target: { value: '' } })
     fireEvent.blur(findingsBox())
     await settle()
@@ -185,6 +186,7 @@ describe('an answer the AI filled in', () => {
   it('a first and a second photo leave the AI\'s pictures there', async () => {
     photos = { i1: { userId: 'head', images: [AI_PHOTO] } }
     const { container } = mount([filled('i1')])
+    await openItem('Item one')
     await row().findByRole('img', { name: 'AI evidence' })
     await attach(container, 'one.png')
     await waitFor(() => expect(savePhotos).toHaveBeenCalledTimes(1))
@@ -201,6 +203,7 @@ describe('an answer the AI filled in', () => {
     photos = { i1: { userId: 'head', images: [AI_PHOTO] } }
     savePhotos.mockRejectedValue(new Error('offline'))
     const { container } = mount([filled('i1')])
+    await openItem('Item one')
     await row().findByRole('img', { name: 'AI evidence' })
     await attach(container, 'one.png')
     expect(await screen.findByText('offline')).toBeInTheDocument()
@@ -217,18 +220,22 @@ describe('while the audit runs', () => {
       suggestions.mockResolvedValue(reply([]))
       results.mockResolvedValue([] as never)
       mount([own('i1')])
+      await openItem('Item one')
       await waitFor(() => expect(suggestions).toHaveBeenCalled())
       fireEvent.change(findingsBox(), { target: { value: 'I am still typing' } })
-      expect(row('Item two').getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-pressed', 'false')
+      expect(screen.getByRole('button', { name: /Item two/ })).not.toHaveTextContent('Yes')
 
       photos = { i2: { userId: 'head', images: [AI_PHOTO] } }
       latest.mockResolvedValue({ run: makeAudit({ status: 'assessing', categoriesDone: 1 }, { answered: 1, filled: 1 }), pages: [] } as never)
       suggestions.mockResolvedValue(reply(['i2']))
       results.mockResolvedValue([filledRow('i2')] as never)
       await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
-      await waitFor(() => expect(row('Item two').getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-pressed', 'true'))
+      await waitFor(() => expect(screen.getByRole('button', { name: /Item two/ })).toHaveTextContent('Yes'))
+      expect(findingsBox()).toHaveValue('I am still typing')
+      fireEvent.click(screen.getByRole('button', { name: /Item two/ }))
       expect(row('Item two').getByText(MARK)).toBeInTheDocument()
       expect(await row('Item two').findByRole('img', { name: 'AI evidence' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /Item one/ }))
       expect(findingsBox()).toHaveValue('I am still typing')
       expect(rowsOf('i1')[0].auditorId).toBe('u1')
     } finally {
@@ -239,6 +246,7 @@ describe('while the audit runs', () => {
   it('reads the answers again only for a whole-checklist audit', async () => {
     latest.mockResolvedValue({ run: makeRun({ status: 'completed' }), pages: [] } as never)
     mount([filled('i1')])
+    await openItem('Item one')
     await screen.findByRole('region', { name: 'AI suggestion' })
     await settle()
     expect(results).not.toHaveBeenCalled()
@@ -248,6 +256,7 @@ describe('while the audit runs', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
     results.mockRejectedValue(new Error('down'))
     mount([filled('i1')])
+    await openItem('Item one')
     await waitFor(() => expect(results).toHaveBeenCalled())
     await settle()
     expect(row().getByText(MARK)).toBeInTheDocument()
@@ -257,36 +266,30 @@ describe('while the audit runs', () => {
 })
 
 describe('finding and submitting them', () => {
-  const FILTER = /Filled in by AI: \d+ to check/
+  const FILTER = /^Filled in by AI/
 
-  it('the filter counts and lists those nobody has kept or changed', async () => {
+  it('the filter counts and lists those nobody has kept or changed, in every section', async () => {
     suggestions.mockResolvedValue(reply(['i1', 'i3'], ['i1', 'i2', 'i3']))
     mount([filled('i1'), own('i2'), filled('i3')])
-    const filter = await screen.findByRole('button', { name: 'Filled in by AI: 2 to check' })
+    const filter = await screen.findByRole('button', { name: 'Filled in by AI 2' })
     await userEvent.click(filter)
     expect(filter).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('Item one')).toBeInTheDocument()
+    expect(screen.getByText('Item three')).toBeInTheDocument()
     expect(screen.queryByText('Item two')).toBeNull()
-    await userEvent.click(filter)
+    await userEvent.click(screen.getByRole('button', { name: 'All' }))
     expect(screen.getByText('Item two')).toBeInTheDocument()
   })
 
-  it('leads to the next category with one when this one has none', async () => {
-    suggestions.mockResolvedValue(reply(['i3']))
-    mount([own('i1'), filled('i3')])
-    await userEvent.click(await screen.findByRole('button', { name: 'Filled in by AI: 1 to check' }))
-    expect(screen.getByText('Every answer the AI filled in here has been checked.')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Go to the next one' }))
-    expect(await screen.findByText('Item three')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: FILTER })).toHaveAttribute('aria-pressed', 'true')
-  })
-
-  it('stays there to be switched off after the last one is kept', async () => {
+  it('stays there after the last one is kept, and says so once the auditor leaves the item', async () => {
     post.mockResolvedValue({ decision: makeDecision({ suggestionId: 's-i1', itemId: 'i1' }), answer: { itemId: 'i1', status: 'compliant', findings: 'AI reason', evidenceImages: [] } } as never)
     mount([filled('i1')])
-    await userEvent.click(await screen.findByRole('button', { name: 'Filled in by AI: 1 to check' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Filled in by AI 1' }))
+    await openItem('Item one')
     await userEvent.click(row().getByRole('button', { name: 'Yes' }))
-    expect(await screen.findByRole('button', { name: 'Filled in by AI: 0 to check' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('button', { name: 'Filled in by AI 0' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: /Item one/ }))
+    expect(screen.getByText('No items here any more.')).toBeInTheDocument()
   })
 
   it('has no filter when the AI filled in nothing', async () => {
@@ -299,6 +302,7 @@ describe('finding and submitting them', () => {
   it('the submit box says how many nobody has looked at, and still submits', async () => {
     suggestions.mockResolvedValue(reply(['i1', 'i2'], ['i1', 'i2']))
     mount([own('i1'), filled('i2'), own('i3')])
+    await openItem('Item two')
     await row('Item two').findByText(MARK)
     await userEvent.click(screen.getByRole('button', { name: /Submit for review/i }))
     const box = within(await screen.findByRole('dialog'))
@@ -321,8 +325,10 @@ describe('linked to an item the auditor answers', () => {
     const linked = { guidelineName: 'G', itemCode: 'C', text: 'T' }
     vi.mocked(db.fetchSimilarItems).mockResolvedValue([{ mappingId: 'm', relation: 'equivalent', projectItemIdA: 'i1', projectItemIdB: 'i2', itemA: linked, itemB: linked }] as never)
     suggestions.mockResolvedValue(reply(['i2']))
-    mount([own('i1'), filled('i2')])
+    mount([own('i1'), filled('i2'), own('i3')])
+    await openItem('Item two')
     await row('Item two').findByText(MARK)
+    await openItem('Item one')
     expect(await row().findByText(/Same requirement|Linked/i)).toBeInTheDocument()
     vi.mocked(db.upsertAuditResult).mockReturnValue(new Promise(() => {})) // the save is still on its way
     await userEvent.click(row().getByRole('button', { name: 'No' }))

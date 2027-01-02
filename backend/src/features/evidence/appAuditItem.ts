@@ -8,7 +8,7 @@ import { isScreenSaved, nextPosition } from './appCollect.js'
 import type { HelpPages } from './appHelpPages.js'
 import { groupByPage, liveHighlighter, type Judgement } from './appJudge.js'
 import { pickSavedScreens, savedScreensOf, stepsOfWalks, type SavedScreens } from './appLibrary.js'
-import { appMapOf } from './appMap.js'
+import { appMapOf, type AppMap } from './appMap.js'
 import { withOtherVisits } from './appVersions.js'
 import type { AppRepository } from './appRepository.js'
 import { changedAccountsOf, checkInApp, helpPagesOf, memoryStepsOf, pagesOf, putBack, restApp, seenScreenLines, withNobodyWaiting, type CheckSetup } from './appRunSetup.js'
@@ -142,16 +142,30 @@ export interface AfterCheck extends Pick<MapAnswerInput, 'stoppedBy' | 'highligh
   item: AssessItem
   /** Everything that was done in the app for the item. */
   steps: readonly AppStep[]
+  /** The answer that only the platform's own pages state. The item is then judged from those pages and what this run saw in the app. */
+  claim?: Judgement
+}
+
+/** The pages that state the claim, and the screens that were opened since the run began: the others were read for it already. */
+function pagesForClaim(map: AppMap, { proof }: Judgement, { visited }: AuditMemory): AppMap {
+  const ids = new Set([...(proof ?? []).map((p) => p.pageId), ...visited.flatMap((s) => s.pageId ?? [])])
+  return { ...map, pages: map.pages.filter((p) => ids.has(p.pageId)) }
 }
 
 /** Answers the item from what was done in the app for it, and from every page known before. */
-export async function answerAfterCheck(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, { item, ...check }: AfterCheck): Promise<Judgement> {
+export async function answerAfterCheck(ctx: RunCtx, appRepo: AppRepository, memory: AuditMemory, { item, claim, ...check }: AfterCheck): Promise<Judgement> {
   const known = await withVisit(ctx, appRepo, memory, item.id, check.steps, true)
-  return answerFromMap(ctx, { ...check, item, map: await appMapOf(ctx, known), memory: known, place: item.place ?? null })
+  const map = await appMapOf(ctx, known)
+  const input = { ...check, item, memory: known, place: item.place ?? null }
+  if (claim === undefined) return answerFromMap(ctx, { ...input, map })
+  return answerFromMap(ctx, { ...input, map: pagesForClaim(map, claim, known), memory: { ...known, atStart: undefined } })
 }
 
-/** Whether the item needs no visit: a yes or no with a quote that was found, or a question that doesn't apply. */
-export const isSettled = (judgement: Judgement): boolean => judgement.verifiedAnswer || judgement.result === 'not_applicable'
+/**
+ * Whether the item needs no visit: a yes or no with a quote that was found, or a question that doesn't apply. What only the
+ * platform's own pages state of its app still has to be seen there.
+ */
+export const isSettled = (judgement: Judgement): boolean => judgement.result === 'not_applicable' || (judgement.verifiedAnswer && judgement.lacksAppProof !== true)
 
 /** An account that a visit found it can't go on with. */
 export interface SetAside {
@@ -166,6 +180,8 @@ export interface VisitInput {
   usable: ReadonlySet<string>
   /** What earlier visits changed in the app and could not put back. */
   leftChanged: AppChange[]
+  /** Whether the platform's own pages answer the item already. */
+  isClaimed?: boolean
   /** Cuts the visit off. By default after AUDIT_VISIT_TIMEOUT_MS. */
   timeUp?: AbortSignal
 }
@@ -190,6 +206,7 @@ async function lookInApp(ctx: RunCtx, setup: CheckSetup, item: AssessItem, memor
     help: null,
     seenScreens: seenScreenLines(seen, await pagesOf(ctx, seen)),
     seenAreJudged: true,
+    isClaimed: input.isClaimed,
     sweptSettings: memory.swept,
     tour: false,
     mustBeSignedIn: true,

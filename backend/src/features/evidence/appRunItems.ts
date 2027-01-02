@@ -2,10 +2,11 @@
  * The items of an app run, in three passes, so that a server that stops partway loses little:
  * 1. every item is answered from the saved pages, with nothing opened, and each answer is stored at once;
  * 2. the pages these answers rest on are opened again, and an answer whose page has changed is replaced;
- * 3. only the items still open are looked for in the app, and what each look finds is stored before the next.
+ * 3. only the items still open are looked for in the app, and what each look finds is stored before the next. Those that the
+ *    platform's own pages answer come last: they keep that answer, marked, when the run can't look for them any more.
  */
 import { answerAfterCheck, betterOf, helpOf, isSettled, rememberVisit, screensFor, type AuditMemory } from './appAuditItem.js'
-import { itemTokenLimit } from './appBudget.js'
+import { itemTokenLimit, looksWithin } from './appBudget.js'
 import { nextPosition } from './appCollect.js'
 import { freshHelpKeys } from './appHelpPages.js'
 import { liveHighlighter, type Judgement } from './appJudge.js'
@@ -54,6 +55,10 @@ interface Entry {
 }
 
 const isDone = ({ kept }: Entry): boolean => kept !== null && isSettled(kept.judgement)
+/** For an answer that only the platform's own pages state, when the run ended or ran short before the app was opened for it. */
+const NOT_LOOKED_FOR = 'This check did not get to look for it in the app.'
+
+const isClaimed = ({ kept }: Entry): boolean => kept?.judgement.lacksAppProof === true
 const mayImprove = (j: Judgement): boolean => j.result === null || j.result === 'partially'
 const knownPages = ({ visited, help }: AuditMemory): number => visited.length + (help?.sources ?? []).reduce((n, s) => n + s.pageIds.size, 0)
 
@@ -178,7 +183,8 @@ async function checkOne(ctx: RunCtx, setup: CheckSetup, entry: Entry, carried: C
   const used = meter.used()
   let now = entry
   let known = carried
-  if (knownPages(carried.memory) > entry.seen) {
+  // What only the platform states has to be seen in the app: the pages opened for other items are judged with its own screens.
+  if (!isClaimed(entry) && knownPages(carried.memory) > entry.seen) {
     const read = await judgeOrStop(ctx, { meter, maxTokens: cap }, () => answerWithLiveProof(ctx, setup, { item, memory: carried.memory, place: item.place ?? null, stoppedBy: null, meter, cap }))
     if (read.stop !== null) return { entry, carried, stop: read.stop }
     if (read.created !== null) {
@@ -189,6 +195,12 @@ async function checkOne(ctx: RunCtx, setup: CheckSetup, entry: Entry, carried: C
       if (better !== now.kept) now = better.judgement.result === null ? { ...now, kept: better } : await withStored(ctx, now, better)
       if (isDone(now)) return { entry: now, carried: known, stop: null }
     }
+  }
+  if (isClaimed(now)) {
+    // Each look gets enough to come somewhere, even if that leaves none for the last items: they have an answer already.
+    const looks = looksWithin({ used, runCap: cap, itemsLeft })
+    if (looks === 0) return { entry, carried, stop: null }
+    return lookInApp(ctx, setup, now, { ...known, isToured: true }, { limit: itemTokenLimit({ used, runCap: cap, itemsLeft: looks }), tour: !carried.isToured })
   }
   const limit = itemTokenLimit({ used, runCap: cap, itemsLeft, judgeReserve: await reserveFor(ctx, known.memory) })
   return lookInApp(ctx, setup, now, { ...known, isToured: true }, { limit, tour: !carried.isToured })
@@ -203,9 +215,11 @@ async function lookInApp(ctx: RunCtx, setup: CheckSetup, entry: Entry, known: Ca
   const { outcome, steps, help } = await checkInApp(ctx, setup, {
     item,
     leftChanged: known.leftChanged,
-    help: known.help,
+    // Help pages can't show what the app does.
+    help: isClaimed(entry) ? null : known.help,
     seenScreens: seenScreenLines(seen, await pagesOf(ctx, seen)),
     seenAreJudged: true,
+    isClaimed: isClaimed(entry),
     sweptSettings: memory.swept,
     tour,
     // Its proof page may have been opened again before.
@@ -221,7 +235,7 @@ async function lookInApp(ctx: RunCtx, setup: CheckSetup, entry: Entry, known: Ca
 
   const judged = await judgeOrStop(ctx, { meter, maxTokens: cap }, async (): Promise<Kept> => {
     const highlighter = liveHighlighter(ctx, setup.pool, steps, await pagesOf(ctx, steps), { ...setup.source, accounts: setup.agents })
-    const found = await answerAfterCheck(ctx, appRepo, now, { item, steps, stoppedBy, highlighter, meter, cap })
+    const found = await answerAfterCheck(ctx, appRepo, now, { item, steps, stoppedBy, highlighter, meter, cap, ...(isClaimed(entry) && entry.kept !== null ? { claim: entry.kept.judgement } : {}) })
     const better = betterKept(entry.kept, { judgement: found, addition: null })
     // It may be stored again at the end of the run: its close-ups are taken now, while its pages are still open.
     return mayImprove(better.judgement) ? { ...better, judgement: await better.judgement.hold() } : better
@@ -264,6 +278,17 @@ async function judgeAgain(ctx: RunCtx, { appRepo, meter, runCap }: CheckSetup, i
   }
 }
 
+/** Says so in each answer that only the platform states and that the app was never opened for. */
+async function withNotLookedFor(ctx: RunCtx, entries: readonly Entry[]): Promise<Entry[]> {
+  const after: Entry[] = []
+  for (const entry of entries) {
+    const { kept, look, stored } = entry
+    const isMissed = isClaimed(entry) && look === null && stored !== null && kept !== null
+    after.push(isMissed ? await withStored(ctx, entry, { ...kept, addition: kept.addition === null ? NOT_LOOKED_FOR : `${kept.addition} ${NOT_LOOKED_FOR}` }) : entry)
+  }
+  return after
+}
+
 export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[], memory: AuditMemory): Promise<Progress> {
   const { meter } = setup
   const read = await answerFromSaved(ctx, setup, items, memory)
@@ -278,7 +303,8 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
   }
   await restApp(ctx, setup)
 
-  const open = entries.filter((e) => !isDone(e))
+  const unsettled = entries.filter((e) => !isDone(e))
+  const open = [...unsettled.filter((e) => !isClaimed(e)), ...unsettled.filter(isClaimed)]
   let done = entries.length - open.length
   for (const [at, entry] of open.entries()) {
     if (stop !== null) break
@@ -297,6 +323,7 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
     done += 1
     await updateRun(ctx, { categoriesDone: done, tokensUsed: meter.used() })
   }
+  entries = await withNotLookedFor(ctx, entries)
   // After an AI limit no second call can succeed.
   if (stop !== 'limit') entries = await judgeOpenAgain(ctx, setup, entries, carried.memory)
   await updateRun(ctx, { tokensUsed: meter.used() })

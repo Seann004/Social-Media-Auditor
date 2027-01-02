@@ -32,6 +32,12 @@ export const PLACE_PARTS: Readonly<Record<string, string>> = {
   product: 'product pages of a toy or device',
 }
 
+/** The parts that are published pages rather than the app itself. */
+const PUBLISHED_PARTS: ReadonlySet<string> = new Set(['notice', 'rules', 'family', 'helpcentre', 'transparency', 'product'])
+
+/** Whether using the app would show the item, so that the platform's own pages are only its claim. */
+export const showsInApp = ({ group, part }: Pick<ItemPlace, 'group' | 'part'>): boolean => (group === 'look' || group === 'try') && !PUBLISHED_PARTS.has(part ?? '')
+
 export interface ItemPlace {
   group: PlaceGroup
   /** The part of the app or the public page where it shows. */

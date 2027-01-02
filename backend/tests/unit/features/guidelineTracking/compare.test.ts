@@ -48,6 +48,38 @@ describe('compareDocuments', () => {
     expect(changes[0].after?.page).toBe(1)
   })
 
+  describe('which changed words belong together', () => {
+    const partsOf = (boxes: readonly { strong?: boolean; part?: number }[] = []) => [...new Set(boxes.filter((b) => b.strong !== false).map((b) => b.part))]
+
+    it('numbers each changed bit of a sentence the same in both documents', async () => {
+      const after = swap(BASE[4], '1.2 Services must verify the age of each person before sign-up.')
+      const [change] = (await compareDocuments(await read(BASE), await read(after))).changes
+      expect(partsOf(change.before?.rects)).toEqual([0, 1])
+      expect(partsOf(change.after?.rects)).toEqual([0, 1])
+      expect(change.after?.rects.filter((r) => !r.strong).every((r) => r.part === undefined)).toBe(true)
+    })
+
+    it('gives a gap mark the number of the words that are missing there', async () => {
+      const after = swap(BASE[4], '1.2 Services must verify the exact age of each user before sign-up.')
+      const [change] = (await compareDocuments(await read(BASE), await read(after))).changes
+      expect(partsOf(change.before?.rects)).toEqual([0])
+      expect(change.carets).toMatchObject([{ side: 'before', part: 1 }])
+      expect(partsOf(change.after?.rects)).toEqual([0, 1])
+    })
+
+    it('numbers the changed words of text that moved', async () => {
+      const { changes } = await compareDocuments(await read([LONG_RULE, '', ...BASE]), await read([...BASE, '', LONG_RULE_NOW]))
+      expect(partsOf(changes[0].after?.rects)).toEqual([0, 1])
+      expect(partsOf(changes[0].carets)).toEqual([0, 1])
+    })
+
+    it('gives no number to text that came as a whole', async () => {
+      const [change] = (await compareDocuments(await read(BASE), await read([...BASE, '', '2.3 Ads are never shown to children.']))).changes
+      expect(change.type).toBe('added')
+      expect(partsOf(change.after?.rects)).toEqual([undefined])
+    })
+  })
+
   it('shows a changed number', async () => {
     const after = swap(BASE[10], '2.2 Location sharing is switched off for children under 18.')
     const { changes } = await compareDocuments(await read(BASE), await read(after))

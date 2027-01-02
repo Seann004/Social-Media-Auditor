@@ -164,6 +164,8 @@ export interface HighlightRect {
   h: number
   /** The changed words themselves, as opposed to the sentence around them. */
   strong: boolean
+  /** Which changed bit of its sentence this is: the boxes and gap mark with the same number, on either side, belong together. Missing from an older server's answer. */
+  part?: number
 }
 
 export interface ChangeSide {
@@ -181,6 +183,14 @@ export interface Caret {
   x: number
   y: number
   h: number
+  /** The changed bit that is missing here (see HighlightRect). */
+  part?: number
+}
+
+/** A change pointed at or picked, and the one changed bit of it, or null for all of it. */
+export interface PointedAt {
+  changeId: number
+  part: number | null
 }
 
 export interface Change {

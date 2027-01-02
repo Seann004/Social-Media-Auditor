@@ -145,9 +145,12 @@ describe('SuggestionCard', () => {
     expect(screen.getByText('New suggestion differs from current answer')).toBeInTheDocument()
   })
 
-  it('shows accepted decisions', () => {
+  it('folds to one line once the answer matches, and still opens', async () => {
     renderCard({ decision: makeDecision(), currentStatus: 'compliant' })
-    expect(screen.getByText(/accepted/i)).toBeInTheDocument()
+    expect(screen.getByText('Matches your answer')).toBeInTheDocument()
+    expect(screen.queryByText('Accepted')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Show the AI suggestion' }))
+    expect(screen.getByText('Accepted')).toBeInTheDocument()
   })
 
   it('still shows a reason given with an earlier override', () => {
@@ -307,6 +310,15 @@ describe('SuggestionCard for an app suggestion about a default', () => {
     renderCard({ suggestion: makeSuggestion({ source: 'app', flags: [{ type: 'default_unverified', reason: REASON }] }) })
     expect(screen.getByText('Check the default')).toBeInTheDocument()
     expect(screen.getByText(REASON)).toBeInTheDocument()
+  })
+})
+
+describe('SuggestionCard for an answer that only the platform states', () => {
+  it('says that the app did not confirm it', () => {
+    const reason = 'Stated by the platform, not confirmed in the app.'
+    renderCard({ suggestion: makeSuggestion({ source: 'app', flags: [{ type: 'not_seen_in_app', reason }] }) })
+    expect(screen.getByText('Not confirmed in the app')).toBeInTheDocument()
+    expect(screen.getByText(reason)).toBeInTheDocument()
   })
 })
 

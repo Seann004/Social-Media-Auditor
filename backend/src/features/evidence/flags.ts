@@ -25,6 +25,8 @@ export interface FlagInput {
   secondCheckUnconfirmed?: boolean
   /** Why a person must decide this one: it rests on a picture, or asks for an opinion. */
   needsPerson?: string
+  /** An app check's answer that only the platform's own pages state, of an item that the app itself would show. */
+  notSeenInApp?: boolean
 }
 
 const MAX_URLS_NAMED = 3
@@ -37,6 +39,7 @@ const NOT_ASSESSABLE_REASON: Readonly<Record<RunSource, string>> = {
 }
 const CLAIM_RESULTS: readonly SuggestedResult[] = ['yes', 'no', 'partially']
 const DEFAULT_WORDING = /\bby default\b|\bdefaults?\b|\bdefault(ing)? to\b/i
+const NOT_SEEN_IN_APP_REASON = 'Stated by the platform, not confirmed in the app.'
 const NOT_FOUND_REASON = 'No page showed this feature; the answer rests on a search of the app.'
 const DEFAULT_UNVERIFIED_REASON =
   "This item is about a default setting, but the check only saw this account's current setting. Confirm the default yourself, for example with a newly created account."
@@ -142,6 +145,10 @@ export function computeFlags(input: FlagInput): ReviewFlag[] {
 
   if (input.needsPerson !== undefined) {
     flags.push({ type: 'needs_person', reason: input.needsPerson })
+  }
+
+  if (input.notSeenInApp === true && input.suggestedResult !== null && CLAIM_RESULTS.includes(input.suggestedResult)) {
+    flags.push({ type: 'not_seen_in_app', reason: NOT_SEEN_IN_APP_REASON })
   }
 
   // For app and repo checks, a null result with too little evidence is already missing_evidence: the AI

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { CORE_ITEMS, GUIDELINE, SECOND_AUDITOR, SEEDED_PROJECT, seedCoreSession, switchCoreSession } from './coreStub'
-import { AUDITOR, HEAD, type TestUser } from './stubApi'
+import { AUDITOR, HEAD, openItem, type TestUser } from './stubApi'
 import { BLANK_PAGE, installWorkStub, itemId } from './workStub'
 
 const CATEGORY = GUIDELINE.categories[0]
@@ -15,6 +15,7 @@ async function openAs(page: Page, user: TestUser): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: SEEDED_PROJECT.title })).toBeVisible()
 }
 async function answer(page: Page, index: number, label: string): Promise<void> {
+  await openItem(page, CORE_ITEMS[index].text)
   const button = row(page, index).getByRole('button', { name: label, exact: true })
   const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/results'))
   await button.click()
@@ -53,14 +54,15 @@ for (const width of [390, 768, 1280]) {
 
     // Each auditor sees and submits only their own part.
     await openAs(page, AUDITOR)
-    await expect(row(page, 0)).toBeVisible()
-    await expect(row(page, 2)).toHaveCount(0)
+    await expect(page.getByText(CORE_ITEMS[0].text)).toBeVisible()
+    await expect(page.getByText(CORE_ITEMS[2].text)).toHaveCount(0)
     await expect(tab(page, 'Assign work')).toHaveCount(0)
     await answer(page, 0, 'Yes')
     await answer(page, 1, 'No')
     await submitPart(page)
     await expect(page.getByText('You submitted your part')).toBeVisible()
     await expect(page.getByText(`Waiting for ${SECOND_AUDITOR.userName}`)).toBeVisible()
+    await openItem(page, CORE_ITEMS[0].text)
     await expect(row(page, 0).getByRole('button', { name: 'Yes', exact: true })).toBeDisabled()
 
     // The head auditor reads only what was submitted, and only in Results.
@@ -79,7 +81,7 @@ for (const width of [390, 768, 1280]) {
 
     await openAs(page, SECOND_AUDITOR)
     await expect(row(page, 0)).toHaveCount(0)
-    await expect(row(page, 1).getByText('Also done by another auditor')).toBeVisible()
+    await expect(page.getByText(CORE_ITEMS[0].text)).toHaveCount(0)
     for (const [index, label] of [[1, 'Yes'], [2, 'Yes'], [3, 'Partially']] as const) await answer(page, index, label)
     await submitPart(page)
 
@@ -121,6 +123,7 @@ for (const width of [390, 768, 1280]) {
 
     // After approval an auditor sees everyone's answers.
     await openAs(page, AUDITOR)
+    await openItem(page, CORE_ITEMS[1].text)
     await expect(row(page, 1).getByText(`${SECOND_AUDITOR.userName}: Yes`)).toBeVisible()
     expect(stub.answers(SEEDED_PROJECT.id).some((a) => a.itemId === itemId('a3') && a.userId === AUDITOR.userId)).toBe(false)
     expect(stub.violations).toEqual([])

@@ -22,10 +22,12 @@ export interface PdfPaneProps {
   marks: PageMarks
   /** The change pointed at, or else the one picked. */
   activeId?: number | null
+  /** The one changed bit of it, or null for all of it. */
+  activePart?: number | null
   /** The change pointed at, here or in the other document. A note says where it is while it is off screen. */
   hoveredId?: number | null
-  onSelect?: (changeId: number) => void
-  onHover?: (changeId: number | null) => void
+  onSelect?: (changeId: number, part?: number) => void
+  onHover?: (changeId: number | null, part?: number) => void
   /** The note was clicked: bring the change here. */
   onGo?: (changeId: number) => void
   /** The reader scrolled to this place. */
@@ -33,7 +35,7 @@ export interface PdfPaneProps {
 }
 
 /** A scrolling document with its changes marked. Only the pages near the screen are drawn. */
-const PdfPane = forwardRef<PdfPaneHandle, PdfPaneProps>(function PdfPane({ label, pdf, zoom, marks, activeId = null, hoveredId = null, onSelect, onHover, onGo, onPlace }, ref) {
+const PdfPane = forwardRef<PdfPaneHandle, PdfPaneProps>(function PdfPane({ label, pdf, zoom, marks, activeId = null, activePart = null, hoveredId = null, onSelect, onHover, onGo, onPlace }, ref) {
   const box = useRef<HTMLDivElement>(null)
   const size = useSize(box)
   const pageWidth = Math.max(0, Math.floor((size.width - 2 * GAP) * zoom))
@@ -86,7 +88,7 @@ const PdfPane = forwardRef<PdfPaneHandle, PdfPaneProps>(function PdfPane({ label
           {layout.pages.slice(view.first, view.last + 1).map((page, i) => (
             <div key={view.first + i} className="absolute" style={{ top: page.top, left: GAP }}>
               <PdfPage document={pdf.document} index={view.first + i} width={page.width} height={page.height}
-                marks={marks.get(view.first + i + 1) ?? NOTHING} activeId={activeId} onSelect={onSelect} onHover={onHover} />
+                marks={marks.get(view.first + i + 1) ?? NOTHING} activeId={activeId} activePart={activePart} onSelect={onSelect} onHover={onHover} />
             </div>
           ))}
         </div>

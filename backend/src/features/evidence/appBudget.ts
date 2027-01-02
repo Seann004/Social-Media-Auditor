@@ -49,6 +49,14 @@ export function itemTokenLimit({ used, runCap, itemsLeft, reserve = ONE_STEP_TOK
   return used + Math.floor(left / items)
 }
 
+/** Fewer steps than this seldom reach the place where an item shows. */
+export const MIN_LOOK_TOKENS = 5 * ONE_STEP_TOKENS
+
+/** For how many of the items left there is enough to look in the app and judge what that shows. */
+export function looksWithin({ used, runCap, itemsLeft, reserve = ONE_STEP_TOKENS, judgeReserve = APP_JUDGE_TOKENS }: ShareInput): number {
+  return Math.max(0, Math.min(itemsLeft, Math.floor((runCap - reserve - used) / (judgeReserve + MIN_LOOK_TOKENS))))
+}
+
 /** The meter reading at which a visit of an audit ends: each visit gets the same, and near the cap only what leaves its judge room. */
 export function visitTokenLimit({ used, cap }: { used: number; cap: number }): number {
   return Math.min(used + AUDIT_VISIT_TOKENS, cap - ONE_STEP_TOKENS - APP_JUDGE_TOKENS)

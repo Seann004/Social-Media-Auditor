@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { ADMIN, GUIDELINE, installCoreStub, seedCoreSession } from './coreStub'
-import { ID, installTrackingStub, type TrackingSeed } from './trackingStub'
+import { comparison, ID, installTrackingStub, type TrackingSeed } from './trackingStub'
 
 // What an admin decides about a tracked guideline: how often it is checked, which found PDFs are used, an upload that
 // looks wrong, the comparison, and an AI update of the checklist. Each flow at phone, tablet and desktop width.
@@ -173,6 +173,36 @@ test('pointing at a change lights it up on the other side too, and the arrows st
   await expect(side('after').locator('[data-change="1"][data-selected]')).toHaveCount(1)
   await side('after').locator('[data-change="1"] span').first().hover()
   await expect(side('before').locator('[data-caret="1"][data-selected]')).toHaveCount(1)
+})
+
+test('pointing at one changed bit lights up only its match, and the sentence around it stays plain', async ({ page }) => {
+  // One sentence with two changed bits: the second is words that only the newer version has.
+  const [, reworded] = comparison.changes
+  const bits = (side: 'before' | 'after') => {
+    const { page: at, text, rects: [line] } = reworded[side]!
+    const part = (from: number, share: number, over: object) => ({ ...line, x: line.x + line.w * from, w: line.w * share, ...over })
+    return { page: at, text, rects: [part(0, 0.3, { strong: false }), part(0.3, 0.2, { part: 0 }), ...(side === 'after' ? [part(0.7, 0.2, { part: 1 })] : [])] }
+  }
+  const [line] = reworded.before!.rects
+  const change = { ...reworded, before: bits('before'), after: bits('after'), carets: [{ side: 'before', page: line.page, x: line.x + line.w * 0.7, y: line.y, h: line.h, part: 1 }] }
+  await open(page, 1440, comparePath, { comparison: { changes: [comparison.changes[0], change] } })
+  await page.getByRole('button', { name: 'Next change' }).click()
+  await page.getByRole('button', { name: 'Next change' }).click()
+  // Row 4 holds the reworded line: a page is drawn once for each row it is in.
+  const side = (name: 'before' | 'after') => page.locator(`[data-row="4"] [data-side="${name}"]`)
+  const words = (name: 'before' | 'after') => side(name).locator('[data-change="2"] span')
+  const lit = /ring-1/
+  await expect(side('after').locator('[data-change="2"] [data-sentence]')).toHaveClass(lit)
+
+  await words('after').nth(0).hover()
+  await expect(words('before')).toHaveClass(lit)
+  await expect(words('after').nth(1)).not.toHaveClass(lit)
+  await expect(side('before').locator('[data-caret="2"]')).not.toHaveClass(lit)
+  for (const name of ['before', 'after'] as const) await expect(side(name).locator('[data-change="2"] [data-sentence]')).not.toHaveClass(lit)
+
+  await words('after').nth(1).hover()
+  await expect(side('before').locator('[data-caret="2"]')).toHaveClass(lit)
+  await expect(words('before')).not.toHaveClass(lit)
 })
 
 test('with whole pages a match that is off screen is named, and one click goes there', async ({ page }) => {

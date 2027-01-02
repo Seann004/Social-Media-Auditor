@@ -59,6 +59,15 @@ const tree = () => (
 )
 const rowOf = (text: string) => screen.getByText(text).closest('[class*="px-6 py-5"]') as HTMLElement
 
+/** At most one item is open on the auditor's page. */
+async function openItem(text: string) {
+  await screen.findByRole('button', { name: new RegExp(text) })
+  // The page opens one item itself, which can come just before the click: then the click closed it.
+  while (screen.getByRole('button', { name: new RegExp(text) }).getAttribute('aria-expanded') !== 'true') {
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(text) }))
+  }
+}
+
 beforeEach(() => {
   vi.mocked(db.fetchAnswerSuggestions).mockReset().mockResolvedValue([SUGGESTION])
   vi.mocked(db.acceptAnswerSuggestions).mockReset().mockResolvedValue([
@@ -75,6 +84,7 @@ describe('reusing an answer from earlier audits', () => {
   it("shows what the earlier item said, so the auditor can check the match", async () => {
     setup('in_progress')
     render(tree())
+    await openItem('Item one')
     const row = await within(rowOf('Item one')).findByRole('button', { name: 'Use answer' })
     expect(within(row.closest('div[class*="rounded-lg"]') as HTMLElement).getByText(/Age verification restricts minors/)).toBeInTheDocument()
   })
@@ -82,14 +92,16 @@ describe('reusing an answer from earlier audits', () => {
   it('has no button that reuses every answer at once', async () => {
     setup('in_progress')
     render(tree())
+    await openItem('Item one')
     await within(rowOf('Item one')).findByRole('button', { name: 'Use answer' })
-    await userEvent.click(screen.getByRole('button', { name: /from earlier audits/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^From earlier audits/ }))
     expect(screen.queryByRole('button', { name: /use all/i })).not.toBeInTheDocument()
   })
 
   it('refreshes the project figures, like any other saved answer', async () => {
     setup('in_progress')
     render(tree())
+    await openItem('Item one')
     await userEvent.click(await within(rowOf('Item one')).findByRole('button', { name: 'Use answer' }))
     await waitFor(() => expect(db.acceptAnswerSuggestions).toHaveBeenCalledWith('p1', ['i1']))
     await waitFor(() => expect(db.fetchProjectComplianceSummary).toHaveBeenCalledWith(['p1']))
@@ -99,6 +111,7 @@ describe('reusing an answer from earlier audits', () => {
   it('moves a draft project to in progress once its first answer is reused', async () => {
     setup('draft')
     render(tree())
+    await openItem('Item one')
     await userEvent.click(await within(rowOf('Item one')).findByRole('button', { name: 'Use answer' }))
     await waitFor(() => expect(db.activateProject).toHaveBeenCalledWith('p1'))
   })
@@ -107,6 +120,7 @@ describe('reusing an answer from earlier audits', () => {
     setup('in_progress')
     vi.mocked(db.acceptAnswerSuggestions).mockResolvedValue([])
     render(tree())
+    await openItem('Item one')
     await userEvent.click(await within(rowOf('Item one')).findByRole('button', { name: 'Use answer' }))
     await screen.findByText(/Nothing was reused/)
     expect(db.fetchProjectComplianceSummary).not.toHaveBeenCalled()
@@ -116,6 +130,7 @@ describe('reusing an answer from earlier audits', () => {
     setup('in_progress')
     vi.mocked(db.fetchProjectComplianceSummary).mockRejectedValue(new Error('offline'))
     render(tree())
+    await openItem('Item one')
     await userEvent.click(await within(rowOf('Item one')).findByRole('button', { name: 'Use answer' }))
     await waitFor(() => expect(db.fetchProjectComplianceSummary).toHaveBeenCalled())
     expect(useStore.getState().allResponses['p1__i1']?.[0]).toMatchObject({ status: 'compliant' })

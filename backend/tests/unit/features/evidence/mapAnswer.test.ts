@@ -53,6 +53,26 @@ describe('an item answered from every saved page', () => {
     expect((await judgement.store())?.quotes).toEqual([expect.objectContaining({ quoteText: PRIVATE_TEXT, verified: true })])
   })
 
+  it('is only partly a yes when the AI says yes but a part of the question is not shown, and names that part', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const parts = [{ part: 'the account is private', shown: 'yes' }, { part: 'a tool to correct data', shown: 'no' }, { part: 'a reminder', shown: 'in_part' }]
+    const judgement = await answer(mapAi(quoting(PRIVATE_TEXT, { parts })))
+    expect(judgement.result).toBe('partially')
+    expect((await judgement.store())?.reason).toMatch(/Not shown: a tool to correct data\. Shown only in part: a reminder\.$/)
+  })
+
+  it('stays a yes when every part of the question is shown', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const judgement = await answer(mapAi(quoting(PRIVATE_TEXT, { parts: [{ part: 'the account is private', shown: 'yes' }] })))
+    expect(judgement.result).toBe('yes')
+    expect((await judgement.store())?.reason).not.toMatch(/Not shown|in part/)
+  })
+
+  it('still reads a reply whose parts are not as asked', async () => {
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    expect((await answer(mapAi(quoting(PRIVATE_TEXT, { parts: 'all of it' })))).result).toBe('yes')
+  })
+
   it('rests on the newest saved page when that says the same as the older one the AI quotes', async () => {
     const TIME = 'Daily screen time is 1 hour.'
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 60_000 })
@@ -523,5 +543,50 @@ describe('an item about how easy something is to find', () => {
     const stored = await (await answer(ai, { item: EASY, at: place({ measure: 'steps' }) })).store()
     expect(ai.asked[0]?.pages.find((p) => p.title === 'Privacy Policy')).not.toHaveProperty('clicksFromStart')
     expect(stored?.flags.map((f) => f.type)).toContain('needs_person')
+  })
+})
+
+describe('an answer that only the platform states', () => {
+  const CLAIM = 'Accounts under 16 are private.'
+  const help = async (): Promise<void> => {
+    await savePages(kit, saving.id, TEEN, [{ at: '/alerts', texts: ['Quiet hours are on.'] }])
+    await saveHelpPage(kit, saving.id, { at: 'https://help.app.test/teens', title: 'Teens', texts: [CLAIM] })
+  }
+
+  it.each(['look', 'try'] as const)('still has to be seen in the app when the item shows there (%s)', async (group) => {
+    await help()
+    const judgement = await answer(mapAi(quoting(CLAIM)), { at: place({ group }) })
+    expect(judgement).toMatchObject({ result: 'yes', lacksAppProof: true, proven: false })
+    const stored = await judgement.store()
+    expect(stored?.flags).toContainEqual(expect.objectContaining({ type: 'not_seen_in_app' }))
+    expect(stored?.confidence).toBe('medium')
+  })
+
+  it('needs no more when a screen of the app is quoted too', async () => {
+    await help()
+    await savePages(kit, saving.id, TEEN, [PRIVACY])
+    const judgement = await answer(mapAi((q) => replying({ quotes: [...quoteOf(q, CLAIM), ...quoteOf(q, PRIVATE_TEXT)] })))
+    expect(judgement).toMatchObject({ result: 'yes', lacksAppProof: false })
+    expect((await judgement.store())?.flags.map((f) => f.type)).not.toContain('not_seen_in_app')
+  })
+
+  it.each([
+    ['published pages', place({ group: 'public', part: 'notice' })],
+    ['a published page that it was sorted to', place({ part: 'helpcentre' })],
+    ["the platform's word only", place({ group: 'word' })],
+  ])('is enough for an item about %s', async (_what, at) => {
+    await help()
+    expect(await answer(mapAi(quoting(CLAIM)), { at })).toMatchObject({ result: 'yes', lacksAppProof: false })
+  })
+
+  it.each([[true], [false]])('goes by what the AI says of an item that is not sorted yet (%s)', async (showsInApp) => {
+    await help()
+    expect(await answer(mapAi(quoting(CLAIM, { showsInApp })), { at: null })).toMatchObject({ result: 'yes', lacksAppProof: showsInApp })
+  })
+
+  it('is enough to say that an item does not apply', async () => {
+    await help()
+    const judgement = await answer(mapAi(quoting(CLAIM, { finding: 'feature_absent', absenceMeans: 'not_applicable' })))
+    expect(judgement).toMatchObject({ result: 'not_applicable', lacksAppProof: false })
   })
 })

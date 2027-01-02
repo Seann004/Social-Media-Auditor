@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { APP_URL } from './appSetupStub'
 import { addAccount, barOf, closePanel, connect, expectAllReadable, panelOf } from './evidenceDrawer'
-import { AUDITOR, HEAD, ITEMS, PROJECT_ID, answeredCount, installStub, seedSession, switchSession, type TestUser } from './stubApi'
+import { AUDITOR, HEAD, ITEMS, PROJECT_ID, answeredCount, installStub, openItem, seedSession, switchSession, type TestUser } from './stubApi'
 
 // The head auditor sets the AI check up and the auditor runs it. The stub refuses the wrong role like the server and lists
 // it as a violation, so this also shows that neither page asks for what its role may not do.
@@ -53,8 +53,9 @@ for (const [device, width] of [['phone', 375], ['tablet', 768], ['computer', 128
     expect(stub.appRunItems).toEqual([['i1']])
     await expect(panel.getByRole('heading', { name: 'Last run' })).toBeVisible({ timeout: 15_000 })
     await closePanel(panel)
-    await page.getByRole('button', { name: 'No', exact: true }).first().click()
-    await expect(answeredCount(page)).toHaveText('1/3')
+    await openItem(page, ITEMS[0].text)
+    await page.getByRole('button', { name: 'No', exact: true }).click()
+    await expect(answeredCount(page)).toHaveText('1 of 3 answered')
 
     // 3. The head auditor sees the answer and where it came from, and can't decide on it or run again.
     await openAs(page, HEAD)

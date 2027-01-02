@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { AUDITOR, HEAD, answeredCount } from './stubApi'
+import { AUDITOR, HEAD, answeredCount, openItem } from './stubApi'
 import {
   CORE_ITEMS,
   GUIDELINE,
@@ -15,7 +15,7 @@ import {
 
 /** One checklist row on the audit page. */
 const row = (page: Page, index: number): Locator => page.locator('div.px-6.py-5').filter({ hasText: CORE_ITEMS[index].text })
-/** An answer button in a row. Exact, so "No" never matches "Add note". */
+/** An answer button in a row. */
 const answer = (page: Page, index: number, label: string): Locator => row(page, index).getByRole('button', { name: label, exact: true })
 const projectLink = (page: Page, title: string): Locator => page.getByRole('main').getByRole('link', { name: new RegExp(title) })
 
@@ -48,28 +48,29 @@ test.describe('Answers the AI filled in', () => {
     const stub = await installCoreStub(page, { project: 'in_progress', filled: FILLED })
     await seedCoreSession(page, AUDITOR)
     await page.goto(`/projects/${SEEDED_PROJECT.id}`)
+    await openItem(page, CORE_ITEMS[0].text)
     await expect(row(page, 0).getByText(MARK)).toBeVisible()
     await expect(answer(page, 0, 'Yes')).toHaveAttribute('aria-pressed', 'true')
     await expect(row(page, 0).getByRole('textbox')).toHaveValue(FILLED[0].reason)
 
     // The filter lists what nobody has looked at.
-    const filter = page.getByRole('button', { name: /^Filled in by AI: \d to check$/ })
+    const filter = page.getByRole('button', { name: /^Filled in by AI \d$/ })
     await filter.click()
-    await expect(filter).toHaveText('Filled in by AI: 2 to check')
-    await expect(row(page, 2)).toHaveCount(0)
+    await expect(filter).toHaveText('Filled in by AI 2')
+    await expect(page.getByText(CORE_ITEMS[2].text)).toHaveCount(0)
     for (const width of [375, 768]) {
       await page.setViewportSize({ width, height: 900 })
       const card = row(page, 0)
       await expect(card.getByText(MARK)).toBeVisible()
-      // Nothing is wider than the screen: neither the row, its buttons nor the two filters.
-      const flagged = page.getByRole('button', { name: 'Flagged by AI only' })
-      for (const part of [card, card.getByText(MARK), filter, flagged]) {
+      // Nothing is wider than the screen; the filters swipe sideways on a phone.
+      await filter.scrollIntoViewIfNeeded()
+      for (const part of [card, card.getByText(MARK), filter]) {
         const box = (await part.boundingBox())!
         expect(box.x).toBeGreaterThanOrEqual(0)
         expect(box.x + box.width).toBeLessThanOrEqual(width)
       }
       // The filters don't cover the name of the category.
-      const heading = page.getByRole('heading', { name: GUIDELINE.categories[0], level: 2 })
+      const heading = page.getByRole('heading', { name: 'Filled in by AI', level: 2 })
       const name = await heading.evaluate((h) => {
         const range = document.createRange()
         range.selectNodeContents(h)
@@ -86,17 +87,19 @@ test.describe('Answers the AI filled in', () => {
     }
     await page.setViewportSize({ width: 1280, height: 900 })
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/filled-1280.png` })
-    await filter.click()
+    await page.getByRole('button', { name: 'All', exact: true }).click()
 
     // The same answer again: the answer and its reason stay, and are the auditor's now.
     await answer(page, 0, 'Yes').click()
-    await expect(row(page, 0).getByText('Accepted', { exact: true })).toBeVisible()
+    await expect(row(page, 0).getByText('Matches your answer')).toBeVisible()
     await expect(row(page, 0).getByText(MARK)).toHaveCount(0)
     expect(stub.answers(SEEDED_PROJECT.id).filter((a) => a.itemId.endsWith('a1'))).toMatchObject([{ userId: AUDITOR.userId, result: 'compliant' }])
-    await expect(filter).toHaveText('Filled in by AI: 1 to check')
+    await expect(filter).toHaveText('Filled in by AI 1')
 
     // The rest by hand, then submit with one that nobody looked at.
+    await openItem(page, CORE_ITEMS[2].text)
     await answer(page, 2, 'Yes').click()
+    await openItem(page, CORE_ITEMS[3].text)
     await answer(page, 3, 'Yes').click()
     await page.getByRole('button', { name: /Submit for Review/i }).click()
     const box = page.getByRole('dialog', { name: 'Submit for review?' })
@@ -105,6 +108,7 @@ test.describe('Answers the AI filled in', () => {
     await box.getByRole('button', { name: 'Cancel' }).click()
 
     // Another answer: saved at once, and the AI's own reason goes.
+    await openItem(page, CORE_ITEMS[1].text)
     await answer(page, 1, 'Yes').click()
     await expect(row(page, 1).getByText('Overridden to Yes')).toBeVisible()
     await expect(row(page, 1).getByRole('textbox')).toHaveValue('')
@@ -288,35 +292,41 @@ test.describe('Core audit workflow', () => {
     await expect(page).toHaveURL(new RegExp(`/projects/${SEEDED_PROJECT.id}$`))
     await expect(row(page, 0)).toBeVisible()
 
-    // Submitting is refused while items are unanswered.
+    // Submitting early says what is missing and opens the first of it.
     const submit = page.getByRole('button', { name: 'Submit for Review' })
-    await expect(submit).toBeDisabled()
-    await expect(submit).toHaveAccessibleDescription('4 items still to answer')
-    await expect(answeredCount(page)).toHaveText('0/4')
+    await submit.click()
+    await expect(page.getByText('4 items still need an answer. The first one is open below.')).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(answeredCount(page)).toHaveText('0 of 4 answered')
 
+    await openItem(page, CORE_ITEMS[0].text)
     await answer(page, 0, 'Yes').click()
-    await expect(answeredCount(page)).toHaveText('1/4')
+    await expect(answeredCount(page)).toHaveText('1 of 4 answered')
+    await openItem(page, CORE_ITEMS[1].text)
     await answer(page, 1, 'No').click()
-    await expect(answeredCount(page)).toHaveText('2/4')
+    await expect(answeredCount(page)).toHaveText('2 of 4 answered')
+    await openItem(page, CORE_ITEMS[2].text)
     await answer(page, 2, 'Partially').click()
-    await expect(answeredCount(page)).toHaveText('3/4')
+    await expect(answeredCount(page)).toHaveText('3 of 4 answered')
 
     // A flagged item still counts as unanswered.
+    await openItem(page, CORE_ITEMS[3].text)
     await answer(page, 3, 'Flag').click()
     await expect(answer(page, 3, 'Flag')).toHaveAttribute('aria-pressed', 'true')
-    await expect(submit).toHaveAccessibleDescription('1 item still to answer')
-    await expect(submit).toBeDisabled()
+    await submit.click()
+    await expect(page.getByText('1 item still needs an answer. It is open below.')).toBeVisible()
 
     // A finding for the failing item is saved when the box loses focus.
+    await openItem(page, CORE_ITEMS[1].text)
     const findings = row(page, 1).getByLabel('Findings')
     await findings.fill(SEEDED_FINDING)
     await findings.blur()
     await expect(row(page, 1).getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
     await expect.poll(() => stub.answers(SEEDED_PROJECT.id).find((a) => a.itemId.endsWith('-a2'))?.findings).toBe(SEEDED_FINDING)
 
+    await openItem(page, CORE_ITEMS[3].text)
     await answer(page, 3, 'N/A').click()
-    await expect(answeredCount(page)).toHaveText('4/4')
-    await expect(submit).toHaveAccessibleDescription('')
+    await expect(answeredCount(page)).toHaveText('4 of 4 answered')
     expect(stub.submits).toHaveLength(0)
     await expect(submit).toBeEnabled()
     await submit.click()
@@ -324,6 +334,7 @@ test.describe('Core audit workflow', () => {
 
     await expect(page.getByText('Submitted, waiting for the head auditor')).toBeVisible()
     await expect(page.getByText('Pending Review', { exact: true })).toBeVisible()
+    await openItem(page, CORE_ITEMS[0].text)
     await expect(answer(page, 0, 'Yes')).toBeDisabled()
     expect(stub.submits).toEqual([SEEDED_PROJECT.id])
     expect(stub.project(SEEDED_PROJECT.id)).toMatchObject({ submissionStatus: 'pending_review', projectStatus: 'under_review' })
@@ -332,6 +343,7 @@ test.describe('Core audit workflow', () => {
     // A fresh load reads the submitted state back from the server.
     await page.reload()
     await expect(page.getByText('Submitted, waiting for the head auditor')).toBeVisible()
+    await openItem(page, CORE_ITEMS[1].text)
     await expect(row(page, 1).getByLabel('Findings')).toHaveValue(SEEDED_FINDING)
     await expect(answer(page, 1, 'No')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByRole('button', { name: 'Submit for Review' })).toHaveCount(0)

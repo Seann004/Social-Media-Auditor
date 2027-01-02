@@ -41,6 +41,8 @@ export interface ChangePart {
 export interface HighlightRect extends Rect {
   /** The changed words themselves, as opposed to the sentence around them. */
   strong: boolean
+  /** Which changed bit of its sentence this is, from 0: the boxes and gap mark with the same number, on either side, belong together. */
+  part?: number
 }
 
 export interface ChangeSide {
@@ -60,6 +62,8 @@ export interface Caret {
   x: number
   y: number
   h: number
+  /** The changed bit that is missing here (see HighlightRect). */
+  part?: number
 }
 
 export interface Change {

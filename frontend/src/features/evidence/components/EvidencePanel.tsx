@@ -14,6 +14,8 @@ import type { UseAppSetupResult } from '../useAppSetup'
 import { useRepoSetup } from '../useRepoSetup'
 import type { UseRepoSetupResult } from '../useRepoSetup'
 import type { ChecklistItem, UserRole } from '../../../types'
+import { LiveWaitingContext } from '../liveWaiting'
+import AiEvidenceButton, { AiEvidenceUnavailable } from './AiEvidenceButton'
 import AppRunSection from './AppRunSection'
 import DrawerStep from './DrawerStep'
 import EvidenceBar, { BlockedBar } from './EvidenceBar'
@@ -123,6 +125,7 @@ function PanelBody({ projectId, role, hasAuditor, evidence, locked, checklistIte
   const [open, setOpen] = useState(false)
   // Asked for when an auditor first opens the drawer, and kept for the session; the audit page's cards read it too.
   const itemKinds = useItemKinds(projectId, open && mode === 'run')
+  const [isWaitingForPerson, setIsWaitingForPerson] = useState(false)
   const openerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const drawerId = useId()
@@ -178,13 +181,9 @@ function PanelBody({ projectId, role, hasAuditor, evidence, locked, checklistIte
       setActionError(null)
       void refresh()
     }
-    return (
-      <BlockedBar
-        mode={mode}
-        message={blocking.status === 401 ? SIGN_IN_AGAIN : blocking.message}
-        onRetry={blocking === actionError && blocking.status !== 401 ? retry : undefined}
-      />
-    )
+    const message = blocking.status === 401 ? SIGN_IN_AGAIN : blocking.message
+    const onRetry = blocking === actionError && blocking.status !== 401 ? retry : undefined
+    return mode === 'setup' ? <BlockedBar mode={mode} message={message} onRetry={onRetry} /> : <AiEvidenceUnavailable message={message} onRetry={onRetry} />
   }
 
   const openDrawer = (): void => {
@@ -212,6 +211,7 @@ function PanelBody({ projectId, role, hasAuditor, evidence, locked, checklistIte
     flaggedCount,
     items: pickItems,
     setup: setupStateOf(source, appSetup, repoSetup, { state: sourcesState, links: savedLinks }),
+    isWaitingForPerson: mode === 'run' && isWaitingForPerson,
   })
 
   const running = isRunActive(run)
@@ -272,17 +272,21 @@ function PanelBody({ projectId, role, hasAuditor, evidence, locked, checklistIte
   }
 
   return (
-    <>
-      <EvidenceBar
-        mode={mode}
-        sourceLabel={SOURCE_LABEL[source]}
-        status={status}
-        locked={locked}
-        open={open}
-        drawerId={drawerId}
-        onOpen={openDrawer}
-        openerRef={openerRef}
-      />
+    <LiveWaitingContext.Provider value={setIsWaitingForPerson}>
+      {mode === 'setup' ? (
+        <EvidenceBar
+          mode={mode}
+          sourceLabel={SOURCE_LABEL[source]}
+          status={status}
+          locked={locked}
+          open={open}
+          drawerId={drawerId}
+          onOpen={openDrawer}
+          openerRef={openerRef}
+        />
+      ) : (
+        <AiEvidenceButton status={status} open={open} drawerId={drawerId} onOpen={openDrawer} openerRef={openerRef} />
+      )}
       <EvidenceDrawer mode={mode} id={drawerId} open={open} onClose={closeDrawer} panelRef={panelRef}>
         {evidence.error ? <p role="alert" className="text-xs text-rose-600">{evidence.error.message}</p> : null}
         {message ? <p role="alert" className="text-xs text-rose-600">{message}</p> : null}
@@ -342,6 +346,6 @@ function PanelBody({ projectId, role, hasAuditor, evidence, locked, checklistIte
           />
         )}
       </EvidenceDrawer>
-    </>
+    </LiveWaitingContext.Provider>
   )
 }

@@ -87,6 +87,8 @@ export interface CheckInput {
   seenScreens?: string[]
   /** Those screens were judged for this item already, and left it open: a finish that comes before the check has looked anywhere is refused once. */
   seenAreJudged?: boolean
+  /** The platform's own pages answer the item already: the check looks for it in the app itself. */
+  isClaimed?: boolean
   /** The settings sections and pages earlier items of this run opened (keyed per account): the sweep goes on from there. */
   sweptSettings?: ReadonlySet<string>
   /** Called when the check starts using another test account's session: the live view follows it. */
@@ -858,6 +860,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
       lookFirst,
       seenScreens: input.seenScreens ?? [],
       seenAreJudged: input.seenAreJudged,
+      isClaimed: input.isClaimed,
       firstStep: firstPosition,
     }
   }
