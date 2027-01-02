@@ -304,7 +304,7 @@ export async function answerFromMap(ctx: RunCtx, input: MapAnswerInput): Promise
     return unanswered(ctx, item, batch, UNREADABLE)
   }
 
-  const finding = findingOfParts(given.reply.finding, given.reply.parts)
+  const finding = findingOfParts(given.reply.finding, given.reply.parts, given.reply.quotes.length > 0)
   const reason = withAddition(given.reply.reason, finding === 'partly_shown' ? missingParts(given.reply.parts) : undefined)
   const answer: Reply = { ...given, reply: { ...given.reply, finding, reason: withTitles(reason, book, memory.names) } }
 

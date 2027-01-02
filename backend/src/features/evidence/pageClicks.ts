@@ -94,16 +94,18 @@ export function clicksFromStart(recorded: readonly ClickStep[]): Map<string, num
   return clicksTo
 }
 
-/** The clicks to each address that a screen links to, counted on from that screen: for pages that are read without the app. */
+/** The clicks to each address that was in view or that a screen links to, counted on from that screen: for pages that are read without the app. */
 export function clicksToLinked(recorded: readonly ClickStep[], clicks: ReadonlyMap<string, number>): Map<string, number> {
   const to = new Map<string, number>()
-  for (const { pageId, done, outline } of recorded) {
-    const here = clicks.get(pageId)
-    if (!done || here === undefined) continue
-    for (const line of outline.split('\n')) {
-      const address = pageAddressOrNone(linkOf(line) ?? '')
-      if (address !== '') to.set(address, Math.min(here + 1, to.get(address) ?? Infinity))
-    }
+  const reach = (address: string, count: number): void => {
+    if (address !== '') to.set(address, Math.min(count, to.get(address) ?? Infinity))
+  }
+  for (const step of recorded) {
+    const here = clicks.get(step.pageId)
+    if (!step.done || here === undefined) continue
+    // A page's links to itself, such as a table of contents, take no click to get to the page.
+    reach(pageAddressOrNone(step.address), here)
+    for (const line of step.outline.split('\n')) reach(pageAddressOrNone(linkOf(line) ?? ''), here + 1)
   }
   return to
 }

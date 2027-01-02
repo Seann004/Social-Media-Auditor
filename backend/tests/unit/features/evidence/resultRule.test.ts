@@ -61,11 +61,19 @@ describe('what the parts of an item come to', () => {
     ['no part is shown', parts('no', 'no'), 'unclear'],
     ['the AI named no parts', [], 'shown'],
   ] as const)('is, of something called shown, when %s: %s', (_what, given, finding) => {
-    expect(findingOfParts('shown', given)).toBe(finding)
+    expect(findingOfParts('shown', given, true)).toBe(finding)
   })
 
   it.each(['partly_shown', 'opposite_shown', 'feature_absent', 'not_found', 'unclear'] as const)('leaves "%s" as it is', (finding) => {
-    expect(findingOfParts(finding, parts('yes', 'no'))).toBe(finding)
+    expect(findingOfParts(finding, parts('yes', 'no'), false)).toBe(finding)
+  })
+
+  it.each([
+    ['a part is shown and something is quoted', parts('yes', 'no'), true, 'partly_shown'],
+    ['a part is shown, but nothing is quoted', parts('yes', 'no'), false, 'unclear'],
+    ['something near it is all there is', parts('in_part', 'in_part'), true, 'unclear'],
+  ] as const)('is, of something called unclear, when %s: %s', (_what, given, isQuoted, finding) => {
+    expect(findingOfParts('unclear', given, isQuoted)).toBe(finding)
   })
 })
 

@@ -30,7 +30,7 @@ First list in "parts" what the item asks for, each part in a few words: the sepa
 - "opposite_shown": the pages show that the answer is no.
 - "feature_absent": a page states that the app, or this age group, doesn't have what the item is about.
 - "not_found": no page shows it, states it or mentions anything related. Never use "opposite_shown" for that.
-- "unclear": something related is there, but it doesn't settle the item.
+- "unclear": something related is there, but no part of the item is shown by it. When a part is "yes", the finding is never "unclear".
 
 "absenceMeans" says what the answer would be if the app simply doesn't have what the item is about:
 - "no" when the item asks whether that thing exists, is offered or can be used.
@@ -43,7 +43,7 @@ Rules:
 3. Answer every part of the item: who it is about, how much, when, and by default or not. If a part isn't shown, it isn't "shown".
 4. What a screen shows holds for its account only. A setting's state shows the default only for an account marked "untouched", and only for that account's age.
 5. If the app and the platform's own statements disagree, set "conflicting" to true and say so.
-6. "isOpinion" is true when people could look at the same page and still disagree, such as whether something is clear, easy, prominent or manipulative.
+6. "isOpinion" is true when people could look at the same page and still disagree, such as whether something is clear, easy, prominent, enough or manipulative. A person then decides, with your answer as a proposal. So give the finding that the pages support best, with quotes, and say in "reason" what speaks against it. Such an item is "unclear" only when no page shows the thing it asks about.
 7. "readingAge" beside a page is measured, not guessed: the age at which a reader follows its text. For whether wording is plain or fit for teenagers, ${LIMITS.readingAge} or lower is plain and higher isn't.
 8. "clicksFromStart" beside a page is counted, not guessed: the fewest clicks to it from the app's start page. For whether something is easy to find, ${LIMITS.clicks} or fewer is easy. Quote the page itself. A higher number, or none, settles nothing.
 9. When the words can't settle the item but the look of a page could (a colour, a size, an icon, which option is chosen), name up to ${MAP_MAX_PICTURES} pages in "wantPictures", and you are asked again with their pictures. Once you have them, put the pages whose picture shows your finding in "pictureProof".
