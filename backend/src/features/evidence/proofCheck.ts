@@ -220,6 +220,14 @@ function savedOn(pages: readonly MapPage[]): string | null {
   return days.length === 0 ? null : `This rests on a page saved on ${dayOf(days[0] as string)}, which was not opened again.`
 }
 
+const NOT_OPENED_AGAIN = / ?This rests on a page saved on [^,]+, which was not opened again\./
+
+/** The sentence(s) without the one about pages not opened again, once every page the answer rests on was seen to say so in this run. */
+export function withoutUnopened(addition: string): string | null {
+  const left = addition.replace(NOT_OPENED_AGAIN, '').trim()
+  return left === '' ? null : left
+}
+
 /** What to add to the answer about the pages that don't show its words now. */
 function noteOn({ unopened, otherVersions }: ProofCheck): string | null {
   const notes = [otherVersions.length === 0 ? null : OTHER_VERSION, savedOn(unopened)].filter((n) => n !== null)

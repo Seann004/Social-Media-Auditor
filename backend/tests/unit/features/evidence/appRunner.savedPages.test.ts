@@ -19,6 +19,17 @@ vi.mock('../../../../src/features/evidence/quotePictures.js', async (original) =
   return { ...real, pictureScreens }
 })
 
+/** How many more times the page of an answer can't be opened again to confirm it. */
+const unconfirmed = vi.hoisted(() => ({ left: 0 }))
+vi.mock('../../../../src/features/evidence/proofCheck.js', async (original) => {
+  const real = await original<typeof import('../../../../src/features/evidence/proofCheck.js')>()
+  const confirmWithLiveProof: typeof real.confirmWithLiveProof = async (...args) =>
+    unconfirmed.left > 0
+      ? ((unconfirmed.left -= 1), { judgement: args[3], memory: args[2].memory, addition: 'This rests on a page saved on 1 January 2027, which was not opened again.' })
+      : real.confirmWithLiveProof(...args)
+  return { ...real, confirmWithLiveProof }
+})
+
 /** A run of picked items answers from the pages an earlier run saved, and looks in the practice app only for what these leave open. */
 vi.setConfig({ testTimeout: TEST_TIMEOUT_MS * 3 })
 
@@ -73,6 +84,26 @@ describe('a run of picked items', () => {
     const run = await kit.run({ checkedItemIds: ['i1', 'i3'] })
     expect(missed.left).toBe(0)
     expect((await kit.suggestions(run.id))[0]?.quotes[0]?.highlightScreenshotPath).toEqual(expect.any(String))
+  })
+
+  it('does not say that a page was not opened again when its words were photographed there in this run', async () => {
+    unconfirmed.left = 1
+    kit.judge.current = replying((input) => answerOf(input, FILTERS))
+    const run = await kit.run({ checkedItemIds: ['i1'] })
+    expect(unconfirmed.left).toBe(0)
+    const [stored, ...others] = await kit.suggestions(run.id)
+    expect(others).toEqual([])
+    expect(stored?.quotes[0]?.highlightScreenshotPath).toEqual(expect.any(String))
+    expect(stored?.reason).not.toContain('not opened again')
+  })
+
+  it('still says so when no picture of its words could be taken', async () => {
+    unconfirmed.left = 1
+    missed.left = 2
+    kit.judge.current = replying((input) => answerOf(input, FILTERS))
+    const run = await kit.run({ checkedItemIds: ['i1'] })
+    expect(missed.left).toBe(0)
+    expect((await kit.suggestions(run.id))[0]?.reason).toContain('not opened again')
   })
 
   it('leaves its answers as suggestions', async () => {

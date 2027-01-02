@@ -28,6 +28,7 @@ beforeAll(async () => {
       'Page',
       `<p style="width:900px">Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega. ${Q} Afterwards come many more ordinary words that fill the rest of this very long single paragraph until it wraps again and again.</p>`,
     ),
+    '/emojis': html('Page', `<p>Fun 😀 and 🎵 first</p><p>On ${Q}</p><p>Post video</p>`),
     '/blank-line': html('Page', '<p style="white-space:pre-wrap;width:100px">alpha beta   &#10;gamma delta</p>'),
     '/popup': html('Page', `<p>${Q}</p><script>window.open('/popped')</script>`),
     '/popped': html('Popped', '<p>Popup page.</p>'),
@@ -125,6 +126,16 @@ describe('where the box goes', () => {
     const widest = Math.max(...placed!.placement.boxes.map((b) => b.right - b.left))
     expect(widest).toBeLessThan(600)
     expect(placed!.placement.boxes.map((b) => b.right - b.left).reduce((a, b) => a + b, 0)).toBeLessThan(700)
+  })
+
+  it('boxes the quote and nothing after it on a page with emojis before it', async () => {
+    const quote = `On ${Q}`
+    const placed = await withHighlightWorld(browser, server, '/emojis', (world) => placeQuote(world, quote))
+
+    const plain = await withHighlightWorld(browser, server, '/emojis', (world, page) => page.locator('p').nth(1).boundingBox().then((box) => ({ box, world })))
+    const { boxes } = placed!.placement
+    expect(Math.min(...boxes.map((b) => b.left))).toBeCloseTo(plain.box!.x, 0)
+    for (const b of boxes) expect(b.bottom).toBeLessThanOrEqual(plain.box!.y + plain.box!.height + 1)
   })
 
   it('draws no box for the empty line a wrapped quote leaves behind', async () => {

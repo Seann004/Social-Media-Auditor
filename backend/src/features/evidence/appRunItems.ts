@@ -21,8 +21,9 @@ import { judgeOrStop, type Progress } from './itemRun.js'
 import { answerFromMap } from './mapAnswer.js'
 import { judgeReserveOf } from './mapCost.js'
 import { pictureScreens, pictureTheRest, type QuotePictures } from './quotePictures.js'
-import { answerWithLiveProof, confirmWithLiveProof, unopenedNote } from './proofCheck.js'
+import { answerWithLiveProof, confirmWithLiveProof, unopenedNote, withoutUnopened } from './proofCheck.js'
 import type { StopReason } from './runnerFinish.js'
+import { highlightKey } from './runnerHighlights.js'
 import { endIfRunGone, isGroqLimit, logRunProblem, RunGoneError, updateRun, type RunCtx } from './runnerShared.js'
 import type { Suggestion } from './types.js'
 
@@ -291,6 +292,19 @@ async function withNotLookedFor(ctx: RunCtx, entries: readonly Entry[]): Promise
   return after
 }
 
+/** An answer whose words were all photographed on their pages in this run doesn't say that a page was not opened again. */
+async function withPagesSeen(ctx: RunCtx, entries: readonly Entry[], pictures: QuotePictures): Promise<Entry[]> {
+  const after: Entry[] = []
+  for (const entry of entries) {
+    const { kept, stored } = entry
+    const quotes = (stored?.quotes ?? []).filter((q) => q.verified)
+    const isSeen = quotes.length > 0 && quotes.every((q) => pictures.has(highlightKey(q.pageId ?? '', q.quoteText)))
+    const addition = kept?.addition != null && isSeen ? withoutUnopened(kept.addition) : (kept?.addition ?? null)
+    after.push(kept !== null && addition !== kept.addition ? await withStored(ctx, entry, { ...kept, addition }) : entry)
+  }
+  return after
+}
+
 export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessItem[], memory: AuditMemory): Promise<Progress> {
   const { meter } = setup
   await putBackLeftOver(ctx, await leftByEarlierRuns(ctx, setup.appRepo, setup.agents), setup.agents, async () => setup)
@@ -335,6 +349,7 @@ export async function checkItems(ctx: RunCtx, setup: CheckSetup, items: AssessIt
   await updateRun(ctx, { tokensUsed: meter.used() })
   // What covered the app at first, or the version of a page it showed then, may be gone by now.
   if (stop !== 'app_time_limit') for (const { stored } of entries) pictures = await pictureScreens(ctx, setup, stored, carried.memory, pictures)
+  entries = await withPagesSeen(ctx, entries, pictures)
   await pictureTheRest(ctx, setup, entries.flatMap((e) => e.stored ?? []), carried.memory, pictures)
   return { done, stop, created: entries.flatMap((e) => e.stored ?? []) }
 }

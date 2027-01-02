@@ -158,9 +158,12 @@ export const HIGHLIGHT_SOURCE = String.raw`(() => {
   // Characters of the normalised text, each pointing at the span of page text it came from.
   const characters = []
   const origins = []
+  // One entry for each position in the text: an emoji takes two, and would shift every box after it otherwise.
   const push = (ch, origin) => {
-    characters.push(ch)
-    origins.push(origin)
+    for (let at = 0; at < ch.length; at += 1) {
+      characters.push(ch[at])
+      origins.push(origin)
+    }
   }
   const pushSpace = (origin) => {
     if (characters.length > 0 && characters[characters.length - 1] !== ' ') push(' ', origin)
