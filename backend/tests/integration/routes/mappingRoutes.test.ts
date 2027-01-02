@@ -153,12 +153,12 @@ describe('POST /guidelines/:id/mappings/generate (admin only)', () => {
 })
 
 describe('GET /mappings (admin only)', () => {
-  it('lists the pairs awaiting review by default, with both items, the learned score and usage', async () => {
+  it('lists the pairs awaiting review by default, with both items, the AI score and usage', async () => {
     const res = await request(makeApp()).get('/api/mappings').set('Authorization', as.admin)
     expect(res.status).toBe(200)
     expect(res.body.items.map((m: { mappingId: string }) => m.mappingId)).toEqual([M_OUTSIDE])
     expect(res.body.items[0]).toMatchObject({
-      confidence: 0.6, learnedConfidence: expect.any(Number), level: 'medium', usage: { together: 0 },
+      confidence: 0.6, score: 0.6, level: 'medium', usage: { together: 0 },
       itemA: { guidelineName: 'UKCC' }, itemB: { guidelineName: 'EDPB' },
     })
     expect(res.body).toMatchObject({ total: 1, counts: { suggested: 1, confirmed: 1, rejected: 0 }, levels: { high: 0, medium: 1, low: 0 } })
@@ -209,20 +209,6 @@ describe('GET /mappings (admin only)', () => {
     expect((await request(app).get('/api/mappings').set('Authorization', as.head)).status).toBe(403)
     expect((await request(app).get('/api/mappings').set('Authorization', as.aud)).status).toBe(403)
     expect((await request(app).get('/api/mappings')).status).toBe(401)
-  })
-})
-
-describe('GET /mappings/learning (admin only)', () => {
-  it('reports how the AI has done so far', async () => {
-    const res = await request(makeApp()).get('/api/mappings/learning').set('Authorization', as.admin)
-    expect(res.status).toBe(200)
-    expect(res.body).toMatchObject({ decided: 1, approved: 1, rejected: 0 })
-    expect(res.body.bands).toEqual([expect.objectContaining({ relation: 'equivalent', fromPercent: 90, decided: 1, approved: 1 })])
-  })
-
-  it('refuses everyone but an admin', async () => {
-    expect((await request(makeApp()).get('/api/mappings/learning').set('Authorization', as.head)).status).toBe(403)
-    expect((await request(makeApp()).get('/api/mappings/learning')).status).toBe(401)
   })
 })
 
@@ -294,10 +280,8 @@ describe('POST /mappings (admin adds a link by hand)', () => {
     expect((await add({ itemIdA: 'nope', itemIdB: g3a, relation: 'partial' })).status).toBe(400)
   })
 
-  it('leaves links added by hand out of what the AI learns from and its precision', async () => {
+  it('marks a link added by hand as added by an admin', async () => {
     await add({ itemIdA: g1a, itemIdB: g3a, relation: 'partial' })
-    const learning = await request(makeApp()).get('/api/mappings/learning').set('Authorization', as.admin)
-    expect(learning.body).toMatchObject({ decided: 1, approved: 1 })
     const page = await request(makeApp()).get('/api/mappings?status=confirmed').set('Authorization', as.admin)
     expect(page.body.addedByAdmin).toBe(1)
     expect(page.body.items.find((p: { addedByAdmin: boolean }) => p.addedByAdmin)).toBeTruthy()

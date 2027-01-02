@@ -13,7 +13,7 @@ import {
 } from './mappingService.js'
 import { cachedRanking, invalidateMappingCache } from './mappingCache.js'
 import { groupIndex, buildGroups, derivedPairs } from './mappingGroups.js'
-import { buildCalibration, levelOf, MIN_DECISIONS_TO_SHOW, type Calibration, type ConfidenceLevel } from './calibration.js'
+import { levelOf, type ConfidenceLevel } from './confidenceLevel.js'
 
 /**
  * The admin's review list. It is built for a long queue: pairs are ranked (confidence level first, then how much
@@ -55,9 +55,8 @@ interface RankedPair {
   itemA: GlobalItem
   itemB: GlobalItem
   usage: MappingUsage
+  /** The AI's own score. */
   score: number | null
-  learnedConfidence: number | null
-  learnedFrom: number
   level: ConfidenceLevel
   /** What approving this pair as the same requirement does to groups; null for pairs that are not same-requirement suggestions. */
   groupImpact: GroupImpact | null
@@ -106,25 +105,6 @@ export async function fetchLibraryItemUsage(): Promise<Map<string, Set<string>>>
   return usage
 }
 
-/**
- * A decision counts as an example of how right the AI was only when the admin made it on that pair alone. Bulk
- * decisions are left out, because approving a whole list at once says little about each pair. The relation is the
- * one the AI gave, not the one the admin may have changed it to.
- */
-function isExample(row: MappingRow): boolean {
-  return (row.status === 'confirmed' || row.status === 'rejected') && row.reviewMethod !== 'bulk' && row.reviewMethod !== 'manual'
-}
-
-function aiRelationOf(row: MappingRow): MappingRelation {
-  return row.aiRelation ?? row.relation
-}
-
-function calibrationOf(rows: readonly MappingRow[]): Calibration {
-  return buildCalibration(rows
-    .filter(isExample)
-    .map((r) => ({ relation: aiRelationOf(r), confidence: r.confidence, status: r.status as 'confirmed' | 'rejected' })))
-}
-
 function usageOf(row: MappingRow, usage: Map<string, Set<string>>): MappingUsage {
   const a = usage.get(row.itemIdA.toLowerCase()) ?? new Set<string>()
   const b = usage.get(row.itemIdB.toLowerCase()) ?? new Set<string>()
@@ -137,14 +117,13 @@ function isInUse(u: MappingUsage): boolean {
   return u.projectsA > 0 && u.projectsB > 0
 }
 
-function rankAll(): Promise<{ ranked: RankedPair[]; calibration: Calibration }> {
+function rankAll(): Promise<{ ranked: RankedPair[] }> {
   return cachedRanking(rankFresh)
 }
 
-async function rankFresh(): Promise<{ ranked: RankedPair[]; calibration: Calibration }> {
+async function rankFresh(): Promise<{ ranked: RankedPair[] }> {
   const [rows, items, usage] = await Promise.all([fetchMappingRows(), fetchGlobalItems(), fetchLibraryItemUsage()])
   const byId = new Map(items.map((i) => [i.itemId.toLowerCase(), i]))
-  const calibration = calibrationOf(rows)
   const groups = groupIndex(rows.filter((r) => r.status === 'confirmed'), rows.filter((r) => r.status === 'rejected'))
 
   const ranked: RankedPair[] = []
@@ -152,20 +131,17 @@ async function rankFresh(): Promise<{ ranked: RankedPair[]; calibration: Calibra
     const itemA = byId.get(row.itemIdA.toLowerCase())
     const itemB = byId.get(row.itemIdB.toLowerCase())
     if (!itemA || !itemB) continue
-    const learned = calibration.learn(aiRelationOf(row), row.confidence, isExample(row) ? (row.status as 'confirmed' | 'rejected') : undefined)
     ranked.push({
       row,
       itemA,
       itemB,
       usage: usageOf(row, usage),
-      score: learned.score,
-      learnedConfidence: learned.score,
-      learnedFrom: learned.from,
-      level: levelOf(learned.score),
+      score: row.confidence,
+      level: levelOf(row.confidence),
       groupImpact: row.status === 'suggested' && row.relation === 'equivalent' ? impactOf(row, groups, byId) : null,
     })
   }
-  return { ranked, calibration }
+  return { ranked }
 }
 
 function impactOf(row: MappingRow, groups: Map<string, string[]>, byId: Map<string, GlobalItem>): GroupImpact | null {
@@ -212,8 +188,6 @@ function describePair(pair: RankedPair) {
     mappingId: row.mappingId,
     relation: row.relation,
     confidence: row.confidence,
-    learnedConfidence: pair.learnedConfidence,
-    learnedFrom: pair.learnedFrom,
     score: pair.score,
     level: pair.level,
     rationale: row.rationale,
@@ -337,27 +311,6 @@ export async function reviewMappingsByFilter(
   if (ids.length !== expectedCount) throw new BulkCountChangedError(ids.length)
   if (ids.length === 0) return { updated: 0 }
   return reviewMappingsByIds(ids, status, relation, userId)
-}
-
-export interface LearningSummary {
-  decided: number
-  approved: number
-  rejected: number
-  /** A group's learned score appears next to the AI's once it holds this many decisions. */
-  minDecisionsToShow: number
-  bands: ReturnType<typeof buildCalibration>['bands']
-}
-
-/** How well the AI's confidence has matched the admin's decisions so far. */
-export async function getLearning(): Promise<LearningSummary> {
-  const calibration = calibrationOf(await fetchMappingRows())
-  return {
-    decided: calibration.decided,
-    approved: calibration.approved,
-    rejected: calibration.rejected,
-    minDecisionsToShow: MIN_DECISIONS_TO_SHOW,
-    bands: calibration.bands,
-  }
 }
 
 export { MappingNotFoundError }

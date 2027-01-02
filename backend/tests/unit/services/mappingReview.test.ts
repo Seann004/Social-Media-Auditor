@@ -149,41 +149,22 @@ describe('listMappings ranking', () => {
   })
 })
 
-describe('listMappings learning from past decisions', () => {
-  it('lowers the score of a pair when the admin rejected most pairs at that confidence', async () => {
+describe('listMappings scores', () => {
+  it('keeps the AI score of a pair, whatever the admin decided on other pairs', async () => {
     tables.Item_Mapping = [
       pair('new', 'g1b', 'g2b', 'equivalent', 0.92),
       ...Array.from({ length: 18 }, (_, i) => pair(`bad${i}`, 'g1a', 'g3a', 'equivalent', 0.92, 'rejected')),
-      ...Array.from({ length: 2 }, (_, i) => pair(`good${i}`, 'g2a', 'g3a', 'equivalent', 0.92, 'confirmed')),
     ]
     const [first] = (await review.listMappings({ status: 'suggested' })).items
-    expect(first.confidence).toBe(0.92)
-    expect(first.learnedConfidence).toBe(0.24)
-    expect(first.learnedFrom).toBe(20)
-    expect(first.level).toBe('low')
+    expect(first).toMatchObject({ confidence: 0.92, score: 0.92, level: 'high' })
+    expect(first).not.toHaveProperty('learnedConfidence')
+    expect(first).not.toHaveProperty('learnedFrom')
   })
 
-  it('keeps the AI score while there are no decisions', async () => {
-    tables.Item_Mapping = [pair('new', 'g1b', 'g2b', 'equivalent', 0.92)]
-    const [first] = (await review.listMappings({ status: 'suggested' })).items
-    expect(first).toMatchObject({ confidence: 0.92, learnedConfidence: 0.92, learnedFrom: 0, level: 'high' })
-  })
-
-  it('gives a pair without an AI score no learned score', async () => {
+  it('puts a pair without an AI score in the low section', async () => {
     tables.Item_Mapping = [pair('new', 'g1b', 'g2b', 'partial', null)]
     const [first] = (await review.listMappings({ status: 'suggested' })).items
-    expect(first).toMatchObject({ confidence: null, learnedConfidence: null, level: 'low' })
-  })
-
-  it('reports how the AI has done so far', async () => {
-    tables.Item_Mapping = [
-      pair('a', 'g1a', 'g2a', 'equivalent', 0.9, 'confirmed'),
-      pair('b', 'g1b', 'g2b', 'equivalent', 0.9, 'rejected'),
-      pair('c', 'g1a', 'g3a', 'partial', 0.6),
-    ]
-    const learning = await review.getLearning()
-    expect(learning).toMatchObject({ decided: 2, approved: 1, rejected: 1 })
-    expect(learning.bands).toEqual([{ relation: 'equivalent', fromPercent: 90, toPercent: 100, decided: 2, approved: 1, approvalRate: 0.5 }])
+    expect(first).toMatchObject({ confidence: null, score: null, level: 'low' })
   })
 })
 
@@ -244,30 +225,6 @@ describe('reviewMappingsByFilter', () => {
     const result = await review.reviewMappingsByFilter({ status: 'suggested', relation: 'partial' }, 1, 'rejected', undefined, 'admin-1')
     expect(result).toEqual({ updated: 1 })
     expect(tables.Item_Mapping.find((m) => m.mappingId === 'm1')!.status).toBe('rejected')
-  })
-})
-
-describe('learning leaves bulk decisions out', () => {
-  it('does not count pairs decided in bulk, and uses the relation the AI gave', async () => {
-    resetTables({
-      Checklist: [], Checklist_Item: [],
-      Item_Mapping: [
-        { ...pair('s1', 'a1', 'b1', 'equivalent', 0.9, 'confirmed'), reviewMethod: 'single' },
-        { ...pair('s2', 'a2', 'b2', 'equivalent', 0.9, 'confirmed'), reviewMethod: 'bulk' },
-        { ...pair('s3', 'a3', 'b3', 'partial', 0.9, 'confirmed'), reviewMethod: 'single', aiRelation: 'equivalent' },
-      ],
-    })
-    const learning = await review.getLearning()
-    expect(learning.decided).toBe(2)
-    expect(learning.bands).toHaveLength(1)
-    expect(learning.bands[0]).toMatchObject({ relation: 'equivalent', decided: 2 })
-  })
-
-  it('marks bulk decisions as bulk', async () => {
-    seed()
-    tables.Item_Mapping.push(pair('m1', 'g1a', 'g2a', 'equivalent', 0.9))
-    await review.reviewMappingsByIds(['m1'], 'confirmed', undefined, 'admin')
-    expect(tables.Item_Mapping[0].reviewMethod).toBe('bulk')
   })
 })
 
@@ -348,5 +305,14 @@ describe('groups of same-requirement items', () => {
     const groups = await review.listGroups()
     expect(groups.some((g) => ['g1a', 'g3a'].every((id) => g.items.some((i) => i.itemId === id)))).toBe(false)
     expect(groups.flatMap((g) => g.links).some((l) => l.implied)).toBe(false)
+  })
+})
+
+describe('how a decision was made', () => {
+  it('marks bulk decisions as bulk', async () => {
+    seed()
+    tables.Item_Mapping.push(pair('m1', 'g1a', 'g2a', 'equivalent', 0.9))
+    await review.reviewMappingsByIds(['m1'], 'confirmed', undefined, 'admin')
+    expect(tables.Item_Mapping[0].reviewMethod).toBe('bulk')
   })
 })

@@ -40,8 +40,6 @@ function pair(id: string, confidence: number | null, over: Partial<db.ItemMappin
     mappingId: id,
     relation: 'equivalent',
     confidence,
-    learnedConfidence: confidence,
-    learnedFrom: 0,
     score: confidence,
     level: levelOf(confidence),
     rationale: `Reason ${id}`,
@@ -159,17 +157,6 @@ describe('LinkedItemsPanel sections', () => {
     expect(screen.getByText('Not used in any project yet')).toBeInTheDocument()
   })
 
-  it('shows the learned score next to the AI score once enough decisions back it', async () => {
-    serve([
-      pair('learned', 0.92, { learnedConfidence: 0.24, learnedFrom: 20 }),
-      pair('few', 0.88, { learnedConfidence: 0.7, learnedFrom: 2 }),
-      pair('same', 0.85, { learnedConfidence: 0.85, learnedFrom: 30 }),
-    ])
-    render(<LinkedItemsPanel guidelines={GUIDELINES} />)
-    expect(await screen.findByText(/AI 92% · learned 24% \(from 20 past decisions\)/)).toBeInTheDocument()
-    expect(screen.getByText('88% sure')).toBeInTheDocument()
-    expect(screen.getByText('85% sure')).toBeInTheDocument()
-  })
 })
 
 describe('LinkedItemsPanel tabs and filters', () => {

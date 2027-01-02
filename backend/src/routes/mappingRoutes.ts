@@ -126,14 +126,6 @@ export function createMappingRouter({ ask }: Deps): Router {
     }
   })
 
-  router.get('/mappings/learning', requireAuth, requireRole('admin'), async (_req, res) => {
-    try {
-      res.json(await review.getLearning())
-    } catch (error) {
-      sendError(res, error)
-    }
-  })
-
   // Several decisions at once: either a list of ids, or everything a filter matches (with the count the admin saw).
   router.post('/mappings/bulk', requireAuth, requireRole('admin'), async (req, res) => {
     try {

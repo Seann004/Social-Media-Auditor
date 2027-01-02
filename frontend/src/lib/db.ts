@@ -549,10 +549,6 @@ export interface ItemMapping {
   relation: MappingRelation
   /** The AI's own confidence. */
   confidence: number | null
-  /** The confidence after learning from the admin's past decisions (the same as `confidence` while there are none). */
-  learnedConfidence: number | null
-  /** How many past decisions the learned score rests on. */
-  learnedFrom: number
   /** The score the list is ranked and grouped by. */
   score: number | null
   level: ConfidenceLevel
