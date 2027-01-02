@@ -63,11 +63,11 @@ export const MIN_SEMANTIC_SIMILARITY = 0.75
 /** How many matching prompts may be in flight at once. */
 export const MAPPING_CONCURRENCY = 3
 
-const DEFAULT_MAPPING_MODEL = 'openai/gpt-oss-120b'
+/** Link matching has its own model setting. The default is Claude's cheapest model, because an admin approves every link. */
+const DEFAULT_MAPPING_MODEL = 'claude-haiku-5-5'
 
-/** Link matching has its own model setting. The default is one Groq serves today; Llama models are no longer offered to every account. */
 export function resolveMappingModel(env: Record<string, string | undefined>): string {
-  return env.MAPPING_GROQ_MODEL?.trim() || DEFAULT_MAPPING_MODEL
+  return env.MAPPING_CLAUDE_MODEL?.trim() || DEFAULT_MAPPING_MODEL
 }
 
 export class MappingNotFoundError extends Error {
@@ -344,7 +344,7 @@ export async function generateMappingsForGuideline(guidelineId: string, ask: Ask
     }
   }
 
-  // A few batches at a time: faster, and the 429 handling in the Groq call still paces them.
+  // A few batches at a time: faster, and the Claude library's rate-limit waits still pace them.
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < batches.length) {

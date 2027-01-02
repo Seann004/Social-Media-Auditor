@@ -11,6 +11,8 @@ import { CACHE_HOUR_WRITE_RATE, CACHE_READ_RATE, CACHE_WRITE_RATE, CLAUDE_EFFORT
 
 /** A declined request is re-run on the next model inside the same call, chosen by Anthropic from the kind of refusal. */
 export const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
+/** Haiku has no fallback model: a declined request stays declined. */
+const NO_FALLBACK_PREFIX = 'claude-haiku-'
 const CREDIT_USED_UP = /credit balance/i
 
 /** Claude cannot go on: the credit balance is used up, or its rate limit outlasted the retries. A run stops on it. */
@@ -89,8 +91,7 @@ export async function callClaudeJson(opts: AiJsonOptions, deps: ClaudeCallDeps =
     system: [{ type: 'text', text: opts.system, cache_control: keptFor(isForAnHour ? 'hour' : true) }],
     messages: [{ role: 'user', content: typeof opts.user === 'string' ? opts.user : opts.user.map(blockOf) }],
     output_config: { effort: CLAUDE_EFFORT },
-    betas: [FALLBACK_BETA],
-    fallbacks: 'default',
+    ...(opts.model.startsWith(NO_FALLBACK_PREFIX) ? {} : { betas: [FALLBACK_BETA], fallbacks: 'default' as const }),
   }
   let message: Anthropic.Beta.BetaMessage
   try {
@@ -105,7 +106,7 @@ export async function callClaudeJson(opts: AiJsonOptions, deps: ClaudeCallDeps =
   const input = usage.input_tokens + reused + stored
   const tokens = input + usage.output_tokens
   const costTokens = Math.round(usage.input_tokens + usage.output_tokens * OUTPUT_RATE + reused * CACHE_READ_RATE + (stored - storedForAnHour) * CACHE_WRITE_RATE + storedForAnHour * CACHE_HOUR_WRITE_RATE)
-  recordAiUsage('evidence', opts.model, { prompt_tokens: input, completion_tokens: usage.output_tokens, total_tokens: tokens })
+  recordAiUsage(opts.feature ?? 'evidence', opts.model, { prompt_tokens: input, completion_tokens: usage.output_tokens, total_tokens: tokens })
   if (message.stop_reason === 'refusal') return { content: null, tokens, costTokens }
   const text = message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
   return { content: parseJsonReply(text), tokens, costTokens }

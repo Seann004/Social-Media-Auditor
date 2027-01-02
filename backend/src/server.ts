@@ -373,7 +373,7 @@ app.post('/api/guidelines', requireAuth, requireRole('admin'), async (req, res) 
     res.status(201).json({ success: true })
 
     // Compare the new items with every other guideline in the background. The upload never waits for this or fails because of it.
-    mapping.generateMappingsForGuideline(guideline.guidelineId, askGroq)
+    mapping.generateMappingsForGuideline(guideline.guidelineId, askClaude)
       .then((r) => console.log(`Mapped ${guideline.guidelineName}: ${r.suggested} suggested links`))
       .catch((err) => console.error('Auto mapping failed:', err))
   } catch (error) {
@@ -966,9 +966,9 @@ You MUST return your output in JSON format matching this EXACT schema:
   }
 })
 
-const askGroq = (systemPrompt: string, userPrompt: string) => askMappingModel(systemPrompt, userPrompt)
+const askClaude = (systemPrompt: string, userPrompt: string) => askMappingModel(systemPrompt, userPrompt)
 
-app.use('/api', createMappingRouter({ ask: askGroq }))
+app.use('/api', createMappingRouter({ ask: askClaude }))
 app.use('/api', createUsageRouter())
 app.use('/api', createGeneratorRouter({ env: process.env }))
 

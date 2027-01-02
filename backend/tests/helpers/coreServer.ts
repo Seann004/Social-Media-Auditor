@@ -21,8 +21,8 @@ const TEST_ENV: Record<string, string> = {
   ALLOWED_ORIGINS: 'http://localhost:5173',
 }
 
-/** Unset: the evidence feature stays off (no service-role client) and no assignment email is sent. */
-const UNSET_ENV = ['SUPABASE_SERVICE_ROLE_KEY', 'EVIDENCE_SECRET_KEY', 'BREVO_API_KEY', 'BREVO_SENDER_EMAIL', 'EVIDENCE_ALLOWED_PRIVATE_HOSTS']
+/** Unset: the evidence feature stays off (no service-role client), no assignment email is sent and Claude is never asked. */
+const UNSET_ENV = ['CLAUDE_API_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'EVIDENCE_SECRET_KEY', 'BREVO_API_KEY', 'BREVO_SENDER_EMAIL', 'EVIDENCE_ALLOWED_PRIVATE_HOSTS']
 
 export function setTestEnv(): void {
   for (const key of UNSET_ENV) delete process.env[key]
