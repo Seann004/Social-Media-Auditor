@@ -67,6 +67,15 @@ describe('ReportsPage', () => {
     expect(screen.queryByText(/Manual|AI suggested|Filled in by AI/)).toBeNull()
   })
 
+  it('leaves out answers to items that are turned off', async () => {
+    // The server lists only the items that are on.
+    vi.mocked(db.fetchAuditResults).mockResolvedValue([result('i1', 'non_compliant'), result('off1', 'non_compliant'), result('off2', 'compliant'), result('off3', 'not_applicable')] as never)
+    const container = await openReport()
+    expect(screenPane(container).getByText('Failing (1)')).toBeInTheDocument()
+    expect(screenPane(container).getByText('Not Applicable (0)')).toBeInTheDocument()
+    expect(screen.queryByText('Checklist item')).toBeNull()
+  })
+
   it('does not load reports of an admin', async () => {
     setup('admin')
     render(<MemoryRouter><ReportsPage /></MemoryRouter>)

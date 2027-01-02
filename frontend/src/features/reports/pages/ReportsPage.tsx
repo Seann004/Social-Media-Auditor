@@ -165,7 +165,8 @@ export default function ReportsPage() {
   const reconciledResults = useMemo(() => {
     const byItem = new Map<string, DbAuditResult[]>()
     for (const r of auditResults) {
-      if (r.counts === false) continue
+      // An item that was turned off is not in the list: its answers are kept, but not reported.
+      if (r.counts === false || !itemById.has(r.itemId)) continue
       if (!byItem.has(r.itemId)) byItem.set(r.itemId, [])
       byItem.get(r.itemId)!.push(r)
     }
@@ -188,7 +189,7 @@ export default function ReportsPage() {
       })
     }
     return out
-  }, [auditResults, resolutions])
+  }, [auditResults, resolutions, itemById])
 
   const passResults = useMemo(
     () => reconciledResults.filter((r) => r.result === 'compliant'),
